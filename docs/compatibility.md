@@ -4,9 +4,9 @@ What you can rely on when you upgrade hoardDB: what talks to what, what is read
 back from disk, what happens when you run two builds at once, which platforms
 are built, and how a feature is retired.
 
-hoardDB's first release is 1.1 and none has been tagged yet. Where this page says
-"today", it describes the build in the repository. Where it states a rule, the
-rule is stated for the releases that follow 1.1.
+hoardDB has released 1.1.0, 1.1.1 and 1.2.0, and this page describes the 1.2 release
+line. Where this page says "today", it describes that build. Where it states a
+rule, the rule is stated for the releases that follow 1.2.
 
 ## What carries a version
 
@@ -100,9 +100,11 @@ have the details.
 
 ## Upgrading
 
-No tagged release exists yet, so there is no earlier release to upgrade from.
-This is the procedure the current builds require, and it is the one to follow
-for every upgrade that touches a data directory.
+Upgrading from 1.1 to 1.2 is not an in-place upgrade: a 1.2 node refuses a 1.1
+data directory, so you move the data with `dump` against the 1.1 cluster and
+`restore` into a fresh 1.2 cluster ([Restore a dump](backup-restore.md#restore-a-dump)).
+The procedure below is the stop-all upgrade that keeps the data directory, the
+one to follow when a release's notes do not say otherwise.
 
 1. **Stop writes and wait one minute.** The wait is the margin for the log to
    catch up.
@@ -134,7 +136,8 @@ is refused there too.
 The rule that follows: **upgrade every node to the same build before you add or
 replace a node**, and if you find a cluster of mixed builds, finish the upgrade
 first. Upgrading a cluster one node at a time, with no outage,
-is not available. The stop-all rule above is the only supported procedure.
+is not available today. In this release the stop-all rule above, or dump and
+restore where a data directory is refused, is the only supported procedure.
 
 **The cluster carries a committed cluster version.** Each build declares the
 cluster versions it can run: `hoarddb-server -v` prints `state_level` (the
@@ -157,10 +160,13 @@ and every member keeps it with the cluster state; `status` prints it as
   and lists the node under `Refused peers` in `status`
   ([A node on another build is refused](cluster-add-a-node.md#a-node-on-another-build-is-refused)).
 
-**Rolling upgrade.** This release has no earlier release to roll from, so every
-node in a cluster runs the same build. It carries the version gate that a later
-release needs to roll: whether a cluster on this release can be upgraded to a
-later one node at a time is for that later release's notes to say. Moving a
+**Rolling upgrade.** Rolling upgrades start at 1.2, and the guarantee is on the
+newer release: a cluster on 1.2 admits a node of a later release, follows it as
+leader, and goes back to 1.2 on the same directory until the cluster's version
+is finalized. No release after 1.2 has shipped, so no rolling upgrade from 1.2
+to a later release is available or tested today: every upgrade you can run is
+the stop-all one above, or dump and restore where a directory is refused. When a
+later release offers a rolling upgrade, its notes are the procedure. Moving a
 cluster to a newer cluster version, and turning a feature on only once every
 member supports it, are not available yet. **There is no per-node rollback:** the
 way back is the copy of the data directory taken before the upgrade, restored on

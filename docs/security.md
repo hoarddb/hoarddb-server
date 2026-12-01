@@ -188,7 +188,7 @@ when there is none. To refuse even at a terminal, so that every node's root
 password comes from your secret store, turn the prompt off:
 
 ```bash
-HOARDDB_REQUIRE_ROOT_PASSWORD=true HOARDDB_ROOT_PASSWORD='<choose one>' hoarddb-server
+HOARDDB_REQUIRE_ROOT_PASSWORD=true HOARDDB_ROOT_PASSWORD='<your password, at least 12 characters>' hoarddb-server
 ```
 
 With `HOARDDB_REQUIRE_ROOT_PASSWORD=true` (YAML: `auth.require_root_password: true`),

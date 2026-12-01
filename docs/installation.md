@@ -140,7 +140,7 @@ not make a password up: it refuses to start, writes nothing to `./data`, and tel
 you to set one. Give it the password for that first start only:
 
 ```bash
-HOARDDB_ROOT_PASSWORD='<choose one>' ./hoarddb-server
+HOARDDB_ROOT_PASSWORD='<your password, at least 12 characters>' ./hoarddb-server
 ```
 
 The password must be at least 12 characters (`HOARDDB_PASSWORD_MIN_LENGTH`).
@@ -162,7 +162,7 @@ published yet and the repository does not carry the Dockerfile, so there is no
 published. Once you have an image tagged `hoarddb`, this is how it runs:
 
 ```bash
-docker run -e HOARDDB_ROOT_PASSWORD='<choose one>' -p 127.0.0.1:7433:7433 hoarddb
+docker run -e HOARDDB_ROOT_PASSWORD='<your password, at least 12 characters>' -p 127.0.0.1:7433:7433 hoarddb
 ```
 
 Only `7433`, the client port, needs publishing. The ports other nodes use (`4433`
@@ -219,4 +219,4 @@ by starting the old build on the new data.
 - **A container or a node with `HOARDDB_REQUIRE_ROOT_PASSWORD=true` will not
   start, naming `HOARDDB_ROOT_PASSWORD`** — set it (or
   `HOARDDB_ROOT_PASSWORD_FILE`) for the first start:
-  `docker run -e HOARDDB_ROOT_PASSWORD='<choose one>' ...`.
+  `docker run -e HOARDDB_ROOT_PASSWORD='<your password, at least 12 characters>' ...`.

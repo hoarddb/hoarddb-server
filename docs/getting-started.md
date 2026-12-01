@@ -47,7 +47,7 @@ Started with no terminal (from a script, a service manager or a container withou
 `-t`), there is nobody to ask, so give it the password instead:
 
 ```bash
-HOARDDB_ROOT_PASSWORD='<choose one>' ./hoarddb-server
+HOARDDB_ROOT_PASSWORD='<your password, at least 12 characters>' ./hoarddb-server
 ```
 
 Without it, an unattended first start refuses, writes nothing and names these two

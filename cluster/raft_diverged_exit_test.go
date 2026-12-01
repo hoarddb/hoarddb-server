@@ -60,11 +60,13 @@ func TestDivergedIsClosedAtOnceForADivergenceRecordedDuringReplay(t *testing.T) 
 	}
 }
 
-// fatalLineWants are the phrases of text 1 that an operator acts on.
+// fatalLineWants are the phrases of text 1 that an operator acts on, one per branch: start on the
+// proposer's build, follow the start refusal that blocked it, or replace the node.
 var fatalLineWants = []string{
 	"this node's cluster state and the node that proposed committed entry",
 	"disagree: ",
 	"The proposer's build is the one that wrote the entry and the only one that can apply the log",
+	"follow its start refusal, which names what to do for that refusal",
 	"or its raft log is damaged",
 	"Keep its data directory untouched",
 	"'replace-node <node> --with <node>@<addr>'",
@@ -153,5 +155,28 @@ func TestTheDivergenceTextsAreWholeAndNameNoOtherRelease(t *testing.T) {
 				t.Errorf("the text says %q: %s", banned, text)
 			}
 		}
+	}
+}
+
+// TestFatalTextEveryBranchEndsInAStep (BUG-0891): every branch of text 1 names a step. A node that
+// will not start on the build the proposer runs is sent to its own start refusal, which names the
+// fix for the refusal it met, and the stop-again branch keeps the replace procedure; no branch
+// sends an operator to a fresh directory. Break: leave the blocked branch at "keep its data
+// directory untouched" with no next step.
+func TestFatalTextEveryBranchEndsInAStep(t *testing.T) {
+	text := FatalText(Divergence{Index: 7, Term: 3, BaseSeq: 9, StateSeq: 8, Reason: "the reason"}, "n1")
+	for _, want := range []string{
+		"if this node will not start on that build",
+		"follow its start refusal, which names what to do for that refusal",
+		"keep its data directory untouched",
+		"then run 'replace-node <node> --with <node>@<addr>' on any member",
+		"Exit code 70.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text 1 does not say %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "start it fresh") {
+		t.Errorf("text 1 sends a cluster member to an empty directory:\n%s", text)
 	}
 }

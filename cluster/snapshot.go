@@ -118,12 +118,36 @@ type ForeignSnapshotError struct {
 
 func (e *ForeignSnapshotError) Error() string { return "start raft: " + e.Text }
 
-// snapshotDifferenceText is text 2: what a node says when it cannot use a snapshot another
-// build wrote. subject is "this node's newest raft snapshot (<id>)" or "the snapshot the leader
-// sent".
+// snapshotDifferenceText is text 2 for the snapshot a leader sent: only a member receives one, so
+// it always has a member to run the replacement on, and a live leader on another build is a real
+// case there. This is the one text of the two that names a build.
 func snapshotDifferenceText(subject, phrase string) string {
-	return subject + " " + phrase + " so it cannot use that snapshot: it was written by another build, or this build cannot read its own snapshot. " +
-		"Start this node on that build. If that is not possible, keep its data directory untouched and replace the node: " +
-		"move its ring directory aside and keep it (at replication factor 1 it may hold the only copy), start it again with the same node id, keys and address, " +
-		"wait until 'nodes' shows it down, then run 'replace-node <node> --with <node>@<addr>' on any member."
+	return snapshotDifferenceCause(subject, phrase) + ": it was written by another build, or this build cannot read its own snapshot. " +
+		"Start this node on that build. If that is not possible, " + snapshotReplaceAdvice
 }
+
+// ownSnapshotText is text 2 for the node's own newest snapshot, refused at start. It names what was
+// found and the step for this node's kind: a member replaces the node, and a single node keeps the
+// directory, because there is no member to run 'replace-node' on and no other node holds its data.
+// Neither names a build: no other build was released (owner ruling 2026-11-21), and at start the
+// node cannot tell a snapshot a leader installed from one this build cannot read.
+func ownSnapshotText(subject, phrase, ringDir string, member bool) string {
+	header := snapshotDifferenceCause(subject, phrase) + ". "
+	if member {
+		return header + snapshotReplaceAdvice
+	}
+	return header + "This node is not a member of a cluster, so no other node holds this data and " + ringDir +
+		" is the only copy: keep it, and report this line. Do not run 'replace-node': a single node has no other member to run it on."
+}
+
+// snapshotDifferenceCause is what was found: the snapshot, the difference SnapshotBuildDifference
+// classified, and that the node cannot use it.
+func snapshotDifferenceCause(subject, phrase string) string {
+	return subject + " " + phrase + " so it cannot use that snapshot"
+}
+
+// snapshotReplaceAdvice is the replace procedure text 2 gives a member. The commands in it are
+// part of the CLI grammar and are quoted as they are typed.
+const snapshotReplaceAdvice = "keep its data directory untouched and replace the node: " +
+	"move its ring directory aside and keep it (at replication factor 1 it may hold the only copy), start it again with the same node id, keys and address, " +
+	"wait until 'nodes' shows it down, then run 'replace-node <node> --with <node>@<addr>' on any member."

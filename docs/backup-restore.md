@@ -60,14 +60,14 @@ data member and reads each one's share. You give one member's address; the dump 
 others from it (the same list `nodes` prints) and signs in to each with the same user and
 password.
 
-- **Trust.** Every member has its own certificate. Pass `--fingerprint` once for each member
-  (each one prints its fingerprint when it starts; a member's own key is also pinned, under
-  its id, in the other members' `hash_ring.seed_fingerprints`). A member whose certificate matches none of them stops the
-  dump, which names the member and the certificate it presented; the dump never falls back to
-  an unverified connection. The fingerprints are one list, not one per member: each member
-  must present one of the pinned keys, and the dump then checks that the server is the member
-  it expects (its node id and the cluster's epoch). `--insecure` skips the check for every
-  member.
+- **Trust.** Every member has its own certificate, and each one prints its fingerprint when it
+  starts. Pass `--fingerprint` once for each member: the dump does not take a member's
+  certificate from the cluster, so the fingerprints you give are the whole of its trust. A
+  member whose certificate matches none of them stops the dump, which names the member and the
+  certificate it presented; the dump never falls back to an unverified connection. The
+  fingerprints are one list, not one per member: a member may present any of the pinned keys,
+  and the dump then checks that the server is the member it expects (its node id and the
+  cluster's epoch). `--insecure` skips the check for every member.
 - **Addresses.** The dump connects to the client address each member publishes. A member
   whose client listener is on a loopback or wildcard address and that has no
   `HOARDDB_TCP_ADVERTISE` publishes none; the dump stops and names it. Give its address with
