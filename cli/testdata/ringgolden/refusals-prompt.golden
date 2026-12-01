@@ -4,11 +4,14 @@ Error: INVALID_ARGUMENT: membership changes are not available on this node yet:
        remove-node and replace-node commands arrive with the cluster membership
        work
 [h]oardDB [app]> alter database app { replication_factor: 2 }
-Error: alter database is not available yet: the ring wire carries create
-       database, create bucket, the show and describe statements for databases
-       and buckets, the document and store statements, the user and role
-       statements and the seeding statements, and has no request for it.
-       Fix:   Run 'help' to list what runs
+Error: RF_UNSUPPORTED: replication factor 2 needs at least 3 voters, and this
+       cluster has 1. Nothing was changed.
+       Fix:   Run 'nodes' to see the members. A witness is the way to add a
+              voter now: it holds no data and is not held back by a database at
+              replication factor 1. Start a node with cluster.witness: true
+              (HOARDDB_CLUSTER_WITNESS=true), run 'join <node>@<addr> --key-id
+              <key id>' with the key id it printed at start-up, then run 'alter
+              database app { replication_factor: 2 }' again
 [h]oardDB [app]> use shop
 Error: NOT_FOUND: database "shop" not found.
        Fix:   Run 'show databases' to list what exists, or 'create database

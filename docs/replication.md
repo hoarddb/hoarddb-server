@@ -9,8 +9,15 @@ create database app { replication_factor: 2 }
 
 Leave the option out and the database has one copy (the node's default). There is
 nothing to set per bucket: every bucket of a database follows the database's
-factor, and a factor cannot be changed afterwards (`alter database` is not
-available). A factor the cluster cannot hold is refused before anything is written:
+factor. A factor can be raised afterwards, and a lower factor is refused in this
+build:
+
+```text
+[h]oardDB> alter database app { replication_factor: 2 }
+```
+
+The new copies are made in the background and `describe database app` shows how
+many are ready. A factor the cluster cannot hold is refused before anything is written:
 a factor above 1 needs at least 3 voters (witnesses count) and as many data
 nodes as copies, and the refusal names which is missing. `show databases` and `describe database app`
 print each database's factor.

@@ -137,7 +137,7 @@ func ownSnapshotText(subject, phrase, ringDir string, member bool) string {
 		return header + snapshotReplaceAdvice
 	}
 	return header + "This node is not a member of a cluster, so no other node holds this data and " + ringDir +
-		" is the only copy: keep it, and report this line. Do not run 'replace-node': a single node has no other member to run it on."
+		" is the only copy: keep it, and report this line. The replace procedure does not apply: a single node has no other member to run it on."
 }
 
 // snapshotDifferenceCause is what was found: the snapshot, the difference SnapshotBuildDifference

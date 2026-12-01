@@ -284,8 +284,8 @@ func TestSingleNodeForeignSnapshotTextNamesNoMemberAction(t *testing.T) {
 			t.Errorf("a single node is told %q, and it has no member to run that on and no other build to start on:\n%s", banned, text)
 		}
 	}
-	if !strings.Contains(text, "Do not run 'replace-node'") {
-		t.Errorf("the refusal does not say the one command a single node must not run:\n%s", text)
+	if !strings.Contains(text, "The replace procedure does not apply") {
+		t.Errorf("the refusal does not say the replace procedure is not for a single node:\n%s", text)
 	}
 	requireNoOtherBuild(t, text)
 	if !strings.Contains(text, "is version 2 and this build reads version 1") {

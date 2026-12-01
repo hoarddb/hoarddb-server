@@ -73,9 +73,16 @@ read through the field.
 ```text
 [h]oardDB> nodes
 [h]oardDB> status
+[h]oardDB> alter database app { replication_factor: 2 }
 ```
 
-`join node-d@<address> --key-id <key id>` adds a node; [Add a node](cluster-add-a-node.md) has the steps.
+`join node-d@<address> --key-id <key id>` adds a node, and
+`alter database app { replication_factor: 2 }` raises a database's copies (a raise,
+never a lowering: the copies are made in the background and `describe database app`
+shows how many are ready). Both need a cluster with the voters and data nodes to
+hold what they add, so neither runs on a server that is a ring of one;
+[Add a node](cluster-add-a-node.md) has the steps and [Replication](replication.md)
+the rule.
 
 **Loading and copying data.** `ingest`, `dump` and `restore` are commands of the
 `hoarddb` program, not statements typed at the prompt:
@@ -92,7 +99,7 @@ See [Ingest](ingest.md) and [Backup and restore](backup-restore.md).
 - Indexes: an `index` clause in `create bucket` or `alter bucket` is refused. See [Indexes](indexes.md) for a lookup that does not scan.
 - Search and range reads.
 - `put` on a blob store, and `push` on a heap store from the CLI (the Go client can push to a heap).
-- Dropping a database and changing a database's replication factor.
+- Dropping a database.
 
 `help <word>` says whether a statement runs on your build.
 

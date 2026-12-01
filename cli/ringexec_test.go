@@ -326,10 +326,11 @@ func TestExitStatusPerCode(t *testing.T) {
 }
 
 // nodes and status ran nothing in ring mode until 0e699a1c5, so they left this list; the seeding
-// statements left it when S4 installed the seeding view.
+// statements left it when S4 installed the seeding view, and alter database left it when the
+// session started sending its raise.
 func TestUnsupportedStatementsSayWhy(t *testing.T) {
 	session, _ := u52Session()
-	for _, statement := range []string{"drop database app", "alter database app { replication_factor: 2 }"} {
+	for _, statement := range []string{"drop database app"} {
 		_, err := u52Run(session, statement)
 		var failed *RingError
 		if !errors.As(err, &failed) || failed.Exit != 2 || !strings.Contains(failed.Message, "not available yet") {
@@ -514,6 +515,69 @@ func TestAlterDatabaseStorageIsRefusedWithTheDumpRestoreSentence(t *testing.T) {
 		}
 		if failed.Message != want {
 			t.Fatalf("%s: message %q, want %q", statement, failed.Message, want)
+		}
+		if len(fake.calls) != 0 {
+			t.Fatalf("%s: the API was called: %v", statement, fake.calls)
+		}
+	}
+}
+
+// TestAlterDatabaseRunsAndPrintsWasAndProgress: the statement sends the factor to the ring client,
+// the database keeps it, and the session prints the OK line the build doc words, the copy progress
+// and where to follow it. A second run at the factor in force changes nothing and says so.
+func TestAlterDatabaseRunsAndPrintsWasAndProgress(t *testing.T) {
+	session, fake := u52Session()
+	if _, err := u52Run(session, "create database app"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := u52Run(session, "alter database app { replication_factor: 2 }")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u52Want(t, got,
+		"OK  altered database app: replication_factor 2 (was 1)",
+		"Copying in the background: 0 of 16384 slot copies ready. Run 'describe database app' to follow it.")
+	if fake.databases["app"] != 2 {
+		t.Fatalf("the database's factor is %d, want 2", fake.databases["app"])
+	}
+	got, err = u52Run(session, "alter database app { replication_factor: 2 }")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u52Want(t, got, "OK  database app already has replication_factor 2")
+}
+
+// TestAlterDatabaseLoweringIsRefusedWithTheServerSentence: a lower factor is the server's refusal,
+// kept with its code and text, so the reader gets the whole sentence that names the fix.
+func TestAlterDatabaseLoweringIsRefusedWithTheServerSentence(t *testing.T) {
+	session, fake := u52Session()
+	if _, err := u52Run(session, "create database app { replication_factor: 3 }"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := u52Run(session, "alter database app { replication_factor: 2 }")
+	var failed *RingError
+	if !errors.As(err, &failed) || failed.Exit != ExitRefused || failed.Code != "INVALID_ARGUMENT" ||
+		!strings.Contains(failed.Message, "lowering it is not available yet") || !strings.Contains(failed.Message, "Nothing was changed") {
+		t.Fatalf("a lowering came back as %v, want the server's INVALID_ARGUMENT sentence", err)
+	}
+	if fake.databases["app"] != 3 {
+		t.Fatalf("the refused lowering changed the factor to %d", fake.databases["app"])
+	}
+}
+
+// TestAlterDatabaseFactorIsCheckedBeforeTheCall: a factor outside the wire's int32 is refused by the
+// CLI with the range it may write, and nothing is sent.
+func TestAlterDatabaseFactorIsCheckedBeforeTheCall(t *testing.T) {
+	for _, statement := range []string{"alter database app { replication_factor: 0 }", "alter database app { replication_factor: 2147483648 }"} {
+		session, fake := u52Session()
+		if _, err := u52Run(session, "create database app"); err != nil {
+			t.Fatal(err)
+		}
+		fake.calls = nil
+		_, err := u52Run(session, statement)
+		var failed *RingError
+		if !errors.As(err, &failed) || failed.Exit != ExitRefused || !strings.Contains(failed.Message, "is out of range: write a whole number from 1 to 2147483647") {
+			t.Fatalf("%s: %v, want the range refusal", statement, err)
 		}
 		if len(fake.calls) != 0 {
 			t.Fatalf("%s: the API was called: %v", statement, fake.calls)
