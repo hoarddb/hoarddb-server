@@ -82,6 +82,12 @@ type RaftConfig struct {
 	// node then starts a new cluster, but only when there is no existing
 	// state and SeedNodes is empty (membership section 4, "Bootstrap guard").
 	Bootstrap bool
+	// Member says this node runs with cluster.enabled, so it is a member of a cluster (a cluster
+	// of one included, which errs on the safe side, as NodeConfig.Cluster does). It only decides
+	// what a refused start tells its operator: a member the replace procedure, a single node to
+	// keep its directory. False is the safe default: a caller that forgets it never sends a single
+	// node to a member's command.
+	Member bool
 	// SeedNodes is the start-up contact list. It never bootstraps: a seed
 	// list means "find the cluster", not "make one".
 	SeedNodes []string
@@ -903,7 +909,7 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 		return nil, errors.Join(err, trans.Close(), store.Close())
 	}
 	if len(metas) > 0 {
-		if err := refuseForeignSnapshot(snaps, metas[0]); err != nil {
+		if err := refuseForeignSnapshot(snaps, metas[0], cfg.Dir, cfg.Member); err != nil {
 			return nil, errors.Join(err, trans.Close(), store.Close())
 		}
 	}
@@ -935,8 +941,10 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 // the log is then applied onto a state the cluster has moved past), or ends in a panic in
 // NewRaft. A snapshot that fails the library's own checksum on Open, or this build's length or
 // checksum, is damage and stays the library's; every other refusal is a build difference.
+// member decides which step the refusal ends in, because a single node can neither replace the
+// node on a member nor start on the build that wrote the snapshot.
 // The cost is one read of a state that is O(members x databases), once at start.
-func refuseForeignSnapshot(snaps hraft.SnapshotStore, newest *hraft.SnapshotMeta) error {
+func refuseForeignSnapshot(snaps hraft.SnapshotStore, newest *hraft.SnapshotMeta, dir string, member bool) error {
 	_, src, err := snaps.Open(newest.ID)
 	if err != nil {
 		return nil // damage, or a file that is not there: the library reports it
@@ -950,7 +958,7 @@ func refuseForeignSnapshot(snaps hraft.SnapshotStore, newest *hraft.SnapshotMeta
 	}
 	_, err = DecodeSnapshot(raw)
 	if phrase, foreign := SnapshotBuildDifference(err); foreign {
-		return &ForeignSnapshotError{Text: snapshotDifferenceText(fmt.Sprintf("this node's newest raft snapshot (%s)", newest.ID), phrase)}
+		return &ForeignSnapshotError{Text: ownSnapshotText(fmt.Sprintf("this node's newest raft snapshot (%s)", newest.ID), phrase, dir, member)}
 	}
 	return nil
 }

@@ -349,7 +349,8 @@ The line ends with what to do, and in short:
 
 1. Start the stopped nodes on the build the proposing member runs. `nodes` lists the members. Check a build with `hoarddb-server -v`.
 2. Keep the data directory. Do not delete or move it: with replication factor 1 it holds the only copy.
-3. If the node stops again with the same line, its stored state or its raft log is stale or damaged. Replace the node: keep its data directory, move its `ring` directory aside and follow [If a member lost its data](#if-a-member-lost-its-data). If every node stops this way, there is no node to copy from: the way back is the copy of the data directory taken before the upgrade, restored on every node (see [Compatibility and versions](compatibility.md)).
+3. If a node will not start on that build, its own start refusal is the line to follow: it names what to do for the refusal it met (a ring format, a sync marker, the cluster version or a snapshot this build cannot read), and every one of them keeps the data directory. Do not start the node on an empty directory.
+4. If the node starts and stops again with the same line, its stored state or its raft log is stale or damaged. Replace the node: keep its data directory, move its `ring` directory aside and follow [If a member lost its data](#if-a-member-lost-its-data). If every node stops this way, there is no node to copy from: the way back is the copy of the data directory taken before the upgrade, restored on every node (see [Compatibility and versions](compatibility.md)).
 
 While a node replays its log after a start, a client request to it is answered UNAVAILABLE `replaying its log`. Retry it: the node serves once its log is applied, and a node that has diverged never serves.
 

@@ -714,7 +714,7 @@ func (n *Node) openRaft() error {
 		}
 	}
 	raftConfig := cluster.RaftConfig{
-		NodeID: n.cfg.NodeID, Dir: n.cfg.Dir, Incarnation: n.incarnation, Bootstrap: true, NodeKey: nodeKey, Anchor: n.cfg.Anchor,
+		NodeID: n.cfg.NodeID, Dir: n.cfg.Dir, Incarnation: n.incarnation, Bootstrap: true, Member: n.cfg.Cluster != nil, NodeKey: nodeKey, Anchor: n.cfg.Anchor,
 		HeartbeatTimeout: 200 * time.Millisecond, ElectionTimeout: 200 * time.Millisecond, LeaderLease: 100 * time.Millisecond,
 		Schema: schemaPublisher{bumps: n.bumps, pairs: n.pairs, retire: n.retire},
 	}

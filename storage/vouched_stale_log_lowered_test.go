@@ -28,6 +28,32 @@ func memtableLogNames(t *testing.T, dir string) []string {
 	return logs
 }
 
+// staleLogRead runs between the stale log's name being taken and the log being read. BUG-0879's
+// reproduction sets it to remove the log there, which is what a flush does to a rotated memtable.
+var staleLogRead = func(staleLog string) {}
+
+// waitForASteadyMemtableLog waits until the store's newest memtable log is the same across two
+// polls 20 ms apart, and returns its path. A rotated memtable's log is removed once its table is
+// written, so across two polls only the active memtable's log stands still; a fixed sleep in its
+// place let the test take the name of a log the flusher was about to remove (BUG-0879).
+func waitForASteadyMemtableLog(t *testing.T, dir string, within time.Duration) (string, bool) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	newest := ""
+	for {
+		if logs := memtableLogNames(t, dir); len(logs) > 0 {
+			if logs[len(logs)-1] == newest {
+				return filepath.Join(dir, newest), true
+			}
+			newest = logs[len(logs)-1]
+		}
+		if time.Now().After(deadline) {
+			return "", false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // TestADeleteStaysDeletedWhenACompactionLowersTheTablesHighestVersion is the stale-log design
 // note's hazard (2026-11-18), kept as a regression test of BUG-0858's fix. Leaving out every log
 // entry at or below T, the tables' highest version, is not enough: a compaction can lower T.
@@ -90,16 +116,20 @@ func deleteStaysDeletedUnderALoweredT(t *testing.T) (reached bool, failure strin
 	for i := 0; i < 12; i++ {
 		commit(false, map[string][]byte{fmt.Sprintf("old/%03d", i%64): fill})
 	}
-	time.Sleep(500 * time.Millisecond)
-	logs := memtableLogNames(t, running)
-	if len(logs) == 0 {
-		return false, "no memtable log on disk"
+	staleLog, settled := waitForASteadyMemtableLog(t, running, 10*time.Second)
+	if !settled {
+		return false, "the memtable logs did not settle in 10 s"
 	}
-	staleLog := filepath.Join(running, logs[len(logs)-1])
 
 	// The set, synced: the marker vouches it and the log holds it durably.
 	commit(true, map[string][]byte{"doomed": []byte("set")})
+	staleLogRead(staleLog)
 	logAtSync, err := os.ReadFile(staleLog)
+	if errors.Is(err, os.ErrNotExist) {
+		// The flush of that memtable ran inside the window and removed its log, which is its job:
+		// this attempt did not reach the scenario, so the loop retries it.
+		return false, fmt.Sprintf("a flush removed the log %s before it could be read as of the sync", filepath.Base(staleLog))
+	}
 	noErr(t, err, "reading the log as of the sync")
 	// The delete, then deletes of keys that never existed, until the log rotates.
 	commit(false, nil, "doomed")
@@ -184,4 +214,21 @@ func deleteStaysDeletedUnderALoweredT(t *testing.T) (reached bool, failure strin
 			"must remove it, durably, before its table is in a level, whatever reader holds the memtable", filepath.Base(staleLog))
 	}
 	return true, ""
+}
+
+// TestAStaleLogRemovedBeforeTheReadIsAScenarioNotReached is BUG-0879's reproduction. A rotated
+// memtable's log belongs to the flusher: it is removed once the table is written, and the test
+// holds the log's name across the synced commit that follows it. A flush inside that window
+// removes the file, so the read of "the log as of the sync" finds nothing. That attempt did not
+// reach the scenario, so it must be a not-reached return that the five-attempt loop retries, not
+// a fatal error that fails the run: the store is not wrong, the window is.
+func TestAStaleLogRemovedBeforeTheReadIsAScenarioNotReached(t *testing.T) {
+	staleLogRead = func(staleLog string) {
+		noErr(t, os.Remove(staleLog), "removing the log %s as its flush does", staleLog)
+	}
+	t.Cleanup(func() { staleLogRead = func(string) {} })
+	reached, failure := deleteStaysDeletedUnderALoweredT(t)
+	isTrue(t, !reached, "the attempt reached the scenario although its log was removed before the read")
+	isTrue(t, strings.Contains(failure, "removed") && strings.Contains(failure, ".mem"),
+		"the attempt did not say a flush removed its .mem log and that the scenario was not reached: %q", failure)
 }

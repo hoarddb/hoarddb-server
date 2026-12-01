@@ -56,11 +56,22 @@ func differentSnapshots(t *testing.T, st ClusterState) map[string][2]any {
 	}
 }
 
+// textTwoTail is the leader-sent tail: only a member receives that text, and a live leader on
+// another build is a real case there, so it is the one text 2 that names a build.
 var textTwoTail = []string{
 	"it was written by another build, or this build cannot read its own snapshot",
 	"Start this node on that build",
 	"keep its data directory untouched and replace the node",
 	"'replace-node <node> --with <node>@<addr>'",
+}
+
+// ownSnapshotTail is what the at-start refusal of the node's own snapshot ends in for a single
+// node: the same reason (asserted per case), the step it can take, and no build (no other build
+// was released).
+var ownSnapshotTail = []string{
+	"keep it, and report this line",
+	"is not a member of a cluster",
+	"no other node holds this data",
 }
 
 // writeSnapshot adds a snapshot file to dir's snapshot store as the library would, newer than
@@ -127,7 +138,7 @@ func TestAnIncompatibleSnapshotAtStartNamesTheFix(t *testing.T) {
 			if !errors.As(err, &foreign) {
 				t.Errorf("the refusal is not a *ForeignSnapshotError, so main cannot exit %d for it: %T %v", DivergedExitCode, err, err)
 			}
-			for _, want := range append([]string{c[1].(string)}, textTwoTail...) {
+			for _, want := range append([]string{c[1].(string)}, ownSnapshotTail...) {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("text 2 does not say %q: %v", want, err)
 				}
@@ -237,5 +248,64 @@ func TestTheSnapshotRefusalsNoLongerSayTheNodeReplaysItsLog(t *testing.T) {
 		if strings.Contains(err.Error(), "replays its log") {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// refusedOwnSnapshot writes a newest snapshot this build cannot read into a fresh node directory
+// and returns the refusal OpenRaft gives for it. member is RaftConfig.Member.
+func refusedOwnSnapshot(t *testing.T, member bool) string {
+	t.Helper()
+	dir, st := directoryWithACompatibleSnapshot(t)
+	body, err := EncodeClusterState(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeSnapshot(t, dir, forgedSnapshot(t, st, snapshotVersion+1, snapshotFlagBSON, body))
+	cfg := quickRaft(t, dir, "n1")
+	cfg.Member = member
+	opened, err := OpenRaft(cfg)
+	_ = cfg.Listener.Close()
+	if err == nil {
+		_ = opened.Close()
+		t.Fatal("OpenRaft started on a directory whose newest snapshot this build cannot read")
+	}
+	return err.Error()
+}
+
+// TestSingleNodeForeignSnapshotTextNamesNoMemberAction (BUG-0890): a single node's own newest
+// snapshot, one this build cannot read, is refused at start with what was found and the step this
+// node can take: keep the directory. It has no member to run 'replace-node' on and, since no other
+// build was released, no other build to start on, so the text names neither. Break: one text for
+// both kinds of node, as text 2 was written for the member that receives a leader's snapshot.
+func TestSingleNodeForeignSnapshotTextNamesNoMemberAction(t *testing.T) {
+	text := refusedOwnSnapshot(t, false)
+	for _, banned := range []string{"'replace-node <node>", "on any member", "Start this node on that build"} {
+		if strings.Contains(text, banned) {
+			t.Errorf("a single node is told %q, and it has no member to run that on and no other build to start on:\n%s", banned, text)
+		}
+	}
+	if !strings.Contains(text, "Do not run 'replace-node'") {
+		t.Errorf("the refusal does not say the one command a single node must not run:\n%s", text)
+	}
+	requireNoOtherBuild(t, text)
+	if !strings.Contains(text, "is version 2 and this build reads version 1") {
+		t.Errorf("the refusal does not say what was found:\n%s", text)
+	}
+}
+
+// TestAMemberForeignSnapshotTextGivesTheReplaceProcedure (BUG-0890): the same refusal for a member
+// (cluster.enabled) gives the procedure that member can follow, and names no other build: at start
+// the node cannot tell who wrote the snapshot, and no other build was released. Break: give a
+// member the single node's keep-only text, or name a build it cannot start on.
+func TestAMemberForeignSnapshotTextGivesTheReplaceProcedure(t *testing.T) {
+	text := refusedOwnSnapshot(t, true)
+	for _, want := range []string{"keep its data directory untouched", "'replace-node <node> --with <node>@<addr>'", "on any member"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("a member's refusal does not say %q:\n%s", want, text)
+		}
+	}
+	requireNoOtherBuild(t, text)
+	if strings.Contains(text, "is not a member of a cluster") {
+		t.Errorf("a member is given the single node's advice:\n%s", text)
 	}
 }

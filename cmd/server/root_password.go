@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/hoarddb/hoarddb-server/config"
@@ -71,10 +72,22 @@ type rootChoice struct {
 // no users.json chooses at all; once the root user exists, its hash is the
 // credential and nothing here is asked again.
 func chooseRootPassword(cfg *config.Config, rootUser string, terminal firstStartTerminal) (rootChoice, error) {
+	dataDir := cfg.Storage.DataDir
 	if cfg.Server.RootPassword != "" {
+		if placeholderRootPassword(cfg.Server.RootPassword) {
+			return rootChoice{}, placeholderSettingRefusal(rootPasswordSetting(), cfg.Storage.DataDir, cfg.Auth.PasswordMinLength)
+		}
+		// BUG-0889: measure it here, before the keystore and the store write,
+		// so a refusal leaves the data directory as it found it. Only a start
+		// that seeds the root user uses the value; a restart with a users.json
+		// keeps its stored record and warns instead, as it did before.
+		if rootPasswordWillSeed(cfg, dataDir) {
+			if err := refuseShortRootPassword(cfg, cfg.Server.RootPassword, "in "+rootPasswordSetting(), "unset "+rootPasswordSetting()+" and start hoarddb-server from a terminal to type one", dataDir); err != nil {
+				return rootChoice{}, err
+			}
+		}
 		return rootChoice{password: cfg.Server.RootPassword, source: rootFromSetting}, nil
 	}
-	dataDir := cfg.Storage.DataDir
 	if cfg.Cluster.Enabled {
 		// A cluster member keeps no users.json: only the data node that starts a new cluster asks
 		// (ring user store spec 6.5); a joiner, a witness and a restart never do.
@@ -96,16 +109,22 @@ func chooseRootPassword(cfg *config.Config, rootUser string, terminal firstStart
 		return rootChoice{}, err
 	}
 	if found {
+		if placeholderRootPassword(legacy) {
+			return rootChoice{}, placeholderFileRefusal(server.RootPasswordFilePath(dataDir), dataDir, cfg.Auth.PasswordMinLength)
+		}
+		if err := refuseShortRootPassword(cfg, legacy, "in "+server.RootPasswordFilePath(dataDir), "replace it with a longer one, or delete it and start hoarddb-server from a terminal to type one", dataDir); err != nil {
+			return rootChoice{}, err
+		}
 		return rootChoice{password: legacy, source: rootFromLegacyFile}, nil
 	}
 	if cfg.Auth.RequireRootPassword {
 		return rootChoice{}, fmt.Errorf("no root password was supplied, and require_root_password is on (HOARDDB_REQUIRE_ROOT_PASSWORD), so this first start will not generate one. "+
-			"Set HOARDDB_ROOT_PASSWORD (or HOARDDB_ROOT_PASSWORD_FILE) and start again. On this machine: HOARDDB_ROOT_PASSWORD='<choose one>' hoarddb-server. "+
-			"In a container: docker run -e HOARDDB_ROOT_PASSWORD='<choose one>' -p 7433:7433 hoarddb. Nothing was written to %s", dataDir)
+			"Set HOARDDB_ROOT_PASSWORD (or HOARDDB_ROOT_PASSWORD_FILE) and start again. On this machine: HOARDDB_ROOT_PASSWORD='<your password, at least 12 characters>' hoarddb-server. "+
+			"In a container: docker run -e HOARDDB_ROOT_PASSWORD='<your password, at least 12 characters>' -p 7433:7433 hoarddb. Nothing was written to %s", dataDir)
 	}
 	if !terminal.Interactive() {
 		return rootChoice{}, fmt.Errorf("no root password was supplied, and there is no terminal to ask for one, so this first start will not create the root user %q. "+
-			"Set it and start again: HOARDDB_ROOT_PASSWORD='<choose one>' hoarddb-server (or HOARDDB_ROOT_PASSWORD_FILE), "+
+			"Set it and start again: HOARDDB_ROOT_PASSWORD='<your password, at least 12 characters>' hoarddb-server (or HOARDDB_ROOT_PASSWORD_FILE), "+
 			"or start hoarddb-server once from a terminal and type one. Nothing was written to %s", rootUser, dataDir)
 	}
 	password, err := promptRootPassword(terminal, rootUser, dataDir, cfg.Auth.PasswordMinLength)
@@ -113,6 +132,73 @@ func chooseRootPassword(cfg *config.Config, rootUser string, terminal firstStart
 		return rootChoice{}, err
 	}
 	return rootChoice{password: password, source: rootPrompted}, nil
+}
+
+// placeholderRootPassword reports whether password is the placeholder shape the
+// docs and the first-start refusals print, and not a password: the whole value
+// wrapped in angle brackets. A password that merely contains a bracket is
+// still a password, so only the two ends are checked (BUG-0888).
+func placeholderRootPassword(password string) bool {
+	return len(password) >= 2 && strings.HasPrefix(password, "<") && strings.HasSuffix(password, ">")
+}
+
+// placeholderSettingRefusal refuses a placeholder supplied through
+// HOARDDB_ROOT_PASSWORD or HOARDDB_ROOT_PASSWORD_FILE, before anything is
+// written, and gives the command that replaces it with a password the operator
+// chooses. The placeholder is 12 characters, so the minimum-length check
+// cannot tell it from a password (BUG-0888).
+func placeholderSettingRefusal(setting, dataDir string, minLength int) error {
+	length := passwordLengthPhrase(minLength)
+	return fmt.Errorf("the root password from %s is a placeholder, not a password: the whole value is wrapped in angle brackets, the shape the docs use as an example, so it cannot be the root credential. "+
+		"Choose a real password (%s) and start again: %s='<your password, %s>' hoarddb-server. Nothing was written to %s",
+		setting, length, setting, length, dataDir)
+}
+
+// placeholderFileRefusal refuses a placeholder in the root.password an older
+// version left behind, and names the file to replace or remove.
+func placeholderFileRefusal(legacyPath, dataDir string, minLength int) error {
+	return fmt.Errorf("the root password in %s is a placeholder, not a password: the whole value is wrapped in angle brackets, the shape the docs use as an example, so it cannot be the root credential. "+
+		"Write a real password (%s) into that file, or delete it and start again with HOARDDB_ROOT_PASSWORD set. Nothing was written to %s",
+		legacyPath, passwordLengthPhrase(minLength), dataDir)
+}
+
+// passwordLengthPhrase says the password_min_length rule in words, for a
+// refusal that tells the operator what to type instead of the refused value.
+func passwordLengthPhrase(minLength int) string {
+	if minLength <= 0 {
+		return "no minimum length"
+	}
+	return fmt.Sprintf("at least %d characters", minLength)
+}
+
+// rootPasswordWillSeed reports whether this start is the one that writes the
+// root user from the setting. Only then is its length used: a restart with a
+// users.json, a cluster member and auth_bootstrap_root off all leave a short
+// setting unused, and refusing them would stop a start that works today.
+func rootPasswordWillSeed(cfg *config.Config, dataDir string) bool {
+	if cfg.Cluster.Enabled || !cfg.Auth.AuthBootstrapRoot {
+		return false
+	}
+	_, err := os.Stat(server.UsersFilePath(dataDir))
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// refuseShortRootPassword measures a supplied root password before the start
+// writes anything, so a refusal leaves the data directory as it was (BUG-0889).
+// A cluster member keeps its check at armClusterRoot: there the same password
+// is also refused or ignored for reasons that must not stop the start (a
+// witness, or auth_bootstrap_root off), so the check stays where those paths
+// are already known.
+func refuseShortRootPassword(cfg *config.Config, password, where, fix, dataDir string) error {
+	if cfg.Cluster.Enabled {
+		return nil
+	}
+	minLength := cfg.Auth.PasswordMinLength
+	if length := utf8.RuneCountInString(password); minLength > 0 && length < minLength {
+		return fmt.Errorf("the root password %s is %d characters, below the %d-character minimum set by HOARDDB_PASSWORD_MIN_LENGTH; choose a longer one, or %s. Nothing was written to %s",
+			where, length, minLength, fix, dataDir)
+	}
+	return nil
 }
 
 // promptRootPassword asks twice and returns the password only when both

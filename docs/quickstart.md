@@ -29,7 +29,7 @@ Started with no terminal (a script or a container), it refuses to start without
 a password. Set one for the first start instead:
 
 ```bash
-HOARDDB_ROOT_PASSWORD='<choose one>' ./hoarddb-server
+HOARDDB_ROOT_PASSWORD='<your password, at least 12 characters>' ./hoarddb-server
 ```
 
 The password must be at least 12 characters.
