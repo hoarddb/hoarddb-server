@@ -17,8 +17,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // Error codes faultctl writes for failures that are not a ring refusal. A node that is up
@@ -149,8 +149,8 @@ func runLoad(command string, args []string, out io.Writer) error {
 	return writeAttempts(out, rows)
 }
 
-func (c loadConfig) dial(ctx context.Context) (*ringclient.Client, error) {
-	return ringclient.Dial(ctx, ringclient.Options{
+func (c loadConfig) dial(ctx context.Context) (*ring.Client, error) {
+	return ring.Dial(ctx, ring.Options{
 		Addr: c.addr, User: c.user, Password: c.password, Fingerprint: c.fingerprint, Insecure: c.insecure,
 		DialTimeout: c.timeout, RequestTimeout: c.timeout,
 	})
@@ -159,13 +159,12 @@ func (c loadConfig) dial(ctx context.Context) (*ringclient.Client, error) {
 // errorCode names a failed attempt: the ring code of a refusal, TIMEOUT for a passed deadline,
 // CONN for everything else (a connection that could not be made or was lost).
 func errorCode(err error) string {
-	var refusal *ringclient.Error
-	var named *cluster.Error
+	var refusal *ring.Error
 	switch {
 	case errors.As(err, &refusal):
 		return refusal.Code.String()
-	case errors.As(err, &named):
-		return named.Code.String()
+	case errors.Is(err, ring.ErrTooManyConnections):
+		return codeConn
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
 		return codeTimeout
 	}
@@ -179,10 +178,10 @@ func errorCode(err error) string {
 // session is one client's connection, redialled after a connection failure.
 type session struct {
 	config loadConfig
-	conn   *ringclient.Client
+	conn   *ring.Client
 }
 
-func (s *session) bucket(ctx context.Context) (*ringclient.Bucket, error) {
+func (s *session) bucket(ctx context.Context) (*ring.Bucket, error) {
 	if s.conn == nil {
 		dialCtx, cancel := context.WithTimeout(ctx, s.config.timeout)
 		defer cancel()
@@ -246,8 +245,8 @@ func writeClient(ctx context.Context, config loadConfig, client int, deadline ti
 		bucket, err := conn.bucket(ctx)
 		if err == nil {
 			attemptCtx, cancel := context.WithTimeout(ctx, config.timeout)
-			var result ringclient.WriteResult
-			result, err = bucket.Insert(attemptCtx, planned.ID, ringclient.Doc{"name": row.Client, "seq": planned.Seq, "pad": planned.Pad})
+			var result ring.WriteResult
+			result, err = bucket.Insert(attemptCtx, planned.ID, ring.Doc{"name": row.Client, "seq": planned.Seq, "pad": planned.Pad})
 			cancel()
 			if err == nil {
 				row.Outcome, row.Copies = result.Outcome, result.Copies
@@ -302,12 +301,12 @@ func createBucket(ctx context.Context, config loadConfig) error {
 	}
 	defer func() { _ = conn.Close() }()
 	if _, err := conn.CreateDatabase(ctx, config.database, int32(config.replication)); err != nil {
-		var refusal *ringclient.Error
-		if !errors.As(err, &refusal) || refusal.Code != cluster.CodeConflict {
+		var refusal *ring.Error
+		if !errors.As(err, &refusal) || refusal.Code != ringwire.CodeConflict {
 			return fmt.Errorf("creating database %q: %w", config.database, err)
 		}
 	}
-	fields := []ringclient.FieldDecl{{Name: "name", Type: "string"}, {Name: "seq", Type: "int"}, {Name: "pad", Type: "string"}}
+	fields := []ring.FieldDecl{{Name: "name", Type: "string"}, {Name: "seq", Type: "int"}, {Name: "pad", Type: "string"}}
 	if _, err := conn.CreateBucket(ctx, config.database, config.bucket, fields); err != nil {
 		return fmt.Errorf("creating bucket %q in %q: %w", config.bucket, config.database, err)
 	}
@@ -366,7 +365,7 @@ func readWorker(ctx context.Context, config loadConfig, written []attempt, worke
 			row.AtNs = time.Now().UnixNano()
 			switch {
 			case err == nil:
-			case errors.Is(err, ringclient.ErrNotFound):
+			case errors.Is(err, ring.ErrNotFound):
 				row.Seq = -1
 			default:
 				row.Seq = -1

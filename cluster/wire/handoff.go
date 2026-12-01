@@ -182,6 +182,9 @@ type handoffPair struct {
 	caughtUp bool
 	// restartWindow says the barrier opened inside the stop bound after this process booted.
 	restartWindow bool
+	// restartHold says RestartHold opened this barrier: it counts toward the restart wave the
+	// open and release log lines report (BUG-0987).
+	restartHold bool
 	// waiters are the parked callers, one per entry of barrier.Held, in the same order.
 	waiters []*holdWaiter
 	// opened says Opened was called for this pair.
@@ -229,6 +232,20 @@ type Handoff struct {
 	// bootedAt is this process's start on the boot clock: the origin of the stop bound a
 	// restarted owner waits (RestartHold).
 	bootedAt time.Duration
+	// loadedMarked says MarkLoaded ran. bornFrom is then the lowest database id this process
+	// saw created: a database with an id at or above it was created after this node's own log
+	// was applied, at an epoch this node applied, so no former process of the node ordered any of
+	// its pairs and RestartHold leaves them to the ordinary rule (BUG-0987, BUG-0763 part 2).
+	// Database ids are drawn from the committed NextDatabaseID, which only grows (cluster.applyCreateDatabase).
+	// Kept in memory only: one word per node, nothing per database or bucket.
+	loadedMarked bool
+	bornFrom     uint64
+	// restartWave is set from the first restart hold opened until a Tick finds none open:
+	// restartWaveOpened counts the holds it opened and restartWaveAt is when it began, for the one
+	// open and the one release log line (BUG-0987).
+	restartWave       bool
+	restartWaveOpened int
+	restartWaveAt     time.Duration
 	// heldNoted is when a refusal on a held pair was last written to the log, so a client
 	// retrying a hundred pairs a second writes one line, not a hundred (BUG-0974).
 	heldNoted time.Time
@@ -537,6 +554,26 @@ type handoffPrev struct {
 	rf    map[uint64]int
 }
 
+// rfOf is database db's rf at the previous epoch, or rf when the previous state did not list it.
+func (p handoffPrev) rfOf(db uint64, rf int) int {
+	if prevRF, existed := p.rf[db]; existed {
+		return prevRF
+	}
+	return rf
+}
+
+// unseenBetween reports whether states that may have moved database db's pairs were never fed
+// between prev and the current epoch: a Raft snapshot install delivers one state for all of them.
+// Epochs move one at a time (the FSM's epoch bump), so a gap is such a jump. So is a database prev
+// did not list, at any distance: the apply hook queues every change of the database list
+// (clusterParts.queueState) and a create never moves the epoch in the same command, so a database
+// that first appears together with an epoch move was created in states the handoff never saw
+// (BUG-0989, BUG-0747). Callers hold h.mu.
+func (h *Handoff) unseenBetween(prev handoffPrev, db uint64) bool {
+	_, existed := prev.rf[db]
+	return h.epoch > prev.epoch+1 || !existed
+}
+
 // TableBefore is the slot table of the epoch before the one this handoff last saw, nil until
 // two epochs have been fed. It serves the CATCHUP_REQ role check, which must still answer a
 // copy that has not applied an epoch change.
@@ -560,7 +597,8 @@ func (h *Handoff) Applied(committed uint64) bool {
 // state (BUG-0747, BUG-0813). The first state only becomes the baseline. It sends nothing:
 // REQ and STOPPED go out on the next Tick, which sends them for every pair still in
 // sending. The cost is O(slots x databases) table lookups and one machine step per pair
-// that moved or is in a barrier.
+// that moved or is in a barrier, and after a jump over states never fed (a Raft snapshot
+// install) per pair this node owns (affectedKeys, BUG-0989).
 func (h *Handoff) OnEpoch(state cluster.ClusterState) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -591,6 +629,7 @@ func (h *Handoff) OnEpoch(state cluster.ClusterState) {
 	h.before = h.table
 	h.table, h.epoch = cluster.BuildTable(state), epoch
 	h.rf = databaseRF(state)
+	h.distrustAppeared(prev.rf)
 	h.states = make(map[string]cluster.MemberState, len(state.Members))
 	for _, member := range state.Members {
 		h.states[member.ID] = member.State
@@ -656,6 +695,20 @@ func (h *Handoff) refreshDatabases(state cluster.ClusterState) {
 	}
 }
 
+// distrustAppeared raises bornFrom above every database that first reached the handoff in a state
+// whose epoch moved, or in the first state it was fed (prevRF nil): the states before were not fed
+// (a Raft snapshot install, or the boot), so the database may have had owners at epochs this node
+// never applied, and its pairs stay restart pairs. A database created inside an epoch reaches the
+// handoff at that epoch (queueState feeds every change of the database list), so the ordinary case
+// never gets here. Callers hold h.mu.
+func (h *Handoff) distrustAppeared(prevRF map[uint64]int) {
+	for db := range h.rf {
+		if _, known := prevRF[db]; !known {
+			h.bornFrom = max(h.bornFrom, db+1)
+		}
+	}
+}
+
 // databaseRF maps each database of a committed state to its replication factor.
 func databaseRF(state cluster.ClusterState) map[uint64]int {
 	rfs := make(map[uint64]int, len(state.Databases))
@@ -666,23 +719,26 @@ func databaseRF(state cluster.ClusterState) map[uint64]int {
 }
 
 // affectedKeys is every pair with an entry plus every pair whose owner changed to or
-// from this node. A database missing from the previous rf is skipped: the supervisor feeds
-// the handoff every state that changed the database list (queueState, refreshDatabases), so
-// one created before this epoch moved is in rf unless the state was never fed (BUG-0747).
+// from this node, and, where the states in between were not fed (unseenBetween), every pair this
+// node owns now: its owner may have moved away and back inside them (BUG-0989). A database missing
+// from the previous rf is read at its new rf for both ends.
+//
+// The cost is O(slots x databases) table lookups, as it was. On an ordinary move the entries made
+// are the moved pairs alone; across unfed states they are the pairs this node owns of the databases
+// concerned, O(pairs owned), never O(buckets).
 func (h *Handoff) affectedKeys(prev handoffPrev) []pairKey {
 	seen := make(map[pairKey]struct{}, len(h.pairs))
 	for key := range h.pairs {
 		seen[key] = struct{}{}
 	}
 	for db, rf := range h.rf {
-		prevRF, existed := prev.rf[db]
-		if !existed {
-			continue
-		}
+		prevRF := prev.rfOf(db, rf)
+		unseen := h.unseenBetween(prev, db)
 		for slot := range uint16(barrierSlots) {
 			before, _ := prev.table.Owner(slot, prevRF)
 			after, _ := h.table.Owner(slot, rf)
-			if before.ID != after.ID && (before.ID == h.cfg.Self || after.ID == h.cfg.Self) {
+			moved := before.ID != after.ID && (before.ID == h.cfg.Self || after.ID == h.cfg.Self)
+			if moved || (unseen && after.ID == h.cfg.Self) {
 				seen[pairKey{slot, db}] = struct{}{}
 			}
 		}
@@ -713,8 +769,10 @@ func (h *Handoff) feedEpoch(key pairKey, prev handoffPrev, now time.Duration) {
 		}
 		return
 	}
-	before, _ := prev.table.Owner(key.slot, prev.rf[key.db])
+	prevRF := prev.rfOf(key.db, rf)
+	before, _ := prev.table.Owner(key.slot, prevRF)
 	after, _ := h.table.Owner(key.slot, rf)
+	unseen := h.unseenBetween(prev, key.db)
 	if hp == nil {
 		hp = &handoffPair{}
 		hp.barrier.Epoch = prev.epoch
@@ -738,20 +796,29 @@ func (h *Handoff) feedEpoch(key pairKey, prev handoffPrev, now time.Duration) {
 	h.publishTarget(key, publishedTarget{}, false)
 	hp.oldCopies, hp.oldDown, hp.copiesKnown = nil, nil, false
 	hp.predecessor, hp.everyCopy = "", false
+	// Across unfed states a pair this node owns at both ends may have had another owner in between
+	// (A to B to A), so it is a move with no predecessor to hear from: the machine's awaiting hold
+	// whose stop is proved by the bound (BUG-0989).
+	moved := before.ID != after.ID || (unseen && after.ID == h.cfg.Self)
 	event := machine.EpochCommitted{
-		At: now, Epoch: h.epoch, SelfID: h.cfg.Self, OldRank1ID: before.ID, Rank1ID: after.ID, Moved: before.ID != after.ID,
+		At: now, Epoch: h.epoch, SelfID: h.cfg.Self, OldRank1ID: before.ID, Rank1ID: after.ID, Moved: moved,
 		Appended: appendedAt(h.cfg.Pairs.Snapshot(key.slot, key.db), prev.epoch), Bound: h.stopBound(),
 	}
 	h.apply(key, hp, event)
 	if hp.barrier.Hold == machine.HoldAwaiting {
-		hp.oldCopies, hp.oldDown = h.splitDown(prev.table.Copies(key.slot, prev.rf[key.db]))
+		copies := prev.table.Copies(key.slot, prevRF)
+		if unseen {
+			// The copy sets in between are unknown: ask the copies at both ends. A database created
+			// in the gap has its writes on the copies it has now, whatever the old table says.
+			copies = unionCopies(copies, h.table.Copies(key.slot, rf))
+		}
+		hp.oldCopies, hp.oldDown = h.splitDown(copies)
 		hp.copiesKnown = true
 		if before.ID != h.cfg.Self && slices.Contains(hp.oldCopies, before.ID) {
 			hp.predecessor = before.ID
 		}
-		// Epochs move one at a time (the FSM's epoch bump), so a gap means a state this node
-		// never applied (a Raft snapshot install): the owners in between are unknown.
-		hp.everyCopy = h.epoch > prev.epoch+1
+		// States this node never applied (a Raft snapshot install): the owners in between are unknown.
+		hp.everyCopy = unseen
 		if unsettled {
 			h.carryOwed(hp, owedCopies, owedDown)
 		}
@@ -763,6 +830,17 @@ func (h *Handoff) feedEpoch(key pairKey, prev handoffPrev, now time.Duration) {
 		hp.owedSending, hp.owedCopies, hp.owedDown = true, owedCopies, owedDown
 	}
 	h.finish(key, hp)
+}
+
+// unionCopies is first followed by the members of second it does not name.
+func unionCopies(first, second []cluster.Member) []cluster.Member {
+	out := slices.Clone(first)
+	for _, member := range second {
+		if !slices.ContainsFunc(out, func(known cluster.Member) bool { return known.ID == member.ID }) {
+			out = append(out, member)
+		}
+	}
+	return out
 }
 
 // carryOwed keeps what an awaiting hold still owed when a further epoch reopened it (BUG-0926).
@@ -798,6 +876,47 @@ func (h *Handoff) Saw(epoch uint64) bool {
 	return h.table != nil && h.epoch == epoch
 }
 
+// MarkLoaded records the next free database id of a committed state read after this node's own
+// log was applied (Raft.StateLoaded): every database a former process of this node ordered is
+// below it, because that process applied only what its log held. A database at or above it is
+// created after boot and never a restart pair, unless it first reached the handoff in a state
+// whose epoch moved (OnEpoch raises bornFrom then). Only the first call counts.
+func (h *Handoff) MarkLoaded(nextDatabaseID int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.loadedMarked {
+		return
+	}
+	h.loadedMarked = true
+	h.bornFrom = max(h.bornFrom, uint64(max(nextDatabaseID, 0)))
+}
+
+// RestartFree reports whether no pair of database db at the committed epoch can be a restart
+// pair: the node is lone, or the database was created after boot. It answers from the epoch the
+// handoff was fed, so it needs no newer state at that epoch: a state that moved the epoch, the one
+// that could bring a database this node never saw created, makes it answer false until fed.
+// Node.holdRestarted asks it before waiting for the handoff to see the latest state, which only a
+// barrier's stop bound needs (BUG-0813), so a create bucket right after a create database is not
+// refused as undecided (BUG-0987).
+func (h *Handoff) RestartFree(db, epoch uint64) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.table != nil && h.epoch == epoch && h.restartFreeLocked(db)
+}
+
+// restartFreeLocked is RestartFree at the handoff's own epoch. Callers hold h.mu.
+func (h *Handoff) restartFreeLocked(db uint64) bool {
+	return h.lone() || (h.loadedMarked && db >= h.bornFrom)
+}
+
+// lone reports whether the committed membership is this node alone. A member that is down, dead,
+// removed or joining still counts as another member, so a node whose peers are only unreachable
+// or committed down is not lone. Callers hold h.mu.
+func (h *Handoff) lone() bool {
+	_, self := h.states[h.cfg.Self]
+	return len(h.states) == 1 && self
+}
+
 // RestartHold opens the lazy restart barrier for a pair this node may own by a move it
 // never saw (BUG-0743, SPEC-GAP U57-19). The caller is the first touch of the pair after
 // boot, so nothing is enumerated at boot and nothing depends on the epoch replay. rf and
@@ -808,10 +927,13 @@ func (h *Handoff) Saw(epoch uint64) bool {
 //
 // held is true when a barrier is open for the pair (now or already): the pair serves only
 // once the stop bound counted from boot has passed and the pair caught up to its copies.
-// held is false when the pair is not this node's to order, so the ordinary rule applies.
+// held is false when the pair is not this node's to order, so the ordinary rule applies. It is
+// false too, with the ordinary rule, for a pair of a database created after boot (MarkLoaded):
+// no former process ordered it. And it is false on a lone member (the committed membership is
+// this node alone): there is no other owner to prove stopped and no other copy to catch up to,
+// which a lone member's barrier could only wait for with nothing to learn (BUG-0987).
 // decided is false while the handoff has not seen the epoch yet; the caller asks again.
-// A single-member cluster has no other owner, so its bound is zero. It must not be called
-// under a pair lock.
+// It must not be called under a pair lock.
 func (h *Handoff) RestartHold(slot uint16, db uint64, rf int, epoch uint64) (held, decided bool) {
 	key := pairKey{slot, db}
 	h.mu.Lock()
@@ -827,10 +949,10 @@ func (h *Handoff) RestartHold(slot uint16, db uint64, rf int, epoch uint64) (hel
 	if owner, ok := h.table.Owner(slot, rf); !ok || owner.ID != h.cfg.Self {
 		return false, true
 	}
-	bound := h.stopBound()
-	if len(h.states) <= 1 {
-		bound = 0
+	if h.restartFreeLocked(db) {
+		return false, true
 	}
+	bound := h.stopBound()
 	hp := &handoffPair{}
 	h.pairs[key] = hp
 	hp.rf, hp.fromEpoch = rf, epoch
@@ -845,6 +967,10 @@ func (h *Handoff) RestartHold(slot uint16, db uint64, rf int, epoch uint64) (hel
 	// After apply, so the order is the documented one: h.mu, the pair's lock, targetMu.
 	h.publishTarget(key, publishedTarget{}, false)
 	held = hp.barrier.Hold != machine.HoldNone
+	if held {
+		hp.restartHold = true
+		h.noteRestartOpened(key, bound)
+	}
 	h.finish(key, hp)
 	return held, true
 }
@@ -929,6 +1055,32 @@ const handoffDemandWindow = 30 * time.Second
 func (h *Handoff) demandLocked(key pairKey, hp *handoffPair) {
 	hp.demandedAt, hp.demanded = h.cfg.Clock.BootNow(), true
 	h.noteHeldLocked(key, hp)
+}
+
+// noteRestartOpened writes the one line of a restart wave's first hold. A list or a count opens
+// thousands at once and a create bucket one per attempt, so a line per hold would flood the log;
+// the release line carries the count. Callers hold h.mu.
+func (h *Handoff) noteRestartOpened(key pairKey, bound time.Duration) {
+	h.restartWaveOpened++
+	if h.restartWave {
+		return
+	}
+	h.restartWave, h.restartWaveAt = true, h.cfg.Clock.BootNow()
+	slog.Info("restart holds opened: this node restarted, so each pair it owns is held at its first use until the copies it had are proved stopped and it has caught up to them",
+		"first_slot", key.slot, "db", key.db, "stop_bound_left", max(0, bound-(h.restartWaveAt-h.bootedAt)),
+		"hint", "a copy that does not answer keeps its pairs held; run 'nodes' to see whether one is down")
+}
+
+// noteRestartReleased writes the one line of a restart wave's end, when a Tick finds no restart
+// hold open (open counts those still open after its RetryTick step), with how many the wave held
+// and how long. A pair proved later in the same Tick ends the wave on the next one. Callers hold h.mu.
+func (h *Handoff) noteRestartReleased(open int, now time.Duration) {
+	if !h.restartWave || open > 0 {
+		return
+	}
+	slog.Info("restart holds released: every pair held since the restart proved its copies stopped and caught up to them",
+		"pairs", h.restartWaveOpened, "took", now-h.restartWaveAt)
+	h.restartWave, h.restartWaveOpened = false, 0
 }
 
 // heldNoteEvery is the least time between two log lines about a refusal on a held pair.
@@ -1204,9 +1356,13 @@ func (h *Handoff) Tick(ctx context.Context) error {
 		}
 		return keys[i].slot < keys[j].slot
 	})
+	restartOpen := 0
 	for _, key := range keys {
 		hp := h.pairs[key]
 		act := h.apply(key, hp, machine.RetryTick{At: now})
+		if hp.restartHold && hp.barrier.Hold != machine.HoldNone {
+			restartOpen++
+		}
 		h.queue(key, hp, act, &out)
 		if hp.barrier.Hold == machine.HoldAwaiting && hp.barrier.StopProved {
 			if hp.demanded && now-hp.demandedAt < handoffDemandWindow {
@@ -1224,6 +1380,7 @@ func (h *Handoff) Tick(ctx context.Context) error {
 	awaiting = rotateAfter(awaiting, h.advanceAfter, h.advanceStarted)
 	// The positions every pair's Target needs are asked first, one POSITION_BATCH_QUERY per
 	// database and peer for the pairs this Tick can hand out (BUG-0973).
+	h.noteRestartReleased(restartOpen, now)
 	asks, planned := h.planBatch(slices.Concat(demanded[:min(len(demanded), handoffAdvancePerTick)], awaiting[:min(len(awaiting), handoffAdvancePerTick)]))
 	h.mu.Unlock()
 	var errs []error

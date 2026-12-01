@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // u82Mode says how much of the example world a help example needs before it runs.
@@ -248,7 +248,7 @@ func TestStoreVerbTableMatchesRefusals(t *testing.T) {
 				verb.Name, verb.Types, verb.NotYet, cells[u82Runs], cells[u82NotYet])
 		}
 		for _, store := range ringStoreWords {
-			refusal := ringUnwiredStoreVerb(ringStoreCall{verb: verb.Name, field: ringclient.FieldInfo{Name: "F", Type: store}, name: "User", id: "ada"})
+			refusal := ringUnwiredStoreVerb(ringStoreCall{verb: verb.Name, field: ring.FieldInfo{Name: "F", Type: store}, name: "User", id: "ada"})
 			switch {
 			case slices.Contains(verb.NotYet, store) && (refusal == nil || !strings.Contains(refusal.Message, "not available yet")):
 				t.Errorf("%s on a %s is in NotYet but the client does not say so: %v", verb.Name, store, refusal)

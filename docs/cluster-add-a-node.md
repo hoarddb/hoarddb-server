@@ -123,9 +123,17 @@ read from what the members have reported; the count moves as pairs finish. When 
 the leader activates `node-d` and `nodes` lists it `active`; the old holders then drop their copies of
 the pairs that moved, which `status seeding` shows as `retired` and then gone. If a member that is copying pairs stops, the
 members it copied from keep its place for `replication.seed_resume_hold_seconds` (300 by default) so
-it can resume, and while its places fill them (`replication.incoming_seeds_max`, 4 by default) a
-source answers the new node `SEED_BUSY` and the new node asks again every second: the join waits, it
-does not fail, and `status seeding` on `node-d` shows the reason and the longest wait (the time left of the oldest place's hold, up to 300 s by default; a place frees sooner when its holder finishes or comes back). `nodes` shows whether a member is down. **One join at a time while data moves:** a second `join` while another node is still copying its pairs
+it can resume. A source has `replication.incoming_seeds_max` places (4 by default); when all are taken
+it answers the new node `SEED_BUSY`, the new node asks again every second, and the source gives it the
+place whose holder has been silent the longest once that holder has not called for 15 seconds. So a
+member that stopped while a pair was being sent to it holds a join up for about 15 seconds at a source,
+not for the hold: the join waits, it does not fail, and `status seeding` on `node-d` shows the reason
+and the longest wait. A holder that has been sent the last chunk of a pair keeps its place for the
+hold, because it makes no call while it applies the writes it buffered; if it stopped there, the wait
+is the hold that is left. A member that comes back after its place was given away copies that pair
+again from the start. So does a node that is alive but asks less often than every 15 seconds, when a
+source is full: keep `replication.seed_bytes_per_second` high enough that each pull gets about
+70 KiB/s or more ([defaults](defaults.md)). `nodes` shows whether a member is down. **One join at a time while data moves:** a second `join` while another node is still copying its pairs
 is refused (`cannot join node-e@...: node-d is still seeding, with 120 of its 4096 pairs ready, and one join runs at a
 time while data moves`), and nothing is changed. Follow the first with `status seeding` on it, and run the second
 `join` when it is active. Running the same `join` again for the node already joining is safe. `nodes` lists the members that serve.

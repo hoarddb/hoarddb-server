@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 	"github.com/hoarddb/hoarddb-server/version"
 )
 
@@ -17,7 +17,7 @@ func TestPipedRunStopsAtTheFirstFailureWithItsExitStatus(t *testing.T) {
 	script := "# a comment\n\ncreate database app\nuse app\ncreate bucket User { Name string }\ndb.Nope.count()\ndb.User.count()\n"
 	var out, errOut bytes.Buffer
 	status := session.RunPiped(context.Background(), strings.NewReader(script), &out, &errOut)
-	if status != cluster.CodeNotFound.Exit() {
+	if status != ringwire.CodeNotFound.Exit() {
 		t.Fatalf("exit status %d, stderr %q", status, errOut.String())
 	}
 	if !strings.Contains(errOut.String(), "CLI error: NOT_FOUND: bucket \"Nope\" not found in database \"app\"") {
@@ -85,7 +85,7 @@ func TestCompletionOffersServerNamesFromACache(t *testing.T) {
 	if got := complete("use "); strings.Join(got, ",") != "app" {
 		t.Fatalf("databases: %v", got)
 	}
-	fake.failures["ShowBuckets"] = &ringclient.Error{Code: cluster.CodeUnavailable, Message: "down"}
+	fake.failures["ShowBuckets"] = &ring.Error{Code: ringwire.CodeUnavailable, Message: "down"}
 	clock = clock.Add(time.Hour)
 	if got := complete("describe bucket "); len(got) != 0 {
 		t.Fatalf("a failed lookup must offer nothing, got %v", got)
@@ -134,7 +134,7 @@ func TestFirstRunHintSaysWhatToTypeFirst(t *testing.T) {
 		{"three", []string{"c", "b", "a"}, nil, "Databases: a, b, c. Pick one with: use a\n"},
 		{"four", []string{"d", "c", "b", "a"}, nil, "Databases: a, b, c, … ('show databases' for all). Pick one with: use a\n"},
 		{"five", []string{"e", "d", "c", "b", "a"}, nil, "Databases: a, b, c, … ('show databases' for all). Pick one with: use a\n"},
-		{"call failed", []string{"app"}, &ringclient.Error{Code: cluster.CodeUnavailable, Message: "down"}, ""},
+		{"call failed", []string{"app"}, &ring.Error{Code: ringwire.CodeUnavailable, Message: "down"}, ""},
 	}
 	for _, c := range cases {
 		if got := u82Greeting(t, c.databases, c.failure); got != head+c.hint+tail+"[h]oardDB> \n" {

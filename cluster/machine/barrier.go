@@ -104,8 +104,8 @@ type EpochCommitted struct {
 // committing: it may own the pair by a move it never saw, so it waits the stop
 // bound from its own start and catches up before it orders. There is no peer: the
 // predecessor of a move this node never saw is not knowable at boot (BUG-0743).
-// At is the process's start, Bound is step_down_ms + heartbeat_ms (zero for a
-// single-member cluster, which has no other owner), Epoch the committed epoch.
+// At is the process's start, Bound is step_down_ms + heartbeat_ms, Epoch the
+// committed epoch. A lone member opens none (wire.Handoff.RestartHold, BUG-0987).
 type RestartHold struct {
 	At    time.Duration
 	Bound time.Duration

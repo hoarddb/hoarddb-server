@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // TestU80ShowDatabasesPrintsTheV1Layout: the title, the rule and the table of v1.0, minus
@@ -75,7 +75,7 @@ func TestU80DescribeDatabaseRefusalKeepsTheServerCode(t *testing.T) {
 	session, _ := u52Session()
 	_, err := u52Run(session, "describe database nope")
 	var failed *RingError
-	if !errors.As(err, &failed) || failed.Code != "PERMISSION_DENIED" || failed.Exit != cluster.CodePermissionDenied.Exit() {
+	if !errors.As(err, &failed) || failed.Code != "PERMISSION_DENIED" || failed.Exit != ringwire.CodePermissionDenied.Exit() {
 		t.Fatalf("describe database nope: %v", err)
 	}
 }
@@ -100,7 +100,7 @@ func TestU80CompletionAsksTheServerForDatabases(t *testing.T) {
 	if got := CompleteWith(names, "use ", ""); strings.Join(got, ",") != "elsewhere,later" {
 		t.Fatalf("after the TTL: %v", got)
 	}
-	fake.failures["ShowDatabases"] = &ringclient.Error{Code: cluster.CodeUnavailable, Message: "down"}
+	fake.failures["ShowDatabases"] = &ring.Error{Code: ringwire.CodeUnavailable, Message: "down"}
 	clock = clock.Add(time.Hour)
 	if got := CompleteWith(names, "use ", ""); len(got) != 0 {
 		t.Fatalf("a failed lookup must offer nothing, got %v", got)

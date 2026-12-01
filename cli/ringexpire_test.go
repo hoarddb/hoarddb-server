@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 func TestParseExpireClauses(t *testing.T) {
@@ -174,7 +174,7 @@ func TestGetOfAnExpiredDocumentPrintsExpiredTrue(t *testing.T) {
 	if _, err := u52Run(session, "create database app", "use app", "create bucket Session { UserId string, ExpiresAt datetime, expire at ExpiresAt }"); err != nil {
 		t.Fatal(err)
 	}
-	fake.failures = map[string]error{"Get": &ringclient.Error{Code: cluster.CodeNotFound, Message: "document not found", Detail: &cluster.Detail{Expired: true}}}
+	fake.failures = map[string]error{"Get": &ring.Error{Code: ringwire.CodeNotFound, Message: "document not found", Detail: &ringwire.Detail{Expired: true}}}
 	_, err := session.Execute(context.Background(), `db.Session["s1"].get()`)
 	var refusal *RingError
 	if !errors.As(err, &refusal) || refusal.Code != "NOT_FOUND" {
@@ -184,7 +184,7 @@ func TestGetOfAnExpiredDocumentPrintsExpiredTrue(t *testing.T) {
 	if lines[len(lines)-1] != "expired: true" || !strings.Contains(lines[0], `document "s1" is not in app.Session`) {
 		t.Fatalf("the miss reads %q, want the ordinary text then a trailing expired: true", refusal.Message)
 	}
-	fake.failures = map[string]error{"Get": &ringclient.Error{Code: cluster.CodeNotFound, Message: "document not found"}}
+	fake.failures = map[string]error{"Get": &ring.Error{Code: ringwire.CodeNotFound, Message: "document not found"}}
 	if _, err := session.Execute(context.Background(), `db.Session["s1"].get()`); err == nil || strings.Contains(err.Error(), "expired: true") {
 		t.Fatalf("a plain miss reads %v, want no expired line", err)
 	}

@@ -559,13 +559,13 @@ func TestAJoinerKilledMidSeedFinishesAfterItsRestart(t *testing.T) {
 // The killed member is also a receiver (a join moves pairs between the old members too), and a
 // killed receiver's pins on a source stay for replication.seed_resume_hold_seconds (300 by default)
 // so that it can resume. With replication.incoming_seeds_max pins (4) taken by the dead receiver, a
-// source answers SEED_BUSY to the joiner for that long: the join waits, it does not stop. The test
-// shortens the hold so the wait fits the harness's stall bound; the user page says what the default costs.
+// source used to answer SEED_BUSY to the joiner for that long. It now gives the place idle the
+// longest to the joiner once its holder has been silent for 15 s (BUG-0942 part 2), so the test
+// runs at the default hold: with the old wait it stalled past the harness's bound.
 func TestASourceKilledMidSeedDoesNotStopTheJoin(t *testing.T) {
 	c, ids := joinDataCluster(t, 2, func(o *harness.Options) {
 		o.Late = 1
 		o.Seed.ChunkEntries = 2
-		o.Seed.ResumeHold = 5 * time.Second
 	})
 	joiner := c.OpenJoiner()
 	entry := joinFollower(t, c)

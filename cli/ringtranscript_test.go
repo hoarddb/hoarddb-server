@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // The ring REPL transcripts (U77) pin the look of ring mode the way
@@ -28,7 +28,7 @@ type ringTranscriptRow struct {
 	// setup runs before the recorded statements and is not recorded.
 	setup []string
 	// seed writes documents the statement grammar cannot spell (a datetime).
-	seed       func(t *testing.T, ctx context.Context, client *ringclient.Client)
+	seed       func(t *testing.T, ctx context.Context, client *ring.Client)
 	statements []string
 }
 
@@ -92,10 +92,10 @@ var ringTranscriptRows = []ringTranscriptRow{
 	}},
 }
 
-func ringSeedAda(t *testing.T, ctx context.Context, client *ringclient.Client) {
+func ringSeedAda(t *testing.T, ctx context.Context, client *ring.Client) {
 	t.Helper()
 	joined := time.Date(2024, 8, 24, 4, 57, 21, 295_000_000, time.UTC)
-	_, err := client.Bucket("app", "User").Insert(ctx, "ada", ringclient.Doc{"Name": "Ada", "Age": int64(36), "Joined": joined})
+	_, err := client.Bucket("app", "User").Insert(ctx, "ada", ring.Doc{"Name": "Ada", "Age": int64(36), "Joined": joined})
 	if err != nil {
 		t.Fatalf("seeding ada: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestRingREPLTranscript(t *testing.T) {
 			addr := u52LiveServer(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			t.Cleanup(cancel)
-			client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, User: "root", Password: "live-test-password", Insecure: true})
+			client, err := ring.Dial(ctx, ring.Options{Addr: addr, User: "root", Password: "live-test-password", Insecure: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -156,7 +156,7 @@ func TestRingREPLTranscript(t *testing.T) {
 			if err := os.WriteFile(passwords, []byte("alice-s3cret-pw\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			session := NewRingSession(NewRingAPI(client), WithRingPasswordSource(passwords, false, io.Discard))
+			session := NewRingSession(ringAPIAt(t, addr, "root", "live-test-password"), WithRingPasswordSource(passwords, false, io.Discard))
 			for _, statement := range row.setup {
 				if _, err := session.Execute(ctx, statement); err != nil {
 					t.Fatalf("setup %q: %v", statement, err)
@@ -235,12 +235,12 @@ func TestRingRefusalsAtThePrompt(t *testing.T) {
 	addr := u52LiveServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	t.Cleanup(cancel)
-	client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, User: "root", Password: "live-test-password", Insecure: true})
+	client, err := ring.Dial(ctx, ring.Options{Addr: addr, User: "root", Password: "live-test-password", Insecure: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	session := NewRingSession(NewRingAPI(client))
+	session := NewRingSession(ringAPIAt(t, addr, "root", "live-test-password"))
 	for _, statement := range []string{"create database app", "use app"} {
 		if _, err := session.Execute(ctx, statement); err != nil {
 			t.Fatal(err)

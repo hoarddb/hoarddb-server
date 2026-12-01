@@ -12,13 +12,15 @@ require (
 	github.com/hashicorp/raft-boltdb/v2 v2.4.2
 	github.com/hoarddb/hoarddb-bson v0.8.4
 	github.com/hoarddb/hoarddb-bson/oracle v0.2.0
+	github.com/hoarddb/hoarddb-go v0.1.3
+	github.com/hoarddb/hoarddb-wire v0.2.0
 	github.com/prometheus/client_golang v1.24.1
 	github.com/prometheus/client_model v0.6.3
 	go.etcd.io/bbolt v1.4.1
 	go.mongodb.org/mongo-driver v1.17.10
-	golang.org/x/crypto v0.57.0
-	golang.org/x/sys v0.48.0
-	golang.org/x/tools v0.49.0
+	golang.org/x/crypto v0.59.0
+	golang.org/x/sys v0.50.0
+	golang.org/x/tools v0.52.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
 )
@@ -46,8 +48,8 @@ require (
 	go.opentelemetry.io/otel v1.44.0 // indirect
 	go.opentelemetry.io/otel/metric v1.44.0 // indirect
 	go.opentelemetry.io/otel/trace v1.44.0 // indirect
-	golang.org/x/mod v0.41.0 // indirect
-	golang.org/x/sync v0.23.0 // indirect
+	golang.org/x/mod v0.42.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
 )
 
 // Badger v4.9.6 with DB.Sync also syncing the immutable memtables.

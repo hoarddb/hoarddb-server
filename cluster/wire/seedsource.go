@@ -57,7 +57,8 @@ import (
 // Per pin: one snapshot handle (a read transaction held open, which keeps the Badger
 // versions it can see from being collected), one cursor key, about 150 bytes. Pins are
 // bounded by incoming_seeds_max per source and are dropped on completion, after
-// seed_resume_hold_seconds without a call from the receiver, and on Close. Nothing is per
+// seed_resume_hold_seconds without a call from the receiver, when a new copier needs the
+// place of the pin idle the longest (see seedEvictGrace), and on Close. Nothing is per
 // bucket, per database or per slot held, no file descriptor or mapping is added, and one
 // goroutine per node (the reaper) ends with the node. A membership change does no work here.
 
@@ -70,7 +71,8 @@ type SeedOptions struct {
 	// ends at the first of the two and an entry is never split.
 	ChunkBytes, ChunkEntries int
 	// ResumeHold is replication.seed_resume_hold_seconds: how long a pin outlives the last
-	// call of its receiver.
+	// call of its receiver while no other copier needs its place. A source whose places are
+	// all held gives the one idle the longest to a new copier sooner (seedEvictGrace).
 	ResumeHold time.Duration
 	// Idle is replication.seed_idle_seconds: the silence after which the source closes a
 	// seed connection and the receiver gives up on a call.
@@ -81,9 +83,10 @@ type SeedOptions struct {
 	// IncomingMax is replication.incoming_seeds_max: the pins a source holds at once.
 	IncomingMax int
 	// BusyRetryAfter is how often a pull asks a busy source again. SEED_BUSY's retryAfterMs
-	// carries the longest wait (the time left of the oldest place), not the next chance: a
-	// place may free sooner. The source falls back on it only when no place has time left to
-	// report. The spec gives no number (SPEC-GAP T2-4).
+	// carries the longest wait (the time until the place idle the longest passes the grace
+	// and may be given away), not the next chance: a place may free sooner. The source falls
+	// back on it only when no place has time left to report. The spec gives no number
+	// (SPEC-GAP T2-4).
 	BusyRetryAfter time.Duration
 	// MaxConns is the connection cap of the seed channel's server; 0 takes the transport's.
 	MaxConns int
@@ -124,7 +127,22 @@ const (
 	seedDefaultBusyRetry    = time.Second
 	// seedBusyAskFloor is the shortest a pull waits before asking a busy source again, so a
 	// hint of a few milliseconds left does not become a tight loop of registrations.
-	seedBusyAskFloor       = 100 * time.Millisecond
+	seedBusyAskFloor = 100 * time.Millisecond
+	// seedEvictGrace bounds how long a full source keeps a silent copier's place from a new
+	// copier (BUG-0942 part 2). The grace is min(seed_resume_hold_seconds, seedEvictGrace): a
+	// recorded decision, not a measurement. 15 s is long against the gap between two calls of a
+	// live pull at the default rate (a 1 MiB chunk is paid for in about 30 ms at
+	// seed_bytes_per_second 64 MiB/s over two pulls; a closing-round catch-up is bounded by
+	// the 2 s link timeout) and short against the 300 s hold a join otherwise waits out
+	// behind a copier that was killed. Being wrong about a live copier costs it one re-copy of
+	// that pair, never data: it is answered SEED_RESTART and starts again on a reset range.
+	// The grace judges a pull only between two of its stream calls: a receiver past its final
+	// chunk is silent while it drains and is left to the hold (longestIdleLocked). Within the
+	// stream the assumption fails for a receiver paced below about 70 KiB/s per pull (a full
+	// chunk then takes longer than the grace to pay for; the pacer lets a pull wait up to half
+	// of seed_idle_seconds) or paused for its disk: at a full source with another copier
+	// waiting, such a pull is displaced between two of its calls although it is alive.
+	seedEvictGrace         = 15 * time.Second
 	seedDefaultSlots       = 2
 	seedDefaultSyncBytes   = 67108864
 	seedDefaultBufferBytes = 268435456
@@ -255,6 +273,10 @@ type seedPin struct {
 	closed    bool
 	// touched is the last call of the receiver; it is read and written under SeedSource.mu.
 	touched time.Time
+	// draining says the final chunk has been sent and the seed is not closed: the receiver is
+	// draining its buffer and has its closing round still to ask for. It mirrors finalSent for
+	// the table's readers and is read and written under SeedSource.mu.
+	draining bool
 }
 
 // NewSeedSource returns a source over cfg.
@@ -364,19 +386,41 @@ func (p *seedPin) release() {
 	}
 }
 
-// pinsLeftLocked is how long until the oldest place of the table frees if its holder stays
-// silent: the longest a refused copier can wait. s.mu must be held.
-func (s *SeedSource) pinsLeftLocked(now time.Time) time.Duration {
-	var oldest time.Time
+// evictGrace is how long a place must have been idle before a full source gives it to a new
+// copier: seedEvictGrace, or the hold when that is shorter (the sweep drops the pin then anyway).
+func (s *SeedSource) evictGrace() time.Duration {
+	return min(s.opt.ResumeHold, seedEvictGrace)
+}
+
+// longestIdleLocked is the pin a full table may give away, the one whose receiver called
+// least recently, and the moment the first place of the table is due if its holder stays
+// silent. Idle is counted from the last call (a registration, an ack or a catch-up of the
+// closing round), never from the registration alone, so a copier that is being served is the
+// last to be picked.
+//
+// A pin whose final chunk is out is not a candidate. Its receiver makes no call while it
+// drains its buffer (a scan of the range and one batch per buffered write, up to
+// seed_buffer_bytes), which can outlast the grace, and its closing round then needs the pin:
+// a gainer outside the copy set may send CATCHUP_REQ only as the receiver of a live pin
+// (Node.mayCatchUp), so giving the place away there costs a re-copy of a pair that was one
+// catch-up from ready. Such a pin is due with the hold, as before BUG-0942. The other choice,
+// a call from the receiver at the end of its drain, cannot bound the drain itself.
+// The pin is nil when every pin is draining. s.mu must be held.
+// Cost: one pass over at most incoming_seeds_max pins; nothing is per bucket.
+func (s *SeedSource) longestIdleLocked() (idlest *seedPin, due time.Time) {
 	for _, pin := range s.pins {
-		if oldest.IsZero() || pin.touched.Before(oldest) {
-			oldest = pin.touched
+		pinDue := pin.touched.Add(s.opt.ResumeHold)
+		if !pin.draining {
+			pinDue = pin.touched.Add(s.evictGrace())
+			if idlest == nil || pin.touched.Before(idlest.touched) {
+				idlest = pin
+			}
+		}
+		if due.IsZero() || pinDue.Before(due) {
+			due = pinDue
 		}
 	}
-	if oldest.IsZero() {
-		return 0
-	}
-	return oldest.Add(s.opt.ResumeHold).Sub(now)
+	return idlest, due
 }
 
 // busyRetryMs is a wait as the wire's uint32 milliseconds: at least 1 (0 would tell the pull
@@ -637,17 +681,29 @@ func (s *SeedSource) pinFor(from string, env transport.Envelope, reg transport.S
 			return nil, errStarting
 		}
 	}
+	// A full table gives the place idle the longest to the new copier once its holder has
+	// been silent past the grace, instead of holding it for the whole resume hold: a copier
+	// that was killed never calls again, and four such places stalled a join for 300 s
+	// (BUG-0942 part 2). The pin is only chosen here; it leaves the table below, in the same
+	// critical section that inserts the new one, so a refusal for the disk gives nothing away
+	// and the table never holds more than incoming_seeds_max.
+	var evicted *seedPin
 	if len(s.pins) >= s.opt.IncomingMax {
-		// The hint is the wait a refused copier must plan for: the time left of the oldest
-		// place, so the operator learns the hold's cost instead of a fixed interval that says
-		// nothing about when a place is due (BUG-0942).
-		retryAfter := s.pinsLeftLocked(s.opt.Now())
-		s.mu.Unlock()
-		if retryAfter <= 0 {
-			retryAfter = s.opt.BusyRetryAfter
+		now := s.opt.Now()
+		idlest, due := s.longestIdleLocked()
+		if idlest == nil || !idlest.touched.Add(s.evictGrace()).Before(now) {
+			// The hint is the wait a refused copier must plan for: the time until the first
+			// place is due if its holder stays silent, by the grace or, for a receiver past
+			// its final chunk, by the hold (BUG-0942).
+			left := due.Sub(now)
+			s.mu.Unlock()
+			if left <= 0 {
+				left = s.opt.BusyRetryAfter
+			}
+			payload := transport.EncodeSeedBusy(transport.SeedBusy{Header: s.header(env), SeedID: reg.SeedID, RetryAfterMs: busyRetryMs(left)})
+			return messageOf(payload)
 		}
-		payload := transport.EncodeSeedBusy(transport.SeedBusy{Header: s.header(env), SeedID: reg.SeedID, RetryAfterMs: busyRetryMs(retryAfter)})
-		return messageOf(payload)
+		evicted = idlest
 	}
 	if used, err := s.diskUsedPct(); err != nil || used >= s.opt.DiskHighWaterPct {
 		s.mu.Unlock()
@@ -656,6 +712,14 @@ func (s *SeedSource) pinFor(from string, env transport.Envelope, reg transport.S
 			detail = fmt.Sprintf("%s cannot read its own disk usage (%v), so it will not start a seed. Check the data directory, then retry", s.cfg.Self, err)
 		}
 		return s.refuse(env, reg.SeedID, seedRefusedDisk, detail)
+	}
+	if evicted != nil {
+		// Out of the table under the same lock a call of its copier looks it up with: that
+		// call either found the pin before this (and made it the most recently called, so it
+		// was not chosen) or finds none and is answered SEED_RESTART (pin gone). No call can
+		// resume a pin that was given away, so its copier re-copies the pair on a reset range.
+		delete(s.pins, evicted.id)
+		s.credit.Forget(evicted.id)
 	}
 	pin := &seedPin{id: reg.SeedID, slot: slot, db: db, requester: from, ownerAtReg: role.ownerSelf, retired: role.retired, touched: s.opt.Now()}
 	// The pin is in the map, and its slot counted, before the cut is taken; its own lock
@@ -666,6 +730,13 @@ func (s *SeedSource) pinFor(from string, env transport.Envelope, reg transport.S
 	pin.mu.Lock()
 	s.pins[reg.SeedID] = pin
 	s.mu.Unlock()
+	if evicted != nil {
+		// Released before the new cut opens, so the open snapshots stay within
+		// incoming_seeds_max. release waits for a call of the old copier that is still reading
+		// the snapshot (it holds the pin's lock and no other), then closes it once: every later
+		// reader of the pin sees closed and answers SEED_RESTART.
+		evicted.release()
+	}
 	// The epoch is read before the cut, so a commit that lands in between shows at the first
 	// ack; and the role is read again after it, because the checks in register were made
 	// before the cut and the pair may have been dropped since (the cut would then be an
@@ -680,8 +751,20 @@ func (s *SeedSource) pinFor(from string, env transport.Envelope, reg transport.S
 		return s.restart(env, reg.SeedID, seedRestartEpochChanged)
 	}
 	s.mu.Lock()
-	openErr := s.credit.Open(transport.SeedAccept{SeedID: pin.id, Cut: seedPosition(pin.cut), WindowBytes: uint32(s.opt.WindowBytes)})
+	// The cut can wait on the pair's lock for longer than the grace, and the place may have
+	// been given to another copier meanwhile. Whoever took the pin out of the table forgot its
+	// credit window and releases its snapshot once this lock is free; opening the window
+	// again would leave one nothing forgets.
+	held := s.pins[reg.SeedID] == pin
+	var openErr error
+	if held {
+		openErr = s.credit.Open(transport.SeedAccept{SeedID: pin.id, Cut: seedPosition(pin.cut), WindowBytes: uint32(s.opt.WindowBytes)})
+	}
 	s.mu.Unlock()
+	if !held {
+		pin.mu.Unlock()
+		return s.restart(env, reg.SeedID, seedRestartPinGone)
+	}
 	reply, err := s.accept(env, pin, false)
 	pin.mu.Unlock()
 	if err != nil || openErr != nil {
@@ -708,11 +791,24 @@ func (s *SeedSource) resume(env transport.Envelope, pin *seedPin, reg transport.
 	if pin.closed {
 		return s.restart(env, pin.id, seedRestartPinGone)
 	}
+	s.mu.Lock()
+	// The pin was found in the table before this call waited for its lock, and it may have
+	// left it since (its place given to another copier, superseded, the source closing)
+	// without being closed yet: the release waits for the same lock. A pin that left the
+	// table is never resumed, and its credit window, forgotten with it, is not opened again.
+	held := s.pins[pin.id] == pin
+	var openErr error
+	if held {
+		openErr = s.credit.Open(transport.SeedAccept{SeedID: pin.id, Cut: seedPosition(pin.cut), WindowBytes: uint32(s.opt.WindowBytes)})
+		// The stream starts again from the cursor: the receiver is calling per chunk again.
+		pin.draining = false
+	}
+	s.mu.Unlock()
+	if !held {
+		return s.restart(env, pin.id, seedRestartPinGone)
+	}
 	pin.cursor = append(pin.cursor[:0], reg.Cursor...)
 	pin.index, pin.finalSent = 0, false
-	s.mu.Lock()
-	openErr := s.credit.Open(transport.SeedAccept{SeedID: pin.id, Cut: seedPosition(pin.cut), WindowBytes: uint32(s.opt.WindowBytes)})
-	s.mu.Unlock()
 	if openErr != nil {
 		return nil, fmt.Errorf("reopening the credit of seed %x: %w", pin.id, openErr)
 	}
@@ -803,6 +899,11 @@ func (s *SeedSource) ack(from string, req transport.Message) (*transport.Message
 		return nil, nil
 	}
 	reply, err := s.chunk(env, pin, int(ack.CreditBytes))
+	if pin.finalSent {
+		s.mu.Lock()
+		pin.draining = true
+		s.mu.Unlock()
+	}
 	var tooLarge *seedEntryTooLarge
 	if errors.As(err, &tooLarge) {
 		// No window the receiver can open fits this entry, so no later ack would either. The

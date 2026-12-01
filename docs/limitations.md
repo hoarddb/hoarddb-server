@@ -135,14 +135,15 @@ under "Not available yet" the ones that parse and are refused.
   the cluster elects.
 - **Only a cluster of 3 or more nodes with databases at replication factor 2 or
   more can take a node while it holds data, and a join has no cancel.** A database
-  keeps one copy unless it was created with more, and `alter database` is not
-  available, so a 1- or 2-node cluster with data cannot take a node (`join`
+  keeps one copy unless it was created with more or raised afterwards with
+  `alter database app { replication_factor: n }` (a raise only; a lower factor is
+  refused), so a 1- or 2-node cluster with data cannot take a node (`join`
   refuses and names the database). The node copies its pairs and is then activated; a
   node you abandon stays `joining`, and `leave` and `remove-node` are not
   available (see [Add a node](cluster-add-a-node.md)).
 - **Databases with more than one copy are not yet a promise end to end.** `create database app { replication_factor: 2 }` is refused on a
   cluster that cannot hold it, and a cluster that can is not yet a promise that
-  every copy is written and readable. `alter database`, `show replication`,
+  every copy is written and readable. `show replication`,
   `show placement`, `leave` and `remove-node` parse and are refused.
   `replace-node` brings back a member that lost its data, at its own address
   only; a bucket whose declaration was on that member is not recovered, see

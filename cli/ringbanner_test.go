@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 	"github.com/hoarddb/hoarddb-server/version"
 )
 
@@ -17,36 +17,36 @@ import (
 var u84Now = time.Date(2026, 10, 31, 16, 38, 25, 0, time.UTC)
 
 // u84Host is the machine part of the documents' screens: 16 CPUs, 7.5 of 28.7 GiB, a server using 61.2 MiB.
-func u84Host() *ringclient.HostDescription {
-	return &ringclient.HostDescription{CPUs: 16, Load: &ringclient.Load{One: 0.42, Five: 0.51, Fifteen: 0.60},
+func u84Host() *ring.HostDescription {
+	return &ring.HostDescription{CPUs: 16, Load: &ring.Load{One: 0.42, Five: 0.51, Fifteen: 0.60},
 		MemUsed: 8053063680, MemTotal: 30815000000, MemSource: "host",
-		Process: &ringclient.ProcessMemory{Used: 64175309, Limit: 30815000000}}
+		Process: &ring.ProcessMemory{Used: 64175309, Limit: 30815000000}}
 }
 
-func u84OneNode() ringclient.NodeDescription {
-	return ringclient.NodeDescription{NodeID: "node-a", Version: "1.1.0-dev", UptimeMS: 312000, MemberState: "active", Members: 1, Voters: 1,
+func u84OneNode() ring.NodeDescription {
+	return ring.NodeDescription{NodeID: "node-a", Version: "1.1.0-dev", UptimeMS: 312000, MemberState: "active", Members: 1, Voters: 1,
 		Epoch: 1, Leader: "node-a", DefaultRF: 1, Serving: "ok", Host: u84Host()}
 }
 
-func u84ClusterNode() ringclient.NodeDescription {
+func u84ClusterNode() ring.NodeDescription {
 	node := u84OneNode()
 	node.UptimeMS = (76*3600 + 12*60 + 5) * 1000
 	node.Members, node.Voters, node.Epoch, node.Leader, node.DefaultRF = 4, 3, 4, "node-b", 2
-	node.Host = &ringclient.HostDescription{CPUs: 4, Load: &ringclient.Load{One: 1.02, Five: 0.98, Fifteen: 0.91},
-		MemUsed: 6552000000, MemTotal: 16744000000, MemSource: "host", Process: &ringclient.ProcessMemory{Used: 1288490189, Limit: 16744000000}}
+	node.Host = &ring.HostDescription{CPUs: 4, Load: &ring.Load{One: 1.02, Five: 0.98, Fifteen: 0.91},
+		MemUsed: 6552000000, MemTotal: 16744000000, MemSource: "host", Process: &ring.ProcessMemory{Used: 1288490189, Limit: 16744000000}}
 	return node
 }
 
-func u84NotServing(serving string) ringclient.NodeDescription {
+func u84NotServing(serving string) ring.NodeDescription {
 	node := u84ClusterNode()
 	node.NodeID, node.UptimeMS, node.Leader, node.Serving = "node-c", (2*3600+3*60+10)*1000, "", serving
-	node.Host.Load = &ringclient.Load{One: 0.20, Five: 0.31, Fifteen: 0.40}
-	node.Host.MemUsed, node.Host.Process = 6341000000, &ringclient.ProcessMemory{Used: 1170000000, Limit: 16744000000}
+	node.Host.Load = &ring.Load{One: 0.20, Five: 0.31, Fifteen: 0.40}
+	node.Host.MemUsed, node.Host.Process = 6341000000, &ring.ProcessMemory{Used: 1170000000, Limit: 16744000000}
 	return node
 }
 
 // u84Session is a session on a fake whose node is node, with the clock fixed and the identity of the documents.
-func u84Session(node ringclient.NodeDescription, databases ...string) (*RingSession, *u52Fake) {
+func u84Session(node ring.NodeDescription, databases ...string) (*RingSession, *u52Fake) {
 	session, fake := u52Session()
 	fake.node = node
 	session.clock = func() time.Time { return u84Now }
@@ -77,8 +77,8 @@ func u84Greeting(session *RingSession, boxed bool) string {
 // (no quorum, lease lapsed), a reply without host, and the older server. [GUARD every row, its wording and
 // the order of the lines under the box.]
 func TestBannerGoldens(t *testing.T) {
-	older, olderFake := u84Session(ringclient.NodeDescription{})
-	olderFake.failures["DescribeNode"] = &ringclient.Error{Code: cluster.CodeInvalidArgument, Message: `cmd "describe_node" is not an admin command`}
+	older, olderFake := u84Session(ring.NodeDescription{})
+	olderFake.failures["DescribeNode"] = &ring.Error{Code: ringwire.CodeInvalidArgument, Message: `cmd "describe_node" is not an admin command`}
 	noHost := u84OneNode()
 	noHost.Host = nil
 	clusterSession, _ := u84Session(u84ClusterNode(), "app")
@@ -123,7 +123,7 @@ func TestBannerLeaseLapsedWarning(t *testing.T) {
 // the shared cells.]
 func TestBannerLinesAreAllTheSameWidthForRingFacts(t *testing.T) {
 	long := strings.Repeat("n", 90)
-	nodes := map[string]ringclient.NodeDescription{"one": u84OneNode(), "cluster": u84ClusterNode(), "no quorum": u84NotServing("no_quorum")}
+	nodes := map[string]ring.NodeDescription{"one": u84OneNode(), "cluster": u84ClusterNode(), "no quorum": u84NotServing("no_quorum")}
 	huge := u84NotServing("no_quorum")
 	huge.NodeID, huge.Leader, huge.Version, huge.MemberState, huge.Voters = long, long, long, long, 1234567
 	nodes["long values"] = huge
@@ -198,7 +198,7 @@ func TestShowBanner(t *testing.T) {
 	if !strings.HasPrefix(box, "┌─ hoardDB ") || !strings.Contains(box, "│ cluster     4 members, 3 voters           leader node-b") || !strings.HasSuffix(box, "┘") {
 		t.Errorf("show banner:\n%s", box)
 	}
-	fake.failures["DescribeNode"] = &ringclient.Error{Code: cluster.CodeInvalidArgument, Message: `cmd "describe_node" is not an admin command`}
+	fake.failures["DescribeNode"] = &ring.Error{Code: ringwire.CodeInvalidArgument, Message: `cmd "describe_node" is not an admin command`}
 	_, err = session.Execute(context.Background(), "show banner")
 	var failed *RingError
 	if !errors.As(err, &failed) {

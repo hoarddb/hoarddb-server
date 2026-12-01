@@ -10,7 +10,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // ringElements counts in words: "1 element", "2 elements".
@@ -52,11 +52,11 @@ func (s *RingSession) ringDocument(id string, raw bson.Raw) (string, error) {
 }
 
 // ringClientMiss reports a single-value read that found nothing, as the client
-// raises it itself. A server NOT_FOUND (a missing bucket) is a *ringclient.Error
+// raises it itself. A server NOT_FOUND (a missing bucket) is a *ring.Error
 // with its own text and is not a miss in this sense.
 func ringClientMiss(err error) bool {
-	var refused *ringclient.Error
-	return errors.Is(err, ringclient.ErrNotFound) && !errors.As(err, &refused)
+	var refused *ring.Error
+	return errors.Is(err, ring.ErrNotFound) && !errors.As(err, &refused)
 }
 
 // ringMissingDocument is conventions Errors' NOT_FOUND (document) text.
@@ -77,7 +77,7 @@ func ringExpiredDocument(database, bucket, id string) *RingError {
 
 // ringWritten checks a write's outcome. applied prints plain; applied_degraded
 // prints a note; anything else may or may not have applied, which is ExitUnavailable.
-func ringWritten(written ringclient.WriteResult, database, bucket, id string) (note string, err error) {
+func ringWritten(written ring.WriteResult, database, bucket, id string) (note string, err error) {
 	switch written.Outcome {
 	case "applied":
 		return "", nil
@@ -131,7 +131,7 @@ func (s *RingSession) getDocument(ctx context.Context, bucket RingBucket, st Sta
 	if ringClientMiss(err) {
 		return RingOutput{}, ringMissingDocument(database, name, id)
 	}
-	if ringclient.IsExpired(err) {
+	if ring.IsExpired(err) {
 		return RingOutput{}, ringExpiredDocument(database, name, id)
 	}
 	if err != nil {
@@ -145,9 +145,9 @@ func (s *RingSession) getDocument(ctx context.Context, bucket RingBucket, st Sta
 }
 
 // ringDocumentArg splits a document literal into its _id_ and the other fields.
-func ringDocumentArg(st Statement, name string) (id string, hasID bool, fields ringclient.Doc, err error) {
+func ringDocumentArg(st Statement, name string) (id string, hasID bool, fields ring.Doc, err error) {
 	doc, _ := st.Arg("doc")
-	fields = ringclient.Doc{}
+	fields = ring.Doc{}
 	for _, entry := range doc.Doc.Entries {
 		if entry.Key != "_id_" {
 			fields[entry.Key] = ringBSON(entry.Value)
@@ -242,7 +242,7 @@ func (s *RingSession) updateDocument(ctx context.Context, bucket RingBucket, st 
 	usage := fmt.Sprintf("db.%s.update({_id_: \"<id>\", $set: {<field>: <value>}})", name)
 	doc, _ := st.Arg("doc")
 	var id string
-	var change ringclient.Update
+	var change ring.Update
 	hasID, changes := false, 0
 	seen := map[string]bool{}
 	for _, entry := range doc.Doc.Entries {
@@ -311,12 +311,12 @@ func (s *RingSession) updateDocument(ctx context.Context, bucket RingBucket, st 
 
 // ringGuarded reads the optional if and return keys of an update or delete: the call
 // options they become, the return mode, and the guard entries the statement named.
-func ringGuarded(st Statement, name string) ([]ringclient.CallOption, ringclient.ReturnMode, []DocEntry, error) {
+func ringGuarded(st Statement, name string) ([]ring.CallOption, ring.ReturnMode, []DocEntry, error) {
 	usage := fmt.Sprintf("db.%s.%s({_id_: \"<id>\", if: {Status: \"processing\"}, return: \"after\", <operator>: {<field>: <value>}})", name, st.Verb)
 	doc, _ := st.Arg("doc")
-	var options []ringclient.CallOption
+	var options []ring.CallOption
 	var guard []DocEntry
-	var mode ringclient.ReturnMode
+	var mode ring.ReturnMode
 	seen := map[string]bool{}
 	for _, entry := range doc.Doc.Entries {
 		switch entry.Key {
@@ -334,17 +334,17 @@ func ringGuarded(st Statement, name string) ([]ringclient.CallOption, ringclient
 				}
 			}
 			guard = entry.Value.Entries
-			options = append(options, ringclient.If(ringclient.Guard(ringEntries(guard))))
+			options = append(options, ring.If(ring.Guard(ringEntries(guard))))
 		case "return":
 			if seen["return"] {
 				return nil, "", nil, ringRefusal("PARSE_ERROR", "%s names 'return' twice. Name \"after\" or \"before\" once. Run '%s'", st.Verb, usage)
 			}
 			seen["return"] = true
-			if entry.Value.Kind != ValueString || (entry.Value.Text != string(ringclient.ReturnAfter) && entry.Value.Text != string(ringclient.ReturnBefore)) {
+			if entry.Value.Kind != ValueString || (entry.Value.Text != string(ring.ReturnAfter) && entry.Value.Text != string(ring.ReturnBefore)) {
 				return nil, "", nil, ringRefusal("PARSE_ERROR", "return is \"after\" or \"before\", and %s is neither. Write return: \"after\" to get the document as the write left it, or return: \"before\" for it as it was", ringRenderValue(entry.Value))
 			}
-			mode = ringclient.ReturnMode(entry.Value.Text)
-			options = append(options, ringclient.Return(mode))
+			mode = ring.ReturnMode(entry.Value.Text)
+			options = append(options, ring.Return(mode))
 		}
 	}
 	return options, mode, guard, nil
@@ -352,7 +352,7 @@ func ringGuarded(st Statement, name string) ([]ringclient.CallOption, ringclient
 
 // ringWriteResult prints one update or delete: the OK line, with the document when the
 // statement asked for it, or the block a guard that refused the write produces.
-func (s *RingSession) ringWriteResult(written ringclient.WriteResult, database, name, id, done string, guard []DocEntry) (RingOutput, error) {
+func (s *RingSession) ringWriteResult(written ring.WriteResult, database, name, id, done string, guard []DocEntry) (RingOutput, error) {
 	if written.NotApplied {
 		lines := []string{fmt.Sprintf("NOT APPLIED  %s %q: %s is %s, not %s. Nothing was changed.",
 			name, id, written.GuardField, s.ringGuardSeen(written.Document, written.GuardField), ringGuardWanted(guard, written.GuardField))}
@@ -438,7 +438,7 @@ func (s *RingSession) deleteDocument(ctx context.Context, bucket RingBucket, st 
 	if err != nil {
 		return RingOutput{}, err
 	}
-	if mode == ringclient.ReturnAfter {
+	if mode == ring.ReturnAfter {
 		return RingOutput{}, ringRefusal("INVALID_ARGUMENT", "a delete has no after; use return: \"before\" to get the document back")
 	}
 	written, err := bucket.Delete(ctx, id, options...)
@@ -458,7 +458,7 @@ type ringQuery struct {
 	cursor []byte
 	hex    string
 	// expand, where and local are fetch-through's options of a bucket list.
-	expand []ringclient.ExpandRequest
+	expand []ring.ExpandRequest
 	where  *Value
 	local  bool
 }
@@ -599,7 +599,7 @@ func (s *RingSession) listDocuments(ctx context.Context, bucket RingBucket, st S
 	if query.where != nil && len(query.expand) == 0 {
 		return RingOutput{}, ringRefusal("PARSE_ERROR", `where filters the expanded documents, so it needs expand. Run 'db.%s.list({expand: {Author: true}, where: {Name: "Ada"}})', or use filter for the listed documents`, name)
 	}
-	page, err := bucket.List(ctx, query.filterValue(), ringclient.PageRequest{Limit: query.limit, Cursor: query.cursor, Fields: query.fields, Expand: query.expand, Local: query.local})
+	page, err := bucket.List(ctx, query.filterValue(), ring.PageRequest{Limit: query.limit, Cursor: query.cursor, Fields: query.fields, Expand: query.expand, Local: query.local})
 	if err != nil {
 		return RingOutput{}, err
 	}

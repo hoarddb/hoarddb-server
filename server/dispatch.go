@@ -12,6 +12,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 
 	"github.com/hoarddb/hoarddb-server/transport"
+	"github.com/hoarddb/hoarddb-server/version"
 )
 
 // NewHandler creates a transport.RequestHandler that dispatches frames to
@@ -332,8 +333,11 @@ func (s *Server) dispatch(ctx context.Context, frame *transport.Frame) (*transpo
 	handle, ok := localHandlers[frame.Opcode]
 	if !ok {
 		s.logger.Warn("unsupported opcode", "opcode", frame.Opcode)
-		return errorResponse(frame, fmt.Errorf("unsupported opcode 0x%02X (request id %s): this server does not implement it",
-			uint8(frame.Opcode), frame.RequestIDString()))
+		return errorResponse(frame, &sentencedError{cause: ErrOpcodeNotImplemented, message: fmt.Sprintf(
+			"unsupported opcode 0x%02X (request id %s): this server does not implement it. "+
+				"This node's build is %s, which is older than the request: upgrade this node to a build that implements opcode 0x%02X, then retry. "+
+				"'hoarddb-server -v' prints a node's build",
+			uint8(frame.Opcode), frame.RequestIDString(), version.String(), uint8(frame.Opcode))})
 	}
 	if isQueryOpcode(frame.Opcode) {
 		return s.admitQuery(ctx, frame, func(ctx context.Context) (*transport.Frame, error) {

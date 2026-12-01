@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hoarddb/hoarddb-go/ring"
 	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
 )
 
 // ringAloneSetupNote closes nodes and status on a node that holds no cluster state: no epoch, no leader. cluster.enabled
@@ -87,7 +87,7 @@ func (s *RingSession) nodes(ctx context.Context) (RingOutput, error) {
 // published one. Otherwise it prints the cluster address, which is also what 'join' takes, marked (cluster)
 // so an operator does not read it as a driver address. It is for reading; nothing dials it, because the
 // cluster address serves no driver.
-func nodeAddress(member ringclient.Member) string {
+func nodeAddress(member ring.Member) string {
 	if member.Addr != "" {
 		return member.Addr
 	}

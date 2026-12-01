@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // TestReplaceNodeStatementSendsTheNodeItsAddressAndAcceptLoss: [GUARD BUG-0870 replace, the CLI:
@@ -15,7 +15,7 @@ import (
 // is unavailable in ring mode.
 func TestReplaceNodeStatementSendsTheNodeItsAddressAndAcceptLoss(t *testing.T) {
 	session, fake := u52Session()
-	fake.membership = ringclient.MembershipResult{Epoch: 4, StateSeq: 30, Result: "Replacing node-b@127.0.0.1:4443: joining, then active when it holds the 5461 pairs it owns (epoch 4). Run 'status seeding' to follow it"}
+	fake.membership = ring.MembershipResult{Epoch: 4, StateSeq: 30, Result: "Replacing node-b@127.0.0.1:4443: joining, then active when it holds the 5461 pairs it owns (epoch 4). Run 'status seeding' to follow it"}
 	ctx := context.Background()
 	for _, statement := range []string{"replace-node node-b --with node-b@127.0.0.1:4443", "replace-node node-b --with node-b@127.0.0.1:4443 --accept-loss"} {
 		output, err := session.Execute(ctx, statement)

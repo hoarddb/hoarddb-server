@@ -38,6 +38,11 @@ type supervisor struct {
 	ensureJobs chan ensureJob
 	ensureFn   func(context.Context, ensureJob)
 
+	// loadedMarked says the Handoff was given the next free database id of a state read after
+	// this restarted node's own log was applied (Handoff.MarkLoaded, BUG-0987). Read and written
+	// by step alone.
+	loadedMarked bool
+
 	mu      sync.Mutex
 	det     machine.DetectorState
 	cfg     machine.DetectorConfig
@@ -130,6 +135,13 @@ func (s *supervisor) step(ctx context.Context) {
 	s.mu.Lock()
 	s.stall.observe(s.clock.BootNow(), s.stallLimitLocked())
 	s.mu.Unlock()
+	if n.restarted && !s.loadedMarked && n.raft.StateLoaded() {
+		// Read after the latch, so the state holds everything a former process applied. A database
+		// created between the latch and this read is counted as older: it keeps the restart hold,
+		// the safe side.
+		n.handoff.MarkLoaded(n.raft.State().NextDatabaseID)
+		s.loadedMarked = true
+	}
 	if seq := n.raft.StateSeq(); seq != s.seenSeqLocked() {
 		state := n.raft.State()
 		n.topology.Refresh()

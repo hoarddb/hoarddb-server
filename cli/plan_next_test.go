@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // planFirstRunDump writes a small blog as JSON Lines: users and posts with
@@ -47,8 +47,8 @@ func TestPlanPrintedStatementsAndIngestCommandsRunVerbatim(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("plan: exit %d\n%s", code, stderr)
 	}
-	address, client := newRingTestHost(t)
-	session := NewRingSession(NewRingAPI(client))
+	address, client := newRingDriverHost(t)
+	session := NewRingSession(NewRingAPI(client, nil))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	for _, statement := range []string{"create database app", "use app"} {
@@ -106,4 +106,4 @@ func planPrimaryStatements(plan string) []string {
 	return statements
 }
 
-func ringclientPage() ringclient.PageRequest { return ringclient.PageRequest{} }
+func ringclientPage() ring.PageRequest { return ring.PageRequest{} }

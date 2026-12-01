@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // TestSeedingStatementsAreAvailableInRingMode: the three seeding statements run on a cluster
@@ -43,7 +43,7 @@ func TestSeedingStatementsAreAvailableInRingMode(t *testing.T) {
 		t.Errorf("completion of \"seeding \" offers %v, want retry and forget", got)
 	}
 	session, fake := u52Session()
-	fake.seeding = []ringclient.SeedingRow{{Database: "app", Slot: 7, State: "retired"}}
+	fake.seeding = []ring.SeedingRow{{Database: "app", Slot: 7, State: "retired"}}
 	output, err := session.Execute(context.Background(), "status seeding")
 	if err != nil {
 		t.Fatalf("status seeding: %v", err)
@@ -57,7 +57,7 @@ func TestSeedingStatementsAreAvailableInRingMode(t *testing.T) {
 // parentheses and still names the forget statement; without one the line is the plain one.
 // [BREAK: ignore row.Refusal in the retired case of ringSeedingExplanation]
 func TestARetiredRowNamesWhatTheGateWaitsFor(t *testing.T) {
-	waiting := ringclient.SeedingRow{Database: "app", Slot: 7, State: "retired", Refusal: "waiting for node-c to confirm it holds this slot."}
+	waiting := ring.SeedingRow{Database: "app", Slot: 7, State: "retired", Refusal: "waiting for node-c to confirm it holds this slot."}
 	got := ringSeedingExplanation(waiting)
 	want := "RETIRED  app slot 7 (0x0007): its range is kept until the deletion gate passes (waiting for node-c to confirm it holds this slot). " +
 		"If no other copy will ever confirm it, run 'seeding forget app 7' to drop the record; the data goes on the next seed"

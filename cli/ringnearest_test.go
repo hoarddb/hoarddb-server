@@ -8,7 +8,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // nearestVector is a $binary literal holding the two float32s 1.0 and 0.0, little-endian.
@@ -21,7 +21,7 @@ func nearestCall(t *testing.T, literal string) ringStoreCall {
 		verb:   "nearest",
 		name:   "User",
 		id:     "ada",
-		field:  ringclient.FieldInfo{Name: "Friends"},
+		field:  ring.FieldInfo{Name: "Friends"},
 		values: []Value{ringLiteralDoc(t, literal)},
 	}
 }
@@ -47,7 +47,7 @@ func nearestRaw(t *testing.T, doc bson.D) bson.Raw {
 // TestNearestLinesPrintScoreKeyElement pins the column order: score, key, element.
 func TestNearestLinesPrintScoreKeyElement(t *testing.T) {
 	session, _ := u52Session()
-	result := ringclient.NearestResult{
+	result := ring.NearestResult{
 		Elements: []bson.Raw{nearestRaw(t, bson.D{{Key: "Name", Value: "Grace"}}), nearestRaw(t, bson.D{{Key: "Name", Value: "Linus"}})},
 		Keys:     []string{"grace", "linus"},
 		Scores:   []float64{1, 0.5},
@@ -71,7 +71,7 @@ func TestNearestLinesPrintScoreKeyElement(t *testing.T) {
 // TestNearestLinesSkippedLine pins the line that says elements were never embedded in the field.
 func TestNearestLinesSkippedLine(t *testing.T) {
 	session, _ := u52Session()
-	result := ringclient.NearestResult{
+	result := ring.NearestResult{
 		Elements: []bson.Raw{nearestRaw(t, bson.D{{Key: "Name", Value: "Grace"}})},
 		Keys:     []string{"grace"},
 		Scores:   []float64{0.9},
@@ -97,14 +97,14 @@ func TestNearestLinesSkippedLine(t *testing.T) {
 // TestNearestLinesEmpty pins what a developer sees when nothing matched.
 func TestNearestLinesEmpty(t *testing.T) {
 	session, _ := u52Session()
-	lines, err := session.nearestLines(ringStoreCall{verb: "nearest"}, ringclient.NearestResult{}, "Vector")
+	lines, err := session.nearestLines(ringStoreCall{verb: "nearest"}, ring.NearestResult{}, "Vector")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(lines) != 1 || lines[0] != "(empty)" {
 		t.Fatalf("no hits and nothing skipped printed %q, want (empty)", lines)
 	}
-	lines, err = session.nearestLines(ringStoreCall{verb: "nearest"}, ringclient.NearestResult{Skipped: 3}, "Vector")
+	lines, err = session.nearestLines(ringStoreCall{verb: "nearest"}, ring.NearestResult{Skipped: 3}, "Vector")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestNearestExecutorAsksTheBucketAndPrints(t *testing.T) {
 		database: "app",
 		name:     "User",
 		id:       "ada",
-		field:    ringclient.FieldInfo{Name: "Friends"},
+		field:    ring.FieldInfo{Name: "Friends"},
 		verb:     "nearest",
 		values:   []Value{ringLiteralDoc(t, `{vector: `+nearestVector+`, k: 3}`)},
 	}
@@ -196,7 +196,7 @@ func TestNearestExecutorAsksTheBucketAndPrints(t *testing.T) {
 // TestNearestLinesRefusesAShortScoreList: a result with elements and no score for them is an error, not a panic.
 func TestNearestLinesRefusesAShortScoreList(t *testing.T) {
 	session, _ := u52Session()
-	result := ringclient.NearestResult{
+	result := ring.NearestResult{
 		Elements: []bson.Raw{nearestRaw(t, bson.D{{Key: "Name", Value: "Grace"}}), nearestRaw(t, bson.D{{Key: "Name", Value: "Linus"}})},
 		Scores:   []float64{1},
 		Scanned:  2,
