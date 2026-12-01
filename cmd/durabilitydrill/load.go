@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // target is the node and bucket a subcommand talks to.
@@ -53,10 +53,10 @@ func (t *target) validate(command string) error {
 	return nil
 }
 
-func (t *target) dial(ctx context.Context) (*ringclient.Client, error) {
+func (t *target) dial(ctx context.Context) (*ring.Client, error) {
 	dialCtx, cancel := context.WithTimeout(ctx, t.timeout)
 	defer cancel()
-	client, err := ringclient.Dial(dialCtx, ringclient.Options{
+	client, err := ring.Dial(dialCtx, ring.Options{
 		Addr: t.addr, User: t.user, Password: t.password, Fingerprint: t.fingerprint, Insecure: t.insecure,
 		DialTimeout: t.timeout, RequestTimeout: t.timeout,
 	})
@@ -85,13 +85,12 @@ func envOr(name, fallback string) string {
 // errorCode names a failed request: the ring code of a refusal, TIMEOUT for a passed
 // deadline, CONN for a connection that could not be made or was lost.
 func errorCode(err error) string {
-	var refusal *ringclient.Error
-	var named *cluster.Error
+	var refusal *ring.Error
 	switch {
 	case errors.As(err, &refusal):
 		return refusal.Code.String()
-	case errors.As(err, &named):
-		return named.Code.String()
+	case errors.Is(err, ring.ErrTooManyConnections):
+		return "CONN"
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
 		return "TIMEOUT"
 	}
@@ -105,7 +104,7 @@ func errorCode(err error) string {
 // classifyWrite turns an Insert's answer into a ledger outcome. Only "applied" with no
 // error is an acknowledgement; applied_degraded, unknown, a refusal, a deadline and a lost
 // connection all leave the write's fate open, so they are recorded as unknown.
-func classifyWrite(answer ringclient.WriteResult, err error) (outcome, detail string) {
+func classifyWrite(answer ring.WriteResult, err error) (outcome, detail string) {
 	if err != nil {
 		return outcomeUnknown, errorCode(err)
 	}
@@ -118,7 +117,7 @@ func classifyWrite(answer ringclient.WriteResult, err error) (outcome, detail st
 // classifyReadError says what a failed Get means: NOT_FOUND is a conclusive absent; anything
 // else is no answer yet, worth another try until the read's deadline.
 func classifyReadError(err error) (state string, retry bool) {
-	if errors.Is(err, ringclient.ErrNotFound) {
+	if errors.Is(err, ring.ErrNotFound) {
 		return stateAbsent, false
 	}
 	return stateUnreadable, true
@@ -126,7 +125,7 @@ func classifyReadError(err error) (state string, retry bool) {
 
 // isRefusal reports whether err is an answer from a live server (the connection still works).
 func isRefusal(err error) bool {
-	var refusal *ringclient.Error
+	var refusal *ring.Error
 	return errors.As(err, &refusal)
 }
 
@@ -191,7 +190,7 @@ func createBucket(ctx context.Context, node *target) error {
 	if _, err := client.CreateDatabase(requestCtx, node.database, 0); err != nil && !isConflict(err) {
 		return fmt.Errorf("creating database %q: %w", node.database, err)
 	}
-	fields := []ringclient.FieldDecl{
+	fields := []ring.FieldDecl{
 		{Name: "Round", Type: "int"}, {Name: "Writer", Type: "int"}, {Name: "Seq", Type: "int"},
 		{Name: "Check", Type: "string"}, {Name: "Pad", Type: "string"},
 	}
@@ -202,8 +201,8 @@ func createBucket(ctx context.Context, node *target) error {
 }
 
 func isConflict(err error) bool {
-	var refusal *ringclient.Error
-	return errors.As(err, &refusal) && refusal.Code == cluster.CodeConflict
+	var refusal *ring.Error
+	return errors.As(err, &refusal) && refusal.Code == ringwire.CodeConflict
 }
 
 // runWrite is the load of one round: --writers connections insert documents no other round
@@ -393,7 +392,7 @@ func readEvery(ctx context.Context, node *target, rows []ledgerRow, readers int,
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			var client *ringclient.Client
+			var client *ring.Client
 			defer func() {
 				if client != nil {
 					_ = client.Close() // every answer was already read
@@ -418,7 +417,7 @@ func readEvery(ctx context.Context, node *target, rows []ledgerRow, readers int,
 
 // readOne reads id until a conclusive answer or the deadline, redialling after a lost
 // connection. It returns the connection it ended with, nil when that one is broken.
-func readOne(ctx context.Context, node *target, client *ringclient.Client, id string, patience time.Duration) (string, *ringclient.Client) {
+func readOne(ctx context.Context, node *target, client *ring.Client, id string, patience time.Duration) (string, *ring.Client) {
 	deadline := time.Now().Add(patience)
 	for {
 		state, retry, kept := readAttempt(ctx, node, client, id)
@@ -430,7 +429,7 @@ func readOne(ctx context.Context, node *target, client *ringclient.Client, id st
 	}
 }
 
-func readAttempt(ctx context.Context, node *target, client *ringclient.Client, id string) (state string, retry bool, kept *ringclient.Client) {
+func readAttempt(ctx context.Context, node *target, client *ring.Client, id string) (state string, retry bool, kept *ring.Client) {
 	if client == nil {
 		dialled, err := node.dial(ctx)
 		if err != nil {
@@ -458,9 +457,9 @@ func readAttempt(ctx context.Context, node *target, client *ringclient.Client, i
 }
 
 // scanBucket lists the whole bucket page by page and counts how often each id came back.
-func scanBucket(ctx context.Context, node *target, bucket *ringclient.Bucket) (map[string]int, error) {
+func scanBucket(ctx context.Context, node *target, bucket *ring.Bucket) (map[string]int, error) {
 	listed := map[string]int{}
-	page := ringclient.PageRequest{Limit: 1000, Fields: []string{"Seq"}}
+	page := ring.PageRequest{Limit: 1000, Fields: []string{"Seq"}}
 	for {
 		requestCtx, cancel := context.WithTimeout(ctx, 6*node.timeout)
 		answer, err := bucket.List(requestCtx, nil, page)

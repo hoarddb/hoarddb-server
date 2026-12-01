@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 )
@@ -71,7 +71,7 @@ func ringInt(decoded any) (int64, bool) {
 
 // aggregateStore runs sum("<field>"[, {by}]), count({by}) and describe().
 func (s *RingSession) aggregateStore(ctx context.Context, c ringStoreCall) (RingOutput, error) {
-	var query ringclient.AggregateQuery
+	var query ring.AggregateQuery
 	switch c.verb {
 	case "describe":
 		if err := c.arity("", 0, 0); err != nil {
@@ -89,7 +89,7 @@ func (s *RingSession) aggregateStore(ctx context.Context, c ringStoreCall) (Ring
 		if by == "" {
 			return RingOutput{}, c.badArguments(ringCountByArgs, "needs by: the element field to count per value (a plain count is count() with no argument)")
 		}
-		query = ringclient.AggregateQuery{Kind: "count by", By: by, Limit: limit, After: after}
+		query = ring.AggregateQuery{Kind: "count by", By: by, Limit: limit, After: after}
 	default:
 		if err := c.arity(ringSumArgs, 1, 2); err != nil {
 			return RingOutput{}, fmt.Errorf("sum on %s: %w", c.target(), err)
@@ -102,7 +102,7 @@ func (s *RingSession) aggregateStore(ctx context.Context, c ringStoreCall) (Ring
 		if err != nil {
 			return RingOutput{}, fmt.Errorf("sum on %s: %w", c.target(), err)
 		}
-		query = ringclient.AggregateQuery{Kind: "sum", Field: field, Limit: limit, After: after}
+		query = ring.AggregateQuery{Kind: "sum", Field: field, Limit: limit, After: after}
 		if by != "" {
 			query.Kind, query.By = "sum by", by
 		}
@@ -116,7 +116,7 @@ func (s *RingSession) aggregateStore(ctx context.Context, c ringStoreCall) (Ring
 
 // ringAggregateLines prints an aggregate answer: a sum as its number, a by form as one line per
 // value, describe as one line per aggregate, and a 'more:' line when a by form has another page.
-func ringAggregateLines(c ringStoreCall, query ringclient.AggregateQuery, page ringclient.AggregatePage) (RingOutput, error) {
+func ringAggregateLines(c ringStoreCall, query ring.AggregateQuery, page ring.AggregatePage) (RingOutput, error) {
 	switch query.Kind {
 	case "sum":
 		sumField, err := page.Document.LookupErr("sum")

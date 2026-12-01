@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // ringMaxDeclaredFields is the most fields a bucket holds (entry-ring-conventions.md section 3).
@@ -48,15 +48,15 @@ var ringWordForSingle = map[string]string{
 // inferDeclaration turns what pass 1 saw into the declaration of a new bucket (build plan 4.3):
 // plain type words only, in the order the fields were first seen. The second result lists the
 // fields whose several types forced the word any, so a dry run can say so.
-func inferDeclaration(stats map[string]*planFieldStats, order []string) ([]ringclient.FieldDecl, []string, error) {
+func inferDeclaration(stats map[string]*planFieldStats, order []string) ([]ring.FieldDecl, []string, error) {
 	if len(order) > ringMaxDeclaredFields {
 		return nil, nil, &tooManyFieldsError{Count: len(order)}
 	}
-	fields := make([]ringclient.FieldDecl, 0, len(order))
+	fields := make([]ring.FieldDecl, 0, len(order))
 	var notes []string
 	for _, name := range order {
 		word, mixed := ringWordFor(stats[name])
-		fields = append(fields, ringclient.FieldDecl{Name: name, Type: word})
+		fields = append(fields, ring.FieldDecl{Name: name, Type: word})
 		if len(mixed) > 0 {
 			notes = append(notes, fmt.Sprintf("Field %q holds %s values, so it is declared any.", name, joinWords(mixed)))
 		}

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 	"github.com/hoarddb/hoarddb-server/termio"
 	"github.com/hoarddb/hoarddb-server/version"
 )
@@ -167,7 +167,7 @@ const ringHintDatabases = 4
 func (s *RingSession) firstRunHint(ctx context.Context) string {
 	ctx, cancel := context.WithTimeout(ctx, ringNameCall)
 	defer cancel()
-	page, err := s.api.ShowDatabases(ctx, ringclient.PageRequest{Limit: ringHintDatabases})
+	page, err := s.api.ShowDatabases(ctx, ring.PageRequest{Limit: ringHintDatabases})
 	if err != nil {
 		return ""
 	}

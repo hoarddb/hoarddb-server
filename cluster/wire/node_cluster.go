@@ -674,12 +674,21 @@ func (n *Node) declarationOf(db, bucketID uint64) (machine.Declaration, bool) {
 // It stays undecided until the node's own log is applied and the Handoff was fed the state
 // applied now: a hold opened earlier would keep the stop bound of a state the replay or the
 // supervisor had not yet passed, and a barrier never changes its bound (BUG-0813).
+//
+// A pair the Handoff says can be no restart pair (a lone member, a database created after boot) is
+// decided at once: it opens no barrier, so no stop bound is read (BUG-0987).
 func (n *Node) holdRestarted(slot uint16, db uint64) (held, decided bool) {
-	if !n.raft.StateLoaded() || !n.handoff.SawState(n.raft.StateSeq()) {
+	if !n.raft.StateLoaded() {
 		return false, false
 	}
 	info, epoch, ok := n.topology.DatabaseAtEpoch(db)
 	if !ok {
+		return false, false
+	}
+	if n.handoff.RestartFree(db, epoch) {
+		return false, true
+	}
+	if !n.handoff.SawState(n.raft.StateSeq()) {
 		return false, false
 	}
 	return n.handoff.RestartHold(slot, db, info.RF, epoch)

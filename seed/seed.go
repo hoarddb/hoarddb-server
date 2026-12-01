@@ -12,8 +12,8 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 	"github.com/hoarddb/hoarddb-server/seed/model"
 )
 
@@ -48,32 +48,32 @@ func (e *DatabaseExistsError) Error() string {
 // element is a Push (fifoStore, lifoStore) or a Put (hashStore, btreeStore) on that document.
 // It borrows its clients; the caller closes them.
 type Seeder struct {
-	clients []*ringclient.Client
+	clients []*ring.Client
 	options Options
 	next    atomic.Uint64
 }
 
 // New returns a Seeder that spreads its writes over clients, which must not be empty.
-func New(clients []*ringclient.Client, options Options) *Seeder {
+func New(clients []*ring.Client, options Options) *Seeder {
 	return &Seeder{clients: clients, options: options}
 }
 
 // pick returns a client round-robin, so the workers spread over the connections.
-func (s *Seeder) pick() *ringclient.Client {
+func (s *Seeder) pick() *ring.Client {
 	return s.clients[int(s.next.Add(1))%len(s.clients)]
 }
 
 // declared converts a layout's buckets to the field declarations the client sends.
 // With aggregates, a store field named in model.LedgerAggregates carries its declarations.
-func declared(bucket model.BucketDecl, aggregates bool) []ringclient.FieldDecl {
-	fields := make([]ringclient.FieldDecl, len(bucket.Fields))
+func declared(bucket model.BucketDecl, aggregates bool) []ring.FieldDecl {
+	fields := make([]ring.FieldDecl, len(bucket.Fields))
 	for i, field := range bucket.Fields {
-		fields[i] = ringclient.FieldDecl{Name: field.Name, Type: field.Type}
+		fields[i] = ring.FieldDecl{Name: field.Name, Type: field.Type}
 		if !aggregates {
 			continue
 		}
 		for _, decl := range model.LedgerAggregates()[bucket.Name+"."+field.Name] {
-			fields[i].Aggregates = append(fields[i].Aggregates, ringclient.AggregateDecl{Kind: decl.Kind, Field: decl.Field, By: decl.By})
+			fields[i].Aggregates = append(fields[i].Aggregates, ring.AggregateDecl{Kind: decl.Kind, Field: decl.Field, By: decl.By})
 		}
 	}
 	return fields
@@ -86,8 +86,8 @@ func declared(bucket model.BucketDecl, aggregates bool) []ringclient.FieldDecl {
 func (s *Seeder) createSchema(ctx context.Context, gen *model.Generator, database string) error {
 	client := s.clients[0]
 	if _, err := client.CreateDatabase(ctx, database, int32(s.options.ReplicationFactor)); err != nil {
-		var refusal *ringclient.Error
-		if !errors.As(err, &refusal) || refusal.Code != cluster.CodeConflict {
+		var refusal *ring.Error
+		if !errors.As(err, &refusal) || refusal.Code != ringwire.CodeConflict {
 			return fmt.Errorf("creating database %q: %w", database, err)
 		}
 		if err := s.refuseExistingBuckets(ctx, gen, database); err != nil {
@@ -106,12 +106,12 @@ func (s *Seeder) createSchema(ctx context.Context, gen *model.Generator, databas
 // anything is written. A database that does not exist, or exists with none of the layout's
 // buckets, passes.
 func (s *Seeder) Check(ctx context.Context, gen *model.Generator, database string) error {
-	_, err := s.clients[0].DescribeDatabase(ctx, database, ringclient.PageRequest{Limit: 1})
-	var refusal *ringclient.Error
+	_, err := s.clients[0].DescribeDatabase(ctx, database, ring.PageRequest{Limit: 1})
+	var refusal *ring.Error
 	switch {
 	case err == nil:
 		return s.refuseExistingBuckets(ctx, gen, database)
-	case errors.As(err, &refusal) && refusal.Code == cluster.CodeNotFound:
+	case errors.As(err, &refusal) && refusal.Code == ringwire.CodeNotFound:
 		return nil
 	}
 	return fmt.Errorf("looking for database %q: %w", database, err)
@@ -122,11 +122,11 @@ func (s *Seeder) refuseExistingBuckets(ctx context.Context, gen *model.Generator
 	var present []string
 	for _, bucket := range gen.Schema() {
 		_, err := s.clients[0].DescribeBucket(ctx, database, bucket.Name)
-		var refusal *ringclient.Error
+		var refusal *ring.Error
 		switch {
 		case err == nil:
 			present = append(present, bucket.Name)
-		case errors.As(err, &refusal) && refusal.Code == cluster.CodeNotFound:
+		case errors.As(err, &refusal) && refusal.Code == ringwire.CodeNotFound:
 		default:
 			return fmt.Errorf("looking for bucket %q in database %q: %w", bucket.Name, database, err)
 		}
@@ -138,7 +138,7 @@ func (s *Seeder) refuseExistingBuckets(ctx context.Context, gen *model.Generator
 }
 
 // applied turns a write that was not acknowledged as applied into an error.
-func applied(doing string, written ringclient.WriteResult, err error) error {
+func applied(doing string, written ring.WriteResult, err error) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", doing, err)
 	}
@@ -159,8 +159,8 @@ func scalar(field any) any {
 
 // document is the body Insert takes: a map, because the client marshals a document as a BSON
 // document keyed by field name, and the model keeps its fields as an ordered list.
-func document(fields []model.Field) ringclient.Doc {
-	doc := make(ringclient.Doc, len(fields))
+func document(fields []model.Field) ring.Doc {
+	doc := make(ring.Doc, len(fields))
 	for _, field := range fields {
 		doc[field.Name] = scalar(field.Value)
 	}

@@ -4,23 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/hoarddb/hoarddb-server/cluster"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // The T6 tests cover the seeding statements: status seeding, seeding retry and seeding forget.
 
 // SeedingStatus answers the fake's rows, filtered like the server, paged by index.
-func (f *u52Fake) SeedingStatus(_ context.Context, query ringclient.SeedingQuery) (ringclient.SeedingPage, error) {
+func (f *u52Fake) SeedingStatus(_ context.Context, query ring.SeedingQuery) (ring.SeedingPage, error) {
 	f.seedingQueries = append(f.seedingQueries, query)
 	if err := f.fail("SeedingStatus"); err != nil {
-		return ringclient.SeedingPage{}, err
+		return ring.SeedingPage{}, err
 	}
-	var rows []ringclient.SeedingRow
+	var rows []ring.SeedingRow
 	for _, row := range f.seeding {
 		if query.Database != "" && row.Database != query.Database || query.Slot != nil && row.Slot != *query.Slot {
 			continue
@@ -28,14 +29,14 @@ func (f *u52Fake) SeedingStatus(_ context.Context, query ringclient.SeedingQuery
 		rows = append(rows, row)
 	}
 	if f.seedingStuck {
-		return ringclient.SeedingPage{Rows: []ringclient.SeedingRow{}, More: true, Cursor: []byte{0, 1}}, nil
+		return ring.SeedingPage{Rows: []ring.SeedingRow{}, More: true, Cursor: []byte{0, 1}}, nil
 	}
 	start := 0
 	if len(query.Page.Cursor) > 0 {
 		start = int(query.Page.Cursor[0])<<8 | int(query.Page.Cursor[1])
 	}
 	rows = rows[min(start, len(rows)):]
-	page := ringclient.SeedingPage{Rows: rows}
+	page := ring.SeedingPage{Rows: rows}
 	if limit := int(query.Page.Limit); limit > 0 && len(rows) > limit {
 		page.Rows, page.More, page.Cursor = rows[:limit], true, []byte{byte((start + limit) >> 8), byte(start + limit)}
 	}
@@ -62,8 +63,8 @@ func t6Session(t *testing.T) (*RingSession, *u52Fake) {
 	return u52Session()
 }
 
-func t6Rows() []ringclient.SeedingRow {
-	return []ringclient.SeedingRow{
+func t6Rows() []ring.SeedingRow {
+	return []ring.SeedingRow{
 		{Database: "app", Slot: 7, State: "retired"},
 		{Database: "app", Slot: 2638, State: "stalled", Source: "node-b", BytesDone: 10 << 20, BytesKnown: 40 << 20, Entries: 123456, Idle: 372 * time.Second,
 			Refusal: "node-b has not answered since 14:02:11"},
@@ -189,14 +190,14 @@ func TestT6RetryAndForgetSayWhatWentAndPassTheRefusalsOn(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		method, statement, code string
-		refusal                 cluster.Code
+		refusal                 ringwire.Code
 		exit                    int
 	}{
-		{"SeedingRetry", "seeding retry app 5", "SEED_NOT_HELD", cluster.CodeSeedNotHeld, 2},
-		{"SeedingForget", "seeding forget app 5", "SEED_HELD", cluster.CodeSeedHeld, 8},
-		{"SeedingForget", "seeding forget app 5", "PERMISSION_DENIED", cluster.CodePermissionDenied, 2},
+		{"SeedingRetry", "seeding retry app 5", "SEED_NOT_HELD", ringwire.CodeSeedNotHeld, 2},
+		{"SeedingForget", "seeding forget app 5", "SEED_HELD", ringwire.CodeSeedHeld, 8},
+		{"SeedingForget", "seeding forget app 5", "PERMISSION_DENIED", ringwire.CodePermissionDenied, 2},
 	} {
-		fake.failures[tc.method] = &ringclient.Error{Code: tc.refusal, Message: "the server's text"}
+		fake.failures[tc.method] = &ring.Error{Code: tc.refusal, Message: "the server's text"}
 		_, err := u52Run(session, tc.statement)
 		var failed *RingError
 		if !errors.As(err, &failed) || failed.Code != tc.code || failed.Exit != tc.exit || failed.Message != "the server's text" {
@@ -259,7 +260,7 @@ func TestSeedingForgetAnywayReachesTheAPIAndTheFixParses(t *testing.T) {
 // came and never as retired].
 func TestT6ARetiringSlotSaysWaitAndNeverForget(t *testing.T) {
 	session, fake := t6Session(t)
-	fake.seeding = []ringclient.SeedingRow{{Database: "app", Slot: 9, State: "retiring"}, {Database: "app", Slot: 10, State: "mystery"}}
+	fake.seeding = []ring.SeedingRow{{Database: "app", Slot: 9, State: "retiring"}, {Database: "app", Slot: 10, State: "mystery"}}
 	output, err := session.Execute(context.Background(), "status seeding")
 	if err != nil {
 		t.Fatal(err)
@@ -290,7 +291,7 @@ func TestT6StatusSeedingStopsOnAPageThatAddsNothing(t *testing.T) {
 // TestT6ThePercentageNeverOverflows: [GUARD a range of 2^62 bytes copied to the end prints 100%].
 func TestT6ThePercentageNeverOverflows(t *testing.T) {
 	session, fake := t6Session(t)
-	fake.seeding = []ringclient.SeedingRow{{Database: "app", Slot: 1, State: "seeding", BytesDone: 1 << 62, BytesKnown: 1 << 62}}
+	fake.seeding = []ring.SeedingRow{{Database: "app", Slot: 1, State: "seeding", BytesDone: 1 << 62, BytesKnown: 1 << 62}}
 	output, err := session.Execute(context.Background(), "status seeding")
 	if err != nil || !strings.Contains(strings.Join(output.Lines, "\n"), "(100%)") {
 		t.Fatalf("%v, %v", output.Lines, err)

@@ -724,6 +724,8 @@ func (qs *Service) Start() (err error) {
 		"alpn", transport.ALPNFor(transport.ProtocolMajor),
 	)
 
+	qs.logger.Info(tcpConnCapLine(qs.config), "component", "tcp")
+
 	// Internode TCP listener (the internode-tcp-build record): node-to-node traffic
 	// over a dedicated TCP port. Unconditional — there is no other transport
 	// left to reach a peer with. The listen address is the driver's

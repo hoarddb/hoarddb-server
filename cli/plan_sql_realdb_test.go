@@ -153,8 +153,8 @@ func runRealDatabaseCase(t *testing.T, database *realDatabase) {
 		t.Fatalf("plan: exit %d\n%s", code, stderr)
 	}
 
-	address, client := newRingTestHost(t)
-	session := NewRingSession(NewRingAPI(client))
+	address, client := newRingDriverHost(t)
+	session := NewRingSession(NewRingAPI(client, nil))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	for _, statement := range append([]string{"create database app", "use app"}, planPrimaryStatements(plan)...) {

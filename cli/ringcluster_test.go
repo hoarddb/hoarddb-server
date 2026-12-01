@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // c3Cluster is a four-member view as node-b sees it: node-c is down.
-func c3Cluster() (ringclient.NodeDescription, *ringclient.Topology) {
+func c3Cluster() (ring.NodeDescription, *ring.Topology) {
 	node := u84ClusterNode()
-	view := &ringclient.Topology{Epoch: 4, StateSeq: 9, Members: []ringclient.Member{
+	view := &ring.Topology{Epoch: 4, StateSeq: 9, Members: []ring.Member{
 		{ID: "node-a", Addr: "192.0.2.10:7433", State: "active"},
 		{ID: "node-b", Addr: "192.0.2.11:7433", State: "active"},
 		{ID: "node-c", Addr: "192.0.2.12:7433", State: "down"},
@@ -64,7 +64,7 @@ func TestC3NodesOnASingleNode(t *testing.T) {
 // TestC3NodesWithoutMembersNamesTheFix: [GUARD an empty view is a refusal with the fix, not an empty table.]
 func TestC3NodesWithoutMembersNamesTheFix(t *testing.T) {
 	session, fake := u52Session()
-	fake.view = &ringclient.Topology{Epoch: 1, StateSeq: 1}
+	fake.view = &ring.Topology{Epoch: 1, StateSeq: 1}
 	_, err := session.Execute(context.Background(), "nodes")
 	if err == nil || !strings.Contains(err.Error(), "this node is not in a cluster, so there are no members to show. Set 'cluster.enabled: true' (or HOARDDB_CLUSTER_ENABLED=1), set 'cluster.listen' to this node's address, then restart it; 'status' shows this node's own view") {
 		t.Errorf("empty view: %v", err)
@@ -75,7 +75,7 @@ func TestC3NodesWithoutMembersNamesTheFix(t *testing.T) {
 func TestC3NodesOmitsVotersWhenTheNodeCannotSay(t *testing.T) {
 	session, fake := u52Session()
 	fake.node, fake.view = c3Cluster()
-	fake.failures["DescribeNode"] = &ringclient.Error{Code: cluster.CodeInvalidArgument, Message: "no"}
+	fake.failures["DescribeNode"] = &ring.Error{Code: ringwire.CodeInvalidArgument, Message: "no"}
 	got := c3Run(t, session, "nodes")
 	if strings.Contains(got, "Voters") || !strings.HasSuffix(got, "epoch 4, state_seq 9\n") {
 		t.Errorf("nodes without describe_node:\n%s", got)
@@ -85,10 +85,10 @@ func TestC3NodesOmitsVotersWhenTheNodeCannotSay(t *testing.T) {
 // TestC3NodesErrorsKeepTheServerRefusal: [GUARD a refused topology call keeps its code.]
 func TestC3NodesErrorsKeepTheServerRefusal(t *testing.T) {
 	session, fake := u52Session()
-	fake.failures["ClusterView"] = &ringclient.Error{Code: cluster.CodeUnavailable, Message: "down"}
+	fake.failures["ClusterView"] = &ring.Error{Code: ringwire.CodeUnavailable, Message: "down"}
 	_, err := session.Execute(context.Background(), "nodes")
 	var refused *RingError
-	if !errors.As(ringFailure(err), &refused) || refused.Code != cluster.CodeUnavailable.String() {
+	if !errors.As(ringFailure(err), &refused) || refused.Code != ringwire.CodeUnavailable.String() {
 		t.Errorf("nodes failure: %v", err)
 	}
 }
@@ -139,7 +139,7 @@ func TestC3StatusOnASingleNode(t *testing.T) {
 // TestC3StatusWithoutDescribeNode: [GUARD an older server gets a refusal that names the next command.]
 func TestC3StatusWithoutDescribeNode(t *testing.T) {
 	session, fake := u52Session()
-	fake.failures["DescribeNode"] = &ringclient.Error{Code: cluster.CodeInvalidArgument, Message: "no"}
+	fake.failures["DescribeNode"] = &ring.Error{Code: ringwire.CodeInvalidArgument, Message: "no"}
 	_, err := session.Execute(context.Background(), "status")
 	if err == nil || !strings.Contains(err.Error(), "does not answer describe_node") || !strings.Contains(err.Error(), "Run 'nodes'") {
 		t.Errorf("status without describe_node: %v", err)
@@ -163,12 +163,12 @@ func TestC3OtherClusterStatementsStayUnavailable(t *testing.T) {
 func TestC3NodeAddressLabelsTheClusterFallback(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		member ringclient.Member
+		member ring.Member
 		want   string
 	}{
-		{"client address printed plain", ringclient.Member{ID: "node-a", Addr: "192.0.2.2:4433", DataAddr: "192.0.2.2:7433"}, "192.0.2.2:4433"},
-		{"cluster fallback labelled", ringclient.Member{ID: "node-b", DataAddr: "192.0.2.2:4433"}, "192.0.2.2:4433 (cluster)"},
-		{"no address at all stays empty", ringclient.Member{ID: "node-c"}, ""},
+		{"client address printed plain", ring.Member{ID: "node-a", Addr: "192.0.2.2:4433", DataAddr: "192.0.2.2:7433"}, "192.0.2.2:4433"},
+		{"cluster fallback labelled", ring.Member{ID: "node-b", DataAddr: "192.0.2.2:4433"}, "192.0.2.2:4433 (cluster)"},
+		{"no address at all stays empty", ring.Member{ID: "node-c"}, ""},
 	} {
 		if got := nodeAddress(tc.member); got != tc.want {
 			t.Errorf("%s: nodeAddress = %q, want %q", tc.name, got, tc.want)
@@ -181,7 +181,7 @@ func TestC3NodeAddressLabelsTheClusterFallback(t *testing.T) {
 func TestC3NodesLabelsAClusterFallbackInTheTable(t *testing.T) {
 	session, fake := u52Session()
 	fake.node, _ = c3Cluster()
-	fake.view = &ringclient.Topology{Epoch: 2, StateSeq: 5, Members: []ringclient.Member{
+	fake.view = &ring.Topology{Epoch: 2, StateSeq: 5, Members: []ring.Member{
 		{ID: "node-a", Addr: "192.0.2.10:7433", State: "active"},
 		{ID: "node-b", DataAddr: "192.0.2.11:4433", State: "active"},
 	}}
@@ -319,7 +319,7 @@ func TestStatusShowsTheKeyIDAndTheClusterIdentity(t *testing.T) {
 // epoch 0, no leader) is told to set cluster.enabled; a bootstrapped cluster of one is not.]
 func TestStatusOnANodeWithNoClusterStateKeepsTheSetupNote(t *testing.T) {
 	session, fake := u52Session()
-	fake.node = ringclient.NodeDescription{NodeID: "node-a", Serving: "no_quorum"}
+	fake.node = ring.NodeDescription{NodeID: "node-a", Serving: "no_quorum"}
 	got := c3Run(t, session, "status")
 	if !strings.HasSuffix(got, ringAloneSetupNote+"\n") {
 		t.Errorf("status on a node with no cluster state:\n%s", got)

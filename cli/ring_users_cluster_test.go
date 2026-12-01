@@ -96,12 +96,12 @@ func TestTheCLIUserStatementsWorkThroughAClusterMember(t *testing.T) {
 	if _, err := rootA.Join(ctx, nodes[1].id, nodes[1].listen, nodes[1].fingerprint, false); err != nil {
 		t.Fatalf("join node-b: %v", err)
 	}
-	create := NewRingSession(NewRingAPI(rootA), WithRingPasswordSource(u80Passwords(t, "dora-first-pw-1"), false, io.Discard))
+	create := NewRingSession(ringAPIAt(t, nodes[0].driver, "root", "live-test-password"), WithRingPasswordSource(u80Passwords(t, "dora-first-pw-1"), false, io.Discard))
 	got := u52Transcript(t, ctx, create, "create user dora roles [reader@*]", "show users")
 	if !strings.Contains(got, `user "dora" created (revision `) || !strings.Contains(got, "dora: enabled, roles [reader@*]") {
 		t.Fatalf("create through node-a printed:\n%s", got)
 	}
-	alter := NewRingSession(NewRingAPI(rootA), WithRingPasswordSource(u80Passwords(t, "dora-second-pw-2"), false, io.Discard))
+	alter := NewRingSession(ringAPIAt(t, nodes[0].driver, "root", "live-test-password"), WithRingPasswordSource(u80Passwords(t, "dora-second-pw-2"), false, io.Discard))
 	got = u52Transcript(t, ctx, alter, "alter user dora password")
 	if !strings.Contains(got, `user "dora" altered (revision `) || strings.Contains(got, "dora-second-pw-2") {
 		t.Fatalf("alter through node-a printed:\n%s", got)

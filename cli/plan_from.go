@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // planDatabaseSource is every ring call `hoarddb plan --from` makes. It has no
@@ -18,17 +18,17 @@ type planDatabaseSource interface {
 	// DataMembers is how many members hold data in the cluster the session dialled.
 	DataMembers(ctx context.Context) (int, error)
 	// ShowBuckets is one page of the buckets of database.
-	ShowBuckets(ctx context.Context, database string, page ringclient.PageRequest) (ringclient.BucketPage, error)
+	ShowBuckets(ctx context.Context, database string, page ring.PageRequest) (ring.BucketPage, error)
 	// CountDocuments is how many documents a bucket holds. The server walks every
 	// document of the bucket to answer, so only --count asks.
 	CountDocuments(ctx context.Context, database, bucket string) (int64, error)
 	// DescribeBucket is the declaration in force of one bucket.
-	DescribeBucket(ctx context.Context, database, bucket string) (ringclient.BucketInfo, error)
+	DescribeBucket(ctx context.Context, database, bucket string) (ring.BucketInfo, error)
 }
 
 // ringPlanSource is the ring itself: one client, one line per method.
 type ringPlanSource struct {
-	client *ringclient.Client
+	client *ring.Client
 }
 
 // DataMembers reads the topology the entry node holds, which lists every member.
@@ -41,7 +41,7 @@ func (s ringPlanSource) DataMembers(ctx context.Context) (int, error) {
 }
 
 // ShowBuckets is one page of the buckets of database.
-func (s ringPlanSource) ShowBuckets(ctx context.Context, database string, page ringclient.PageRequest) (ringclient.BucketPage, error) {
+func (s ringPlanSource) ShowBuckets(ctx context.Context, database string, page ring.PageRequest) (ring.BucketPage, error) {
 	return s.client.ShowBuckets(ctx, database, page)
 }
 
@@ -51,7 +51,7 @@ func (s ringPlanSource) CountDocuments(ctx context.Context, database, bucket str
 }
 
 // DescribeBucket reads the declaration in force.
-func (s ringPlanSource) DescribeBucket(ctx context.Context, database, bucket string) (ringclient.BucketInfo, error) {
+func (s ringPlanSource) DescribeBucket(ctx context.Context, database, bucket string) (ring.BucketInfo, error) {
 	return s.client.DescribeBucket(ctx, database, bucket)
 }
 
@@ -130,7 +130,7 @@ func planListBuckets(ctx context.Context, source planDatabaseSource, database st
 	var names []string
 	var cursor []byte
 	for {
-		page, err := source.ShowBuckets(ctx, database, ringclient.PageRequest{Cursor: cursor})
+		page, err := source.ShowBuckets(ctx, database, ring.PageRequest{Cursor: cursor})
 		if err != nil {
 			return nil, fmt.Errorf("listing the buckets of database %q: %w", database, err)
 		}
@@ -150,7 +150,7 @@ func planListBuckets(ctx context.Context, source planDatabaseSource, database st
 // planKindFromDeclaration is one bucket as a kind: every declared field is
 // present in every document (a declaration says so), a field of a bucket's ids
 // is a reference, and a store field is a field that holds documents of its own.
-func planKindFromDeclaration(name string, declaration ringclient.BucketInfo, known map[string]bool) ModelKind {
+func planKindFromDeclaration(name string, declaration ring.BucketInfo, known map[string]bool) ModelKind {
 	kind := ModelKind{Name: name, Fields: []ModelField{{Name: "_id", Type: "string", PresentPermille: 1000, DistinctPermille: 1000}}}
 	for _, field := range declaration.Fields {
 		if field.Name == planBucketIDField {

@@ -27,7 +27,7 @@ const (
 )
 
 // peerHealth is what the replicator knows of one peer's answers. There is one per peer, never
-// per pair, bucket or store, and only for a peer that was ever marked or failed a send. The
+// per pair, bucket or store, and only for a peer that was marked, failed a send, or gave an applied ack. The
 // peer is suspect while now is before until. The record is guarded by Replicator.mu.
 type peerHealth struct {
 	until time.Time
@@ -67,13 +67,14 @@ func (r *Replicator) markSuspectLocked(peer string, now time.Time, cause string)
 	if now.Sub(h.lastMark) >= suspectForget {
 		h.strikes = 0
 	}
+	prevHold := holdAfter(h.strikes)
 	struck := false
 	if h.strikes == 0 || now.Sub(h.lastStrike) >= suspectBase {
 		h.strikes++
 		h.lastStrike = now
 		struck = true
 	}
-	hold := min(suspectBase<<min(h.strikes-1, 16), suspectMax)
+	hold := holdAfter(h.strikes)
 	h.until = now.Add(hold)
 	h.lastEvent, h.lastMark = now, now
 	switch {
@@ -82,10 +83,20 @@ func (r *Replicator) markSuspectLocked(peer string, now time.Time, cause string)
 		r.wakeSuspectLocked()
 		slog.Info(fmt.Sprintf("replication to %s is suspect: %s. Writes stop waiting for it for %s and answer applied_degraded without it; sends to it continue, and the mark clears when it acks, a probe sees it return or the cluster marks it active", peer, cause, hold),
 			"peer", peer, "reason", cause, "hold", hold.String())
-	case struck:
+	case struck && hold > prevHold:
+		// Past suspectMax the hold stops growing; a strike that leaves it unchanged says nothing new.
 		slog.Info(fmt.Sprintf("replication to %s is still suspect: %s. The hold is now %s", peer, cause, hold),
 			"peer", peer, "reason", cause, "hold", hold.String())
 	}
+}
+
+// holdAfter is the hold a peer with the given strikes gets: suspectBase, doubled per strike after
+// the first, capped at suspectMax. No strikes holds nothing.
+func holdAfter(strikes int) time.Duration {
+	if strikes == 0 {
+		return 0
+	}
+	return min(suspectBase<<min(strikes-1, 16), suspectMax)
 }
 
 // clearSuspectLocked ends a hold because the peer was seen answering. Strikes stay, so a peer

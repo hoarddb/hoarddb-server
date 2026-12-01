@@ -20,10 +20,16 @@ type catchUpPinNode struct {
 
 func newCatchUpPinNode(t *testing.T) *catchUpPinNode {
 	t.Helper()
+	return newCatchUpPinNodeWith(t, SeedOptions{})
+}
+
+// newCatchUpPinNodeWith is newCatchUpPinNode with the seed source's bounds set by the test.
+func newCatchUpPinNodeWith(t *testing.T, opt SeedOptions) *catchUpPinNode {
+	t.Helper()
 	state := cluster.ClusterState{Epoch: 3, StateSeq: 9, Members: []cluster.Member{
 		{ID: "n1", State: cluster.MemberActive}, {ID: "n2", State: cluster.MemberActive}, {ID: "j", State: cluster.MemberJoining}, {ID: "k", State: cluster.MemberJoining},
 	}, Databases: []cluster.Database{{Name: "app", ID: int64(t2DB), RF: 2}, {Name: "other", ID: int64(t2DB) + 1, RF: 2}}}
-	rig := newT2Rig(t, SeedOptions{})
+	rig := newT2Rig(t, opt)
 	source := newU32Node(t, "n1", nil)
 	node := &Node{
 		cfg: NodeConfig{NodeID: "n1"}, topology: NewClusterTopology("n1", c5Source{state: state}), handoff: &Handoff{},

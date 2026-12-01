@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hoarddb/hoarddb-go/ring"
 	serverconfig "github.com/hoarddb/hoarddb-server/config"
-	"github.com/hoarddb/hoarddb-server/ringclient"
 	"github.com/hoarddb/hoarddb-server/seed"
 	"github.com/hoarddb/hoarddb-server/seed/model"
 	"github.com/hoarddb/hoarddb-server/server"
@@ -21,7 +21,7 @@ import (
 const testPassword = "seed-test-password-1"
 
 // startServer runs one in-process hoarddb-server on a free local port and returns a client on it.
-func startServer(t *testing.T) *ringclient.Client {
+func startServer(t *testing.T) *ring.Client {
 	t.Helper()
 	reserved, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -48,7 +48,7 @@ func startServer(t *testing.T) *ringclient.Client {
 	t.Cleanup(func() { _ = service.Stop() })
 	dialContext, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	client, err := ringclient.Dial(dialContext, ringclient.Options{Addr: addr, User: "admin", Password: testPassword, Insecure: true})
+	client, err := ring.Dial(dialContext, ring.Options{Addr: addr, User: "admin", Password: testPassword, Insecure: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestSeedLoadsALayoutAndTwoDatabasesHoldTheSameData(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	client := startServer(t)
-	seeder := seed.New([]*ringclient.Client{client}, seed.Options{Workers: 16})
+	seeder := seed.New([]*ring.Client{client}, seed.Options{Workers: 16})
 	gen := ledgerLayout(t)
 	for _, database := range []string{"first", "second"} {
 		if _, err := seeder.Seed(ctx, gen, database, seed.NewProgress(nil)); err != nil {
@@ -111,7 +111,7 @@ func TestSeedRefusesABucketThatExistsAndNamesIt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	client := startServer(t)
-	seeder := seed.New([]*ringclient.Client{client}, seed.Options{Workers: 16})
+	seeder := seed.New([]*ring.Client{client}, seed.Options{Workers: 16})
 	gen := ledgerLayout(t)
 	if err := seeder.Check(ctx, gen, "demo"); err != nil {
 		t.Fatalf("a database that does not exist must pass the check: %v", err)
@@ -134,7 +134,7 @@ func TestSeedReusesADatabaseWhoseBucketsWereDropped(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	client := startServer(t)
-	seeder := seed.New([]*ringclient.Client{client}, seed.Options{Workers: 16})
+	seeder := seed.New([]*ring.Client{client}, seed.Options{Workers: 16})
 	gen := ledgerLayout(t)
 	if _, err := client.CreateDatabase(ctx, "emptied", 0); err != nil {
 		t.Fatal(err)
@@ -156,7 +156,7 @@ func TestSeedLoadsEveryLayoutIntoOneServer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	client := startServer(t)
-	seeder := seed.New([]*ringclient.Client{client}, seed.Options{Workers: 16})
+	seeder := seed.New([]*ring.Client{client}, seed.Options{Workers: 16})
 	for _, layout := range model.Layouts {
 		gen := smallLayout(t, layout)
 		database := "all_" + string(layout)

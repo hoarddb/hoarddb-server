@@ -811,21 +811,29 @@ func (p *Puller) register(ctx context.Context, key reconcileKey, source string, 
 			return transport.SeedAccept{}, p.waiting(key, source, detail, p.opt.BusyRetryAfter), false
 		}
 		left := time.Duration(busy.RetryAfterMs) * time.Millisecond
-		// The hint is when the oldest place frees if its holder stays silent, not when a place
-		// will: one may free sooner, so the pull asks again at its own busy interval and gives
-		// the hint as the longest wait. Waiting the hint itself would turn a stall the hold
-		// bounds into one it guarantees (BUG-0942). The floor keeps a hint of a few
-		// milliseconds from becoming a loop of registrations. The text names the source's key
-		// without a number: the hold and the places are the source's, which this side cannot read.
+		// The hint is when the source may give its longest-idle place away if that holder stays
+		// silent, not when a place will free: one may free sooner, so the pull asks again at its
+		// own busy interval and gives the hint as the longest wait. Waiting the hint itself
+		// would turn a wait the grace bounds into one it guarantees (BUG-0942). The floor keeps
+		// a hint of a few milliseconds from becoming a loop of registrations. The text names the
+		// source's key without its number: the hold and the places are the source's, which this
+		// side cannot read; the 15 s is seedEvictGrace, the same constant in every node.
 		after := p.opt.BusyRetryAfter
 		if left > 0 && left < after {
 			after = max(left, min(seedBusyAskFloor, p.opt.BusyRetryAfter))
 		}
 		if left <= 0 {
-			detail := fmt.Sprintf("%s is serving all of its seed places already (SEED_BUSY): other copies hold them, and one may have stopped mid-copy. It gave no wait figure; a place frees when its holder finishes or after the source's replication.seed_resume_hold_seconds. The pull asks again in %s. Run 'nodes' to see whether a member is down", source, after)
+			detail := fmt.Sprintf("%s is serving all of its seed places already (SEED_BUSY): other copies hold them, and one may have stopped mid-copy. It gave no wait figure; a place frees when its holder finishes, or goes to this pull once its holder has not called for %g s (sooner if the source's replication.seed_resume_hold_seconds is shorter). The pull asks again in %s. Run 'nodes' to see whether a member is down", source, seedEvictGrace.Seconds(), after)
 			return transport.SeedAccept{}, p.waiting(key, source, detail, after), false
 		}
-		detail := fmt.Sprintf("%s is serving all of its seed places already (SEED_BUSY): other copies hold them and have not called for a while, so a member may have stopped mid-copy. A place frees when its holder finishes or when the source's replication.seed_resume_hold_seconds runs out for the oldest holder; the longest wait is %g s. Run 'nodes' to see whether a member is down", source, left.Seconds())
+		if left > seedEvictGrace {
+			// A wait above the grace is the hold's: the source's places are held by receivers
+			// past their final chunk, or it is a build from before the grace. Naming the 15 s
+			// here would contradict the figure next to it.
+			detail := fmt.Sprintf("%s is serving all of its seed places already (SEED_BUSY): other copies hold them and are finishing their copies, or one stopped after its last chunk. A place frees when its holder finishes or when the source's replication.seed_resume_hold_seconds runs out for it; the longest wait is %g s. Run 'nodes' to see whether a member is down", source, left.Seconds())
+			return transport.SeedAccept{}, p.waiting(key, source, detail, after), false
+		}
+		detail := fmt.Sprintf("%s is serving all of its seed places already (SEED_BUSY): other copies hold them. A place frees when its holder finishes, or goes to this pull once its holder has not called for %g s (sooner if the source's replication.seed_resume_hold_seconds is shorter), as when a member stopped mid-copy; the longest wait is %g s. Run 'nodes' to see whether a member is down", source, seedEvictGrace.Seconds(), left.Seconds())
 		return transport.SeedAccept{}, p.waiting(key, source, detail, after), false
 	case transport.KindSeedRestart:
 		return transport.SeedAccept{}, p.sourceRestarted(key, source, reply), false
@@ -1358,13 +1366,19 @@ func (p *Puller) catchUp(ctx context.Context, key reconcileKey, source string, f
 
 // catchUpEnded is how an attempt ends when a catch-up fails. A horizon or a divergent answer
 // restarts the attempt on a fresh cut, a write the machine restarts ends it the same way, and any
-// other error waits and is asked again.
+// other error waits and is asked again; the wait after an EPOCH_FENCED refusal says what it means
+// for a seed.
 func (p *Puller) catchUpEnded(key reconcileKey, source string, err error) pullWait {
 	switch {
 	case errors.Is(err, ErrResetAndSeed):
 		return p.restartOnFreshCut(key, source)
 	case errors.Is(err, errRestartAttempt):
 		return pullWait{}
+	case catchUpFenced(err):
+		// The role check's refusal is one text for every caller and says nothing of seeds. A
+		// joining node is served this catch-up only as the receiver of a live seed pin, so for
+		// it the refusal usually means the pin is gone (BUG-0942).
+		return p.waiting(key, source, fmt.Sprintf("%v. If this node is joining, %s serves this last catch-up only while it keeps the pull's seed place, and the place may be gone: its replication.seed_resume_hold_seconds ran out while this node applied its buffered writes, or %s stopped being a source for the pair. The pull registers again and, if the place is gone, copies the pair again from the start", err, source, source))
 	}
 	return p.waiting(key, source, err.Error())
 }

@@ -7,7 +7,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // ringNearestArgs is the usage line of nearest's one argument, for refusals.
@@ -17,22 +17,22 @@ const ringNearestArgs = `{vector: <binary>, k: <n>, metric: "<metric>", field: "
 // of subtype 0, which the $binary literal makes; k, metric and field may be left out and then take
 // the client's defaults. Any other key is refused by name, so a misspelt member cannot run a default
 // query without a word.
-func (c ringStoreCall) nearestQueryOf() (ringclient.NearestQuery, error) {
+func (c ringStoreCall) nearestQueryOf() (ring.NearestQuery, error) {
 	if err := c.arity(ringNearestArgs, 1, 1); err != nil {
-		return ringclient.NearestQuery{}, err
+		return ring.NearestQuery{}, err
 	}
 	doc, err := c.document(0, ringNearestArgs)
 	if err != nil {
-		return ringclient.NearestQuery{}, err
+		return ring.NearestQuery{}, err
 	}
-	var query ringclient.NearestQuery
+	var query ring.NearestQuery
 	hasVector := false
 	for _, entry := range doc {
 		switch entry.Key {
 		case "vector":
 			binary, ok := entry.Value.(primitive.Binary)
 			if !ok || binary.Subtype != 0 {
-				return ringclient.NearestQuery{}, c.badArguments(ringNearestArgs,
+				return ring.NearestQuery{}, c.badArguments(ringNearestArgs,
 					`takes a binary here: write the vector as {"$binary": {"base64": "<base64>", "subType": "00"}}`)
 			}
 			query.Vector = binary.Data
@@ -40,29 +40,29 @@ func (c ringStoreCall) nearestQueryOf() (ringclient.NearestQuery, error) {
 		case "k":
 			k, ok := entry.Value.(int64)
 			if !ok || k < 1 || k > 100 {
-				return ringclient.NearestQuery{}, c.badArguments(ringNearestArgs, "takes k from 1 to 100")
+				return ring.NearestQuery{}, c.badArguments(ringNearestArgs, "takes k from 1 to 100")
 			}
 			query.K = int(k)
 		case "metric":
 			metric, ok := entry.Value.(string)
 			if !ok || !slices.Contains([]string{"cosine", "dot", "l2"}, metric) {
-				return ringclient.NearestQuery{}, c.badArguments(ringNearestArgs, "takes metric cosine, dot or l2")
+				return ring.NearestQuery{}, c.badArguments(ringNearestArgs, "takes metric cosine, dot or l2")
 			}
 			query.Metric = metric
 		case "field":
 			field, ok := entry.Value.(string)
 			if !ok || field == "" {
-				return ringclient.NearestQuery{}, c.badArguments(ringNearestArgs,
+				return ring.NearestQuery{}, c.badArguments(ringNearestArgs,
 					"takes field as a non-empty string, the name of the element field that holds the vector")
 			}
 			query.Field = field
 		default:
-			return ringclient.NearestQuery{}, c.badArguments(ringNearestArgs,
+			return ring.NearestQuery{}, c.badArguments(ringNearestArgs,
 				fmt.Sprintf("takes vector, k, metric and field, and %q is not one of them", terminalSafe(entry.Key)))
 		}
 	}
 	if !hasVector {
-		return ringclient.NearestQuery{}, c.badArguments(ringNearestArgs, "needs the vector: {vector: <binary>}")
+		return ring.NearestQuery{}, c.badArguments(ringNearestArgs, "needs the vector: {vector: <binary>}")
 	}
 	return query, nil
 }
@@ -70,7 +70,7 @@ func (c ringStoreCall) nearestQueryOf() (ringclient.NearestQuery, error) {
 // nearestLines renders a nearest result, best first: the score to six places, the key when the store
 // has keys, then the element as stored (the same text list prints). Elements that lack the field are
 // counted, not printed, and one line says how many; an empty result says so rather than printing nothing.
-func (s *RingSession) nearestLines(c ringStoreCall, result ringclient.NearestResult, field string) ([]string, error) {
+func (s *RingSession) nearestLines(c ringStoreCall, result ring.NearestResult, field string) ([]string, error) {
 	if len(result.Scores) != len(result.Elements) {
 		return nil, fmt.Errorf("the nearest answer holds %d elements and %d scores, one score per element is expected; "+
 			"the server and this client disagree, so update whichever is older", len(result.Elements), len(result.Scores))

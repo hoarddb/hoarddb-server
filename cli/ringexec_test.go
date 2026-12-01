@@ -10,8 +10,8 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 func u52Session() (*RingSession, *u52Fake) {
@@ -297,12 +297,12 @@ func TestListFilterLimitAndCursorHint(t *testing.T) {
 	u52Want(t, got, "(no documents)")
 }
 
-// TestExitStatusPerCode: every ring code exits with cluster.Code.Exit, a parse error with 2,
+// TestExitStatusPerCode: every ring code exits with ringwire.Code.Exit, a parse error with 2,
 // and a lost connection with 8.
 func TestExitStatusPerCode(t *testing.T) {
-	for _, code := range cluster.Codes() {
+	for _, code := range ringwire.Codes() {
 		session, fake := u52Session()
-		fake.failures["CreateDatabaseWithStorage"] = &ringclient.Error{Code: code, Message: "server text names the fix"}
+		fake.failures["CreateDatabaseWithStorage"] = &ring.Error{Code: code, Message: "server text names the fix"}
 		_, err := u52Run(session, "create database app")
 		var failed *RingError
 		if !errors.As(err, &failed) {
@@ -754,12 +754,12 @@ func TestOfNeedsABucketName(t *testing.T) {
 // request it was sent.
 type expandAPI struct {
 	*u52Fake
-	sent *[]ringclient.PageRequest
+	sent *[]ring.PageRequest
 }
 
 type expandHandle struct {
 	RingBucket
-	sent *[]ringclient.PageRequest
+	sent *[]ring.PageRequest
 }
 
 func (a expandAPI) Bucket(database, name string) RingBucket {
@@ -780,17 +780,17 @@ func expandedAnswer(label string, found bool, name string) bson.Raw {
 	return raw
 }
 
-func (h expandHandle) List(_ context.Context, _ any, page ringclient.PageRequest) (ringclient.EntryPage, error) {
+func (h expandHandle) List(_ context.Context, _ any, page ring.PageRequest) (ring.EntryPage, error) {
 	*h.sent = append(*h.sent, page)
 	first, _ := bson.Marshal(bson.D{{Key: "_id_", Value: "m1"}, {Key: "Author", Value: "ada"}})
 	second, _ := bson.Marshal(bson.D{{Key: "_id_", Value: "m2"}, {Key: "Author", Value: "ghost"}})
-	return ringclient.EntryPage{Entries: []ringclient.Entry{{ID: "m1", Body: first}, {ID: "m2", Body: second}},
+	return ring.EntryPage{Entries: []ring.Entry{{ID: "m1", Body: first}, {ID: "m2", Body: second}},
 		Expanded: []bson.Raw{expandedAnswer("Author", true, "Ada"), expandedAnswer("Author", false, "")}, Served: "owner"}, nil
 }
 
 // TestListExpandPrintsAnExpandedAndAMissingRow: [GUARD a gone user reads (not found), never an empty object].
 func TestListExpandPrintsAnExpandedAndAMissingRow(t *testing.T) {
-	var sent []ringclient.PageRequest
+	var sent []ring.PageRequest
 	session := NewRingSession(expandAPI{u52Fake: newU52Fake(), sent: &sent})
 	got, err := u52Run(session, "create database app", "use app", "create bucket Message { Author string, Text string }",
 		`db.Message.list({expand: {Author: "User"}, local: true})`)
@@ -809,7 +809,7 @@ func TestListExpandPrintsAnExpandedAndAMissingRow(t *testing.T) {
 
 // TestExpandRefusalsSayWhatToWrite: [GUARD a bad expand is a parse error with a statement that works].
 func TestExpandRefusalsSayWhatToWrite(t *testing.T) {
-	var sent []ringclient.PageRequest
+	var sent []ring.PageRequest
 	session := NewRingSession(expandAPI{u52Fake: newU52Fake(), sent: &sent})
 	for _, statement := range []string{`db.Message.list({expand: 5})`, `db.Message.list({expand: {Author: false}})`, `db.Message.list({where: {Name: "Ada"}})`} {
 		_, err := u52Run(session, "create database app", "use app", statement)
@@ -825,7 +825,7 @@ func TestExpandRefusalsSayWhatToWrite(t *testing.T) {
 // TestExpandTextWritesTheOptionsBackForAMoreLine: [GUARD the more: hint keeps fields and bucket,
 // so following it reads the same expansion].
 func TestExpandTextWritesTheOptionsBackForAMoreLine(t *testing.T) {
-	for want, request := range map[string]ringclient.ExpandRequest{
+	for want, request := range map[string]ring.ExpandRequest{
 		"true":               {},
 		`"User"`:             {Bucket: "User"},
 		`"ref.User"`:         {Database: "ref", Bucket: "User"},
@@ -836,7 +836,7 @@ func TestExpandTextWritesTheOptionsBackForAMoreLine(t *testing.T) {
 			t.Errorf("ringExpandOneText(%+v) = %s, want %s", request, got, want)
 		}
 	}
-	if got := ringExpandText([]ringclient.ExpandRequest{{Field: "Author", Fields: []string{"Name"}}}); got != `{Author: {fields: ["Name"]}}` {
+	if got := ringExpandText([]ring.ExpandRequest{{Field: "Author", Fields: []string{"Name"}}}); got != `{Author: {fields: ["Name"]}}` {
 		t.Errorf("ringExpandText = %s", got)
 	}
 }

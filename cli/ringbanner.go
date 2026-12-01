@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 	"github.com/hoarddb/hoarddb-server/server"
 )
 
@@ -36,7 +36,7 @@ type ringBannerRows struct {
 
 // ringBannerFacts maps a describe_node reply into the facts the shared box draws. Every string the server
 // chose is made safe for a terminal here, so the drawer only sees printable text.
-func ringBannerFacts(node ringclient.NodeDescription, who ringBannerWho) bannerFacts {
+func ringBannerFacts(node ring.NodeDescription, who ringBannerWho) bannerFacts {
 	rows := &ringBannerRows{
 		Node:   terminalSafe(node.NodeID),
 		Single: node.Members <= 1,
@@ -95,7 +95,7 @@ func ringBannerFacts(node ringclient.NodeDescription, who ringBannerWho) bannerF
 }
 
 // ringBannerHost reuses the machine rows of v1.0, which read a server.HealthHost.
-func ringBannerHost(host *ringclient.HostDescription) *server.HealthHost {
+func ringBannerHost(host *ring.HostDescription) *server.HealthHost {
 	out := &server.HealthHost{
 		CPUs:             int(host.CPUs),
 		HostCPUs:         int(host.HostCPUs),
@@ -157,7 +157,7 @@ func (s *RingSession) now() time.Time {
 
 // bannerBox asks the node about itself and draws the box. The node is returned so the greeting can tell
 // whether it is serving. Any error means the node cannot be asked.
-func (s *RingSession) bannerBox(ctx context.Context, theme *Theme) (string, ringclient.NodeDescription, error) {
+func (s *RingSession) bannerBox(ctx context.Context, theme *Theme) (string, ring.NodeDescription, error) {
 	ctx, cancel := context.WithTimeout(ctx, ringNameCall)
 	defer cancel()
 	node, err := s.api.DescribeNode(ctx)
