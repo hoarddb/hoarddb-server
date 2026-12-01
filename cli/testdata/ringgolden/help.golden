@@ -30,6 +30,7 @@ hoardDB Query Language (HQL) — Every Statement
 
 Schema Management:
   create database <name> [{ <options> }]        Make a database.
+  alter database <name> { <options> }           Change its replication factor.
   create bucket <name> [in <db>] { <Field> <type>, … }  Declare a bucket.
   alter bucket <name> [in <db>] { add <Field> <type>, … }  Add or drop fields.
   drop bucket <name> [in <db>]                  Drop a bucket.
@@ -84,8 +85,7 @@ Session Commands:
   exit                                          Leave; quit works too.
 
 Not available yet:
-  alter database, drop database, leave, remove-node, show placement,
-  show replication
+  drop database, leave, remove-node, show placement, show replication
 [h]oardDB> help create
 create — make a database or a bucket
 ====================================

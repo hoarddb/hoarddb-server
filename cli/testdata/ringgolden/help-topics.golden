@@ -30,9 +30,19 @@ Also: help create user.
 Next: use app, then db.User.insert({_id_: "ada", Name: "Ada"})
 
 ##### help alter
-alter — change a bucket or a user
-=================================
+alter — change a database, a bucket or a user
+=============================================
 
+Change its replication factor:
+  alter database <name> { <options> }
+
+  alter database app { replication_factor: 2 }
+
+  Raise a database's replication factor; the new copies are made in the
+  background and 'describe database' shows how many are ready. Lowering is
+  not available yet.
+
+Add or drop fields:
   alter bucket <name> [in <db>] { add <Field> <type>, … }
 
   alter bucket User { add Email string, drop Age }
@@ -49,7 +59,7 @@ alter — change a bucket or a user
   Like SQL ALTER TABLE ADD COLUMN and DROP COLUMN, except an add costs
   nothing however many rows there are.
 
-Also: help alter database, help alter user, help alter user roles.
+Also: help alter user, help alter user roles.
 
 Next: describe bucket User, to see the fields now in force
 
@@ -738,6 +748,7 @@ hoardDB Query Language (HQL) — Every Statement
 
 Schema Management:
   create database <name> [{ <options> }]        Make a database.
+  alter database <name> { <options> }           Change its replication factor.
   create bucket <name> [in <db>] { <Field> <type>, … }  Declare a bucket.
   alter bucket <name> [in <db>] { add <Field> <type>, … }  Add or drop fields.
   drop bucket <name> [in <db>]                  Drop a bucket.
@@ -792,8 +803,7 @@ Session Commands:
   exit                                          Leave; quit works too.
 
 Not available yet:
-  alter database, drop database, leave, remove-node, show placement,
-  show replication
+  drop database, leave, remove-node, show placement, show replication
 
 ##### help create database
 create database — make a database
@@ -814,7 +824,11 @@ alter database — change its replication factor
 
   alter database <name> { <options> }
 
-  Not available yet.
+  alter database app { replication_factor: 2 }
+
+  Raise a database's replication factor; the new copies are made in the
+  background and 'describe database' shows how many are ready. Lowering is
+  not available yet.
 
 ##### help drop database
 drop database — drop a database

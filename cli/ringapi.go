@@ -15,6 +15,9 @@ type RingAPI interface {
 	// CreateDatabaseWithStorage creates a database; rf 0 leaves the replication factor to the server and
 	// storage "" is disk.
 	CreateDatabaseWithStorage(ctx context.Context, name string, rf int32, storage string) (ringclient.DatabaseInfo, error)
+	// AlterDatabase raises a database's replication factor; the copies are made in the background, and
+	// the answer says how many are ready and what the factor was.
+	AlterDatabase(ctx context.Context, database string, rf int32) (ringclient.DatabaseAlter, error)
 	// CreateBucket declares a bucket and every field.
 	CreateBucket(ctx context.Context, database, name string, fields []ringclient.FieldDecl) (ringclient.BucketInfo, error)
 	// CreateBucketExpiring is CreateBucket for a bucket with an expiry: expireField is the datetime field

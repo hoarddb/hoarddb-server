@@ -106,9 +106,11 @@ func TestLiveHelpExamplesRun(t *testing.T) {
 		// with no cluster, which refuses them by design; TestRingJoinTranscript runs join and promote
 		// against real cluster members and cluster/harness runs replace-node (BUG-0870). A single
 		// node holds no seeding record, so seeding retry and seeding forget are SEED_NOT_HELD by
-		// design; the cluster harness runs them.
+		// design; the cluster harness runs them. A raise needs a second data node and three voters,
+		// which one node cannot be, so alter database is refused here by design too
+		// (cluster/harness/alter_rf_test.go runs it against a cluster).
 		if form.Unavailable || form.Group == "Users" || form.Verb == "join" || form.Verb == "promote" || form.Verb == "replace-node" ||
-			form.Verb == "seeding retry" || form.Verb == "seeding forget" {
+			form.Verb == "seeding retry" || form.Verb == "seeding forget" || form.Verb == "alter database" {
 			continue
 		}
 		for _, example := range u82ExampleTexts(form) {
@@ -354,6 +356,10 @@ func TestHelpFitsItsSizes(t *testing.T) {
 			limit = 34
 		case "create":
 			// The page held 30 lines before the aggregate example and the index entry joined it (2 lines).
+			limit = 32
+		case "alter":
+			// The page held 30 lines while alter database was not a statement; it is one now, and its
+			// block (a heading, its syntax, one example and the paragraph) is 9 lines.
 			limit = 32
 		case "all":
 			continue

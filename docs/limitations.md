@@ -38,9 +38,11 @@ under "Not available yet" the ones that parse and are refused.
   [Indexes](indexes.md) shows a keyed lookup that does not scan.
 - **Dropping asks for no confirmation.** `drop bucket` runs at once, with no prompt
   and no `--yes`. `drop database` is not available yet.
-- **`alter database` is not available yet.** A database is created with
-  `create database app` (one copy) or `create database app { replication_factor: n }`,
-  and its factor cannot be changed afterwards.
+- **A database's copies can be raised, not lowered.** A database is created with
+  `create database app` (one copy) or `create database app { replication_factor: n }`.
+  `alter database app { replication_factor: n }` raises the factor and copies the data in
+  the background; a lower factor is refused in this build, so a database that needs fewer
+  copies is dumped, created again and restored.
 - **A cluster whose database keeps one copy cannot grow in place.** A data node joins only while
   every database has two copies or more, and a second copy needs a second data node, so one data
   node plus witnesses cannot reach two copies by itself. The way today is to dump the database

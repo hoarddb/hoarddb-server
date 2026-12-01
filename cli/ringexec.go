@@ -175,9 +175,7 @@ func (s *RingSession) run(ctx context.Context, st Statement) (RingOutput, error)
 	case "create bucket":
 		return s.createBucket(ctx, st)
 	case "alter database":
-		if _, storage := st.Arg("storage"); storage {
-			return RingOutput{}, ringRefusal("", "%s", alterStorageRefusal(ringText(st, "database")))
-		}
+		return s.alterDatabase(ctx, st)
 	case "alter bucket":
 		return s.alterBucket(ctx, st)
 	case "drop bucket":
@@ -308,6 +306,39 @@ func (s *RingSession) createDatabase(ctx context.Context, st Statement) (RingOut
 		created,
 		"Next: use "+name,
 		"Then: create bucket <name> { Name string, Purchases fifoStore }   (declare every field)"), nil
+}
+
+// alterDatabase raises a database's replication factor and prints what the build doc words: the OK
+// line with the factor before it, then how much copying is left and where to follow it. A storage
+// member is refused first, because a database keeps the store it was created with; a factor outside
+// the wire's int32 is refused before the request, as create database refuses it; a lower factor is
+// the server's own refusal, which names the fix, so it is passed on unchanged.
+func (s *RingSession) alterDatabase(ctx context.Context, st Statement) (RingOutput, error) {
+	database := ringText(st, "database")
+	if _, storage := st.Arg("storage"); storage {
+		return RingOutput{}, ringRefusal("", "%s", alterStorageRefusal(database))
+	}
+	// The grammar requires the braces and refuses them empty, so a statement that reaches here names
+	// a factor; a 0 would read as "omit" on the wire and take the server's default instead.
+	rfArg, _ := st.Arg("rf")
+	if rfArg.Int < 1 || rfArg.Int > math.MaxInt32 {
+		return RingOutput{}, ringRefusal("INVALID_ARGUMENT", "%s", ringCopiesOutOfRange(strconv.FormatInt(rfArg.Int, 10)))
+	}
+	altered, err := s.api.AlterDatabase(ctx, database, int32(rfArg.Int))
+	if err != nil {
+		return RingOutput{}, err
+	}
+	if altered.RF == altered.WasRF {
+		return ringLines(fmt.Sprintf("OK  database %s already has replication_factor %d", database, altered.RF)), nil
+	}
+	lines := []string{fmt.Sprintf("OK  altered database %s: replication_factor %d (was %d)", database, altered.RF, altered.WasRF)}
+	if altered.CopiesTotal > 0 {
+		lines = append(lines, fmt.Sprintf("Copying in the background: %d of %d slot copies ready. Run 'describe database %s' to follow it.",
+			altered.CopiesReady, altered.CopiesTotal, database))
+	} else {
+		lines = append(lines, fmt.Sprintf("Copying in the background. Run 'describe database %s' to follow it.", database))
+	}
+	return ringLines(lines...), nil
 }
 
 // alterStorageRefusal names the fix for a storage member of alter database: a database keeps the store

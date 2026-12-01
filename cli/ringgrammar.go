@@ -317,7 +317,7 @@ var ringDBPage = ringIndexPage{
 // whose Short would read badly as a heading.
 var ringTopicTitles = map[string]string{
 	"create": "make a database or a bucket", "show": "list what exists", "describe": "look at a database or a bucket",
-	"alter": "change a bucket or a user", "drop": "delete a bucket or a user", "user": "look at users", "set": "change how results print",
+	"alter": "change a database, a bucket or a user", "drop": "delete a bucket or a user", "user": "look at users", "set": "change how results print",
 	"help": "find a statement", "seeding": "restart or forget a slot's pull", "list": "read many, a page at a time", "count": "how many", "get": "read one",
 }
 
@@ -428,9 +428,9 @@ var ringForms = []ringForm{
 		Examples: []ringExample{{"create database app", "One copy (this node's default)."},
 			{"create database app { replication_factor: 1 }", "Say how many copies."}},
 		Fixes: []string{"create database <name>", "create database <name> { storage: disk }"}},
-	{Verb: "alter database", Short: "Change its replication factor.", Unavailable: true, Group: "Schema", Spec: "conventions 17; queries 5",
+	{Verb: "alter database", Short: "Change its replication factor.", Group: "Schema", Spec: "conventions 17; queries 5",
 		Pattern:  []ringElem{rLit("alter"), rLit("database"), rArg("database", kDatabase, "<name>"), rArg("options", kDatabaseOptions, "{ <options> }")},
-		Long:     "Change a database's replication factor; copies are pulled in the background.",
+		Long:     "Raise a database's replication factor; the new copies are made in the background and 'describe database' shows how many are ready. Lowering is not available yet.",
 		Examples: exs("alter database app { replication_factor: 2 }"),
 		Fixes:    []string{"alter database <db> { replication_factor: <n> }"}},
 	{Verb: "drop database", Short: "Drop a database.", Unavailable: true, Group: "Schema", Spec: "conventions 17; queries 5",

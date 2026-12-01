@@ -188,8 +188,7 @@ var u51KnownBadFixes = map[string]string{}
 
 // u80UnavailableQuotedFixes are the commands refusal texts quote whose statements parse but
 // are refused in ring mode (Unavailable forms). It is the known gap of the quoted-fix guard.
-const u80UnavailableQuotedFixes = "alter database <db> { replication_factor: <n> } | " +
-	"leave <voter> | remove-node <dead voter> | remove-node <node> | " +
+const u80UnavailableQuotedFixes = "leave <voter> | remove-node <dead voter> | remove-node <node> | " +
 	"show placement for <id> in <db>.<bucket> | " +
 	"show replication for <db>.<bucket> slot <slot> | show replication for <db>._buckets slot <slot>"
 
@@ -694,13 +693,14 @@ func TestCompletionOfNames(t *testing.T) {
 		"alter bucket User { add Email ": {"string", "fifoStore", "int"},
 		"drop bucket ":                   {"Order", "User"},
 		"drop bucket User in ":           {"app", "shop"},
+		"alter database ":                {"app", "shop"},
 	}
 	// join and promote run in ring mode since b8e4c72d7, so promote completes the member names; the
 	// statements below still have no wire request.
 	if got := CompleteWith(src, "promote ", "app"); !u51Contains(got, "node-a") || !u51Contains(got, "node-b") {
 		t.Errorf("completion of \"promote \" lacks the members; got %v", got)
 	}
-	for _, prefix := range []string{"alter database ", "drop database "} {
+	for _, prefix := range []string{"drop database "} {
 		if got := CompleteWith(src, prefix, "app"); len(got) != 0 {
 			t.Errorf("completion of %q offers %v, but the statement is not available in ring mode", prefix, got)
 		}
@@ -1010,6 +1010,29 @@ func TestAlterDatabaseParsesTheSameOptions(t *testing.T) {
 	}
 	if _, err := Parse("alter database app { replication_factor: 2 }", ""); err != nil {
 		t.Errorf("the old alter form no longer parses: %v", err)
+	}
+}
+
+// TestAlterDatabaseIsAnAvailableForm: alter database parses with its options like create database
+// does, and it is a form ring mode runs: help all lists it, Tab offers the options, and it is out of
+// the "Not available yet" list.
+func TestAlterDatabaseIsAnAvailableForm(t *testing.T) {
+	st, err := Parse("alter database app { replication_factor: 2 }", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := formOf(t, st)
+	if form.Unavailable {
+		t.Fatalf("alter database is marked Unavailable: help and Tab leave it out and running it is refused")
+	}
+	if rf, ok := st.Arg("rf"); !ok || rf.Int != 2 {
+		t.Fatalf("the options region did not reach an rf argument: %+v", st.Args)
+	}
+	if !ringHelpListsSyntax(HelpAll(), form.Syntax()) {
+		t.Errorf("help all does not list %q", form.Syntax())
+	}
+	if got := CompleteWith(u51Source{}, "alter database app { ", ""); !u51Contains(got, "replication_factor") {
+		t.Errorf("completion inside the options lacks replication_factor; got %v", got)
 	}
 }
 

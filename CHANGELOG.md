@@ -109,8 +109,10 @@ one by one), no per-bucket metric, nothing O(buckets), and no membership path to
 - **A raise of a database's copies is checked by the cluster itself.** The `alter_database` request raises a database's
 replication factor (raise only; a lower factor is refused), is accepted on any member, and is refused for a factor the cluster
 cannot hold, while a member is down or leaving, while a joining member holds pairs, and while the copies in force are still
-being made. `describe_database` reports `copies_ready` of `copies_total`, and the CLI's `describe database` prints them as
-`Copies`. The `alter database` statement itself is not available yet.
+being made. `describe_database` reports `copies_ready` of `copies_total`, and the CLI's `describe database` prints them as `Copies`. The CLI's
+`alter database app { replication_factor: 2 }` raises it from the prompt, prints the factor before it and how many copies are
+ready, and says where to follow them (`describe database app`); a `storage` member is refused with the dump-and-restore
+sentence, and a lower factor is the server's refusal.
 
 - **`join` works on a cluster that holds data.** It used to be refused once any database existed. The new node now
 copies the pairs it will own from the members that hold them (a pair is one slot of one database), the leader activates

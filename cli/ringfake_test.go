@@ -319,6 +319,33 @@ func (f *u52Fake) DescribeDatabase(ctx context.Context, database string, page ri
 		Buckets: buckets.Buckets, More: buckets.More, Cursor: buckets.Cursor}, nil
 }
 
+// AlterDatabase mirrors the server's raise: a factor in force is a no-op, a lower factor is refused
+// with the sentence of the build doc, and a raise leaves every slot copy to be pulled (0 ready of
+// 16384). The reply carries the factor before it, so the CLI can word 'was'.
+func (f *u52Fake) AlterDatabase(_ context.Context, database string, rf int32) (ringclient.DatabaseAlter, error) {
+	if err := f.fail("AlterDatabase"); err != nil {
+		return ringclient.DatabaseAlter{}, err
+	}
+	was, ok := f.databases[database]
+	if !ok {
+		return ringclient.DatabaseAlter{}, &ringclient.Error{Code: cluster.CodePermissionDenied, Message: "this session cannot run that command"}
+	}
+	if rf < was {
+		return ringclient.DatabaseAlter{}, &ringclient.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
+			"database %q has replication factor %d, and lowering it is not available yet: dropping a copy can drop the only copy of recent writes while any copy is behind. Nothing was changed. The factor can only be raised in this build",
+			database, was)}
+	}
+	if rf > was {
+		f.databases[database] = rf
+		if f.copies == nil {
+			f.copies = map[string][2]int32{}
+		}
+		f.copies[database] = [2]int32{0, 16384}
+	}
+	return ringclient.DatabaseAlter{ID: 0x10, RF: rf, WasRF: was,
+		CopiesReady: f.copies[database][0], CopiesTotal: f.copies[database][1]}, nil
+}
+
 func (f *u52Fake) Bucket(database, name string) RingBucket {
 	return &u52Handle{fake: f, database: database, name: name}
 }
