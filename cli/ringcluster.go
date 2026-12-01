@@ -114,6 +114,12 @@ func (s *RingSession) clusterStatus(ctx context.Context) (RingOutput, error) {
 	}
 	facts := []fact{{"Node", name}, {"Epoch", fmt.Sprint(node.Epoch)}, {"Leader", leader}, {"Serving", ringServing(node.Serving)},
 		{"Voters", fmt.Sprintf("%d of %d members", node.Voters, node.Members)}}
+	if node.KeyID != "" {
+		facts = append(facts, fact{"Key id", terminalSafe(node.KeyID)})
+	}
+	if node.ClusterIdentity != "" {
+		facts = append(facts, fact{"Cluster identity", terminalSafe(node.ClusterIdentity)})
+	}
 	if node.StateRange != "" {
 		facts = append(facts, fact{"State version", terminalSafe(node.StateRange)})
 	}

@@ -108,12 +108,17 @@ var (
 	ringCursor   = regexp.MustCompile(`(cursor:? "?)[0-9a-f]{20,}`)
 )
 
+// ringKeyID matches a key id, SHA256: and 64 hex digits.
+var ringKeyID = regexp.MustCompile(`SHA256:[0-9a-f]{64}`)
+
 func ringNormalise(transcript, addr string) string {
 	transcript = strings.ReplaceAll(transcript, addr, "<ADDR>")
 	transcript = ringLoopback.ReplaceAllString(transcript, "<ADDR>")
 	transcript = ringLeaseID.ReplaceAllString(transcript, "<LEASE-ID>")
 	transcript = ringBucketID.ReplaceAllString(transcript, "<BUCKET-ID.....>")
 	transcript = ringCursor.ReplaceAllString(transcript, "${1}<CURSOR>")
+	// A node's key and its cluster's anchor are minted at its first start, so they differ on every run.
+	transcript = ringKeyID.ReplaceAllString(transcript, "SHA256:<KEY-ID>")
 	return transcript
 }
 

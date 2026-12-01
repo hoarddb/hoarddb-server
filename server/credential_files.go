@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/clusterpepper"
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/sealed"
@@ -123,8 +124,21 @@ var (
 		},
 	}
 
+	// clusterAnchorCredential is the private half of the cluster's anchor key (replication
+	// admission spec 4.14), on the one node that founded the cluster. Nothing reads it after the
+	// founding but a forced recovery, and nothing can make it again.
+	clusterAnchorCredential = credentialFile{
+		relPath: cluster.AnchorFileName, purpose: sealed.PurposeClusterAnchor, identity: "cluster-anchor",
+		restore: "Restore cluster.anchor.key from a backup of this node's own data directory: a sealed copy opens only on the node that sealed it. " +
+			"The cluster runs without the file; it is needed only to recover the cluster when a majority of its voters is lost",
+		checkPlaintext: func(contents []byte) error {
+			_, err := cluster.DecodeAnchorFile(contents)
+			return err
+		},
+	}
+
 	// credentialFiles is every credential file, in the order a start seals them.
-	credentialFiles = []credentialFile{authKeyCredential, clusterTokenCredential, tlsKeyCredential, clusterPepperCredential}
+	credentialFiles = []credentialFile{authKeyCredential, clusterTokenCredential, tlsKeyCredential, clusterPepperCredential, clusterAnchorCredential}
 )
 
 // path is the file's location under dataDir.

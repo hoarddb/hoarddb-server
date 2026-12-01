@@ -80,6 +80,9 @@ var ringLegacyOpcode = map[wire.RingClass]transport.Opcode{
 	wire.RingClassSeedingStatus: transport.OpListNodes,
 	wire.RingClassSeedingRetry:  transport.OpMigrate,
 	wire.RingClassSeedingForget: transport.OpMigrate,
+	// alter_database raises the copies of a database on every member: node-wide spend, so the
+	// legacy migrate's rule, cluster-manager on every database (owner ruling 2026-11-23).
+	wire.RingClassAlterDatabase: transport.OpMigrate,
 	// The user commands stand for the legacy user opcodes, which opRules gives user-manager with no
 	// database; all seven are ruled by authorizeUnscoped (ring_authz_users.go). This reads the
 	// legacy table and adds no legacy opcode; the ring authorization table (legacy-deletion-build.md
@@ -223,10 +226,10 @@ func authorizeIdentity(ctx context.Context) error {
 	return err
 }
 
-// ringSeedingOpcode is the legacy node operation a seeding class stands for.
+// ringSeedingOpcode is the legacy node operation a seeding class, or alter_database, stands for.
 func ringSeedingOpcode(class wire.RingClass) (transport.Opcode, bool) {
 	switch class {
-	case wire.RingClassSeedingStatus, wire.RingClassSeedingRetry, wire.RingClassSeedingForget:
+	case wire.RingClassSeedingStatus, wire.RingClassSeedingRetry, wire.RingClassSeedingForget, wire.RingClassAlterDatabase:
 		return ringLegacyOpcode[class], true
 	}
 	return 0, false

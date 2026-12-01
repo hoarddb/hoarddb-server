@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"net"
@@ -19,6 +20,14 @@ import (
 // with them: the ring node keeps its own raft, badger and wal directories under it, so the
 // legacy layout checks and the legacy store never see its files.
 const ringDirName = "ring"
+
+// RefuseFinalizedRing refuses a data directory whose ring a later release finalized, reading files
+// only. The start runs it before the node store, the keys or any credential file is opened or
+// written, so the refusal leaves every file under the data directory as it was (rolling-upgrades
+// contract G8): the node store is opened before the ring, and its Badger rewrites files at open.
+func RefuseFinalizedRing(cfg *config.Config) error {
+	return wire.RefuseFinalizedRingDir(filepath.Join(cfg.Storage.DataDir, ringDirName))
+}
 
 // advertiseFor is the data address a cluster node commits, and empty for a node that is not
 // in cluster mode: a one-voter node has no peers to tell.
@@ -52,11 +61,14 @@ func ringNodeConfig(cfg *config.Config) wire.NodeConfig {
 		BlockCacheMB:   blockCacheMB,
 		IndexCacheMB:   indexCacheMB,
 
+		DocumentCacheMB: cfg.Storage.DocumentCacheMB,
+
 		ReclaimKeysPerSecond: cfg.Storage.ReclaimKeysPerSecond,
 		RetentionCheck:       time.Duration(cfg.Replication.RetentionCheckSeconds) * time.Second,
 		NearestMaxElements:   cfg.Query.NearestMaxElements,
 		GuardObserved:        observeGuard,
 		DrainObserved:        observeDrain,
+		StoreManyObserved:    observeStoreMany,
 	}
 }
 
@@ -73,6 +85,16 @@ func ringWALMode(cfg *config.Config) walModeResolution {
 func (qs *Service) ringNodeSettings() (wire.NodeConfig, net.Listener, error) {
 	nodeCfg := ringNodeConfig(qs.config)
 	nodeCfg.StorageNames = qs.core.storageDirs()
+	// The node's own key is the key of its serving certificate: the cluster commits its public
+	// half, in cluster mode and out of it, so a node that later gains peers is already known by
+	// the key it serves with. The anchor a founding node mints is kept beside the other
+	// credential files and sealed like them.
+	nodeKey, isEd25519 := qs.tlsCfg.Certificates[0].PrivateKey.(ed25519.PrivateKey)
+	if !isEd25519 {
+		return wire.NodeConfig{}, nil, fmt.Errorf("this node's serving key is %T, and a node key is an ed25519 key: move keys/server.key and keys/server.crt aside and start the node to generate one", qs.tlsCfg.Certificates[0].PrivateKey)
+	}
+	nodeCfg.NodeKey = nodeKey
+	nodeCfg.Anchor = clusterAnchorFile{keys: qs.core.credentials, dataDir: qs.config.Storage.DataDir}
 	// Set only when the mode seals: a nil *ringAtRest in the interface would not read as nil.
 	if qs.core.ringAtRest != nil {
 		nodeCfg.AtRest = qs.core.ringAtRest
@@ -92,6 +114,10 @@ func (qs *Service) ringNodeSettings() (wire.NodeConfig, net.Listener, error) {
 	// (ring user store spec 5.4). A witness keeps none; the node does not read it there.
 	options.Pepper = newClusterPepperFile(qs.core.credentials, qs.config.Storage.DataDir)
 	options.ProposalBudget = qs.proposalBudget
+	options.OnBound = func(identity string) {
+		qs.logger.Info("this node joined cluster "+identity+" and is bound to it: it refuses any other cluster from now on. "+
+			"Start it with --cluster-identity "+identity+" to say so from the start", "cluster_identity", identity)
+	}
 	nodeCfg.Cluster = options
 	qs.ringJoin = plan.join
 	return nodeCfg, listener, nil
@@ -135,7 +161,7 @@ func (qs *Service) openRingNode() (transport.RequestHandler, error) {
 	if qs.config.Cluster.Enabled {
 		ringOptions = append(ringOptions, wire.WithMembership(wire.NewMembership(node)))
 	}
-	handler, err := wire.NewRingHandler(node, qs.handler, qs.core.RingAuthorizer(), ringOptions...)
+	handler, err := wire.NewRingHandler(node, refuseLegacyData(qs.handler), qs.core.RingAuthorizer(), ringOptions...)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("compose the ring handler: %w", err), node.Close())
 	}
@@ -157,9 +183,16 @@ func (qs *Service) openRingNode() (transport.RequestHandler, error) {
 	qs.core.ringLoading.Store(&loading)
 	passwordKey := node.PasswordKeyStatus
 	qs.core.ringPasswordKey.Store(&passwordKey)
+	if qs.config.Cluster.Enabled {
+		membershipFacts := node.MembershipFacts
+		qs.core.ringMembershipFacts.Store(&membershipFacts)
+	}
 	qs.core.seedMetrics, err = newSeedingMetrics(node)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("register the seeding metrics: %w", err), node.Close())
+	}
+	if err := qs.startDocumentCache(node, settings); err != nil {
+		return nil, errors.Join(err, node.Close())
 	}
 	if !qs.config.Cluster.Enabled && qs.config.TCP.Advertise != "" {
 		qs.logger.Warn("tcp.advertise is set but this node is not in a ring cluster, so it is not published",
@@ -178,9 +211,37 @@ func (qs *Service) openRingNode() (transport.RequestHandler, error) {
 	if notice, fix := ringStartNotice(qs.ringJoin, len(state.Members), state.StateSeq, qs.config.Server.NodeID, node.Identity().DataAddr); notice != "" {
 		qs.logger.Warn(notice, "seeds", qs.config.HashRing.SeedNodes, "fix", fix)
 	}
-	qs.logger.Info("entry-ring node open", "id", qs.config.Server.NodeID, "data_addr", node.Identity().DataAddr, "mode", mode,
-		"fingerprint", qs.core.fingerprint, "dir", filepath.Join(qs.config.Storage.DataDir, ringDirName))
+	qs.logger.Info("entry-ring node open", "id", qs.config.Server.NodeID, "key_id", qs.core.fingerprint, "cluster_identity", clusterIdentityText(state.AnchorKeyID()),
+		"data_addr", node.Identity().DataAddr, "mode", mode, "dir", filepath.Join(qs.config.Storage.DataDir, ringDirName))
 	return handler, nil
+}
+
+// clusterIdentityText is the cluster_identity of the start-up line: the anchor's key id, or what a
+// node that holds no cluster yet is waiting for.
+func clusterIdentityText(anchorKeyID string) string {
+	if anchorKeyID == "" {
+		return "none yet (waiting to be joined: run 'join <node>@<host:port> --key-id <key id>' on a member, with this node's key_id)"
+	}
+	return anchorKeyID
+}
+
+// startDocumentCache registers the document cache series and says at start that the cache is on,
+// and warns when its resident cost with the Badger caches is more than half the memory limit. A
+// node with the budget at 0 has no cache and none of this.
+func (qs *Service) startDocumentCache(node *wire.Node, settings wire.NodeConfig) error {
+	stats, on := node.DocumentCacheStats()
+	if !on {
+		return nil
+	}
+	var err error
+	if qs.core.documentCacheMetrics, err = newDocumentCacheMetrics(node); err != nil {
+		return fmt.Errorf("register the document cache metrics: %w", err)
+	}
+	qs.logger.Info("document read cache on", "budget_mb", stats.Budget>>20, "entry_cap_bytes", 32<<10, "setting", "storage.document_cache_mb")
+	if notice := documentCacheNotice(settings.DocumentCacheMB, settings.BlockCacheMB, settings.IndexCacheMB, hostMemoryLimit); notice != "" {
+		qs.logger.Warn(notice)
+	}
+	return nil
 }
 
 // ringAtRestLine is the start-up line that says whether the ring store and log are sealed,
@@ -245,6 +306,7 @@ func (qs *Service) closeRingNode() error {
 	qs.core.ringLoading.Store(nil)
 	qs.core.ringSeal.Store(nil)
 	qs.core.ringPasswordKey.Store(nil)
+	qs.core.ringMembershipFacts.Store(nil)
 	// The store's prefix bloom counters have no other way out of a running server (they are
 	// internal: no metric, no statement), so a measurement reads them from this line.
 	qs.logger.Info("entry-ring prefix bloom counters since the node opened", prefixBloomLogFields(node.PrefixBloomStats())...)

@@ -31,6 +31,9 @@ type PlanScorecard struct {
 
 const verdictNo = "not a good candidate for hoardDB"
 
+// verdictNotDecided is the verdict of a SQL schema planned with no query log.
+const verdictNotDecided = "not decided: no query log, so no rule has anything to count. Add --log"
+
 func planIsPrimary(line TraceLine) bool { return line.Surface != "admin" }
 
 // planVisibilityReducible says whether a visibility predicate is reduced by
@@ -100,6 +103,7 @@ func ruleCell(req ruleCellRequest) PlanRule {
 	}
 	rule.Evidence = append(rule.Evidence, admin...)
 	slices.Sort(rule.Evidence)
+	rule.Evidence = slices.Compact(rule.Evidence)
 	return rule
 }
 
@@ -193,6 +197,11 @@ func buildScorecard(model *PlanModel, signals []PlanSignal, th PlanThresholds) P
 	card.Verdict, card.Reason = planVerdict(model, signals, card, th)
 	card.DecidedBy = planDecidedBy(card)
 	card.Limits = planLimits(unknownFans)
+	if model.Source == "sql" && len(model.Trace) == 0 && model.Log == nil {
+		// A schema cannot fail a rule, so "yes" here would be a false pass.
+		card.Verdict, card.Reason = verdictNotDecided, ""
+		card.Limits = append(card.Limits, "No query log was read, so every cell above is empty, not passed: a P with nothing counted says nothing about the application.")
+	}
 	if len(unknownFans) > 0 {
 		unknown := fmt.Sprintf("containers per principal p95 is unknown for %s (add a fans entry): the cell assumes it fits", planOrdinals(unknownFans))
 		rule := &card.Rules[3]

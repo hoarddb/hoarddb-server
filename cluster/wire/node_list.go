@@ -184,8 +184,9 @@ type CountRequest struct {
 }
 
 // Count returns the number of live documents of the bucket that equal every field of the
-// filter. It walks the document headers of this node's slots: the cost is the bucket's
-// documents, and no per-bucket counter is kept.
+// filter, whichever node holds them: each owner walks the document headers of its own slots and
+// the answers are added (count_fanout.go). The cost is the bucket's documents plus one call to each
+// other owner, and no per-bucket counter is kept.
 func (n *Node) Count(ctx context.Context, req CountRequest) (int64, error) {
 	ref, err := n.bucket(ctx, req.Database, req.Bucket)
 	if err != nil {
@@ -196,15 +197,4 @@ func (n *Node) Count(ctx context.Context, req CountRequest) (int64, error) {
 		return 0, err
 	}
 	return n.countBucket(ctx, ref, raw)
-}
-
-func (n *Node) countBucket(ctx context.Context, ref bucketRef, filter []byte) (int64, error) {
-	mask := n.ownedMask(ref)
-	count, err := n.scanner.Count(ctx, cluster.SlotCountRequest{
-		Epoch: n.topology.Committed(), DBID: ref.dbID, BucketID: ref.entry.Decl.BucketID, Filter: filter, Mask: mask,
-	})
-	if err != nil {
-		return 0, fmt.Errorf("counting %s.%s: %w", ref.db, ref.name, err)
-	}
-	return count, nil
 }

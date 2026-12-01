@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
@@ -12,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/hoarddb/hoarddb-server/transport"
 )
@@ -594,9 +592,7 @@ func runTrustCorpus(outDir, checkPath string, stdout io.Writer) error {
 			return err
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	generated, err := generateTrustCorpus(serverCommit(ctx))
+	generated, err := generateTrustCorpus(vectorsServerCommit)
 	if err != nil {
 		return err
 	}

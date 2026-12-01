@@ -191,7 +191,7 @@ var refusedAtKey = regexp.MustCompile(`reached at key ([0-9a-f]+)`)
 // reached, which places the ceiling within a few elements (the batch also
 // holds the document, its version and the instance state); instances just
 // below it are then deleted to find the exact largest. Skipped unless
-// HOARDDB_BENCH=1; the number goes to Hermes.
+// HOARDDB_BENCH=1; the test logs the number.
 func TestMeasureCascadeCeiling(t *testing.T) {
 	if os.Getenv("HOARDDB_BENCH") != "1" {
 		t.Skip("measurement: set HOARDDB_BENCH=1 to run")

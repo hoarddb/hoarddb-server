@@ -28,16 +28,16 @@ func cvRange(lo, hi uint8) *StateRange { return &StateRange{Min: lo, Max: hi, Wr
 func cvState(t *testing.T, v uint8, levels StateRange) ClusterState {
 	t.Helper()
 	var st ClusterState
-	cvApply(t, &st, levels, CommandBootstrap, BootstrapBody(stateClusterID(), Member{ID: "n1", Incarnation: 1, DataAddr: "n1:1"}, v))
+	cvApply(t, &st, levels, CommandBootstrap, BootstrapBody(stateClusterID(), Member{ID: "n1", Incarnation: 1, DataAddr: "n1:1"}, v, nil, nil))
 	for _, id := range []string{"n2", "n3"} {
-		cvApply(t, &st, levels, CommandRegisterMember, RegisterMemberBody(Member{ID: id, Incarnation: 1, DataAddr: id + ":1"}, fsmBitsAt(1), levels))
+		cvApply(t, &st, levels, CommandRegisterMember, RegisterMemberBody(Member{ID: id, Incarnation: 1, DataAddr: id + ":1"}, fsmBitsAt(1), levels, nil))
 		cvApply(t, &st, levels, CommandSetMemberState, fsmSetMemberStateBody(id, "active"))
 	}
 	return st
 }
 
 func cvTry(st *ClusterState, levels StateRange, kind byte, body []byte) (Result, error) {
-	return st.applyCommandWith(Command{Version: CommandVersion, Kind: kind, BaseSeq: uint64(st.StateSeq), Body: body}, nil, levels)
+	return st.applyCommandWith(Command{Version: CommandVersion, Kind: kind, BaseSeq: uint64(st.StateSeq), Body: trustSigned(*st, kind, body)}, nil, levels)
 }
 
 func cvApply(t *testing.T, st *ClusterState, levels StateRange, kind byte, body []byte) Result {
@@ -134,7 +134,7 @@ func TestBootstrapSetsTheClusterVersionToTheBootstrappersMax(t *testing.T) {
 		t.Fatalf("Raft.ClusterVersion is %d, want 3", got)
 	}
 	var replica ClusterState
-	cvApply(t, &replica, StateRange{Min: 1, Max: 9, Writes: 1}, CommandBootstrap, BootstrapBody(stateClusterID(), Member{ID: "n1", Incarnation: 1, DataAddr: "n1:1"}, 2))
+	cvApply(t, &replica, StateRange{Min: 1, Max: 9, Writes: 1}, CommandBootstrap, BootstrapBody(stateClusterID(), Member{ID: "n1", Incarnation: 1, DataAddr: "n1:1"}, 2, nil, nil))
 	if replica.ClusterVersion != 2 {
 		t.Fatalf("a replica that runs 1 to 9 took version %d from a body that says 2", replica.ClusterVersion)
 	}
@@ -158,7 +158,7 @@ func TestSetClusterVersionRefusals(t *testing.T) {
 		{"to is not above from", nil, func(st ClusterState) []byte { return SetClusterVersionBody(1, 1, st.Members) },
 			CodeInvalidArgument, "finalize moves the cluster to a higher version, and 1 is not above 1"},
 		{"a member is joining", func(st *ClusterState) {
-			cvApply(t, st, levels, CommandRegisterMember, RegisterMemberBody(Member{ID: "n4", Incarnation: 1, DataAddr: "n4:1"}, fsmBitsAt(1), levels))
+			cvApply(t, st, levels, CommandRegisterMember, RegisterMemberBody(Member{ID: "n4", Incarnation: 1, DataAddr: "n4:1"}, fsmBitsAt(1), levels, nil))
 		}, func(st ClusterState) []byte { return SetClusterVersionBody(1, 2, st.Members) }, CodeConflict, "node n4 is joining"},
 		{"a member is leaving", func(st *ClusterState) {
 			cvApply(t, st, levels, CommandSetMemberState, fsmSetMemberStateBody("n3", "leaving"))
@@ -265,7 +265,7 @@ func TestANodeThatCannotRunTheNewVersionStopsOnTheEntry(t *testing.T) {
 	cfg.Bootstrap = false
 	cfg.StateRange = cvRange(1, 1)
 	follower := openOrFail(t, cfg)
-	if _, err := leader.Join(JoinRequest{Member: Member{ID: "n2", Incarnation: 1, DataAddr: cfg.Listener.Addr().String()},
+	if _, err := leader.Join(JoinRequest{Member: Member{ID: "n2", PublicKey: trustPublic("n2"), Incarnation: 1, DataAddr: cfg.Listener.Addr().String()},
 		RaftAddr: cfg.Listener.Addr().String(), PlacingSet: make([]byte, 1024), Range: *cvRange(1, 1)}); err != nil {
 		t.Fatalf("join: %v", err)
 	}
@@ -448,7 +448,7 @@ func (nopCloser) Close() error { return nil }
 // TestMinStateLevelIsThePreviousReleasesLevel (A9): with no release recorded every build is
 // [L, L]; once a release is recorded the build runs from that release's level, whatever number of
 // development levels lie between; the release build itself runs from the release before it.
-// Against: StateLevel - 1.
+// Against: StateLevel - 1. The table's answer is raised to firstRollingLevel, which v1.2 shipped at.
 func TestMinStateLevelIsThePreviousReleasesLevel(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -468,7 +468,7 @@ func TestMinStateLevelIsThePreviousReleasesLevel(t *testing.T) {
 			t.Errorf("%s: MinStateLevel %d, want %d", c.name, got, c.want)
 		}
 	}
-	if MinStateLevel() != minStateLevelOf(stateVersions, StateLevel) || BuildStateRange().Min != MinStateLevel() {
+	if MinStateLevel() != max(firstRollingLevel, minStateLevelOf(stateVersions, StateLevel)) || BuildStateRange().Min != MinStateLevel() {
 		t.Fatal("the build's range does not start at MinStateLevel")
 	}
 }
@@ -728,7 +728,7 @@ func cvUpgradeLeader(t *testing.T) *Raft {
 // cvJoin registers the node cfg opens as a member of leader's cluster and activates it.
 func cvJoin(t *testing.T, leader *Raft, cfg RaftConfig) {
 	t.Helper()
-	if _, err := leader.Join(JoinRequest{Member: Member{ID: cfg.NodeID, Incarnation: 1, DataAddr: cfg.Listener.Addr().String()},
+	if _, err := leader.Join(JoinRequest{Member: Member{ID: cfg.NodeID, PublicKey: trustPublic(cfg.NodeID), Incarnation: 1, DataAddr: cfg.Listener.Addr().String()},
 		RaftAddr: cfg.Listener.Addr().String(), PlacingSet: make([]byte, 1024), Range: *cfg.StateRange}); err != nil {
 		t.Fatalf("join %s: %v", cfg.NodeID, err)
 	}
@@ -836,7 +836,7 @@ func TestAJoinCheckedBeforeAFinalizeAndCommittedAfterIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := len(cvLogOutcomes(t, leader, StateRange{Min: 1, Max: 5, Writes: 1}))
-	_, err := leader.Join(JoinRequest{Member: Member{ID: "n2", Incarnation: 1, DataAddr: "n2:1"}, RaftAddr: "127.0.0.1:1",
+	_, err := leader.Join(JoinRequest{Member: Member{ID: "n2", PublicKey: trustPublic("n2"), Incarnation: 1, DataAddr: "n2:1"}, RaftAddr: "127.0.0.1:1",
 		PlacingSet: make([]byte, 1024), Range: *cvRange(1, 1)})
 	cvWantRefusal(t, err, CodeClusterMismatch, "cannot join n2@n2:1: the cluster moved to version 2 while the join was checked, and n2 runs versions 1 to 1. "+
 		"Upgrade n2 to a build whose state_range includes 2, then run 'join n2@n2:1' again. Nothing was registered.")
@@ -937,7 +937,7 @@ func TestAnOpenFailureKeepsBothErrorsMatchable(t *testing.T) {
 func TestABootstrapAboveMaxSaysTheClusterWasBootstrappedThere(t *testing.T) {
 	levels := StateRange{Min: 1, Max: 1, Writes: 1}
 	var st ClusterState
-	_, err := cvTry(&st, levels, CommandBootstrap, BootstrapBody(stateClusterID(), Member{ID: "n1", Incarnation: 1, DataAddr: "n1:1"}, 2))
+	_, err := cvTry(&st, levels, CommandBootstrap, BootstrapBody(stateClusterID(), Member{ID: "n1", Incarnation: 1, DataAddr: "n1:1"}, 2, nil, nil))
 	var unrunnable *ClusterVersionError
 	if !errors.As(err, &unrunnable) || unrunnable.Version != 2 {
 		t.Fatalf("a BOOTSTRAP at 2 against 1 to 1 gave %v, want a *ClusterVersionError at version 2", err)

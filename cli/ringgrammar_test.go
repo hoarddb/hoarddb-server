@@ -35,7 +35,7 @@ var u51Placeholders = map[string]string{
 	"db": "app", "database": "app", "bucket": "User", "name": "app", "id": "ada",
 	"n": "5", "slot": "5", "rf": "2", "max": "100", "default": "10", "hex": "0a1b",
 	"node": "node-b", "node-id": "node-b", "owner": "node-a", "addr": "127.0.0.1:4443",
-	"host:port": "127.0.0.1:4443", "addr of a node in this cluster": "127.0.0.1:4443", "seed_addr": "127.0.0.1:4443", "field": "Email", "Field": "Email", "NewField": "Email2", "type": "string",
+	"host:port": "127.0.0.1:4443", "key id": "SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a", "answered": "SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a", "addr of a node in this cluster": "127.0.0.1:4443", "seed_addr": "127.0.0.1:4443", "field": "Email", "Field": "Email", "NewField": "Email2", "type": "string",
 	"user": "ada", "reader or writer": "writer", "db-manager or reader": "reader", "role": "writer",
 	"value": `"x"`, "e": "1", "d": "1", "s": "1",
 	"voter": "node-a", "dead voter": "node-b", "IndexName": "ByAuthor", "target": "Account", "tdb": "ref",
@@ -62,6 +62,7 @@ func u51InstantiateLenient(quoted string) (string, []string) {
 	// A join quotes the node and its address as two verbs (F8 of the cluster-version spec):
 	// the address sample must be host:port, which the generic "%s" sample is not.
 	text = strings.ReplaceAll(text, "join %s@%s", "join node-b@127.0.0.1:4443")
+	text = strings.ReplaceAll(text, "join <node-id>@%s", "join node-b@127.0.0.1:4443") // cluster_join.go: the address is a %s
 	text = strings.NewReplacer("_id_: %q", `_id_: "ada"`, "[%q]", `["ada"]`, "[%s]", `["ada"]`, "%s", "app", "%q", "app", "%d", "5").Replace(text)
 	switch {
 	case strings.HasPrefix(text, "create bucket"):
@@ -122,6 +123,11 @@ func u51Quoted(line string) []string {
 // u82NotRefusalText are the cli files that print the table, not refusals.
 var u82NotRefusalText = map[string]bool{"ringgrammar.go": true, "ringhelp.go": true, "ringhelppages.go": true}
 
+// u94RefusalLinesOf names, per table file, the one kind of line that is a refusal text and is
+// scanned although the file is not: the drop-bucket refusal in ringgrammar.go says "run '...'"
+// inside the grammar table (BUG-0944). A line-level exclusion keeps the table's prose out.
+var u94RefusalLinesOf = map[string]string{"ringgrammar.go": "run '"}
+
 // u51QuotedFixes collects the quoted commands of the refusal texts in cluster,
 // cluster/wire and cluster/control, and of the client's own refusals in cli/ring*.go
 // (non-test Go files, comments skipped).
@@ -130,7 +136,9 @@ func u51QuotedFixes(t *testing.T) []string {
 	seen := map[string]bool{}
 	// The server's ring user texts (both bindings and the cluster-mode store) quote statements
 	// too: a user change refused on a cluster member names the read to run.
-	for _, pattern := range []string{"../cluster/*.go", "../cluster/wire/*.go", "../cluster/control/*.go", "ring*.go", "../server/ring_users*.go", "../server/auth_cluster.go"} {
+	for _, pattern := range []string{"../cluster/*.go", "../cluster/wire/*.go", "../cluster/control/*.go", "ring*.go", "../server/ring_users*.go", "../server/auth_cluster.go",
+		// BUG-0944: server and cli texts outside the globs above that quote join, remove-node and describe bucket.
+		"../server/cluster_join.go", "../server/removed_node.go", "../server/cluster_state.go", "dump.go", "ringgrammar.go"} {
 		files, err := filepath.Glob(pattern)
 		if err != nil {
 			t.Fatal(err)
@@ -138,7 +146,11 @@ func u51QuotedFixes(t *testing.T) []string {
 		for _, file := range files {
 			// The grammar table and the help pages quote words in prose ('use' selected); the
 			// statements they print are the table's examples, which TestEveryHelpExampleRuns runs.
-			if strings.HasSuffix(file, "_test.go") || u82NotRefusalText[filepath.Base(file)] {
+			if strings.HasSuffix(file, "_test.go") {
+				continue
+			}
+			onlyLinesWith := u94RefusalLinesOf[filepath.Base(file)]
+			if u82NotRefusalText[filepath.Base(file)] && onlyLinesWith == "" {
 				continue
 			}
 			body, err := os.ReadFile(file)
@@ -146,7 +158,7 @@ func u51QuotedFixes(t *testing.T) []string {
 				t.Fatal(err)
 			}
 			for _, line := range strings.Split(string(body), "\n") {
-				if strings.HasPrefix(strings.TrimSpace(line), "//") {
+				if strings.HasPrefix(strings.TrimSpace(line), "//") || !strings.Contains(line, onlyLinesWith) {
 					continue
 				}
 				for _, quoted := range u51Quoted(line) {
@@ -177,7 +189,7 @@ var u51KnownBadFixes = map[string]string{}
 // u80UnavailableQuotedFixes are the commands refusal texts quote whose statements parse but
 // are refused in ring mode (Unavailable forms). It is the known gap of the quoted-fix guard.
 const u80UnavailableQuotedFixes = "alter database <db> { replication_factor: <n> } | " +
-	"leave <voter> | remove-node <dead voter> | " +
+	"leave <voter> | remove-node <dead voter> | remove-node <node> | " +
 	"show placement for <id> in <db>.<bucket> | " +
 	"show replication for <db>.<bucket> slot <slot> | show replication for <db>._buckets slot <slot>"
 

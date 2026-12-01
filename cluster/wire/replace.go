@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/hoarddb/hoarddb-bson/bson/bsontype"
 	"github.com/hoarddb/hoarddb-bson/x/bsonx/bsoncore"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
@@ -32,7 +33,17 @@ import (
 // copy of them (at most about twice its pairs in all).
 
 // replaceOnLeader is replace-node run on the leader, inside the membership turn.
-func (n *Node) replaceOnLeader(ctx context.Context, id, addr string, acceptLoss bool) (MembershipOutcome, error) {
+//
+// keyID is the statement's --key-id: the key id the node printed on its start-up line. It is
+// required (owner ruling 2026-11-24): the machine that answers for a down or dead member may be a
+// new one, and the operator's key id is the one check that it is the machine meant.
+func (n *Node) replaceOnLeader(ctx context.Context, id, addr, keyID string, acceptLoss bool) (MembershipOutcome, error) {
+	if keyID == "" {
+		return MembershipOutcome{}, filled(cluster.CodeInvalidArgument,
+			"replace-node <node> needs --key-id: the key id <node> printed on its start-up line (the 'key id' after its node id). Nothing was changed. "+
+				"Run 'replace-node <node> --with <node>@<addr> --key-id <key id>' with that key id",
+			"<node>", id, "<addr>", addr)
+	}
 	state := n.raft.State()
 	row, known := reconcileMember(state, id)
 	if !known {
@@ -50,13 +61,17 @@ func (n *Node) replaceOnLeader(ctx context.Context, id, addr string, acceptLoss 
 		return MembershipOutcome{}, replaceOtherAddress(id, addr, row.DataAddr)
 	}
 	if row.State == cluster.MemberJoining {
+		if committed := cluster.KeyID(row.PublicKey); committed != keyID {
+			return MembershipOutcome{}, keyIDRefusal("replace-node", id, addr, keyID, committed)
+		}
 		return n.resumeReplace(ctx, id, addr, acceptLoss)
 	}
 	// Fail fast before the identity ask; gatedCommit counts again on the state it commits against.
 	if _, err := replaceLossGate(state, id, addr, acceptLoss); err != nil {
 		return MembershipOutcome{}, err
 	}
-	identity, err := n.askIdentity(ctx, id, addr, true, false)
+	// Under no key: the machine that answers for a down or dead member may be a new one.
+	identity, err := n.askIdentity(ctx, id, addr, identityAsk{registered: true, unverified: true, keyID: keyID, statement: "replace-node"})
 	if err != nil {
 		return MembershipOutcome{}, replaceAskFailed(id, addr, err)
 	}
@@ -68,7 +83,12 @@ func (n *Node) replaceOnLeader(ctx context.Context, id, addr string, acceptLoss 
 	case identity.Incarnation <= row.Incarnation:
 		return MembershipOutcome{}, replaceStaleIncarnation(id, addr, identity.Incarnation, row.Incarnation)
 	}
-	sole, err := n.gatedCommit(ctx, id, addr, acceptLoss, replaceBody(id, row.State, identity.Incarnation))
+	// The node returns with the key its identity connection authenticated with, which may be a
+	// new one (another machine): the row it returns with is signed like a first admission.
+	returning := cluster.LedgerEntry{Kind: cluster.LedgerAdmit, Row: cluster.TrustRow{ID: id, PublicKey: identity.PublicKey, Incarnation: identity.Incarnation, DataAddr: row.DataAddr}}
+	sole, err := n.gatedCommit(ctx, id, addr, acceptLoss, func(state cluster.ClusterState) []byte {
+		return replaceBody(id, row.State, returning.Row, n.raft.SignEntry(state, returning))
+	})
 	if err != nil {
 		return MembershipOutcome{}, err
 	}
@@ -85,7 +105,7 @@ func (n *Node) replaceOnLeader(ctx context.Context, id, addr string, acceptLoss 
 // is held by the guard), so it is re-entered and admitted first. The same path finishes a joining
 // row a join left, which is the same work.
 func (n *Node) resumeReplace(ctx context.Context, id, addr string, acceptLoss bool) (MembershipOutcome, error) {
-	identity, err := n.askIdentity(ctx, id, addr, true, false)
+	identity, err := n.askIdentity(ctx, id, addr, identityAsk{registered: true})
 	if err != nil {
 		return MembershipOutcome{}, replaceAskFailed(id, addr, err)
 	}
@@ -94,9 +114,19 @@ func (n *Node) resumeReplace(ctx context.Context, id, addr string, acceptLoss bo
 	}
 	// A node held with no Raft state may have reported pairs before it lost its ring directory
 	// again; those bits name copies it no longer has, so they are cleared before it is admitted
-	// (review B-3). The row stays joining at its incarnation: the FSM moves a newer one only from
-	// down or dead, and the handshake accepts the node's newer incarnation as it is.
-	sole, err := n.gatedCommit(ctx, id, addr, acceptLoss, clearJoiningBody(id))
+	// (review B-3). The row moves to the incarnation of the process that answered (a restarted node
+	// runs newer than its row), so a seed report of the life the clear ended is refused by the state
+	// machine, by the relay and at the handshake. The key is the committed one: the ask above was made
+	// under it. A process that is not newer than the row (the same one, or a clock stepped back) is no
+	// new life, and only the bits are cleared.
+	sole, err := n.gatedCommit(ctx, id, addr, acceptLoss, func(state cluster.ClusterState) []byte {
+		row, _ := reconcileMember(state, id)
+		if identity.Incarnation <= row.Incarnation {
+			return clearJoiningBody(id)
+		}
+		returning := cluster.LedgerEntry{Kind: cluster.LedgerAdmit, Row: cluster.TrustRow{ID: id, PublicKey: row.PublicKey, Incarnation: identity.Incarnation, DataAddr: row.DataAddr}}
+		return replaceBody(id, cluster.MemberJoining, returning.Row, n.raft.SignEntry(state, returning))
+	})
 	if err != nil {
 		return MembershipOutcome{}, err
 	}
@@ -118,7 +148,10 @@ func clearJoiningBody(id string) []byte {
 // stamped at that state's state_seq, so a member that went down or reported between the count and
 // the commit makes the commit STATE_MOVED instead of letting a stale count stand (narrow review
 // B-1); STATE_MOVED is counted and stamped again, a bounded number of times.
-func (n *Node) gatedCommit(ctx context.Context, id, addr string, acceptLoss bool, body []byte) (soleCopies, error) {
+//
+// body builds the command for the state it is stamped against: a signature in it names that
+// state's ledger position.
+func (n *Node) gatedCommit(ctx context.Context, id, addr string, acceptLoss bool, body func(cluster.ClusterState) []byte) (soleCopies, error) {
 	var sole soleCopies
 	err := retryStateMoved(func() error {
 		state := n.raft.State()
@@ -126,7 +159,7 @@ func (n *Node) gatedCommit(ctx context.Context, id, addr string, acceptLoss bool
 		if sole, gateErr = replaceLossGate(state, id, addr, acceptLoss); gateErr != nil {
 			return gateErr
 		}
-		_, commitErr := n.proposeAtSeq(ctx, cluster.CommandSetMemberState, body, uint64(state.StateSeq))
+		_, commitErr := n.proposeAtSeq(ctx, cluster.CommandSetMemberState, body(state), uint64(state.StateSeq))
 		return commitErr
 	})
 	if err != nil {
@@ -146,7 +179,7 @@ func (n *Node) finishReplace(ctx context.Context, id, addr string, acceptLoss bo
 	var row cluster.Member
 	err := retryStateMoved(func() error {
 		var stepErr error
-		state, row, stepErr = n.completeJoin(ctx, id, false)
+		state, row, stepErr = n.completeJoin(ctx, id, joinMode{replace: true})
 		return stepErr
 	})
 	if err != nil {
@@ -161,7 +194,7 @@ func (n *Node) reenterAndFinish(ctx context.Context, id, addr string, acceptLoss
 	if err := n.raft.ReenterAsJoiner(id, addr); err != nil {
 		return MembershipOutcome{}, replaceUnfinished(id, addr, "its re-entry into the Raft configuration", acceptLoss, err)
 	}
-	if _, err := n.askIdentity(ctx, id, addr, true, true); err != nil {
+	if _, err := n.askIdentity(ctx, id, addr, identityAsk{registered: true, admit: true}); err != nil {
 		return MembershipOutcome{}, replaceUnfinished(id, addr, "the ask that admits it", acceptLoss, err)
 	}
 	return n.finishReplace(ctx, id, addr, acceptLoss)
@@ -169,12 +202,14 @@ func (n *Node) reenterAndFinish(ctx context.Context, id, addr string, acceptLoss
 
 // replaceBody is SET_MEMBER_STATE{joining, the new incarnation, clear_bits}, only from the state the
 // leader read (expect_state), so a repeat after the row moved on changes nothing.
-func replaceBody(id string, from cluster.MemberState, incarnation int64) []byte {
+func replaceBody(id string, from cluster.MemberState, returning cluster.TrustRow, sigs []cluster.LedgerSignature) []byte {
 	elems := bsoncore.AppendStringElement(nil, "id", id)
 	elems = bsoncore.AppendStringElement(elems, "state", cluster.MemberJoining.String())
 	elems = bsoncore.AppendStringElement(elems, "expect_state", from.String())
-	elems = bsoncore.AppendInt64Element(elems, "incarnation", incarnation)
+	elems = bsoncore.AppendInt64Element(elems, "incarnation", returning.Incarnation)
 	elems = bsoncore.AppendBooleanElement(elems, "clear_bits", true)
+	elems = bsoncore.AppendBinaryElement(elems, "public_key", bsontype.BinaryGeneric, returning.PublicKey)
+	elems = append(elems, cluster.LedgerSigsElement(sigs)...)
 	return bsoncore.BuildDocument(nil, elems)
 }
 

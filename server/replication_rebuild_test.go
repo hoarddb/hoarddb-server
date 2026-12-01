@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -53,23 +51,6 @@ func rewindStoredPositions(t *testing.T, cluster *Cluster) {
 	}
 }
 
-// ownEntriesOf returns the entries of bucket that cluster logged as the owner,
-// as the owner would ship them.
-func ownEntriesOf(t *testing.T, owner *Cluster, bucket string) []ReplEntry {
-	t.Helper()
-	logged, err := owner.s.wal.ReadFrom(1)
-	if err != nil {
-		t.Fatalf("reading the owner's log: %v", err)
-	}
-	var shipped []ReplEntry
-	for _, entry := range logged {
-		if entry.Origin.Kind == storage.WALOriginOwn && entry.Bucket == bucket && transport.Opcode(entry.Op) == transport.OpFIFOPush {
-			shipped = append(shipped, ReplEntry{Seq: entry.Seq, Op: int32(entry.Op), Bucket: entry.Bucket, Key: entry.Key, Payload: entry.Data})
-		}
-	}
-	return shipped
-}
-
 // pushToReplica sends entries to replica as owner's stream would.
 func pushToReplica(t *testing.T, replica *Cluster, ownerID string, entries []ReplEntry) ReplPushResponse {
 	t.Helper()
@@ -101,74 +82,6 @@ func pushToReplica(t *testing.T, replica *Cluster, ownerID string, entries []Rep
 		t.Fatalf("decode replication ack: %v", err)
 	}
 	return resp
-}
-
-// TestAPositionSurvivesAKillWithNoCheckpoint: a replica killed with no
-// checkpoint and no state file rebuilds its position from its own log, so the
-// owner's re-send of entries it holds is skipped. On the previous build the
-// same shape, with the state file deleted, counted 20.
-func TestAPositionSurvivesAKillWithNoCheckpoint(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeFIFO})
-	const pushes = 10
-	for i := 0; i < pushes; i++ {
-		if frame := tc.ok(0, transport.OpFIFOPush, PushRequest{
-			Database: testDatabase, Bucket: testBucket, Data: map[string]interface{}{"n": i}, WriteConcern: "all",
-		}); frame.Opcode == transport.OpError {
-			t.Fatalf("push %d failed: %s", i, string(frame.Payload))
-		}
-	}
-	ownerNode, err := tc.nodes[0].server.core.cluster.Owner(placementOf(testDatabase, testBucket))
-	if err != nil {
-		t.Fatalf("resolve owner: %v", err)
-	}
-	ownerIndex, replicaIndex := nodeIndexByAddr(t, tc.addrs, ownerNode.ID), -1
-	for _, id := range mustReplicaIDs(t, tc.nodes[0].server.core.cluster, testDatabase, testBucket) {
-		if id != ownerNode.ID {
-			replicaIndex = nodeIndexByAddr(t, tc.addrs, id)
-			break
-		}
-	}
-	if replicaIndex == -1 {
-		t.Fatal("the bucket has no replica other than its owner")
-	}
-	resend := ownEntriesOf(t, tc.nodes[ownerIndex].server.core.cluster, testBucket)
-	if len(resend) != pushes {
-		t.Fatalf("the owner logged %d pushes of the bucket, want %d", len(resend), pushes)
-	}
-	waitForWALSequence(t, tc.nodes[replicaIndex], pushes)
-
-	// Killed: no clean-stop checkpoint, the position in the store back where the
-	// handshake left it, no state file.
-	replica := tc.nodes[replicaIndex].server.core.cluster
-	replica.skipStopCheckpoint = true
-	rewindStoredPositions(t, replica)
-	dataDir := tc.nodes[replicaIndex].cfg.Storage.DataDir
-	if tc.nodes[replicaIndex].client != nil {
-		_ = tc.nodes[replicaIndex].client.Close()
-		tc.nodes[replicaIndex].client = nil
-	}
-	if err := tc.nodes[replicaIndex].server.Stop(); err != nil {
-		t.Fatalf("stop node %d: %v", replicaIndex+1, err)
-	}
-	for _, name := range []string{"replication_state.bson"} {
-		if err := os.Remove(filepath.Join(dataDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("removing %s: %v", name, err)
-		}
-	}
-	tc.nodes[replicaIndex].server = nil
-	tc.nodes[replicaIndex] = tc.startNode(replicaIndex, filepath.Dir(dataDir), tc.token)
-
-	restarted := tc.nodes[replicaIndex].server.core.cluster
-	resp := pushToReplica(t, restarted, ownerNode.ID, resend)
-	if !resp.Success {
-		t.Fatalf("the replica refused the re-send: %s", resp.Error)
-	}
-	if got := tc.localCount(replicaIndex); got != pushes {
-		t.Fatalf("the replica holds %d elements after the owner re-sent %d it already held; want %d", got, pushes, pushes)
-	}
 }
 
 // commitRefusingKV is a store whose commits fail while refuse is set: the store

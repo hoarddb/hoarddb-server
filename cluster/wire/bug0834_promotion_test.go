@@ -194,6 +194,11 @@ func (l *bug0834GatedLink) QueryPosition(ctx context.Context, peer string, query
 	return l.u33Link.QueryPosition(ctx, peer, query)
 }
 
+// QueryPositions answers a batch through this link's own single query.
+func (l *bug0834GatedLink) QueryPositions(ctx context.Context, peer string, db uint64, slots []uint16) ([]PositionBatchEntry, error) {
+	return batchOneByOne(ctx, l.QueryPosition, peer, db, slots)
+}
+
 // TestANewOwnerWaitsForADownHolderUntilItIsDead: R holds its bit and is committed down, so
 // what only it holds may come back with it. The pair holds, saying who it waits for and what
 // to do, until R is declared dead (the committed dead_ms after it went down); it then opens on what

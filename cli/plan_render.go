@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -31,6 +30,9 @@ func renderMarkdown(plan Plan) string {
 		line("| %d | %s | %s | %s |", rule.Number, rule.Name, rule.Cell, rule.Counts)
 	}
 	line("\nP is a pass, p is partial (admin surface only, or a sort that comes from a setting), F is a fail.\n")
+	if plan.Workload != nil {
+		line("%s\n", plan.Workload.Text)
+	}
 	line("### Verdict: %s", plan.Scorecard.Verdict)
 	if plan.Scorecard.Reason != "" {
 		line("\n%s", plan.Scorecard.Reason)
@@ -59,6 +61,9 @@ func renderMarkdown(plan Plan) string {
 		renderKind(&out, kind)
 	}
 
+	if plan.SourceMap != nil {
+		renderSourceMap(&out, plan.SourceMap)
+	}
 	line("## 5. Will not port\n")
 	if len(plan.WontPort) == 0 {
 		line("Nothing in the inputs is outside what hoardDB serves.")
@@ -76,7 +81,11 @@ func renderMarkdown(plan Plan) string {
 		if cost.Approx {
 			approx = "≈ "
 		}
-		line("| %s | %d | %d | %d | %s%s | %s%s | %s |", cost.Design, cost.Buckets, cost.StoreFields, cost.DeclBytes, approx, planCount(cost.Documents), approx, planCount(cost.StoreElements), cost.KeysPerDoc)
+		documents, elements := approx+planCount(cost.Documents), approx+planCount(cost.StoreElements)
+		if cost.CountsUnknown {
+			documents, elements = "unknown", "unknown"
+		}
+		line("| %s | %d | %d | %d | %s | %s | %s |", cost.Design, cost.Buckets, cost.StoreFields, cost.DeclBytes, documents, elements, cost.KeysPerDoc)
 	}
 	for _, cost := range plan.Cost {
 		line("\n%s: reads that scan today or cannot be served: %s", cost.Design, planList(cost.Scans))
@@ -105,7 +114,14 @@ func renderMarkdown(plan Plan) string {
 	line("## Next\n")
 	line("1. In a hoardDB shell, pick a database: `create database app`, then `use app`.")
 	line("2. Run the statement you picked for each bucket.")
-	line("3. Load each file into its bucket: `hoarddb ingest <file> --into app.<bucket>`.")
+	if len(plan.Exports) > 0 {
+		renderExports(&out, plan)
+		return out.String()
+	}
+	line("3. Load the files, one command each, with your connection flags added:")
+	for _, load := range plan.Load {
+		line("   - %s", load)
+	}
 	return out.String()
 }
 
@@ -192,16 +208,39 @@ func renderJSON(plan Plan) ([]byte, error) {
 	doc := struct {
 		Inputs     []string        `json:"inputs"`
 		Scorecard  PlanScorecard   `json:"scorecard"`
+		Workload   *PlanWorkload   `json:"workload,omitempty"`
 		Reductions []PlanReduction `json:"reductions"`
 		Kinds      []PlanKind      `json:"suggestions"`
+		SourceMap  *PlanSourceMap  `json:"source_map,omitempty"`
 		WontPort   []string        `json:"wont_port"`
 		Cost       []PlanCost      `json:"cost"`
 		Locality   []string        `json:"locality,omitempty"`
 		HQL        []PlanStatement `json:"hql"`
-	}{plan.Inputs, plan.Scorecard, plan.Reductions, plan.Kinds, plan.WontPort, plan.Cost, plan.Locality, plan.HQL}
-	encoded, err := json.MarshalIndent(doc, "", "  ")
+	}{plan.Inputs, plan.Scorecard, plan.Workload, plan.Reductions, plan.Kinds, plan.SourceMap, plan.WontPort, plan.Cost, plan.Locality, plan.HQL}
+	encoded, err := plainJSONIndent(doc, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("render plan as JSON: %w", err)
 	}
 	return append(encoded, '\n'), nil
+}
+
+// renderExports is step 3 of Next for SQL input: migration is not one command,
+// because ingest reads BSON and JSON Lines and refuses a document with no _id
+// or with a field the bucket did not declare. The exports come first, then the
+// load lines the plan prints for every input.
+func renderExports(out *strings.Builder, plan Plan) {
+	fmt.Fprintf(out, "3. Loading is not one command for SQL data. `hoarddb ingest` reads BSON and JSON Lines and refuses a document with no `_id` or with a field the bucket did not declare, so export each table with its key as `_id` and its columns under the declared field names. Every value is exported as JSON text, so check the types against the statement.\n\n")
+	for _, export := range plan.Exports {
+		fmt.Fprintf(out, "### %s\n\n", export.Bucket)
+		if len(export.Commands) > 0 {
+			fmt.Fprintf(out, "```sh\n%s\n```\n\n", strings.Join(export.Commands, "\n"))
+		}
+		for _, note := range export.Notes {
+			fmt.Fprintf(out, "%s\n\n", note)
+		}
+	}
+	fmt.Fprintf(out, "Then load the files, one command each, with your connection flags added:\n\n")
+	for _, load := range plan.Load {
+		fmt.Fprintf(out, "- %s\n", load)
+	}
 }

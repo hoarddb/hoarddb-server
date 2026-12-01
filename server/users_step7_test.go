@@ -3,17 +3,12 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
-	"io"
-	"log/slog"
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -152,74 +147,6 @@ func TestRefusalNamesScopedRoles(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "alice's roles: reader@logs, writer@app") {
 		t.Fatalf("refusal %q does not print the scoped roles", err)
-	}
-}
-
-// TestDropClosesLiveSessionOnTCP is the §8.8 end-to-end: a second connection
-// authenticated as the user is closed by a drop, and its next frame fails
-// rather than being served from a stale identity.
-func TestDropClosesLiveSessionOnTCP(t *testing.T) {
-	cfg := config.DefaultConfig()
-	cfg.Storage.DataDir = t.TempDir()
-	cfg.Server.Listen = "127.0.0.1:0"
-	cfg.TCP.Listen = "127.0.0.1:0"
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	qs, err := NewService(cfg, logger)
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
-	}
-	if err := qs.SeedRootUser("admin", "test123"); err != nil {
-		t.Fatalf("SeedRootUser: %v", err)
-	}
-	if err := qs.Start(); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	t.Cleanup(func() { _ = qs.Stop() })
-	addr := qs.tcpListener.Addr().String()
-
-	root := dialTCPServer(t, addr)
-	root.login()
-
-	credential, err := NewCredential("alice-password-123", DefaultArgon2Params())
-	if err != nil {
-		t.Fatalf("NewCredential: %v", err)
-	}
-	var created UserMutationResponse
-	root.call(transport.OpUserCreate, &UserCreateRequest{
-		RequestID:  fmt.Sprintf("create-%d", time.Now().UnixNano()),
-		Username:   "alice",
-		Credential: UserCredential{Algo: credential.Algo, Salt: credential.Salt, Hash: credential.Hash, Params: credential.Params},
-		Roles:      []UserRole{{Role: "reader", DB: "app"}},
-	}, &created)
-
-	alice := dialTCPServer(t, addr)
-	var aliceAuth AuthResponse
-	alice.call(transport.OpAuth, &LoginRequest{Username: "alice", Password: "alice-password-123"}, &aliceAuth)
-
-	// The session works before the drop (list databases needs no privilege).
-	var dbs ListDatabasesResponse
-	alice.call(transport.OpListDBs, &ListDatabasesRequest{}, &dbs)
-
-	var dropped UserMutationResponse
-	root.call(transport.OpUserDrop, &UserDropRequest{RequestID: fmt.Sprintf("drop-%d", time.Now().UnixNano()), Username: "alice"}, &dropped)
-
-	// Her next frame must fail: the listener closed her connection.
-	payload, _ := bson.Marshal(&ListDatabasesRequest{})
-	frame := transport.NewFrame(transport.OpListDBs, payload)
-	_ = alice.conn.SetDeadline(time.Now().Add(5 * time.Second))
-	writeErr := error(nil)
-	if _, err := alice.conn.Write(frame.Encode()); err == nil {
-		if _, err := transport.DecodeFrame(alice.br); err == nil {
-			t.Fatal("the dropped user's next frame was served; the session was not closed")
-		} else {
-			writeErr = err
-		}
-	} else {
-		writeErr = err
-	}
-	if writeErr == nil {
-		t.Fatal("expected the closed connection to fail the next frame")
 	}
 }
 

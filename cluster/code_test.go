@@ -74,6 +74,9 @@ var specConditions = []specCondition{
 	{CodeInvalidArgument, CondExpandNoBucket, KindAPI},
 	{CodeInvalidArgument, CondOfTypeWord, KindCLI},
 	{CodeInvalidArgument, CondRefIDType, KindAPI},
+	{CodeInvalidArgument, CondDocumentTooLarge, KindNone},
+	{CodeInvalidArgument, CondWriteTooLarge, KindNone},
+	{CodeInvalidArgument, CondMessageTooLarge, KindNone},
 	{CodeInvalidArgument, CondExpandFieldProjected, KindAPI},
 	{CodeInvalidArgument, CondExpandWhereField, KindAPI},
 	{CodeInvalidArgument, CondExpandTooManyReads, KindAPI},
@@ -118,6 +121,16 @@ var specConditions = []specCondition{
 	{CodeRFUnsupported, CondRFUnsupportedCreateVoters, KindCLI},
 	{CodeRFUnsupported, CondRFUnsupportedCreateData, KindCLI},
 	{CodeUnavailable, CondPairReplaying, KindCLI},
+	{CodeRFUnsupported, CondRFUnsupportedAlterVoters, KindCLI},
+	{CodeRFUnsupported, CondRFUnsupportedAlterData, KindCLI},
+	{CodeUnavailable, CondAlterMemberNotActive, KindCLI},
+	{CodeUnavailable, CondAlterStillCopying, KindCLI},
+	{CodeInvalidArgument, CondAlterLowering, KindNone},
+	{CodeUnavailable, CondCreateRF1JoinerHoldsPairs, KindCLI},
+	{CodeUnavailable, CondCreateMemoryJoinerHoldsPairs, KindCLI},
+	{CodeUnavailable, CondBucketIndexLost, KindCLI},
+	{CodeNotFound, CondBucketIndexLostRead, KindCLI},
+	{CodeConflict, CondStaleSeedReport, KindCLI},
 }
 
 // TestErrorCodesAreUnique is the guard for "no code appears twice": the
@@ -298,6 +311,8 @@ var grammarForms = []string{
 	"drop bucket <name>",
 	"drop bucket <name> in <db>",
 	"join <node-id>@<host:port>",
+	// A join without the key id the node printed is refused, so a text that says how to join quotes this form; conventions 17 predates --key-id.
+	"join <node-id>@<host:port> --key-id <key id>",
 	"promote <node-id>",
 	"leave <node-id>",
 	"remove-node <node-id>",
@@ -345,6 +360,8 @@ func compileForm(form string) *regexp.Regexp {
 		switch form[loc[0]:loc[1]] {
 		case "<body>", "<args>":
 			out.WriteString(`.*`)
+		case "<key id>":
+			out.WriteString(`<key id>`) // the grammar's own two-word placeholder, as the CLI writes it
 		default:
 			out.WriteString(`\S+`)
 		}

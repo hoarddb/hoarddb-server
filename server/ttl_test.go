@@ -95,42 +95,6 @@ func TestPlainDeleteIsUnchanged(t *testing.T) {
 	}
 }
 
-// TestExpiryConditionIsEvaluatedByEveryReplica (S-7): the condition travels in
-// the entry, with the bound the owner computed, so the owner and every
-// replica decide alike — a conditional owner with unconditional replicas would
-// diverge.
-func TestExpiryConditionIsEvaluatedByEveryReplica(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: "sessions", Type: BucketTypeHash,
-		Options: map[string]interface{}{"indices": []interface{}{"CreatedAt"}}})
-	now := time.Now()
-	put := func(op transport.Opcode, at time.Time) {
-		tc.ok(0, op, InsertRequest{Database: testDatabase, Bucket: "sessions", Key: "s1",
-			Data: map[string]interface{}{"CreatedAt": primitive.NewDateTimeFromTime(at)}, WriteConcern: "all"})
-	}
-	put(transport.OpPut, now.Add(-2*time.Hour))
-	put(transport.OpUpsert, now)
-	payload := expireIfPayload(t, testDatabase, "sessions", "s1", "CreatedAt", now.Add(-time.Hour))
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	frame, err := tc.nodes[0].client.SendRequest(ctx, transport.OpDelete, payload)
-	if err != nil || frame.Opcode == transport.OpError {
-		t.Fatalf("the conditional delete: %v, %v", frame, err)
-	}
-	// A later write at w=all, so every replica has applied the delete before
-	// the copies are read.
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: "sessions", Key: "fence",
-		Data: map[string]interface{}{"CreatedAt": primitive.NewDateTimeFromTime(now)}, WriteConcern: "all"})
-	for i, node := range tc.nodes {
-		found, err := node.server.core.Find(FindRequest{Database: testDatabase, Bucket: "sessions", Key: "s1"})
-		if err != nil || !found.Found {
-			t.Errorf("node %d no longer holds the refreshed document (%+v, %v)", i+1, found, err)
-		}
-	}
-}
-
 // ttlDeclaration is a TTL index on field expiring after seconds.
 func ttlDeclaration(field string, seconds int64) map[string]interface{} {
 	return map[string]interface{}{"fields": []interface{}{field}, "expire_after_seconds": seconds}

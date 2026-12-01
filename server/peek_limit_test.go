@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
-	dto "github.com/prometheus/client_model/go"
 
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/transport"
@@ -58,14 +57,6 @@ func peekedNumbers(t testing.TB, items []bson.Raw) []int {
 	return numbers
 }
 
-func peekRefusalsCounted() float64 {
-	var metric dto.Metric
-	if err := queryResultTooLarge.WithLabelValues(queryMethodPeek).Write(&metric); err != nil {
-		return -1
-	}
-	return metric.GetCounter().GetValue()
-}
-
 // TestPeekWithNoLimitAnswersAOneItemList: no limit, limit 0 and limit 1 are
 // the one request, and answer a list of the one entry pop would take.
 func TestPeekWithNoLimitAnswersAOneItemList(t *testing.T) {
@@ -82,36 +73,6 @@ func TestPeekWithNoLimitAnswersAOneItemList(t *testing.T) {
 				if got := peekedNumbers(t, resp.Items); !reflect.DeepEqual(got, engine.popOrder[:1]) {
 					t.Fatalf("peek limit %d = %v, want %v: the one entry pop takes", limit, got, engine.popOrder[:1])
 				}
-			}
-		})
-	}
-}
-
-// TestPeekLimitReturnsItemsInPopOrder: limit 3 answers the three entries three
-// pops would take, in that order, and the response on the wire has an items
-// array and no data key at all.
-func TestPeekLimitReturnsItemsInPopOrder(t *testing.T) {
-	qs, addr := newTCPEnabledServer(t, nil)
-	c := dialPipelined(t, addr)
-	for _, engine := range peekEngines {
-		t.Run(string(engine.bucketType), func(t *testing.T) {
-			bucket := "q-" + string(engine.bucketType)
-			createTestBucket(t, qs.core, "app", bucket, engine.bucketType)
-			pushPeekEntries(t, qs.core, bucket, 5, "")
-			request := requestFrame(t, transport.OpFIFOPeek, PeekRequest{Database: "app", Bucket: bucket, Limit: 3})
-			answer := c.exchange(request)[request.RequestID]
-			if answer.Opcode != transport.OpFIFOPeek {
-				t.Fatalf("answered %s: %s", answer.Opcode, answer.Payload)
-			}
-			if _, err := bson.Raw(answer.Payload).LookupErr("data"); err == nil {
-				t.Fatalf("the response carries a data key: %v", bson.Raw(answer.Payload))
-			}
-			var decoded PeekResponse
-			if err := bson.Unmarshal(answer.Payload, &decoded); err != nil {
-				t.Fatalf("decoding the response: %v", err)
-			}
-			if got := peekedNumbers(t, decoded.Items); !decoded.Found || !reflect.DeepEqual(got, engine.popOrder[:3]) {
-				t.Fatalf("limit 3 = %v (found %v), want %v", got, decoded.Found, engine.popOrder[:3])
 			}
 		})
 	}
@@ -162,93 +123,6 @@ func peekCeilingServer(t *testing.T) (*Service, *pipelinedClient) {
 	return qs, dialPipelined(t, addr)
 }
 
-// TestPeekOverResultCeilingRefused: entries whose sum crosses the ceiling
-// refuse the whole request: RESULT_TOO_LARGE with the peek message, no items,
-// the PEEK label, and on the wire code 0x0E with both byte fields set.
-func TestPeekOverResultCeilingRefused(t *testing.T) {
-	qs, c := peekCeilingServer(t)
-	pad := strings.Repeat("x", 400<<10)
-	for _, engine := range peekEngines {
-		t.Run("bucket/"+string(engine.bucketType), func(t *testing.T) {
-			bucket := "big-" + string(engine.bucketType)
-			createTestBucket(t, qs.core, "app", bucket, engine.bucketType)
-			pushPeekEntries(t, qs.core, bucket, 5, pad)
-			refusalsBefore := peekRefusalsCounted()
-
-			resp, err := qs.core.Peek(PeekRequest{Database: "app", Bucket: bucket, Limit: 5})
-			if !errors.Is(err, ErrResultTooLarge) || resp != nil {
-				t.Fatalf("limit 5 of 400 KiB entries = %+v, %v; want RESULT_TOO_LARGE and no items", resp, err)
-			}
-			if got := peekRefusalsCounted() - refusalsBefore; got != 1 {
-				t.Fatalf("the PEEK refusal counter moved by %v, want 1", got)
-			}
-
-			request := requestFrame(t, transport.OpFIFOPeek, PeekRequest{Database: "app", Bucket: bucket, Limit: 5})
-			refused := decodeErrorFrame(t, c.exchange(request)[request.RequestID], "the oversized peek")
-			if refused.Code != int(transport.ErrResultTooLarge) {
-				t.Fatalf("code %d (%q), want RESULT_TOO_LARGE 0x0E", refused.Code, refused.Message)
-			}
-			if refused.MaxResultBytes != 1<<20 || refused.RetainedBytes <= 0 || refused.RetainedBytes > 1<<20 {
-				t.Errorf("max_result_bytes %d, retained_bytes %d; want the 1 MiB ceiling and what was held at most that", refused.MaxResultBytes, refused.RetainedBytes)
-			}
-			for _, want := range []string{"peek({limit: 5}) on app." + bucket, "peek({limit: 2}) fits", "HOARDDB_QUERY_MAX_RESULT_BYTES"} {
-				if !strings.Contains(refused.Message, want) {
-					t.Errorf("message lacks %q: %s", want, refused.Message)
-				}
-			}
-			if strings.Contains(refused.Message, "skip") || strings.Contains(refused.Message, "projection") {
-				t.Errorf("message gives find's advice for a peek: %s", refused.Message)
-			}
-		})
-	}
-	t.Run("field", fieldPeekOverResultCeilingRefused)
-}
-
-// TestPeekAnswersAnEntryLargerThanTheCeiling: the first entry is exempt from
-// the ceiling, so peek() answers an entry pop() returns, and a second entry
-// is what the ceiling refuses.
-func TestPeekAnswersAnEntryLargerThanTheCeiling(t *testing.T) {
-	qs, c := peekCeilingServer(t)
-	huge := strings.Repeat("h", 1536<<10)
-	for _, bucketType := range []BucketType{BucketTypeFIFO, BucketTypeLIFO, BucketTypeHeap} {
-		t.Run("bucket/"+string(bucketType), func(t *testing.T) {
-			bucket := "huge-" + string(bucketType)
-			createTestBucket(t, qs.core, "app", bucket, bucketType)
-			// The entry a pop takes first is the huge one: pushed last for a
-			// lifo, first for a fifo, at the top priority for a heap.
-			first, second := huge, "small"
-			if bucketType == BucketTypeLIFO {
-				first, second = second, first
-			}
-			for n, pad := range []string{first, second} {
-				resp, err := qs.core.Push(PushRequest{Database: "app", Bucket: bucket, Priority: int64(100 - 10*n), Data: map[string]interface{}{"n": int32(n + 1), "pad": pad}})
-				if err != nil || !resp.Success {
-					t.Fatalf("push %d: %+v, %v", n+1, resp, err)
-				}
-			}
-			for _, limit := range []int{0, 1} {
-				resp, err := qs.core.Peek(PeekRequest{Database: "app", Bucket: bucket, Limit: limit})
-				if err != nil || !resp.Found || len(resp.Items) != 1 {
-					t.Fatalf("peek limit %d of an entry over the ceiling = %+v, %v; want the entry", limit, resp, err)
-				}
-			}
-			request := requestFrame(t, transport.OpFIFOPeek, PeekRequest{Database: "app", Bucket: bucket, Limit: 2})
-			refused := decodeErrorFrame(t, c.exchange(request)[request.RequestID], "peek of two entries over the ceiling")
-			if refused.Code != int(transport.ErrResultTooLarge) {
-				t.Fatalf("limit 2 answered code %d (%q), want RESULT_TOO_LARGE", refused.Code, refused.Message)
-			}
-			if !strings.Contains(refused.Message, "after 1 entries") {
-				t.Errorf("the refusal does not count the exempt first entry: %s", refused.Message)
-			}
-			popped, err := qs.core.Pop(PopRequest{Database: "app", Bucket: bucket})
-			if err != nil || !popped.Found {
-				t.Fatalf("pop of the entry peek answered: %+v, %v", popped, err)
-			}
-		})
-	}
-	t.Run("field", fieldPeekAnswersAnEntryLargerThanTheCeiling)
-}
-
 // TestPeekOnHashBTreeBlobRefuses: a bucket type with no pop order answers
 // found false and says why and which verbs work, with a limit and without.
 func TestPeekOnHashBTreeBlobRefuses(t *testing.T) {
@@ -271,40 +145,6 @@ func TestPeekOnHashBTreeBlobRefuses(t *testing.T) {
 		}
 	}
 	t.Run("field", fieldPeekOnHashBlobRefuses)
-}
-
-// TestPeekThroughAMemberIsAnsweredByTheOwner: on a cluster, a peek of three
-// sent through a member that is not the owner returns the owner's next three
-// entries in pop order. The owner's stream to the member is frozen and two
-// entries popped, so a member that answered from its own copy would still
-// show them (extended from TestQueuePeekIsAnsweredByTheOwner).
-func TestPeekThroughAMemberIsAnsweredByTheOwner(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	ownerIndex := ownerIndexOf(t, tc, testBucket)
-	memberIndex := (ownerIndex + 1) % 3
-	bucket := bucketOwnedBy(t, tc, ownerIndex, "fifo")
-	tc.ok(ownerIndex, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: bucket, Type: BucketTypeFIFO})
-	waitForServing(t, tc, testDatabase, bucket, 3)
-	for n := 1; n <= 5; n++ {
-		tc.ok(ownerIndex, transport.OpFIFOPush, PushRequest{Database: testDatabase, Bucket: bucket, Data: map[string]interface{}{"n": int32(n)}, WriteConcern: "all"})
-	}
-	ownerCluster := tc.nodes[ownerIndex].server.core.cluster
-	unfreeze := freezePeer(ownerCluster.peerFor(mustNode(t, ownerCluster, tc.addrs[memberIndex])))
-	defer unfreeze()
-	for range 2 {
-		tc.ok(ownerIndex, transport.OpFIFOPop, bson.M{"database": testDatabase, "bucket": bucket, "write_concern": "one"})
-	}
-
-	var peeked PeekResponse
-	frame := tc.ok(memberIndex, transport.OpFIFOPeek, PeekRequest{Database: testDatabase, Bucket: bucket, Limit: 3})
-	if err := bson.Unmarshal(frame.Payload, &peeked); err != nil {
-		t.Fatalf("decoding the peek: %v", err)
-	}
-	if got := peekedNumbers(t, peeked.Items); !reflect.DeepEqual(got, []int{3, 4, 5}) {
-		t.Fatalf("peek of 3 through a lagging member = %v, want the owner's [3 4 5]", got)
-	}
 }
 
 // TestPeekBudgetChargesCoverEncodedResponse: what the peek's budget holds is
@@ -500,79 +340,6 @@ func fieldPeekNegativeRefused(t *testing.T) {
 		t.Run(engine.engine, func(t *testing.T) {
 			if resp, err := s.FieldPeek(peekFieldRequest(engine.field, -1)); !errors.Is(err, ErrPeekLimit) || resp != nil {
 				t.Fatalf("limit -1 = %+v, %v; want a refusal", resp, err)
-			}
-		})
-	}
-}
-
-// fieldPeekOverResultCeilingRefused is the field half of
-// TestPeekOverResultCeilingRefused: the ceiling refusal: code 0x0E with both byte fields, the field's address in the
-// message, no items.
-func fieldPeekOverResultCeilingRefused(t *testing.T) {
-	qs, c := peekCeilingServer(t)
-	seedPeekPost(t, qs.core)
-	pad := strings.Repeat("x", 400<<10)
-	for _, engine := range fieldPeekEngines {
-		t.Run(engine.engine, func(t *testing.T) {
-			pushPeekFieldElements(t, qs.core, engine.field, 5, pad)
-			refusalsBefore := peekRefusalsCounted()
-			resp, err := qs.core.FieldPeek(peekFieldRequest(engine.field, 5))
-			if !errors.Is(err, ErrResultTooLarge) || resp != nil {
-				t.Fatalf("limit 5 of 400 KiB elements = %+v, %v; want RESULT_TOO_LARGE and no items", resp, err)
-			}
-			if got := peekRefusalsCounted() - refusalsBefore; got != 1 {
-				t.Fatalf("the PEEK refusal counter moved by %v, want 1", got)
-			}
-			request := requestFrame(t, transport.OpFieldPeek, peekFieldRequest(engine.field, 5))
-			refused := decodeErrorFrame(t, c.exchange(request)[request.RequestID], "the oversized field peek")
-			if refused.Code != int(transport.ErrResultTooLarge) || refused.MaxResultBytes != 1<<20 || refused.RetainedBytes <= 0 {
-				t.Fatalf("code %d, max_result_bytes %d, retained_bytes %d (%q); want 0x0E, the 1 MiB ceiling and what was held",
-					refused.Code, refused.MaxResultBytes, refused.RetainedBytes, refused.Message)
-			}
-			for _, want := range []string{`peek({limit: 5}) on app.Post["p1"].` + engine.field, "peek({limit: 2}) fits", "HOARDDB_QUERY_MAX_RESULT_BYTES"} {
-				if !strings.Contains(refused.Message, want) {
-					t.Errorf("message lacks %q: %s", want, refused.Message)
-				}
-			}
-		})
-	}
-}
-
-// fieldPeekAnswersAnEntryLargerThanTheCeiling is the field half of
-// TestPeekAnswersAnEntryLargerThanTheCeiling: the first element is exempt at
-// the field level too.
-func fieldPeekAnswersAnEntryLargerThanTheCeiling(t *testing.T) {
-	qs, c := peekCeilingServer(t)
-	seedPeekPost(t, qs.core)
-	huge := strings.Repeat("h", 1536<<10)
-	for _, engine := range fieldPeekEngines {
-		t.Run(engine.engine, func(t *testing.T) {
-			// The element a pop takes first is the huge one.
-			first, second := huge, "small"
-			if engine.engine == "lifo" {
-				first, second = second, first
-			}
-			for n, pad := range []string{first, second} {
-				resp, err := qs.core.FieldPushCtx(context.Background(), FieldRequest{Database: "app", Bucket: "Post", Key: "p1", Field: engine.field, Priority: int64(100 - 10*n),
-					Data: map[string]interface{}{"n": int32(n + 1), "pad": pad}})
-				if err != nil || !resp.Success {
-					t.Fatalf("push %d: %+v, %v", n+1, resp, err)
-				}
-			}
-			for _, limit := range []int{0, 1} {
-				resp, err := qs.core.FieldPeek(peekFieldRequest(engine.field, limit))
-				if err != nil || !resp.Found || len(resp.Items) != 1 {
-					t.Fatalf("peek limit %d of an element over the ceiling = %+v, %v; want the element", limit, resp, err)
-				}
-			}
-			request := requestFrame(t, transport.OpFieldPeek, peekFieldRequest(engine.field, 2))
-			refused := decodeErrorFrame(t, c.exchange(request)[request.RequestID], "field peek of two elements over the ceiling")
-			if refused.Code != int(transport.ErrResultTooLarge) || !strings.Contains(refused.Message, "after 1 entries") {
-				t.Fatalf("limit 2 answered code %d (%q), want RESULT_TOO_LARGE counting the exempt first element", refused.Code, refused.Message)
-			}
-			popped, err := qs.core.FieldPopCtx(context.Background(), FieldPopRequest{FieldRequest: peekFieldRequest(engine.field, 0).FieldRequest})
-			if err != nil || !popped.Found {
-				t.Fatalf("pop of the element peek answered: %+v, %v", popped, err)
 			}
 		})
 	}

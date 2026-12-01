@@ -1,0 +1,18 @@
+{
+ "version": 1,
+ "source": "database",
+ "app": "app",
+ "kinds": [
+  {"name": "Post", "documents": 0, "sampled": 0, "fields": [
+   {"name": "_id", "type": "string", "present_permille": 1000, "distinct_permille": 1000},
+   {"name": "Title", "type": "string", "present_permille": 1000},
+   {"name": "AuthorId", "type": "string", "present_permille": 1000, "ref": {"to": "User", "resolve_permille": 1000}},
+   {"name": "Comments", "type": "fifoStore", "present_permille": 1000, "array": {"len_p50": 0, "len_p95": 0, "len_max": 0, "elem_is_document": true}}]},
+  {"name": "User", "documents": 0, "sampled": 0, "fields": [
+   {"name": "_id", "type": "string", "present_permille": 1000, "distinct_permille": 1000},
+   {"name": "Name", "type": "string", "present_permille": 1000},
+   {"name": "Age", "type": "int", "present_permille": 1000},
+   {"name": "Purchases", "type": "fifoStore", "present_permille": 1000, "array": {"len_p50": 0, "len_p95": 0, "len_max": 0, "elem_is_document": true}},
+   {"name": "Friends", "type": "hashStore", "present_permille": 1000, "array": {"len_p50": 0, "len_p95": 0, "len_max": 0, "elem_is_document": true}}]}
+ ]
+}

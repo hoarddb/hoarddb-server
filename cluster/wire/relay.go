@@ -69,10 +69,12 @@ const (
 // relayable for the sender's own bits only, which relayAuthority enforces: a node reports the
 // bits it holds, and a witness holds none. The six user commands are relayable from any member
 // that is not a witness (ring user store spec 6.1 step 4): a user change is accepted on whichever
-// data node the client is logged in to.
+// data node the client is logged in to. ALTER_DATABASE is relayable because its rule is the state
+// machine's (cluster.CheckAlterRF at apply time), so a relayed raise is checked against the state
+// the leader holds, whichever member sent it.
 func relayable(kind byte) bool {
 	return cluster.UserCommandKind(kind) || slices.Contains([]byte{cluster.CommandSetMemberState, cluster.CommandCreateDatabase, cluster.CommandSetSetting, cluster.CommandBumpSchema,
-		cluster.CommandSeeded, cluster.CommandRetire}, kind)
+		cluster.CommandSeeded, cluster.CommandRetire, cluster.CommandAlterDatabase}, kind)
 }
 
 // relayKey names one proposal of one member.
@@ -171,7 +173,9 @@ func (n *Node) serveRelay(ctx context.Context, from transport.Handshake, req tra
 	// The ledger is asked first: a repeat of an applied proposal must get its stored answer,
 	// where the dry run would refuse it as stale.
 	var reply transport.RelayReply
-	if refusal := n.relayAuthority(ctx, from.NodeID, req); refusal != nil {
+	if refusal := n.seedSenderLife(from, req); refusal != nil {
+		reply = n.relayReply(cluster.Result{}, refusal)
+	} else if refusal := n.relayAuthority(ctx, from.NodeID, req); refusal != nil {
 		reply = n.relayReply(cluster.Result{}, refusal)
 	} else {
 		reply = n.relayReply(n.applyAsLeader(ctx, req.Kind, req.Body))
@@ -225,9 +229,12 @@ func (n *Node) relayAuthority(ctx context.Context, sender string, req transport.
 		if !expects {
 			return denied("a relayed member state needs expect_state, the state the sender saw, so a repeat cannot undo a newer change")
 		}
-	case cluster.CommandSetSetting, cluster.CommandCreateDatabase:
+	case cluster.CommandSetSetting, cluster.CommandCreateDatabase, cluster.CommandAlterDatabase:
 		if !slices.Contains(n.raft.State().Voters, sender) {
-			return denied("%s is not a voter, so it may not change cluster settings or create databases through a relay. Run the command on a voter", sender)
+			return denied("%s is not a voter, so it may not change cluster settings or create or alter databases through a relay. Run the command on a voter", sender)
+		}
+		if req.Kind == cluster.CommandAlterDatabase {
+			break
 		}
 		if req.Kind == cluster.CommandSetSetting {
 			if doc.Lookup("expect_value").Type == 0 {
@@ -263,13 +270,35 @@ func (n *Node) relayAuthority(ctx context.Context, sender string, req transport.
 			return denied("%s is a witness or not a member: it serves no client logins, so it may not change users. Run the statement on a data node", sender)
 		}
 		// Who asked is the sender's claim, so only a member the cluster still counts may make it:
-		// the states the pepper hand-out serves (spec 5.3), never a dead or leaving one, which the
-		// handshake still admits (Raft.AdmitPeer checks the row, not its state).
+		// the states the pepper hand-out serves (spec 5.3), never a dead or leaving one. The
+		// handshake refuses a dead member's new connection (Raft.AdmitPeer) but not one that was
+		// open before the dead commit, and it admits a leaving one.
 		if member.State != cluster.MemberJoining && member.State != cluster.MemberActive && member.State != cluster.MemberDown {
 			return denied("%s is %s, not a live member of this cluster, so it may not change users. Run the statement on a data node that is joining, active or down", sender, member.State)
 		}
 	}
 	return nil
+}
+
+// seedSenderLife is the second guard on a relayed SEEDED or RETIRE, in front of the state
+// machine's own: a connection opened before a replace or a return keeps relaying after the
+// member's row moved to a newer incarnation, and the handshake checked its incarnation only
+// when it opened. A sender whose own incarnation is older than the row's is a stopped process
+// of a previous life, and nothing it says about the pairs it holds is counted. The cost is one
+// comparison on the leader and no log entry for the refused report; the state machine's check
+// of the body's incarnation stays the one that decides. A sender at or above the row's
+// incarnation passes: a restarted member runs newer than its row.
+func (n *Node) seedSenderLife(from transport.Handshake, req transport.RelayProposal) error {
+	if req.Kind != cluster.CommandSeeded && req.Kind != cluster.CommandRetire {
+		return nil
+	}
+	row, known := reconcileMember(n.raft.State(), from.NodeID)
+	if !known || from.Incarnation >= uint64(row.Incarnation) {
+		return nil
+	}
+	return &cluster.Error{Code: cluster.CodePermissionDenied, Message: fmt.Sprintf(
+		"%s is at incarnation %d and this connection comes from incarnation %d, a stopped process of a life that was replaced, so its seed report was not counted. Nothing was changed. Run 'nodes' to see the incarnation each node is at, and stop that process",
+		from.NodeID, row.Incarnation, from.Incarnation)}
 }
 
 func relayRefusal(code cluster.Code, format string, args ...any) transport.RelayReply {
@@ -570,6 +599,12 @@ func (n *Node) committedEffect(kind byte, body []byte) (cluster.Result, bool) {
 		done = okName && okID && okRF && slices.ContainsFunc(state.Databases, func(row cluster.Database) bool {
 			return row.Name == name && row.ID == id && row.RF == rf && row.StorageWord() == word
 		})
+	case cluster.CommandAlterDatabase:
+		// A raise only raises: the row holds the factor asked for or more once it committed, and a
+		// resend of it is accepted as a no-op by the state machine anyway.
+		id, okID := doc.Lookup("id").Int64OK()
+		rf, okRF := doc.Lookup("rf").Int32OK()
+		done = okID && okRF && slices.ContainsFunc(state.Databases, func(row cluster.Database) bool { return row.ID == id && row.RF >= rf })
 	case cluster.CommandBumpSchema:
 		dbID, to, ok := bumpTarget(body)
 		done = ok && slices.ContainsFunc(state.Databases, func(row cluster.Database) bool { return row.ID == dbID && row.SchemaVersion >= to }) && n.publishedBump(kind, body)
@@ -586,15 +621,21 @@ func (n *Node) committedEffect(kind byte, body []byte) (cluster.Result, bool) {
 }
 
 // seedBitsHold reports whether the committed seed bitmap row a SEEDED or RETIRE body names
-// already holds every bit the body sets (wantSet) or every bit it clears (!wantSet). An absent
+// (for the life the row holds now) already holds every bit the body sets (wantSet) or every bit it clears (!wantSet). An absent
 // row counts every bit as clear, so a RETIRE of bits it does not hold is already done. A body
-// whose node, db_id or bits cannot be read shows no effect: claiming one would report success
+// whose node, incarnation, db_id or bits cannot be read shows no effect: claiming one would report success
 // for a command the FSM would refuse.
 func seedBitsHold(state cluster.ClusterState, doc bsoncore.Document, wantSet bool) bool {
 	node, okNode := doc.Lookup("node").StringValueOK()
+	incarnation, okIncarnation := doc.Lookup("incarnation").Int64OK()
 	dbID, okDB := doc.Lookup("db_id").Int64OK()
 	_, bits, okBits := doc.Lookup("bits").BinaryOK()
-	if !okNode || !okDB || !okBits || machine.Validate(bits) != nil {
+	if !okNode || !okIncarnation || !okDB || !okBits || machine.Validate(bits) != nil {
+		return false
+	}
+	// A report of another life is not an effect: the bits may be there from the life the row
+	// holds now, and answering "applied" would hide the refusal the state machine owes.
+	if row, known := reconcileMember(state, node); !known || row.Incarnation != incarnation {
 		return false
 	}
 	var row []byte

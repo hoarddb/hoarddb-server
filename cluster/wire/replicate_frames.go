@@ -2,10 +2,12 @@ package wire
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
+	peerpkg "github.com/hoarddb/hoarddb-server/cluster/peer"
 )
 
 // WriteBatcher is a Link that can send the records of several pairs in one call.
@@ -65,6 +67,9 @@ func (r *Replicator) sendShipments(ctx context.Context, peer string, shipments [
 		if err := r.writeBatch.WriteBatch(ctx, peer, frames); err != nil {
 			r.rewindFromChunk(peer, chunks[index:], shipments, dropped)
 			r.noteSendFailure(ctx, peer, err)
+			if errors.Is(err, peerpkg.ErrTooLarge) {
+				return batchTooLargeError(frames, peer, err)
+			}
 			return fmt.Errorf("sending %d WRITEs to %s in one frame: %w", len(frames), peer, err)
 		}
 		r.noteSendSuccess(peer)
@@ -82,6 +87,18 @@ func (r *Replicator) sendShipments(ctx context.Context, peer string, shipments [
 		r.signal()
 	}
 	return nil
+}
+
+// batchTooLargeError is the error of a batch the transport refused for its size: it names the
+// largest record in it, the one that cannot be sent, by slot, position and size (BUG-0946).
+func batchTooLargeError(frames []WriteFrame, peerID string, err error) error {
+	largest := frames[0]
+	for _, frame := range frames {
+		if len(frame.Record.Body) > len(largest.Record.Body) {
+			largest = frame
+		}
+	}
+	return sendFailureError(largest.Slot, largest.PairRecord, peerID, err)
 }
 
 // cutChunks splits the records of shipments, pair after pair in the order read, into chunks of at

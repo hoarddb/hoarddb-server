@@ -99,12 +99,12 @@ func TestRelayLedgerIsBounded(t *testing.T) {
 
 func TestOnlyTheKindsWithACallerAreRelayable(t *testing.T) {
 	for _, kind := range []byte{cluster.CommandSetMemberState, cluster.CommandCreateDatabase, cluster.CommandSetSetting, cluster.CommandBumpSchema,
-		cluster.CommandSeeded, cluster.CommandRetire} {
+		cluster.CommandSeeded, cluster.CommandRetire, cluster.CommandAlterDatabase} {
 		if !relayable(kind) {
 			t.Errorf("kind 0x%02x is not relayable", kind)
 		}
 	}
-	for _, kind := range []byte{cluster.CommandBootstrap, cluster.CommandRegisterMember, cluster.CommandRemoveMember, cluster.CommandAlterDatabase,
+	for _, kind := range []byte{cluster.CommandBootstrap, cluster.CommandRegisterMember, cluster.CommandRemoveMember,
 		cluster.CommandDropDatabase, cluster.CommandSetVoters, cluster.CommandSetClusterVersion, 0, 0x7F} {
 		if relayable(kind) {
 			t.Errorf("kind 0x%02x is relayable; the leader owns it", kind)
@@ -172,8 +172,9 @@ func TestCommittedEffectReadsTheBitRow(t *testing.T) {
 	if dbID == 0 {
 		t.Fatalf("database %q is absent from the committed state", u30iDB)
 	}
+	row, _ := reconcileMember(node.State(), self)
 	effect := func(kind byte, slots ...int) bool {
-		_, done := node.committedEffect(kind, cluster.SeedBitmapBody(self, dbID, u30iSeedBits(slots...)))
+		_, done := node.committedEffect(kind, cluster.SeedBitmapBody(self, row.Incarnation, dbID, u30iSeedBits(slots...)))
 		return done
 	}
 	if effect(cluster.CommandSeeded, 3) {
@@ -182,7 +183,7 @@ func TestCommittedEffectReadsTheBitRow(t *testing.T) {
 	if !effect(cluster.CommandRetire, 3) {
 		t.Fatal("an absent row shows no RETIRE effect, though every bit a RETIRE clears is already clear")
 	}
-	if _, err := node.propose(ctx, cluster.CommandSeeded, cluster.SeedBitmapBody(self, dbID, u30iSeedBits(3, 5))); err != nil {
+	if _, err := node.propose(ctx, cluster.CommandSeeded, cluster.SeedBitmapBody(self, row.Incarnation, dbID, u30iSeedBits(3, 5))); err != nil {
 		t.Fatalf("SEEDED of slots 3 and 5: %v", err)
 	}
 	if !effect(cluster.CommandSeeded, 3, 5) {
@@ -197,7 +198,7 @@ func TestCommittedEffectReadsTheBitRow(t *testing.T) {
 	if !effect(cluster.CommandRetire, 4) {
 		t.Fatal("a row whose named bit is clear shows no RETIRE effect")
 	}
-	if _, err := node.propose(ctx, cluster.CommandRetire, cluster.SeedBitmapBody(self, dbID, u30iSeedBits(3))); err != nil {
+	if _, err := node.propose(ctx, cluster.CommandRetire, cluster.SeedBitmapBody(self, row.Incarnation, dbID, u30iSeedBits(3))); err != nil {
 		t.Fatalf("RETIRE of slot 3: %v", err)
 	}
 	if !effect(cluster.CommandRetire, 3) {
@@ -208,6 +209,45 @@ func TestCommittedEffectReadsTheBitRow(t *testing.T) {
 	}
 	if _, done := node.committedEffect(cluster.CommandSeeded, []byte{}); done {
 		t.Fatal("a body with no readable node, db_id or bits claimed an effect")
+	}
+	if _, err := node.propose(ctx, cluster.CommandSeeded, cluster.SeedBitmapBody(self, row.Incarnation, dbID, u30iSeedBits(3))); err != nil {
+		t.Fatalf("SEEDED of slot 3 again: %v", err)
+	}
+	if _, done := node.committedEffect(cluster.CommandSeeded, cluster.SeedBitmapBody(self, row.Incarnation+1, dbID, u30iSeedBits(3))); done {
+		t.Fatal("a report of another incarnation claimed the effect of the row's own bits, so the state machine's refusal would be answered as done")
+	}
+}
+
+// TestASeedReportFromAStoppedLifeIsDeniedBeforeAnyAppend: the leader refuses a SEEDED or RETIRE
+// from a connection whose incarnation is older than the member row's, and lets a sender at or
+// above the row's incarnation through (a restarted member runs newer than its row). Only the
+// seed kinds are judged.
+// [BREAK: compare with > instead of >=, or drop the kind check.]
+func TestASeedReportFromAStoppedLifeIsDeniedBeforeAnyAppend(t *testing.T) {
+	node, _ := u30iFresh(t)
+	self := node.Identity().ID
+	row, _ := reconcileMember(node.State(), self)
+	seeded := transport.RelayProposal{Kind: cluster.CommandSeeded}
+	for _, tc := range []struct {
+		name   string
+		from   uint64
+		req    transport.RelayProposal
+		denied bool
+	}{
+		{"older than the row", uint64(row.Incarnation) - 1, seeded, true},
+		{"older than the row, RETIRE", uint64(row.Incarnation) - 1, transport.RelayProposal{Kind: cluster.CommandRetire}, true},
+		{"the row's own", uint64(row.Incarnation), seeded, false},
+		{"newer than the row", uint64(row.Incarnation) + 1, seeded, false},
+		{"another kind from an older life", uint64(row.Incarnation) - 1, transport.RelayProposal{Kind: cluster.CommandSetSetting}, false},
+	} {
+		err := node.seedSenderLife(transport.Handshake{NodeID: self, Incarnation: tc.from}, tc.req)
+		var refusal *cluster.Error
+		switch {
+		case tc.denied && (!errors.As(err, &refusal) || refusal.Code != cluster.CodePermissionDenied):
+			t.Errorf("%s: %v, want PERMISSION_DENIED", tc.name, err)
+		case !tc.denied && err != nil:
+			t.Errorf("%s: %v, want it let through", tc.name, err)
+		}
 	}
 }
 
@@ -295,6 +335,48 @@ func TestARetriedCreateThatLostTheRaceDoesNotReportItsOwnOptions(t *testing.T) {
 	} {
 		if _, done := node.committedEffect(cluster.CommandCreateDatabase, body); done {
 			t.Errorf("a create with %s was read as the effect of a memory create", name)
+		}
+	}
+}
+
+func alterBody(id uint64, rf int32) []byte {
+	return bsoncore.BuildDocument(nil, joinElements(bsoncore.AppendInt64Element(nil, "id", int64(id)), bsoncore.AppendInt32Element(nil, "rf", rf)))
+}
+
+// TestCommittedEffectOfARaiseIsARowAtTheFactorOrMore: a resent raise whose first attempt committed shows
+// its effect, and a raise that did not commit shows none. [BREAK: delete the ALTER_DATABASE case]
+func TestCommittedEffectOfARaiseIsARowAtTheFactorOrMore(t *testing.T) {
+	node, _ := u30iFresh(t)
+	id, err := node.CreateDatabase(context.Background(), "alterfx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, done := node.committedEffect(cluster.CommandAlterDatabase, alterBody(id, 1)); !done {
+		t.Fatal("a database at the factor asked for shows no effect")
+	}
+	if _, done := node.committedEffect(cluster.CommandAlterDatabase, alterBody(id, 2)); done {
+		t.Fatal("a raise to a factor the database does not have shows an effect")
+	}
+}
+
+// TestARelayedAlterNeedsAVoterSenderAsACreateDoes: a joining member and a witness that is no voter may not
+// relay an ALTER_DATABASE; a voter may. [BREAK: take ALTER_DATABASE out of the voter case in relayAuthority]
+func TestARelayedAlterNeedsAVoterSenderAsACreateDoes(t *testing.T) {
+	node, _ := u30iFresh(t)
+	id, err := node.CreateDatabase(context.Background(), "alterauth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := transport.RelayProposal{Kind: cluster.CommandAlterDatabase, Body: alterBody(id, 1)} // the same factor: accepted by the machine
+	voter := node.raft.State().Voters[0]
+	if err := node.relayAuthority(context.Background(), voter, req); err != nil {
+		t.Fatalf("a voter's relayed alter was refused: %v", err)
+	}
+	for _, sender := range []string{"a-joining-member", "a-witness"} {
+		var refusal *cluster.Error
+		err := node.relayAuthority(context.Background(), sender, req)
+		if !errors.As(err, &refusal) || refusal.Code != cluster.CodePermissionDenied {
+			t.Fatalf("%s, who is no voter, relayed an alter: %v", sender, err)
 		}
 	}
 }

@@ -168,6 +168,10 @@ func TestRestoreLimitsTheListedBucketNamesToTen(t *testing.T) {
 	}
 }
 
+// TestRestoreRefusesADanglingLinkBeforeCreatingAnything: a link no dump of this release writes
+// (a #<id> target) is a link to a bucket neither in the file, nor reported dead, nor on the target,
+// so it is refused before anything is created with the same text as any such link. The #<id>
+// branch with its advice to run a command that cannot remove an of is gone (spec 4.3 item 4).
 func TestRestoreRefusesADanglingLinkBeforeCreatingAnything(t *testing.T) {
 	records := dumpVerifyTestRecords(t, "hashStore")
 	bucket := records[2].(*dumpBucket)
@@ -175,7 +179,7 @@ func TestRestoreRefusesADanglingLinkBeforeCreatingAnything(t *testing.T) {
 	path := writeVerifyTestDump(t, records, dumpVerifyTestCounts)
 	target := &stubRestoreTarget{}
 	text := restoreRefusalText(t, checkRestoreTargets(context.Background(), &ringRestoreFlags{file: path}, target, path))
-	for _, want := range []string{`Bucket "User" field "Boss" links to a bucket that was dropped before this dump was taken (#7)`, "Nothing was written.", "alter bucket"} {
+	for _, want := range []string{`Bucket "User" field "Boss"`, `"app.#7"`, "not in this dump", "Nothing was written."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the dangling-link refusal does not contain %q:\n%s", want, text)
 		}

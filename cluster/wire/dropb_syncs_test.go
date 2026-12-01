@@ -53,7 +53,7 @@ func TestADropOnANodeWhoseLoopIsRunningSyncsOnceNotOncePerSlot(t *testing.T) {
 	if _, err := node.CreateBucket(ctx, u30iDB, "Many", Field{Name: "N", Type: "int"}); err != nil {
 		t.Fatal(err)
 	}
-	dbID, err := node.database(u30iDB)
+	dbID, err := node.database(context.Background(), u30iDB)
 	if err != nil {
 		t.Fatal(err)
 	}

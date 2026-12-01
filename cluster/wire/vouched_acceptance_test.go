@@ -117,7 +117,7 @@ func TestAckedWritesSurviveAHoledStoreImage(t *testing.T) {
 	if _, err := node.CreateBucket(ctx, u30iDB, "Fill", Field{Name: "Data", Type: "string"}); err != nil {
 		t.Fatal(err)
 	}
-	db, err := node.database(u30iDB)
+	db, err := node.database(context.Background(), u30iDB)
 	if err != nil {
 		t.Fatal(err)
 	}

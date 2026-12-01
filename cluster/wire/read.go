@@ -3,6 +3,7 @@ package wire
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"strconv"
 	"strings"
@@ -86,6 +87,10 @@ type ReaderConfig struct {
 	// CorruptKeyAdvice is added to a CORRUPT_KEY refusal: the advice for this node's kind
 	// (ringDirAdvice). Empty adds none.
 	CorruptKeyAdvice string
+	// DocCache is the node's document read cache, nil when it is off. Only Node.open sets it,
+	// together with the commit observer of KV: a cache over a store that does not tell it of
+	// its commits is stale by construction.
+	DocCache *docCache
 }
 
 // defaultNearestMaxElements is the nearest ceiling when the node sets none.
@@ -266,8 +271,12 @@ func (r *Reader) hold(ctx context.Context, req ReadRequest) (HoldRelease, error)
 	return release, nil
 }
 
-// load reads the document and builds its body from one snapshot.
+// load reads the document and builds its body: from the cache when it holds the document, else
+// from one snapshot.
 func (r *Reader) load(req ReadRequest, admitted ReadVerdict) (Document, bool, error) {
+	if r.cfg.DocCache != nil {
+		return r.loadCached(r.cfg.DocCache, req, admitted)
+	}
 	snapshot := r.cfg.KV.NewSnapshot()
 	defer snapshot.Discard()
 	stored, found, err := readStoredDocument(snapshot, req, r.cfg.CorruptKeyAdvice)
@@ -285,11 +294,122 @@ func (r *Reader) load(req ReadRequest, admitted ReadVerdict) (Document, bool, er
 		}
 	}
 	plan := scanPlan{db: req.DBID, bucketID: req.BucketID, table: admitted.Table, project: req.Fields}
-	body, err := plan.body(snapshot, stored)
+	body, err := planBody(plan, plan.snapshotStores(snapshot, stored), stored)
 	if err != nil {
 		return Document{}, false, fmt.Errorf("building the body of %s: %w", req.idText(), err)
 	}
 	return Document{Slot: req.Slot, EncID: stored.encID, Body: body, Decl: admitted.Decl, ServedBy: r.cfg.Self}, true, nil
+}
+
+// storeFieldIDs appends the ids of the store fields of table, the ones an unprojected body
+// prints a state for, to dst.
+func storeFieldIDs(dst []uint16, table machine.FieldTable) []uint16 {
+	for _, entry := range table.Entries {
+		if isStoreType(entry.Type) {
+			dst = append(dst, entry.ID)
+		}
+	}
+	return dst
+}
+
+// loadCached is load with the cache on (read-cache spec §2, §3.1). The order is the point:
+// lookup, which hands back the shard's token on a miss, happens before the snapshot opens. A
+// token taken after the snapshot would let a commit slip between them and the fill would put
+// the version from before the commit where nothing removes it.
+func (r *Reader) loadCached(cache *docCache, req ReadRequest, admitted ReadVerdict) (Document, bool, error) {
+	headerKey := storage.Key(req.Slot, req.DBID, req.BucketID, storage.NSDocuments, req.EncID)
+	var needStores []uint16
+	if req.Fields == nil {
+		var storeIDs [8]uint16
+		needStores = storeFieldIDs(storeIDs[:0], admitted.Table)
+	}
+	view, hit, token := cache.lookup(headerKey, needStores)
+	if hit {
+		return r.documentFromView(req, admitted, view)
+	}
+	snapshot := r.cfg.KV.NewSnapshot()
+	defer snapshot.Discard()
+	walked, found, err := readStoredDocumentCollecting(snapshot, req, r.cfg.CorruptKeyAdvice)
+	if err != nil || !found {
+		return Document{}, false, err
+	}
+	cached := cachedDocument{key: headerKey, header: walked.doc.header, fields: walked.all}
+	if expireField := admitted.Expire.BucketField; expireField != 0 {
+		expiresAt, err := readScalar(snapshot, store.DocumentPrefix(req.Slot, req.DBID, req.BucketID, req.EncID), expireField)
+		if err != nil {
+			return Document{}, false, fmt.Errorf("reading the expire field of %s: %w", req.idText(), err)
+		}
+		if expiredAt(expiresAt, clockOrSystem(r.cfg.WallMillis)()) {
+			// An expired document is cached like any other; the next hit compares its clock again.
+			if walked.complete {
+				cache.fill(token, cached)
+			}
+			return Document{Expired: true}, false, nil
+		}
+	}
+	plan := scanPlan{db: req.DBID, bucketID: req.BucketID, table: admitted.Table, project: req.Fields}
+	capture := &capturingStoreState{inner: plan.snapshotStores(snapshot, walked.doc)}
+	body, err := planBody(plan, capture, walked.doc)
+	if err != nil {
+		return Document{}, false, fmt.Errorf("building the body of %s: %w", req.idText(), err)
+	}
+	if walked.complete {
+		cached.stores, cached.captured = capture.records, req.Fields == nil
+		cache.fill(token, cached)
+	}
+	return Document{Slot: req.Slot, EncID: walked.doc.encID, Body: body, Decl: admitted.Decl, ServedBy: r.cfg.Self}, true, nil
+}
+
+// documentFromView answers a read from a cache hit. Everything the Document carries is built
+// fresh: planBody copies each stored value into the body, and the id is cloned from the request.
+func (r *Reader) documentFromView(req ReadRequest, admitted ReadVerdict, view docView) (Document, bool, error) {
+	if expireField := admitted.Expire.BucketField; expireField != 0 {
+		expiresAt, _ := view.scalar(expireField)
+		if expiredAt(expiresAt, clockOrSystem(r.cfg.WallMillis)()) {
+			return Document{Expired: true}, false, nil
+		}
+	}
+	doc := scannedDoc{slot: req.Slot, encID: bytes.Clone(req.EncID), header: view.header()}
+	view.eachScalar(func(id uint16, stored []byte) {
+		if keepsField(req.Fields, id) {
+			doc.fields = append(doc.fields, scannedField{id: id, stored: stored})
+		}
+	})
+	plan := scanPlan{db: req.DBID, bucketID: req.BucketID, table: admitted.Table, project: req.Fields}
+	body, err := planBody(plan, recordStoreState{view: view}, doc)
+	if err != nil {
+		return Document{}, false, fmt.Errorf("building the body of %s: %w", req.idText(), err)
+	}
+	return Document{Slot: req.Slot, EncID: doc.encID, Body: body, Decl: admitted.Decl, ServedBy: r.cfg.Self}, true, nil
+}
+
+// recordStoreState answers a body's store states from the records a cache entry captured.
+type recordStoreState struct{ view docView }
+
+func (s recordStoreState) state(id uint16) (uint64, bool, error) {
+	count, present, captured := s.view.storeState(id)
+	if !captured {
+		// lookup returns an entry for an unprojected read only when it captured every store
+		// field of the admitted table, so this is a cache bug and must not print a wrong body.
+		return 0, false, fmt.Errorf("the cached document holds no state for store field %d", id)
+	}
+	return count, present, nil
+}
+
+// capturingStoreState reads store states from a snapshot and remembers each one it answers, so
+// the walk that built a body also builds the entry's store records.
+type capturingStoreState struct {
+	inner   snapshotStoreState
+	records []storeRecord
+}
+
+func (s *capturingStoreState) state(id uint16) (uint64, bool, error) {
+	count, present, err := s.inner.state(id)
+	if err != nil {
+		return 0, false, err
+	}
+	s.records = append(s.records, storeRecord{id: id, present: present, count: count})
+	return count, present, nil
 }
 
 // readStoredDocument reads the header and field keys of one document with one Seek. A
@@ -331,6 +451,81 @@ func readStoredDocument(snapshot storage.KVSnapshot, req ReadRequest, advice str
 	tombstone := len(doc.header) == 1 && doc.header[0] == 0x00
 	live := doc.header != nil && !tombstone
 	return doc, live, nil
+}
+
+// walkedDocument is a document read for the cache: doc is what the read returns (the fields the
+// projection keeps), all every scalar of the document in field-id order, and complete says all
+// is the whole document and may be filled.
+type walkedDocument struct {
+	doc      scannedDoc
+	all      []scannedField
+	complete bool
+}
+
+// readStoredDocumentCollecting is readStoredDocument that also collects every scalar, so the
+// cache can hold the document whatever projection asked for it. Collection stops when the
+// collected size passes docCacheEntryCap, and when a value the projection does not return fails
+// to read: the walk then finishes as readStoredDocument would, steps over what the projection
+// skips, and nothing is filled. Collecting must never fail a read that the cache-off path
+// answers (spec §9), so only a value the projection returns can fail it.
+func readStoredDocumentCollecting(snapshot storage.KVSnapshot, req ReadRequest, advice string) (walkedDocument, bool, error) {
+	prefix := storage.Key(req.Slot, req.DBID, req.BucketID, storage.NSDocuments, req.EncID)
+	iter := snapshot.NewIterator(storage.DocumentIterOptions(prefix))
+	defer iter.Close()
+	walked := walkedDocument{doc: scannedDoc{slot: req.Slot, encID: bytes.Clone(req.EncID)}, complete: true}
+	collectedBytes := len(prefix)
+	for iter.Seek(prefix); iter.Valid(); iter.Next() {
+		key := iter.Key()
+		if !bytes.HasPrefix(key, prefix) {
+			break
+		}
+		tail := key[len(prefix):]
+		if len(tail) != 0 && len(tail) != 2 {
+			return walkedDocument{}, false, corruptKey(req.BucketID, key[documentPrefixLen:], fmt.Errorf("%d bytes follow the id", len(tail)), advice)
+		}
+		fieldID := uint16(0)
+		returned := true
+		if len(tail) == 2 {
+			fieldID = uint16(tail[0])<<8 | uint16(tail[1])
+			returned = keepsField(req.Fields, fieldID)
+		}
+		if !returned && !walked.complete {
+			continue
+		}
+		stored, err := iter.Value()
+		if err != nil {
+			if returned {
+				return walkedDocument{}, false, fmt.Errorf("reading a value of %s in slot %d: %w", req.idText(), req.Slot, err)
+			}
+			walked.abandonCollection()
+			continue
+		}
+		if len(tail) == 0 {
+			walked.doc.header = stored
+		} else {
+			field := scannedField{id: fieldID, stored: stored}
+			if returned {
+				walked.doc.fields = append(walked.doc.fields, field)
+			}
+			if walked.complete {
+				walked.all = append(walked.all, field)
+			}
+		}
+		if collectedBytes += len(stored) + 2 + binary.MaxVarintLen32; collectedBytes > docCacheEntryCap {
+			walked.abandonCollection()
+		}
+	}
+	if err := iter.Err(); err != nil {
+		return walkedDocument{}, false, fmt.Errorf("reading %s in slot %d: %w", req.idText(), req.Slot, err)
+	}
+	tombstone := len(walked.doc.header) == 1 && walked.doc.header[0] == 0x00
+	live := walked.doc.header != nil && !tombstone
+	return walked, live, nil
+}
+
+// abandonCollection stops collecting for the cache: the walk goes on for the read alone.
+func (w *walkedDocument) abandonCollection() {
+	w.complete, w.all = false, nil
 }
 
 // Render is RenderDocument over the declaration the owner read the document under.

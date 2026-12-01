@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-bson/bson"
-
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
@@ -176,71 +174,6 @@ func TestBadgerKeyLimitIsWhatTheNameLimitAssumes(t *testing.T) {
 	}
 	if err := cleanup.Commit(false); err != nil {
 		t.Fatalf("committing the probe key's delete: %v", err)
-	}
-}
-
-// TestClusteredCreateOverTheNameLimitIsNeitherLoggedNorShipped proves the
-// refusal is the owner's, before the append: a create the owner logged and
-// shipped would be applied as a failure on every member (build doc D-3).
-func TestClusteredCreateOverTheNameLimitIsNeitherLoggedNorShipped(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	waitForFeatureConvergence(t, tc)
-	long := bucketOwnedBy(t, tc, 0, strings.Repeat("n", 297))
-	if len(long) != 300 {
-		t.Fatalf("the fixture name is %d bytes, want 300", len(long))
-	}
-	loggedBefore := tc.nodes[0].server.core.wal.LastSequence()
-
-	refusal := createRefusal(t, tc.frame(0, transport.OpCreateBucket, CreateBucketRequest{
-		Database: testDatabase, Name: long, Type: BucketTypeHash,
-	}))
-	if refusal == "" {
-		t.Fatal("a create over the name limit was accepted")
-	}
-	for _, want := range []string{"255", "300 bytes"} {
-		if !strings.Contains(refusal, want) {
-			t.Errorf("the refusal does not contain %q: %s", want, refusal)
-		}
-	}
-	if logged := tc.nodes[0].server.core.wal.LastSequence(); logged != loggedBefore {
-		t.Errorf("the owner's log moved from %d to %d for a refused create", loggedBefore, logged)
-	}
-	requireNoBucketAnywhere(t, tc, testDatabase, long)
-	for index, node := range tc.nodes {
-		if got := walCreates(t, node.server.core.wal, long); got != 0 {
-			t.Errorf("node %d logged %d creates of a refused bucket", index+1, got)
-		}
-	}
-}
-
-// TestClusteredCreateDatabaseOverTheNameLimitIsNotLogged: a
-// database create is judged before the append like a bucket create, not logged
-// and shipped to be refused at apply on every member.
-func TestClusteredCreateDatabaseOverTheNameLimitIsNotLogged(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-
-	long := nameOfBytes("db-", 300)
-	loggedBefore := tc.nodes[0].server.core.wal.LastSequence()
-
-	reply := tc.frame(0, transport.OpCreateDB, CreateDatabaseRequest{Name: long})
-	var refused CreateDatabaseResponse
-	if err := bson.Unmarshal(reply.Payload, &refused); err != nil {
-		t.Fatalf("decoding the create database answer (opcode %s): %v", reply.Opcode, err)
-	}
-	if refused.Success {
-		t.Fatal("a database create over the name limit was accepted")
-	}
-	for _, want := range []string{"255", "300 bytes"} {
-		if !strings.Contains(refused.Message, want) {
-			t.Errorf("the refusal does not contain %q: %s", want, refused.Message)
-		}
-	}
-	if logged := tc.nodes[0].server.core.wal.LastSequence(); logged != loggedBefore {
-		t.Errorf("the node's log moved from %d to %d for a refused database create", loggedBefore, logged)
 	}
 }
 

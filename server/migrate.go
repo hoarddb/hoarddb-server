@@ -776,13 +776,6 @@ func (c *Cluster) pendingByTransfer(key, transfer string) (found *pendingSnapsho
 	return nil, heldFor
 }
 
-// pendingCount is the number of snapshots held for the bucket.
-func (c *Cluster) pendingCount(key string) int {
-	c.migrateMu.Lock()
-	defer c.migrateMu.Unlock()
-	return len(c.migratePending[key])
-}
-
 // clearPending drops the snapshot held for one puller of the bucket.
 func (c *Cluster) clearPending(key, puller string) {
 	c.migrateMu.Lock()
@@ -2935,16 +2928,6 @@ func (c *Cluster) stillReplica(key placementKey) bool {
 	return false
 }
 
-// sweep rebalances this node's known buckets after a membership change: any
-// bucket this node owns but does not hold is pulled, and any bucket this node
-// holds whose ring owner is a peer is reported to that owner (which pulls it
-// itself — only the owner's store becomes the serving copy). Idempotent: a
-// bucket already served by its owner is a no-op, so it is safe to run on every
-// node and repeatedly.
-func (c *Cluster) sweep(ctx context.Context) {
-	c.sweepPass(ctx, sweepRound{}, nil)
-}
-
 // sweepRound is the sweep generation a pass belongs to and the epoch whose
 // change it hands off. The zero round is a pass nobody reports on.
 type sweepRound struct {
@@ -3947,14 +3930,6 @@ func (c *Cluster) recordResidue(round sweepRound, list []heldBucket, waitingOn [
 	list = c.withoutDroppedSince(round, list)
 	c.residue = sweepResidue{generation: round.generation, epoch: round.epoch, list: list, waitingOn: waitingOn}
 	return len(list), true
-}
-
-// sweepLeftCount is how many buckets the newest recorded sweep left unsettled.
-// Zero is not settled: it reads zero for the whole first pass of a new epoch.
-func (c *Cluster) sweepLeftCount() int {
-	c.sweepLeftMu.Lock()
-	defer c.sweepLeftMu.Unlock()
-	return len(c.residue.list)
 }
 
 // registerCreate records, before a create decided as owner reads its view of

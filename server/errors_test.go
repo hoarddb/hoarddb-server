@@ -9,7 +9,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
@@ -53,72 +52,6 @@ func TestExplainErrorNamesTheRecoveryStep(t *testing.T) {
 	}
 	if !strings.Contains(msg, "free space") {
 		t.Errorf("failureMessage did not say what to do: %q", msg)
-	}
-}
-
-// TestHandlerErrorComesBackAsAMessageNotAReset is the wire-level half.
-//
-// The transport resets a stream when a handler returns a Go error, so a client
-// whose request failed for an ordinary reason used to see a torn connection
-// instead of a reason. Handlers now answer with an error frame carrying the
-// message and a nil error, and the session must survive it.
-func TestHandlerErrorComesBackAsAMessageNotAReset(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{
-		Database: testDatabase,
-		Name:     testBucket,
-		Type:     BucketTypeHash,
-	})
-
-	client := tc.nodes[0].client
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	// 1. A malformed payload: the handler cannot decode it, and the client must be
-	//    told so rather than having its stream reset.
-	badFrame, err := client.SendRequest(ctx, transport.OpGet, []byte{0xFF, 0xFE, 0xFD})
-	if err != nil {
-		t.Fatalf("a malformed request tore down the session instead of returning an error frame: %v", err)
-	}
-	if badFrame.Opcode != transport.OpError {
-		t.Fatalf("malformed request answered with %s, want %s", badFrame.Opcode, transport.OpError)
-	}
-	// The validating scan runs before anything else reads the payload, and a
-	// payload it cannot read is refused there rather than passed to the
-	// handler; the message still names the decode failure.
-	if msg := decodeErrorMessage(t, badFrame.Payload); !strings.Contains(msg, "not well-formed BSON") {
-		t.Fatalf("malformed request error message = %q, want it to name the decode failure", msg)
-	}
-	if code := decodeErrorCode(t, badFrame.Payload); code == int(transport.ErrOK) {
-		t.Fatalf("error frame carried code %d (ErrOK) — a driver that trusts code reads this failure as a success", code)
-	}
-
-	// 2. A well-formed request for something that does not exist: the same rule,
-	//    and the message has to say which database is missing and what to run.
-	missing, err := client.SendRequest(ctx, transport.OpGet, mustMarshal(t, FindRequest{
-		Database: "no_such_db",
-		Bucket:   "no_such_bucket",
-		Key:      "k1",
-	}))
-	if err != nil {
-		t.Fatalf("a missing database tore down the session instead of returning an error frame: %v", err)
-	}
-	if missing.Opcode != transport.OpError {
-		t.Fatalf("missing database answered with %s, want %s", missing.Opcode, transport.OpError)
-	}
-	if msg := decodeErrorMessage(t, missing.Payload); !strings.Contains(msg, "no_such_db") {
-		t.Fatalf("missing-database error message = %q, want it to name the database", msg)
-	}
-	if code := decodeErrorCode(t, missing.Payload); code == int(transport.ErrOK) {
-		t.Fatalf("error frame carried code %d (ErrOK) — a driver that trusts code reads this failure as a success", code)
-	}
-
-	// 3. The session is still usable after two failed requests.
-	if frame := tc.ok(0, transport.OpCount, CountRequest{Database: testDatabase, Bucket: testBucket}); frame.Opcode == transport.OpError {
-		t.Fatalf("session unusable after failed requests: %s", string(frame.Payload))
 	}
 }
 

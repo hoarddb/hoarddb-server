@@ -572,6 +572,40 @@ func TestDescribeDatabasePrintsStorage(t *testing.T) {
 	}
 }
 
+// TestDescribeDatabasePrintsTheCopyProgress: a database with progress prints how many slot copies are
+// ready, says what a write does while the rest are made, and prints nothing when the server sent none.
+// [BREAK: do not print the Copies fact]
+func TestDescribeDatabasePrintsTheCopyProgress(t *testing.T) {
+	session, fake := u52Session()
+	if _, err := u52Run(session, "create database app"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := u52Run(session, "describe database app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got, "Copies") {
+		t.Fatalf("a database the server sent no progress for prints a copies line: %q", got)
+	}
+	fake.copies = map[string][2]int32{"app": {16384, 16384}}
+	got, err = u52Run(session, "describe database app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value := ringFactValue(t, strings.Split(strings.TrimRight(got, "\n"), "\n"), "Copies"); value != "16384 of 16384 slot copies ready" {
+		t.Fatalf("a finished database printed %q", value)
+	}
+	fake.copies = map[string][2]int32{"app": {812, 16384}}
+	got, err = u52Run(session, "describe database app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "812 of 16384 slot copies ready (copying; writes to the rest answer applied_degraded)"
+	if value := ringFactValue(t, strings.Split(strings.TrimRight(got, "\n"), "\n"), "Copies"); value != want {
+		t.Fatalf("a database being copied printed %q, want %q", value, want)
+	}
+}
+
 // TestCreateDatabaseRefusesAReplicationFactorThatDoesNotFitInt32 pins BUG-0784. A factor the wire's
 // int32 cannot hold was narrowed silently (4294967297 became 1), and an explicit 0 was sent as "omit"
 // and took the server default. Each refused value names the range and creates nothing.

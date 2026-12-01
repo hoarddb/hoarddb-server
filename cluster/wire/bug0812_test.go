@@ -68,7 +68,7 @@ func TestAnInsertWhoseApplyFailedIsNotAnsweredApplied(t *testing.T) {
 func TestADeclarationWriteWhoseApplyFailedIsNotAcknowledged(t *testing.T) {
 	t.Run("create", func(t *testing.T) {
 		node, _ := u30iFresh(t)
-		dbID, err := node.database(u30iDB)
+		dbID, err := node.database(context.Background(), u30iDB)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -91,7 +91,7 @@ func TestADeclarationWriteWhoseApplyFailedIsNotAcknowledged(t *testing.T) {
 	})
 	t.Run("drop", func(t *testing.T) {
 		node, _ := u30iFresh(t)
-		dbID, err := node.database(u30iDB)
+		dbID, err := node.database(context.Background(), u30iDB)
 		if err != nil {
 			t.Fatal(err)
 		}

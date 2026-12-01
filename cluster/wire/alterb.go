@@ -167,7 +167,7 @@ func (a *AlterBucket) Run(ctx context.Context, dbID uint64, name string, change 
 	// while this alter queued is not the one it was asked for.
 	var pinned uint64
 	if decl, _, found, err := a.cfg.Declarations.Read(ctx, dbID, name); err != nil {
-		return machine.FieldTable{}, fmt.Errorf("reading the declaration of bucket %q in database %q: %w", name, dbName, err)
+		return machine.FieldTable{}, codedLookup(fmt.Errorf("reading the declaration of bucket %q in database %q: %w", name, dbName, err))
 	} else if found {
 		pinned = decl.BucketID
 		if change.DropExpire && machine.EffectiveExpire(decl, a.cfg.Committed(dbID)).BucketField == 0 {
@@ -327,7 +327,7 @@ func (r *alterRun) confirm() (machine.FieldTable, bool, error) {
 func (r *alterRun) read() (machine.Declaration, error) {
 	decl, _, found, err := r.cfg.Declarations.Read(r.ctx, r.dbID, r.name)
 	if err != nil {
-		return machine.Declaration{}, fmt.Errorf("reading the declaration of bucket %q in database %q: %w", r.name, r.dbName, err)
+		return machine.Declaration{}, codedLookup(fmt.Errorf("reading the declaration of bucket %q in database %q: %w", r.name, r.dbName, err))
 	}
 	if err := r.usable(decl, found); err != nil {
 		return decl, err
@@ -355,7 +355,7 @@ func (r *alterRun) usable(decl machine.Declaration, found bool) error {
 			map[string]string{"bucket": r.name, "db": r.dbName})}
 	case decl.State != machine.StateActive:
 		return &cluster.Error{Code: cluster.CodeBucketDropping, Message: cluster.CodeBucketDropping.Text(cluster.CondBucketDropping,
-			map[string]string{"bucket": r.name, "db": r.dbName})}
+			map[string]string{"bucket": r.name, "db": r.dbName, "n": "0"})}
 	}
 	return nil
 }

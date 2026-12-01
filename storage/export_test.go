@@ -168,3 +168,18 @@ func WithBloomPrefix(opts IterOptions, prefix []byte) IterOptions {
 	opts.bloomPrefix = prefix
 	return opts
 }
+
+// SetCommitHook makes every observed commit run hook inside its bracket, just before Badger
+// commits, until the returned restore is called.
+func SetCommitHook(hook func()) (restore func()) {
+	previous := commitHook
+	commitHook = hook
+	return func() { commitHook = previous }
+}
+
+// DiscardBatchTransaction discards the Badger transaction under batch without telling the
+// batch, so its Commit reaches Badger and Badger refuses it: a commit that fails inside the
+// observer's bracket.
+func DiscardBatchTransaction(batch KVBatch) {
+	batch.(*badgerBatch).txn.Discard()
+}

@@ -88,6 +88,11 @@ func TestBlogModelMatchesGeneratedDump(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loading the committed model: %v", err)
 	}
+	// Files holds the paths the dump was read from, a fresh temporary
+	// directory on every run, so it cannot be pinned in the fixture.
+	for index := range generated.Kinds {
+		generated.Kinds[index].Files = nil
+	}
 	if !reflect.DeepEqual(generated.Kinds, committed.Kinds) {
 		got, _ := json.MarshalIndent(generated.Kinds, "", "  ")
 		t.Fatalf("committed blog.model.json drifted from the generated dump; generated kinds:\n%s", got)

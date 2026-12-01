@@ -190,23 +190,31 @@ func (c *peekedConn) Unwrap() net.Conn { return c.Conn }
 // presented, looking through the mux's and the stream layer's wrappers. It is empty when
 // no TLS connection is underneath, or its peer presented no ed25519 certificate.
 func ConnFingerprint(conn net.Conn) string {
+	if pub := ConnPublicKey(conn); pub != nil {
+		return Fingerprint(pub)
+	}
+	return ""
+}
+
+// ConnPublicKey is the ed25519 key of the certificate the TLS peer of conn presented, looking
+// through the same wrappers as ConnFingerprint. The TLS handshake proved the peer holds its
+// private half. It is nil when no TLS connection is underneath, or its peer presented no ed25519
+// certificate.
+func ConnPublicKey(conn net.Conn) ed25519.PublicKey {
 	for conn != nil {
 		if secured, ok := conn.(*tls.Conn); ok {
 			certs := secured.ConnectionState().PeerCertificates
 			if len(certs) == 0 {
-				return ""
+				return nil
 			}
-			pub, ok := certs[0].PublicKey.(ed25519.PublicKey)
-			if !ok {
-				return ""
-			}
-			return Fingerprint(pub)
+			pub, _ := certs[0].PublicKey.(ed25519.PublicKey)
+			return pub
 		}
 		inner, ok := conn.(interface{ Unwrap() net.Conn })
 		if !ok {
-			return ""
+			return nil
 		}
 		conn = inner.Unwrap()
 	}
-	return ""
+	return nil
 }

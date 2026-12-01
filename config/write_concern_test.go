@@ -78,7 +78,7 @@ func TestTheRefusalSaysHowToStartTheRingAndWhatBecomesOfTheOldData(t *testing.T)
 	for _, want := range []string{
 		"first node lists nobody",
 		"<node-id>@<host:port>",
-		"<node-id>=SHA256:<64 hex>",
+		"--key-id <key id>",
 		"does not read the data the old mode wrote",
 		"no command of this build moves that data into the ring",
 		"keep the old data directory untouched and start the ring in a fresh one",

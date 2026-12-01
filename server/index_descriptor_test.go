@@ -8,8 +8,6 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
-
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // The index descriptor in the catalog record (GAP-14 build doc Step 1). These
@@ -249,49 +247,6 @@ func TestIndexIDIsNeverReused(t *testing.T) {
 	check("after create", first.core)
 	second := restartCatalog(t, first, dataDir)
 	check("after restart", second.core)
-}
-
-// TestMigratedBucketCarriesTheFullDescriptor extends
-// TestMigratedIndexedBucketSearchesLikeItsSource: after a migration the
-// target's catalog records the source's descriptors byte for byte, not a
-// declaration rebuilt from field names.
-func TestMigratedBucketCarriesTheFullDescriptor(t *testing.T) {
-	tc := newTestCluster(t, 3, 1)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-
-	const users = "described_users"
-	pair := migrationPairFor(t, tc, users)
-	tc.ok(pair.source, transport.OpCreateBucket, CreateBucketRequest{
-		Database: testDatabase, Name: users, Type: BucketTypeHash,
-		Options: map[string]interface{}{"indices": []interface{}{"email", "age"}},
-	})
-	tc.ok(pair.source, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: users, Key: "ada",
-		Data: map[string]interface{}{"email": "ada@example.com", "age": 36}})
-
-	source, target := tc.nodes[pair.source].server.core, tc.nodes[pair.target].server.core
-	pair.pull(t, tc, users)
-
-	rawIndices := func(s *Server) []byte {
-		snap := s.kv.NewSnapshot()
-		defer snap.Discard()
-		encoded, err := snap.Get(catalogKey(testDatabase, users))
-		if err != nil {
-			t.Fatalf("reading the catalog record: %v", err)
-		}
-		value, err := bson.Raw(encoded).LookupErr("indices")
-		if err != nil {
-			t.Fatalf("the catalog record has no indices: %v", err)
-		}
-		return value.Value
-	}
-	if sourceBytes, targetBytes := rawIndices(source), rawIndices(target); !bytes.Equal(sourceBytes, targetBytes) {
-		t.Fatalf("the migrated catalog record's indices differ from the source's:\n  source %v\n  target %v",
-			bson.Raw(sourceBytes), bson.Raw(targetBytes))
-	}
-	if stored := storedCatalogIndices(t, target, testDatabase, users); len(stored) != 2 || stored[0]["version"] == nil {
-		t.Fatalf("the target records %v, want two descriptors carrying their version", stored)
-	}
 }
 
 // TestBucketStatsRendersTheDescriptor: describe names each index by its

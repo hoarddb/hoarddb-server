@@ -45,6 +45,9 @@ const (
 	// PurposeClusterPepper seals auth.cluster.pepper, the ring cluster's password key (ring user
 	// store spec 5.4), under the node master like the three files above.
 	PurposeClusterPepper = 0x0C
+	// PurposeClusterAnchor seals cluster.anchor.key, the private half of the cluster's anchor on
+	// the node that founded the cluster (replication admission spec 4.14), like the files above.
+	PurposeClusterAnchor = 0x0D
 
 	// FileHeader format constants for sealed append-only files
 	FileHeaderLen = 24

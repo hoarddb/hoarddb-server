@@ -2493,7 +2493,7 @@ func (h *CommandHandler) handleDistinct(dbName, bucketName string, args []string
 		return nil
 	}
 	for _, v := range resp.Values {
-		data, _ := json.Marshal(printableValue(v))
+		data, _ := plainJSON(printableValue(v))
 		h.printf("%s\n", string(data))
 	}
 	return nil

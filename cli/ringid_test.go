@@ -197,7 +197,7 @@ func TestIngestIDRefusesAMissingID(t *testing.T) {
 }
 
 // TestIngestIDRefusesAnOverlongRenderingAndNamesTheDocument: the ring takes an id whose
-// encoding is at most 1024 bytes (cluster/wire/delete_reclaim.go:maxEncodedID), and a refusal
+// encoding is at most 1024 bytes (cluster/wire/delete_reclaim.go:MaxEncodedID), and a refusal
 // names the document and the real limit.
 func TestIngestIDRefusesAnOverlongRenderingAndNamesTheDocument(t *testing.T) {
 	atLimit := strings.Repeat("a", ringMaxEncodedID-3)
@@ -287,7 +287,7 @@ func firstEntryID(page ringclient.EntryPage) string {
 
 // TestIngestIDLimitMatchesTheRing writes the longest id ingestID accepts to a live ring and
 // shows that one byte more is refused by the ring itself, so the copied limit cannot drift
-// from cluster/wire/delete_reclaim.go:maxEncodedID without this test failing.
+// from cluster/wire/delete_reclaim.go:MaxEncodedID without this test failing.
 func TestIngestIDLimitMatchesTheRing(t *testing.T) {
 	_, client := newRingTestHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)

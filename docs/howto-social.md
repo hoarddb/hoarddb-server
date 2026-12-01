@@ -188,6 +188,8 @@ real and the prose is not. `Drafts` is declared and the seed does not fill it.
 
 A user's follows, from both sides and from the relationship bucket.
 
+Where a transcript shows the cursor in a `more:` line (`<cursor>`), your run prints its own value: it differs every time, so the page shows a placeholder.
+
 ```
 [h]oardDB [scenarios_social]> use scenarios_social
 Switched to database 'scenarios_social'
@@ -207,12 +209,12 @@ u32  {"at": 1700014700, "user": "u32"}
 u6  {"at": 1700003780, "user": "u6"}
 u7  {"at": 1700004200, "user": "u7"}
 [h]oardDB [scenarios_social]> db.Follow.list({filter: {To: "u7"}, limit: 5})
-{"At": 1700004200, "From": "u21", "To": "u7", "_id_": "u21\u003eu7"}
-{"At": 1700003960, "From": "u17", "To": "u7", "_id_": "u17\u003eu7"}
-{"At": 1700003840, "From": "u15", "To": "u7", "_id_": "u15\u003eu7"}
-{"At": 1700004860, "From": "u32", "To": "u7", "_id_": "u32\u003eu7"}
-{"At": 1700004380, "From": "u24", "To": "u7", "_id_": "u24\u003eu7"}
-more: db.Follow.list({filter: {To: "u7"}, limit: 5, cursor: "010000000000000001a0fb9c264c31ad0d0fa109507532343e75370000b5d4ca69"})
+{"At": 1700004200, "From": "u21", "To": "u7", "_id_": "u21>u7"}
+{"At": 1700003960, "From": "u17", "To": "u7", "_id_": "u17>u7"}
+{"At": 1700003840, "From": "u15", "To": "u7", "_id_": "u15>u7"}
+{"At": 1700004860, "From": "u32", "To": "u7", "_id_": "u32>u7"}
+{"At": 1700004380, "From": "u24", "To": "u7", "_id_": "u24>u7"}
+more: db.Follow.list({filter: {To: "u7"}, limit: 5, cursor: "<cursor>"})
 ```
 
 Reading a feed by hand: a page of references, then the post by id.

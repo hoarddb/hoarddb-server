@@ -1,0 +1,15 @@
+{"op":"get","coll":"posts","by":["_id"]}
+{"op":"list","coll":"comments","by":["post_id"],"sort":["ts:asc"],"limit":20,"weight":10}
+{"op":"list","coll":"comments","by":["author_id"],"sort":["ts:desc"],"limit":10}
+{"op":"insert","coll":"comments","weight":3}
+{"op":"update","coll":"users","by":["_id"],"inc":["logins"]}
+{"op":"delete","coll":"comments","by":["_id"]}
+{"op":"take","coll":"jobs","by":["queue"],"order":"oldest","weight":5}
+{"op":"take","coll":"tasks","by":["queue"],"order":"priority:priority"}
+{"op":"list","coll":"comments","by":["post_id"],"sort":["ts:desc"],"limit":5}
+{"op":"aggregate","coll":"scores","by":["board"]}
+{"op":"aggregate","coll":"users","by":["country"]}
+{"op":"range","coll":"scores","by":["board"],"key":"score","limit":10}
+{"op":"list","coll":"users","by":["name"],"substring":true}
+{"op":"update","coll":"users","by":["_id"],"inc":["visits"]}
+{"op":"delete","coll":"comments","by":["post_id"]}

@@ -17,7 +17,7 @@ func TestJoinRefusesAnAddressAnotherMemberHolds(t *testing.T) {
 	cfg.Bootstrap = false
 	openOrFail(t, cfg)
 	_, err := leader.Join(JoinRequest{
-		Member:     Member{ID: "n2", Incarnation: 1, DataAddr: "n1:1"},
+		Member:     Member{ID: "n2", PublicKey: trustPublic("n2"), Incarnation: 1, DataAddr: "n1:1"},
 		RaftAddr:   cfg.Listener.Addr().String(),
 		PlacingSet: make([]byte, 1024),
 	})
@@ -119,8 +119,8 @@ func TestPromoteRePointsAMovedDataAddr(t *testing.T) {
 	leader := openOrFail(t, quickRaft(t, t.TempDir(), "n1"))
 	_, cfg := joinSecond(t, leader)
 	moved := forward(t, cfg.Listener.Addr().String())
-	body := RegisterMemberBody(Member{ID: "n2", Incarnation: 1, DataAddr: moved}, make([]byte, 1024), BuildStateRange())
-	if _, err := leader.propose(CommandRegisterMember, body); err != nil {
+	body := RegisterMemberBody(Member{ID: "n2", Incarnation: 1, DataAddr: moved}, make([]byte, 1024), BuildStateRange(), nil)
+	if _, err := proposeCompleted(leader, CommandRegisterMember, body); err != nil {
 		t.Fatalf("moving the committed address: %v", err)
 	}
 	if _, err := leader.Promote("n2"); err != nil {

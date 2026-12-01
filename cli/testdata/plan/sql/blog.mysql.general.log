@@ -1,0 +1,179 @@
+/usr/sbin/mysqld, Version: 8.4.3 (MySQL Community Server - GPL). started with:
+Tcp port: 3306  Unix socket: /var/run/mysqld/mysqld.sock
+Time                 Id Command    Argument
+2026-11-23T10:00:01.120001Z	    8 Connect	blog@localhost on blog using Socket
+2026-11-23T10:00:02.120002Z	    8 Query	SET NAMES utf8mb4
+2026-11-23T10:00:03.120003Z	    8 Query	SELECT @@version_comment LIMIT 1
+2026-11-23T10:00:04.120004Z	    9 Connect	blog@localhost on blog using Socket
+2026-11-23T10:00:05.120005Z	    9 Query	SET NAMES utf8mb4
+2026-11-23T10:00:06.120006Z	    9 Query	SELECT @@version_comment LIMIT 1
+2026-11-23T10:00:07.120007Z	    8 Query	SELECT * FROM comments WHERE post_id = 4412 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:08.120008Z	    9 Query	SELECT * FROM comments WHERE post_id = 9921 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:09.120009Z	    8 Query	SELECT * FROM comments WHERE post_id = 7731 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:10.120010Z	    9 Query	SELECT * FROM comments WHERE post_id = 5101 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:11.120011Z	    8 Query	SELECT * FROM comments WHERE post_id = 6202 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:12.120012Z	    9 Query	SELECT * FROM comments WHERE post_id = 4412 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:13.120013Z	    8 Query	SELECT * FROM comments WHERE post_id = 9921 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:14.120014Z	    9 Query	SELECT * FROM comments WHERE post_id = 7731 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:15.120015Z	    8 Query	SELECT * FROM comments WHERE post_id = 5101 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:16.120016Z	    9 Query	SELECT * FROM comments WHERE post_id = 6202 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:17.120017Z	    8 Query	SELECT * FROM comments WHERE post_id = 4412 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:18.120018Z	    9 Query	SELECT * FROM comments WHERE post_id = 9921 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:19.120019Z	    8 Query	SELECT * FROM comments WHERE post_id = 7731 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:20.120020Z	    9 Query	SELECT * FROM comments WHERE post_id = 5101 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:21.120021Z	    8 Query	SELECT * FROM comments WHERE post_id = 6202 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:22.120022Z	    9 Query	SELECT * FROM comments WHERE post_id = 4412 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:23.120023Z	    8 Query	SELECT * FROM comments WHERE post_id = 9921 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:24.120024Z	    9 Query	SELECT * FROM comments WHERE post_id = 7731 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:25.120025Z	    8 Query	SELECT * FROM comments WHERE post_id = 5101 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:26.120026Z	    9 Query	SELECT * FROM comments WHERE post_id = 6202 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:27.120027Z	    8 Query	SELECT * FROM comments WHERE post_id = 4412 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:28.120028Z	    9 Query	SELECT * FROM comments WHERE post_id = 9921 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:29.120029Z	    8 Query	SELECT * FROM comments WHERE post_id = 7731 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:30.120030Z	    9 Query	SELECT * FROM comments WHERE post_id = 5101 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:31.120031Z	    8 Query	SELECT * FROM comments WHERE post_id = 6202 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:32.120032Z	    9 Query	SELECT * FROM comments WHERE post_id = 4412 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:33.120033Z	    8 Query	SELECT * FROM comments WHERE post_id = 9921 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:34.120034Z	    9 Query	SELECT * FROM comments WHERE post_id = 7731 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:35.120035Z	    8 Query	SELECT * FROM comments WHERE post_id = 5101 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:36.120036Z	    9 Query	SELECT * FROM comments WHERE post_id = 6202 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:37.120037Z	    8 Query	SELECT * FROM comments WHERE post_id = 4412 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:38.120038Z	    9 Query	SELECT * FROM comments WHERE post_id = 9921 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:39.120039Z	    8 Query	SELECT * FROM comments WHERE post_id = 7731 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:40.120040Z	    9 Query	SELECT * FROM comments WHERE post_id = 5101 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:41.120041Z	    8 Query	SELECT * FROM comments WHERE post_id = 6202 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:42.120042Z	    9 Query	SELECT * FROM comments WHERE post_id = 4412 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:43.120043Z	    8 Query	SELECT * FROM comments WHERE post_id = 9921 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:44.120044Z	    9 Query	SELECT * FROM comments WHERE post_id = 7731 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:45.120045Z	    8 Query	SELECT * FROM comments WHERE post_id = 5101 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:46.120046Z	    9 Query	SELECT * FROM comments WHERE post_id = 6202 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:47.120047Z	    8 Query	SELECT * FROM comments WHERE post_id = 4412 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:48.120048Z	    9 Query	SELECT * FROM comments WHERE post_id = 9921 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:49.120049Z	    8 Query	SELECT * FROM comments WHERE post_id = 7731 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:50.120050Z	    9 Query	SELECT * FROM comments WHERE post_id = 5101 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:51.120051Z	    8 Query	SELECT * FROM comments WHERE post_id = 6202 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:52.120052Z	    9 Query	SELECT * FROM comments WHERE post_id = 4412 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:53.120053Z	    8 Query	SELECT * FROM comments WHERE post_id = 9921 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:54.120054Z	    9 Query	SELECT * FROM comments WHERE post_id = 7731 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:55.120055Z	    8 Query	SELECT * FROM comments WHERE post_id = 5101 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:56.120056Z	    9 Query	SELECT * FROM comments WHERE post_id = 6202 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:57.120057Z	    8 Query	SELECT * FROM comments WHERE post_id = 4412 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:58.120058Z	    9 Query	SELECT * FROM comments WHERE post_id = 9921 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:00:59.120059Z	    8 Query	SELECT * FROM comments WHERE post_id = 7731 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:01:00.120060Z	    9 Query	SELECT * FROM comments WHERE post_id = 5101 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:01:01.120061Z	    8 Query	SELECT * FROM comments WHERE post_id = 6202 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:01:02.120062Z	    9 Query	SELECT * FROM comments WHERE post_id = 4412 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:01:03.120063Z	    8 Query	SELECT * FROM comments WHERE post_id = 9921 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:01:04.120064Z	    9 Query	SELECT * FROM comments WHERE post_id = 7731 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:01:05.120065Z	    8 Query	SELECT * FROM comments WHERE post_id = 5101 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:01:06.120066Z	    9 Query	SELECT * FROM comments WHERE post_id = 6202 ORDER BY created_at ASC LIMIT 20
+2026-11-23T10:01:07.120067Z	    8 Query	SELECT * FROM posts WHERE id = 4412
+2026-11-23T10:01:08.120068Z	    8 Query	SELECT * FROM posts WHERE id = 9921
+2026-11-23T10:01:09.120069Z	    8 Query	SELECT * FROM posts WHERE id = 7731
+2026-11-23T10:01:10.120070Z	    8 Query	SELECT * FROM posts WHERE id = 5101
+2026-11-23T10:01:11.120071Z	    8 Query	SELECT * FROM posts WHERE id = 6202
+2026-11-23T10:01:12.120072Z	    8 Query	SELECT * FROM posts WHERE id = 4412
+2026-11-23T10:01:13.120073Z	    8 Query	SELECT * FROM posts WHERE id = 9921
+2026-11-23T10:01:14.120074Z	    8 Query	SELECT * FROM posts WHERE id = 7731
+2026-11-23T10:01:15.120075Z	    8 Query	SELECT * FROM posts WHERE id = 5101
+2026-11-23T10:01:16.120076Z	    8 Query	SELECT * FROM posts WHERE id = 6202
+2026-11-23T10:01:17.120077Z	    8 Query	SELECT * FROM posts WHERE id = 4412
+2026-11-23T10:01:18.120078Z	    8 Query	SELECT * FROM posts WHERE id = 9921
+2026-11-23T10:01:19.120079Z	    8 Query	SELECT * FROM posts WHERE id = 7731
+2026-11-23T10:01:20.120080Z	    8 Query	SELECT * FROM posts WHERE id = 5101
+2026-11-23T10:01:21.120081Z	    8 Query	SELECT * FROM posts WHERE id = 6202
+2026-11-23T10:01:22.120082Z	    8 Query	SELECT * FROM posts WHERE id = 4412
+2026-11-23T10:01:23.120083Z	    8 Query	SELECT * FROM posts WHERE id = 9921
+2026-11-23T10:01:24.120084Z	    8 Query	SELECT * FROM posts WHERE id = 7731
+2026-11-23T10:01:25.120085Z	    8 Query	SELECT * FROM posts WHERE id = 5101
+2026-11-23T10:01:26.120086Z	    8 Query	SELECT * FROM posts WHERE id = 6202
+2026-11-23T10:01:27.120087Z	    8 Query	SELECT * FROM posts WHERE id = 4412
+2026-11-23T10:01:28.120088Z	    8 Query	SELECT * FROM posts WHERE id = 9921
+2026-11-23T10:01:29.120089Z	    8 Query	SELECT * FROM posts WHERE id = 7731
+2026-11-23T10:01:30.120090Z	    8 Query	SELECT * FROM posts WHERE id = 5101
+2026-11-23T10:01:31.120091Z	    8 Query	SELECT * FROM posts WHERE id = 6202
+2026-11-23T10:01:32.120092Z	    9 Query	SELECT *
+FROM posts
+WHERE author_id = 4412
+ORDER BY created_at DESC LIMIT 10
+2026-11-23T10:01:33.120093Z	    9 Query	SELECT *
+FROM posts
+WHERE author_id = 9921
+ORDER BY created_at DESC LIMIT 10
+2026-11-23T10:01:34.120094Z	    9 Query	SELECT *
+FROM posts
+WHERE author_id = 7731
+ORDER BY created_at DESC LIMIT 10
+2026-11-23T10:01:35.120095Z	    9 Query	SELECT *
+FROM posts
+WHERE author_id = 5101
+ORDER BY created_at DESC LIMIT 10
+2026-11-23T10:01:36.120096Z	    9 Query	SELECT *
+FROM posts
+WHERE author_id = 6202
+ORDER BY created_at DESC LIMIT 10
+2026-11-23T10:01:37.120097Z	    9 Query	SELECT *
+FROM posts
+WHERE author_id = 4412
+ORDER BY created_at DESC LIMIT 10
+2026-11-23T10:01:38.120098Z	    9 Query	SELECT *
+FROM posts
+WHERE author_id = 9921
+ORDER BY created_at DESC LIMIT 10
+2026-11-23T10:01:39.120099Z	    9 Query	SELECT *
+FROM posts
+WHERE author_id = 7731
+ORDER BY created_at DESC LIMIT 10
+2026-11-23T10:01:40.120100Z	    9 Query	SELECT *
+FROM posts
+WHERE author_id = 5101
+ORDER BY created_at DESC LIMIT 10
+2026-11-23T10:01:41.120101Z	    9 Query	SELECT *
+FROM posts
+WHERE author_id = 6202
+ORDER BY created_at DESC LIMIT 10
+2026-11-23T10:01:42.120102Z	    9 Query	SELECT *
+FROM posts
+WHERE author_id = 4412
+ORDER BY created_at DESC LIMIT 10
+2026-11-23T10:01:43.120103Z	    9 Query	SELECT *
+FROM posts
+WHERE author_id = 9921
+ORDER BY created_at DESC LIMIT 10
+2026-11-23T10:01:44.120104Z	    8 Query	SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = 4412
+2026-11-23T10:01:45.120105Z	    8 Query	SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = 9921
+2026-11-23T10:01:46.120106Z	    8 Query	SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = 7731
+2026-11-23T10:01:47.120107Z	    8 Query	SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = 5101
+2026-11-23T10:01:48.120108Z	    8 Query	SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = 6202
+2026-11-23T10:01:49.120109Z	    8 Query	SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = 4412
+2026-11-23T10:01:50.120110Z	    8 Query	SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = 9921
+2026-11-23T10:01:51.120111Z	    8 Query	SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = 7731
+2026-11-23T10:01:52.120112Z	    9 Query	SELECT * FROM users WHERE email = 'canary.mail.4412@example.test'
+2026-11-23T10:01:53.120113Z	    9 Query	SELECT * FROM users WHERE email = 'canary.mail.9921@example.test'
+2026-11-23T10:01:54.120114Z	    9 Query	SELECT * FROM users WHERE email = 'canary.mail.7731@example.test'
+2026-11-23T10:01:55.120115Z	    9 Query	SELECT * FROM users WHERE email = 'canary.mail.5101@example.test'
+2026-11-23T10:01:56.120116Z	    9 Query	SELECT * FROM users WHERE email = 'canary.mail.6202@example.test'
+2026-11-23T10:01:57.120117Z	    9 Query	SELECT * FROM users WHERE email = 'canary.mail.4412@example.test'
+2026-11-23T10:01:58.120118Z	    8 Prepare	INSERT INTO comments (post_id, author_id, body, created_at) VALUES (?, ?, ?, NOW())
+2026-11-23T10:01:59.120119Z	    8 Execute	INSERT INTO comments (post_id, author_id, body, created_at) VALUES (4412, 9921, 'Canary says: it''s Neil''s', NOW())
+2026-11-23T10:02:00.120120Z	    8 Prepare	INSERT INTO comments (post_id, author_id, body, created_at) VALUES (?, ?, ?, NOW())
+2026-11-23T10:02:01.120121Z	    8 Execute	INSERT INTO comments (post_id, author_id, body, created_at) VALUES (4412, 9921, 'Canary says: it''s Neil''s', NOW())
+2026-11-23T10:02:02.120122Z	    8 Prepare	INSERT INTO comments (post_id, author_id, body, created_at) VALUES (?, ?, ?, NOW())
+2026-11-23T10:02:03.120123Z	    8 Execute	INSERT INTO comments (post_id, author_id, body, created_at) VALUES (4412, 9921, 'Canary says: it''s Neil''s', NOW())
+2026-11-23T10:02:04.120124Z	    8 Prepare	INSERT INTO comments (post_id, author_id, body, created_at) VALUES (?, ?, ?, NOW())
+2026-11-23T10:02:05.120125Z	    8 Execute	INSERT INTO comments (post_id, author_id, body, created_at) VALUES (4412, 9921, 'Canary says: it''s Neil''s', NOW())
+2026-11-23T10:02:06.120126Z	    8 Prepare	INSERT INTO comments (post_id, author_id, body, created_at) VALUES (?, ?, ?, NOW())
+2026-11-23T10:02:07.120127Z	    8 Execute	INSERT INTO comments (post_id, author_id, body, created_at) VALUES (4412, 9921, 'Canary says: it''s Neil''s', NOW())
+2026-11-23T10:02:08.120128Z	    8 Prepare	INSERT INTO comments (post_id, author_id, body, created_at) VALUES (?, ?, ?, NOW())
+2026-11-23T10:02:09.120129Z	    8 Execute	INSERT INTO comments (post_id, author_id, body, created_at) VALUES (4412, 9921, 'Canary says: it''s Neil''s', NOW())
+2026-11-23T10:02:10.120130Z	    8 Prepare	INSERT INTO comments (post_id, author_id, body, created_at) VALUES (?, ?, ?, NOW())
+2026-11-23T10:02:11.120131Z	    8 Execute	INSERT INTO comments (post_id, author_id, body, created_at) VALUES (4412, 9921, 'Canary says: it''s Neil''s', NOW())
+2026-11-23T10:02:12.120132Z	    8 Prepare	INSERT INTO comments (post_id, author_id, body, created_at) VALUES (?, ?, ?, NOW())
+2026-11-23T10:02:13.120133Z	    8 Execute	INSERT INTO comments (post_id, author_id, body, created_at) VALUES (4412, 9921, 'Canary says: it''s Neil''s', NOW())
+2026-11-23T10:02:14.120134Z	    8 Prepare	INSERT INTO comments (post_id, author_id, body, created_at) VALUES (?, ?, ?, NOW())
+2026-11-23T10:02:15.120135Z	    8 Execute	INSERT INTO comments (post_id, author_id, body, created_at) VALUES (4412, 9921, 'Canary says: it''s Neil''s', NOW())
+2026-11-23T10:02:16.120136Z	    9 Query	UPDATE posts SET title = 'CANARY 4412' WHERE id = 7731
+2026-11-23T10:02:17.120137Z	    9 Query	UPDATE posts SET title = 'CANARY 4412' WHERE id = 7731
+2026-11-23T10:02:18.120138Z	    9 Query	UPDATE posts SET title = 'CANARY 4412' WHERE id = 7731
+2026-11-23T10:02:19.120139Z	    8 Quit	
+2026-11-23T10:02:20.120140Z	    9 Quit	

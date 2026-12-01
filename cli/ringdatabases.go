@@ -86,6 +86,9 @@ func (s *RingSession) describeDatabase(ctx context.Context, st Statement) (RingO
 		rows = append(rows, fact{"Memory store (this node)",
 			fmt.Sprintf("%d bytes of %d, shared by every memory database on this node", described.MemoryBytes, described.MemoryCapBytes)})
 	}
+	if described.CopiesTotal > 0 {
+		rows = append(rows, fact{"Copies", copiesProgress(described.CopiesReady, described.CopiesTotal)})
+	}
 	facts := formatFacts(append(rows, fact{"Buckets", count}))
 	lines := append([]string{"DATABASE " + terminalSafe(name), "---"}, strings.Split(strings.TrimRight(facts, "\n"), "\n")...)
 	if len(described.Buckets) > 0 {
@@ -102,4 +105,14 @@ func (s *RingSession) describeDatabase(ctx context.Context, st Statement) (RingO
 		lines = append(lines, ringMoreHint("describe database "+name, limit, hasLimit, described.Cursor))
 	}
 	return RingOutput{Lines: lines}, nil
+}
+
+// copiesProgress is the Copies fact of describe database: how many slot copies hold their committed
+// seed bit. While some do not, it says what a write does meanwhile, because that is what the reader
+// of a raise in progress wants to know next.
+func copiesProgress(ready, total int32) string {
+	if ready >= total {
+		return fmt.Sprintf("%d of %d slot copies ready", ready, total)
+	}
+	return fmt.Sprintf("%d of %d slot copies ready (copying; writes to the rest answer applied_degraded)", ready, total)
 }

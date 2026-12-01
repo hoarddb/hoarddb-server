@@ -5,8 +5,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -122,12 +124,18 @@ func nodeKind(member bool) string {
 }
 
 // nodeConfigFor returns the configuration of a single node or a cluster member on dir: the
-// refusals tested here come from the store's open, which runs before the node dials any peer, so
-// a member's empty options suffice.
+// refusals tested here come from the store's open. The peer network opens before the store
+// (BUG-0912), so a member needs the bound internode listener the server always hands OpenNode.
 func nodeConfigFor(t testing.TB, dir string, member bool) NodeConfig {
 	cfg := vouchedTestConfig(t, NodeConfig{Dir: dir})
 	if member {
-		cfg.Cluster = &ClusterOptions{}
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A refused open closes it already; the cleanup covers a config that is never opened.
+		t.Cleanup(func() { _ = listener.Close() })
+		cfg.Cluster = &ClusterOptions{Listener: listener, InsecureTestOnly: true}
 	}
 	return cfg
 }
@@ -269,7 +277,7 @@ func TestAnUnreadFormatGetsTheAdviceForWhatTheNodeIs(t *testing.T) {
 			dir := ranRingDir(t)
 			mustWrite(t, filepath.Join(dir, ringFormatFile), "hoarddb ring format 6\n")
 			return dir
-		}, "is not in the format this release reads, which is format 9 (FORMAT says: hoarddb ring format 6).", singleNodeEmptyRingAdviceFor},
+		}, "is not in the format this release reads, which is format " + strconv.Itoa(ringFormat) + " (FORMAT says: hoarddb ring format 6).", singleNodeEmptyRingAdviceFor},
 		{"a sync marker of another format", func(t *testing.T) string {
 			dir := ranRingDir(t)
 			writeFormat1Marker(t, filepath.Join(dir, "badger"))

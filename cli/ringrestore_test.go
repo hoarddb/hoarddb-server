@@ -109,8 +109,8 @@ func TestRestoreSaysQueueMessagesAreNotRestored(t *testing.T) {
 	queue := writeVerifyTestDump(t, dumpVerifyTestRecords(t, "fifoStore"), dumpVerifyTestCounts)
 	_, _, stderr := restoreOnHost(t, addr, queue)
 	lines := strings.Split(stderr, "\n")
-	if len(lines) < 2 || lines[1] != restoreQueueLeftOutLine {
-		t.Fatalf("second line of %q is not the queue-messages line", stderr)
+	if len(lines) < 3 || lines[1] != restoreFormatOneLine || lines[2] != restoreQueueLeftOutLine {
+		t.Fatalf("the lines after the statement of %q are not the format 1 line and the queue-messages line", stderr)
 	}
 	plain := writeVerifyTestDump(t, dumpVerifyTestRecords(t, "hashStore"), dumpVerifyTestCounts)
 	_, _, stderr = restoreOnHost(t, addr, plain)

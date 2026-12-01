@@ -42,20 +42,29 @@ type ClusterOptions struct {
 	// Listener is the node's internode listener, TLS-wrapped by the caller when the node
 	// uses TLS (peer.Trust.Listener). The node owns it and closes it.
 	Listener net.Listener
-	// TLS builds the client TLS config for a dial to addr; nil dials plain TCP.
+	// TLS builds the client TLS config for a dial to member id at addr; nil dials plain TCP.
 	TLS func(id, addr string) (*tls.Config, error)
+	// TLSAny builds the client TLS config of the one dial that verifies no key: the identity
+	// request to a node the cluster does not know yet (peer.Trust.ClientConfigAny).
+	TLSAny func() *tls.Config
+	// BindTrust, when set, is called once the node's cluster state is open, with the three reads
+	// the TLS layer needs of it: the key a member id must present, whether a key is any member's,
+	// and whether the node takes an unknown key to hear a pushed ledger (peer.Trust.BindCommitted).
+	// From then on the committed rows decide who may connect.
+	BindTrust func(keyOf func(id string) (string, bool), known func(keyID string) bool, receptive func() bool)
 	// Dial replaces the dial of every channel, including Raft; the harness's fault layer.
 	Dial peer.Dialer
-	// Fingerprints is the source of truth for whose key is whose: the fingerprint the
-	// member id must authenticate with (the bootstrap seed map `id=FP`). A pin proves a
-	// key; this binds it to a member id. A joiner may reach only the Raft channel, and
-	// only as the leader that is adding it, until its member row is committed.
-	Fingerprints func(id string) (string, bool)
+	// ClusterIdentity is --cluster-identity (cluster.RaftConfig.ClusterIdentity); empty, a joining
+	// node binds itself to the first cluster that admits it.
+	ClusterIdentity string
+	// OnBound is called when such a node binds itself to a cluster, with its identity, so the
+	// server prints it on its console and in its log; nil prints nothing.
+	OnBound func(clusterIdentity string)
 	// StateRange overrides the state-level range the node declares; nil takes the build's.
 	// A test sets it to stand in for a build at another level.
 	StateRange *cluster.StateRange
 	// InsecureTestOnly lets a test run without TLS or key binding. A node refuses to open
-	// without TLS and Fingerprints unless it is set.
+	// without TLS and TLSAny unless it is set.
 	InsecureTestOnly bool
 	// Join starts the node without bootstrapping: it waits for a leader to Join it.
 	Join bool
@@ -109,6 +118,28 @@ type ClusterOptions struct {
 	// wait to stand in for a slow control call or a slow disk on a loaded host (BUG-0808); a
 	// server never sets it.
 	BeforeSupervisorWork func(ctx context.Context)
+	// BeforeReverseRepair, when set, runs at the start of every reverse-index repair pass (BUG-0938)
+	// and may wait: a test holds the pass to order a write before the repair's own writes. A server
+	// never sets it.
+	BeforeReverseRepair func(ctx context.Context)
+	// BeforeJoinerPromotion, when set, runs before the leader promotes an active joiner whose vote
+	// waited for its activation; an error it returns stands for a promotion the library refused (the
+	// way PromoteWithin is refused on a slow disk), which the leader retries on its own. A test sets
+	// it; a server never does.
+	BeforeJoinerPromotion func(id string) error
+	// BeforeJoinerRegistration, when set, runs after the leader added a joiner to the Raft
+	// configuration and before it proposes the joiner's row; an error it returns stands for a
+	// registration the cluster refused or a leader change cut (BUG-0971). A test sets it; a server
+	// never does.
+	BeforeJoinerRegistration func(id string) error
+	// BeforeSeedPass, when set, runs before every reconcile pass of the seeding driver that has a new
+	// state_seq to work on, and may wait. A test holds a joiner's pass so the pairs' records appear
+	// after the reporter's last look, the order that lost a joiner's report (see the reporter's Run).
+	// A server never sets it.
+	BeforeSeedPass func(ctx context.Context)
+	// HoldPromotionRetry stops the leader's own retry of a promotion (retryJoinerPromotions), so a test
+	// sees the promotion the activation makes by itself. A server never sets it.
+	HoldPromotionRetry bool
 	// Pepper is where the node keeps the cluster's password key, auth.cluster.pepper (ring user
 	// store spec 5.4). A server always sets it; nil keeps no key (the node runs no fetcher and
 	// answers every PEPPER_REQUEST "not held"), which most harness tests use.
@@ -127,8 +158,13 @@ type clusterParts struct {
 	opts  ClusterOptions
 	net   *peer.Network
 	links *peerLinks
-	repl  *Replicator
-	seed  *SeedSource
+	// positions answers the catch-up source's position queries in batch rounds (BUG-0973).
+	positions *positionCoalescer
+	// catchUps runs a copy's own catch-up for the pairs the reconcile pass asks one for (BUG-0972
+	// part B); built beside the supervisor, which steps it.
+	catchUps *catchUpQueue
+	repl     *Replicator
+	seed     *SeedSource
 	// seeding is set by Node.peers while the library may already be applying the restarted
 	// node's log on the FSM goroutine, whose hook reads it: an atomic pointer, nil until set
 	// (BUG-0755).
@@ -145,16 +181,24 @@ type clusterParts struct {
 	// users is signalled, without blocking, after every applied command: the server's user-table
 	// follower reads the table when woken (ring user store spec 6.3). Capacity 1, so wakes coalesce.
 	users chan struct{}
-	// membership, membershipSlot, counter, lastActivationAsk and activationAsks belong to the
-	// membership commands (membership.go).
-	membership        membershipLedger
-	membershipSlot    chan struct{}
+	// membership, membershipSlot, counter, lastActivationAsk, activationAsks and activationHeld
+	// belong to the membership commands (membership.go). activationHeld is true while this joiner's
+	// ask is held by the RF 1 refusal and that refusal has been reported.
+	membership     membershipLedger
+	membershipSlot chan struct{}
+	// promotionSilent is when the retry may ask a member that did not answer again. Only the retry,
+	// which runs one at a time (supervisor.retrying), reads or writes it.
+	promotionSilent   map[string]time.Time
 	counter           membershipCounter
 	lastActivationAsk atomic.Int64
 	activationAsks    atomic.Int64
-	lease             *controlLease
-	super             *supervisor
-	serving           atomic.Bool
+	activationHeld    atomic.Bool
+	// ledgerPushed is when this leader last pushed the ledger to each member id
+	// (Node.pushLedgerTo), so a member it cannot reach is pushed once per ledgerPushEvery.
+	ledgerPushed sync.Map
+	lease        *controlLease
+	super        *supervisor
+	serving      atomic.Bool
 	// admittedAt is the state_seq the member that admitted this node held when it did, recorded
 	// only for a node that held no cluster state then (BUG-0877). Such a node applies the
 	// cluster's log from the start, and every state below this one is history from before it
@@ -290,8 +334,8 @@ func (n *Node) peerNet() error {
 	if opts.Listener == nil {
 		return errors.New("opening a networked node needs ClusterOptions.Listener: the node's internode listener, wrapped in pinned TLS (peer.Trust.Listener)")
 	}
-	if !opts.InsecureTestOnly && (opts.TLS == nil || opts.Fingerprints == nil) {
-		return errors.Join(errors.New("a networked node needs ClusterOptions.TLS and ClusterOptions.Fingerprints: without pinned TLS and the id=fingerprint map the internode port would trust any caller. Set them from seed_fingerprints"), opts.Listener.Close())
+	if !opts.InsecureTestOnly && (opts.TLS == nil || opts.TLSAny == nil) {
+		return errors.Join(errors.New("a networked node needs ClusterOptions.TLS and ClusterOptions.TLSAny: without mutual TLS held to the members' committed keys the internode port would trust any caller. Build them from the node's peer.Trust"), opts.Listener.Close())
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	parts := &clusterParts{opts: *opts, wake: make(chan struct{}, 1), users: make(chan struct{}, 1), running: map[pairKey]struct{}{}, ctx: ctx, cancel: cancel, membershipSlot: make(chan struct{}, 1)}
@@ -308,7 +352,7 @@ func (n *Node) peerNet() error {
 	}
 	n.cl = parts
 	network, err := peer.New(peer.Config{
-		Self: n.cfg.NodeID, Listener: opts.Listener, TLS: opts.TLS, Dial: opts.Dial,
+		Self: n.cfg.NodeID, Listener: opts.Listener, TLS: opts.TLS, TLSAny: opts.TLSAny, Dial: opts.Dial,
 		IDAt: func(addr string) (string, bool, error) {
 			if rf := parts.rf.Load(); rf != nil {
 				return rf.IDAt(addr)
@@ -331,13 +375,19 @@ func (n *Node) peerNet() error {
 		},
 		Data: n.serveData, Control: n.serveControl,
 		Identity: n.serveIdentity,
-		// The identity channel admits the pinned key alone: a node that is not a member yet
+		// The identity channel admits on the key alone: a node that is not a member yet
 		// is asked who it is, and answers before it holds any cluster state.
 		IdentityAdmit: func(h transport.Handshake) error {
 			if rf := parts.rf.Load(); rf != nil {
 				return rf.AdmitIdentity(h)
 			}
-			return errStarting
+			// Before Raft opens nothing can say at the handshake whose key is whose: a node is
+			// started with its own key only. The caller is let through to serveIdentity, which
+			// reads its request and answers "still opening; retry shortly" only to a caller the
+			// ledger it pushed authenticates, and drops every other one with no answer
+			// (BUG-0912: an operator's join right after the start is told to retry; nobody else
+			// learns that a node is opening).
+			return nil
 		},
 		MuxLimits: opts.Limits.mux(), PeerLimits: opts.Limits.channel(),
 		Seed: n.serveSeed, SeedLimits: transport.ChannelLimits{MaxConns: opts.Seed.MaxConns, Idle: opts.Seed.withDefaults().Idle},
@@ -420,6 +470,7 @@ func (n *Node) peers(applier Applier, window machine.WindowConfig) (peerSet, err
 	}
 	c := n.cl
 	c.links = &peerLinks{self: n.cfg.NodeID, net: c.net, hello: n.hello, decl: n.declarationOf}
+	c.positions = newPositionCoalescer(c.ctx, linkCallTimeout, c.links)
 	var streamLink Link = c.links
 	if n.cl.opts.WrapLink != nil {
 		streamLink = n.cl.opts.WrapLink(streamLink)
@@ -461,6 +512,7 @@ func (n *Node) peers(applier Applier, window machine.WindowConfig) (peerSet, err
 	slots := SlotStates(view)
 	c.seed = n.newSeedSource(view)
 	c.super = newSupervisor(n)
+	c.catchUps = n.newCatchUpQueue()
 	initial := machine.LeaseConfig{Members: 1}
 	c.leaseCfg.Store(&initial)
 	ctrl, err := n.newControl()
@@ -510,6 +562,7 @@ func (n *Node) startCluster() {
 		},
 		OnError: c.report,
 		Now:     time.Now,
+		Passes:  parts.passes.Load,
 		Hold:    c.opts.HoldSeedReports,
 	})
 	parts.hooks.BeforeReset = func(ctx context.Context, slot uint16, db uint64) error {
@@ -517,7 +570,7 @@ func (n *Node) startCluster() {
 	}
 	c.gate = newGateDriver(gateDeps{
 		Self: n.cfg.NodeID, Recon: parts.recon, Committed: n.raft.State, Epoch: n.topology.Committed,
-		Ask: c.links.QueryPosition, Delete: parts.puller.resetRange, Queue: parts.puller.Queue,
+		Ask: c.links.QueryPosition, Delete: parts.puller.deleteRangeUnsynced, Sync: n.kv.Sync, Queue: parts.puller.Queue,
 		Report: c.reporter, OnError: c.report, Deferred: n.own.isDeferred, Diverged: n.raft.IsDiverged,
 	})
 	// The view is installed before any goroutine below starts and before serving is set: it is
@@ -532,10 +585,14 @@ func (n *Node) startCluster() {
 			n.runPepperFetcher(c.ctx)
 		}()
 	}
-	c.runWG.Add(7)
+	c.runWG.Add(8)
 	go func() {
 		defer c.runWG.Done()
 		c.seed.Run(c.ctx)
+	}()
+	go func() {
+		defer c.runWG.Done()
+		c.catchUps.Run(c.ctx)
 	}()
 	go func() {
 		defer c.runWG.Done()
@@ -698,11 +755,24 @@ func (n *Node) ownerOf(slot uint16, db uint64) (string, bool) {
 // so the copy the activation retired may be the only one with the acknowledged writes, and the
 // new owner's target may be its position (BUG-0834). The copies are listed first, so on a tie
 // the owner stays the source.
+//
+// The queries go through the node's positionCoalescer, so the catch-ups a restart runs by the
+// thousand share one POSITION_BATCH_QUERY round per peer and database, each answered by a round sent
+// after it asked (BUG-0973).
 func (n *Node) catchUpSource(slot uint16, db uint64) (string, error) {
-	return n.catchUpSourceVia(n.cl.links, slot, db)
+	return n.catchUpSourceVia(n.cl.positions, slot, db)
 }
 
-// positionAsker is the one call catchUpSourceVia makes on the peer links: POSITION_QUERY.
+// HandoffBatchStats returns how many position batches this node's restart-hold proofs sent, and
+// how many came back late or failed (BUG-0973).
+func (n *Node) HandoffBatchStats() HandoffBatchStats { return n.handoff.BatchStats() }
+
+// HandoffHoldCounts counts the pairs of database db this node's Handoff holds (BUG-0973): on-demand
+// detail, O(held pairs).
+func (n *Node) HandoffHoldCounts(db uint64) HandoffHoldCounts { return n.handoff.HoldCounts(db) }
+
+// positionAsker is the one call catchUpSourceVia makes: a peer's position of one pair, from the
+// node's positionCoalescer or, in a unit test, a fake.
 type positionAsker interface {
 	QueryPosition(ctx context.Context, peer string, query PositionQuery) (PositionReply, error)
 }
@@ -889,6 +959,7 @@ func (n *Node) newControl() (*control.Control, error) {
 		Relay:          n.serveRelay,
 		Membership:     n.serveMembershipRelay,
 		Pepper:         n.servePepper,
+		VoteSign:       n.serveVoteSign,
 	})
 }
 
@@ -908,6 +979,11 @@ func (n *Node) stopCluster() error {
 	var errs []error
 	if c.repl != nil {
 		c.repl.Close()
+	}
+	// After the replicator: a catch-up it still runs may ask for a source, and a round started
+	// after the wait would be an Add after Wait. The node's context has ended, so a round ends at once.
+	if c.positions != nil {
+		c.positions.wait()
 	}
 	if c.ctrl != nil {
 		errs = append(errs, c.ctrl.Close())
@@ -938,11 +1014,7 @@ func (n *Node) startCatchUp(slot uint16, db uint64) {
 	c.catching.Unlock()
 	go func() {
 		defer c.catchWG.Done()
-		defer func() {
-			c.catching.Lock()
-			delete(c.running, key)
-			c.catching.Unlock()
-		}()
+		defer c.releaseCatchUpRun(key)
 		ctx, cancel := context.WithTimeout(c.ctx, bootTimeout)
 		defer cancel()
 		// A reset is the designed answer to a catch-up that cannot close, not a failure to report.
@@ -999,6 +1071,11 @@ func (n *Node) AwaitingAdmission() bool { return n.raft.AwaitingAdmission() }
 // State is a copy of the committed cluster state this node has applied.
 func (n *Node) State() cluster.ClusterState { return n.raft.State() }
 
+// KeyOf is the key id a connection must have authenticated with to speak as node id, as this
+// node holds it: from the committed member row, or what the node knew before it applied any state
+// (cluster.Raft.KeyOf).
+func (n *Node) KeyOf(id string) (keyID string, known bool) { return n.raft.KeyOf(id) }
+
 // ClusterID is the id of the cluster whose state this node has applied, read without a copy; zero
 // before the node applied its cluster's first command. A token of a cluster account names it.
 func (n *Node) ClusterID() [16]byte {
@@ -1026,6 +1103,20 @@ func (n *Node) UserTableChanged() <-chan struct{} {
 func (n *Node) TakeRaftSnapshot() error {
 	if err := n.raft.TakeSnapshot(); err != nil {
 		return fmt.Errorf("taking a Raft snapshot on %s: %w", n.cfg.NodeID, err)
+	}
+	return nil
+}
+
+// RaftLastIndex is the index of the last entry of this node's Raft log, for a test that bounds how fast
+// an idle leader appends.
+func (n *Node) RaftLastIndex() uint64 { return n.raft.LastLogIndex() }
+
+// DropVoterForTest removes id from the Raft configuration and the committed voters, as a leave or a
+// half-done replace-node does: a seat is free and the member row stays. A test frees a seat with it,
+// because this build has no leave; a server never calls it.
+func (n *Node) DropVoterForTest(id string) error {
+	if _, err := n.raft.RemoveServer(id); err != nil {
+		return fmt.Errorf("dropping the voter %s: %w", id, err)
 	}
 	return nil
 }
@@ -1058,6 +1149,16 @@ func (n *Node) Activate(ctx context.Context, id string) error {
 	return n.setMemberState(ctx, id, "active")
 }
 
+// HoldSeedReports stops (true) or restarts (false) this node's reporter deriving and sending
+// SEEDED and RETIRE, while every other node keeps reporting; the reseed's one-slot clear still
+// goes out. A test holds one copy's bits clear with it while that copy serves; a server never
+// calls it. It does nothing on a node with no cluster.
+func (n *Node) HoldSeedReports(held bool) {
+	if n.cl != nil {
+		n.cl.reporter.paused.Store(held)
+	}
+}
+
 // CheckSeeded runs the activation gate alone: it reads the committed SEEDED rows and asks the
 // joiner nothing.
 func (n *Node) CheckSeeded(_ context.Context, id string) error {
@@ -1072,25 +1173,6 @@ func (n *Node) ActivateAtStateSeq(ctx context.Context, id string, stateSeq int64
 	return n.setMemberStateAt(ctx, id, "active", stateSeq)
 }
 
-// AlterDatabaseRF commits a new copy count for database name. It moves copy sets without
-// moving the epoch.
-func (n *Node) AlterDatabaseRF(ctx context.Context, name string, rf int) error {
-	var dbID int64 = -1
-	for _, database := range n.raft.State().Databases {
-		if database.Name == name {
-			dbID = database.ID
-		}
-	}
-	if dbID < 0 {
-		return fmt.Errorf("database %q does not exist. Run 'show databases' to list them", name)
-	}
-	body := bsoncore.BuildDocument(nil, joinElements(bsoncore.AppendInt64Element(nil, "id", dbID), bsoncore.AppendInt32Element(nil, "rf", int32(rf))))
-	if _, err := n.propose(ctx, cluster.CommandAlterDatabase, body); err != nil {
-		return fmt.Errorf("setting database %q to %d copies: %w", name, rf, err)
-	}
-	return nil
-}
-
 func (n *Node) setMemberState(ctx context.Context, id, state string) error {
 	return n.setMemberStateAt(ctx, id, state, 0)
 }
@@ -1100,6 +1182,11 @@ func (n *Node) setMemberState(ctx context.Context, id, state string) error {
 // fixed stateSeq is never stamped again: if the state moved, the FSM's STATE_MOVED is the
 // answer.
 func (n *Node) setMemberStateAt(ctx context.Context, id, state string, stateSeq int64) error {
+	// The state word is a string, and removed is a revocation: it is committed only by the
+	// removal statement, which builds its own command, never through this door.
+	if state == cluster.MemberRemoved.String() {
+		return fmt.Errorf("setting %s %s: a member is removed only by the removal statement, never by a state change", id, state)
+	}
 	elems := bsoncore.AppendStringElement(bsoncore.AppendStringElement(nil, "id", id), "state", state)
 	// The command moves the member only from the state and incarnation this node sees, so a
 	// repeat of it after the member moved on is refused instead of undoing the newer change.
@@ -1120,6 +1207,39 @@ func (n *Node) setMemberStateAt(ctx context.Context, id, state string, stateSeq 
 		return fmt.Errorf("setting %s %s: %w", id, state, err)
 	}
 	return nil
+}
+
+// deadCommandBody builds the stage-2 command for id from one read of the members: dead,
+// stamped expect_state=down with the incarnation of the down row. It reports false when the row
+// is not down (replaced, back, removed, unknown): there is no down run to end, and stamping the
+// state the row has now would let apply pass a decision made for an earlier row (BUG-0936).
+func deadCommandBody(members []cluster.Member, id string) ([]byte, bool) {
+	for _, m := range members {
+		if m.ID != id {
+			continue
+		}
+		if m.State != cluster.MemberDown {
+			return nil, false
+		}
+		elems := bsoncore.AppendStringElement(bsoncore.AppendStringElement(nil, "id", id), "state", cluster.MemberDead.String())
+		elems = bsoncore.AppendStringElement(elems, "expect_state", cluster.MemberDown.String())
+		elems = bsoncore.AppendInt64Element(elems, "incarnation", m.Incarnation)
+		return bsoncore.BuildDocument(nil, elems), true
+	}
+	return nil, false
+}
+
+// setMemberDead commits id dead if, and only if, the committed state this node reads (once)
+// shows it down. It reports whether a command was proposed.
+func (n *Node) setMemberDead(ctx context.Context, id string) (bool, error) {
+	body, ok := deadCommandBody(n.raft.State().Members, id)
+	if !ok {
+		return false, nil
+	}
+	if _, err := n.propose(ctx, cluster.CommandSetMemberState, body); err != nil {
+		return true, fmt.Errorf("setting %s dead: %w", id, err)
+	}
+	return true, nil
 }
 
 // SetSetting commits one cluster setting (heartbeat_ms, probe_interval_ms, ...). It applies
@@ -1158,6 +1278,13 @@ func (n *Node) CreateDatabaseWithStorage(ctx context.Context, name string, rf in
 		return 0, err
 	}
 	state := n.topology.Refresh()
+	storageKind := cluster.StorageDisk
+	if storage == AdminStorageMemory {
+		storageKind = cluster.StorageMemory
+	}
+	if err := cluster.CheckCreateRF1(state, name, rf, storageKind); err != nil {
+		return 0, err
+	}
 	id := state.NextDatabaseID
 	body := createDatabaseBody(name, id, rf, storage)
 	if _, err := n.propose(ctx, cluster.CommandCreateDatabase, body); err != nil {
@@ -1331,6 +1458,28 @@ func (n *Node) copySchemaReady(db uint64, op cluster.Op) error {
 			ctx, cancel := context.WithTimeout(context.Background(), schemaFetchWait)
 			err := n.schema.Refetch(ctx, db, op.BucketID)
 			cancel()
+			if errors.Is(err, ErrReverseMissing) {
+				// The reverse-index document is missing here. It may sit in another member's store (the
+				// stand-in's, behind this very record in the log): read it there before refusing.
+				fillCtx, fillCancel := context.WithTimeout(context.Background(), schemaFetchWait)
+				fillErr := n.fillFromPeerStores(fillCtx, db, op.BucketID)
+				fillCancel()
+				if fillErr == nil {
+					view = n.schema.View(db, op.BucketID)
+					err = nil
+				}
+			}
+			if errors.Is(err, ErrReverseMissing) {
+				// Still missing: after a replace, or because the bucket was dropped. The text says
+				// both; each member that holds the declaration rebuilds the entry after a replace
+				// (reverserepair.go), so the owner's retry finds it.
+				dbName, named := n.topology.DatabaseName(db)
+				if !named {
+					dbName = "id " + strconv.FormatUint(db, 10)
+				}
+				return &cluster.Error{Code: cluster.CodeUnavailable, Message: cluster.CodeUnavailable.Text(cluster.CondBucketIndexLost, map[string]string{
+					"id": id16(op.BucketID), "db": dbName})}
+			}
 			if err != nil {
 				// Without the declaration the copy cannot resolve the record's store fields,
 				// and appending it would fence the pair when the apply fails (U40-7). The
@@ -1338,7 +1487,9 @@ func (n *Node) copySchemaReady(db uint64, op cluster.Op) error {
 				return &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
 					"this copy does not hold the declaration of bucket %d in database %d yet and could not fetch it (%v). Nothing was applied. The owner retries it; if it keeps failing run 'nodes' to see whether the node that owns the declaration is up", op.BucketID, db, err)}
 			}
-			view = n.schema.View(db, op.BucketID)
+			if !view.Present {
+				view = n.schema.View(db, op.BucketID)
+			}
 		}
 		if _, version := machine.EffectiveTable(view.Decl, view.Published); version >= op.DeclVersion {
 			return nil

@@ -112,7 +112,7 @@ func TestSlotListFirstPageWritesEmptyResumeAndNoFilter(t *testing.T) {
 }
 
 func TestSlotListRefusals(t *testing.T) {
-	tooLong := make([]byte, maxEncodedID+1)
+	tooLong := make([]byte, MaxEncodedID+1)
 	cases := []struct {
 		name   string
 		mutate func(*SlotListRequest)
@@ -272,7 +272,7 @@ func TestSlotRecordFramingRefusals(t *testing.T) {
 	u32cRequire(t, err, "8191")
 	_, err = AppendSlotRecord(nil, SlotRecord{Slot: 1})
 	u32cRequire(t, err, "id")
-	_, err = AppendSlotRecord(nil, SlotRecord{Slot: 1, EncID: make([]byte, maxEncodedID+1)})
+	_, err = AppendSlotRecord(nil, SlotRecord{Slot: 1, EncID: make([]byte, MaxEncodedID+1)})
 	u32cRequire(t, err, "id")
 }
 

@@ -1,6 +1,10 @@
 package wire
 
 import (
+	"log/slog"
+	"sync/atomic"
+	"time"
+
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
 )
@@ -53,6 +57,9 @@ func (h *Handoff) HoldCause(slot uint16, db uint64) string {
 	if hp == nil {
 		return ""
 	}
+	if hp.barrier.Hold != machine.HoldNone {
+		h.demandLocked(pairKey{slot, db}, hp)
+	}
 	switch hp.barrier.Hold {
 	case machine.HoldAwaiting:
 		return awaitingCause(cluster.Pair{Peer: hp.barrier.Peer, Flags: restartedFlag(hp)})
@@ -60,6 +67,15 @@ func (h *Handoff) HoldCause(slot uint16, db uint64) string {
 		return handoffHoldCause
 	}
 	return ""
+}
+
+// barrierOpen says whether a handoff or restart barrier is open for the pair on this node. Unlike
+// HoldCause it demands nothing: the copy catch-up queue only asks whether to wait.
+func (h *Handoff) barrierOpen(slot uint16, db uint64) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	hp := h.pairs[pairKey{slot, db}]
+	return hp != nil && hp.barrier.Hold != machine.HoldNone
 }
 
 // notOrderedBecause is the reason a write came back neither positioned nor applied, in words
@@ -82,4 +98,22 @@ func restartedFlag(hp *handoffPair) uint8 {
 		return flagRestarted
 	}
 	return 0
+}
+
+// notReplayedNoted is when noteNotReplayed last wrote a line, in Unix nanoseconds.
+var notReplayedNoted atomic.Int64
+
+// noteNotReplayed writes, at most once per heldNoteEvery, that a request was refused on a pair of
+// this node that no barrier holds but whose log tail is not marked replayed, with the pair's flag
+// byte. That pair state is the one BUG-0974 reports (minutes, no restart) and nothing else in the
+// log says which pair or what its flags were.
+func noteNotReplayed(slot uint16, db uint64, pair cluster.Pair) {
+	now := time.Now().UnixNano()
+	last := notReplayedNoted.Load()
+	if now-last < int64(heldNoteEvery) || !notReplayedNoted.CompareAndSwap(last, now) {
+		return
+	}
+	slog.Warn("a request was refused on a pair whose log tail is not marked replayed",
+		"slot", slot, "db", db, "flags", pair.Flags, "applied", pair.AppliedPos.String(),
+		"hint", "no handoff or restart barrier holds this pair; report this line with the node's log (BUG-0974)")
 }

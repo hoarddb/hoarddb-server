@@ -98,29 +98,32 @@ Design C (both: store field and bucket, written twice): reads that scan today or
 ### Post
 
 ```text
-create bucket Post { AuthorId string, Body string, CreatedAt datetime, Tags array, Title string, Comments fifoStore }
--- not available yet: unique Title (a unique field cannot be declared at create)
+create bucket Post { author_id string, body string, created_at datetime, tags array, title string, Comments fifoStore }
+-- not available yet: unique title (a unique field cannot be declared at create)
 ```
 
 ### Comment (alternative: Comments as its own bucket)
 
 ```text
-create bucket Comment { AuthorId string, Body string, PostId string, Ts datetime }
+create bucket Comment { author_id string, body string, post_id string, ts datetime }
 -- instead of the Comments field above; with both, keep Post and add this bucket
--- not available yet: index Comment.AuthorId (list filters scan)
+-- not available yet: index Comment.author_id (list filters scan)
 ```
 
 ### User
 
 ```text
-create bucket User { Email string, Name string, Avatar blobStore }
+create bucket User { email string, name string, Avatar blobStore }
 -- cannot be written on this build: blobStore has no put yet; alternative: the pointer layout of large-files.md
--- not available yet: unique Email (a unique field cannot be declared at create)
--- not available yet: unique Name (a unique field cannot be declared at create)
+-- not available yet: unique email (a unique field cannot be declared at create)
+-- not available yet: unique name (a unique field cannot be declared at create)
 ```
 
 ## Next
 
 1. In a hoardDB shell, pick a database: `create database app`, then `use app`.
 2. Run the statement you picked for each bucket.
-3. Load each file into its bucket: `hoarddb ingest <file> --into app.<bucket>`.
+3. Load the files, one command each, with your connection flags added:
+   - `hoarddb ingest <posts-file> --into app.Post`
+   - comments (<comments-file>) has no ingest target: it becomes the Comments field of Post, and ingest loads documents into buckets, not elements into a store field. Add its elements from your application, or choose the design that makes it its own bucket and load it into that bucket
+   - `hoarddb ingest <users-file> --into app.User`

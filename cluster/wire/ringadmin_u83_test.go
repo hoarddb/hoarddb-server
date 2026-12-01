@@ -3,6 +3,7 @@ package wire
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"expvar"
 	"fmt"
 	"math"
@@ -463,5 +464,39 @@ func TestARefusedPeerWithALongIdDoesNotBreakDescribeNode(t *testing.T) {
 	}
 	if !strings.Contains(line, "speaks 9-9 (writes 9)") {
 		t.Fatalf("clipping lost the range: %s", line)
+	}
+}
+
+// TestDescribeNodeNamesItsKeyIDAndClusterIdentity: [owner ruling 2026-11-23, item 5: status shows
+// the node's own key id, the one join --key-id takes, and the identity of its cluster, the one
+// --cluster-identity takes; a node with no key or no cluster yet sends neither].
+func TestDescribeNodeNamesItsKeyIDAndClusterIdentity(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, anchor, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := u83State(cluster.MemberActive, "node-a")
+	record, err := cluster.EncodeGenesis(cluster.GenesisRecord{AnchorKey: anchor.Public().(ed25519.PublicKey), Rule: cluster.GenesisRuleVoters,
+		Founders: []cluster.TrustRow{{ID: "node-a", PublicKey: key.Public().(ed25519.PublicKey), Incarnation: 1, DataAddr: "a:1"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Genesis = record
+	node := u83Fake(state, u83Liveness{"node-a", true})
+	node.cfg.NodeKey = key
+	got := node.describeNode(RingNodeFacts{Version: "v", StartedAt: time.Now()})
+	if want := cluster.KeyID(key.Public().(ed25519.PublicKey)); got.KeyID != want {
+		t.Errorf("key_id %q, want %q", got.KeyID, want)
+	}
+	if want := cluster.KeyID(anchor.Public().(ed25519.PublicKey)); got.ClusterIdentity != want {
+		t.Errorf("cluster_identity %q, want %q", got.ClusterIdentity, want)
+	}
+	bare := u83Fake(u83State(cluster.MemberActive, "node-a"), u83Liveness{"node-a", true}).describeNode(RingNodeFacts{Version: "v", StartedAt: time.Now()})
+	if bare.KeyID != "" || bare.ClusterIdentity != "" {
+		t.Errorf("a node with no key and no genesis record reports key_id %q and cluster_identity %q", bare.KeyID, bare.ClusterIdentity)
 	}
 }

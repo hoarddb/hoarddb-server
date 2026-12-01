@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,12 +18,16 @@ import (
 // reportNode is the node name every reporter test runs as.
 const reportNode = "n1"
 
+// reportIncarnation is the incarnation of reportNode's row in the fake node's committed state.
+const reportIncarnation = 7
+
 // reportSend is one proposal the reporter sent, decoded from its body.
 type reportSend struct {
-	kind byte
-	node string
-	db   int64
-	bits []byte
+	kind        byte
+	node        string
+	incarnation int64
+	db          int64
+	bits        []byte
 }
 
 // reportRecord is one seed record a test put on the fake node's disk.
@@ -44,12 +49,18 @@ type reportWorld struct {
 	calls     int
 	// sendFn returns what the call-th proposal gets back; nil accepts every proposal.
 	sendFn func(call int) error
+	// recordHook runs, without the lock, each time the reporter reads a record: the moment a test
+	// moves the committed state in the middle of a flush.
+	recordHook func()
+	// passes is the fake driver's finished passes (seedReportDeps.Passes).
+	passes atomic.Int64
 }
 
 // newReportWorld returns a node whose committed state holds the given databases and
 // no records and no bits.
 func newReportWorld(databases ...int64) *reportWorld {
 	w := &reportWorld{now: time.Unix(1_700_000_000, 0), records: make(map[reconcileKey]uint8)}
+	w.committed.Members = []cluster.Member{{ID: reportNode, Incarnation: reportIncarnation}}
 	for _, id := range databases {
 		w.committed.Databases = append(w.committed.Databases, cluster.Database{ID: id, RF: 2})
 	}
@@ -66,6 +77,12 @@ func (w *reportWorld) reporter() *seedReporter {
 			return w.committed
 		},
 		Record: func(slot uint16, db uint64) (uint8, bool) {
+			w.mu.Lock()
+			hook := w.recordHook
+			w.mu.Unlock()
+			if hook != nil {
+				hook()
+			}
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			state, ok := w.records[reconcileKey{slot, db}]
@@ -89,6 +106,7 @@ func (w *reportWorld) reporter() *seedReporter {
 			defer w.mu.Unlock()
 			return w.now
 		},
+		Passes: w.passes.Load,
 	})
 }
 
@@ -112,10 +130,11 @@ func (w *reportWorld) send(kind byte, body []byte) error {
 	w.calls++
 	call := w.calls
 	w.sends = append(w.sends, reportSend{
-		kind: kind,
-		node: doc.Lookup("node").StringValue(),
-		db:   doc.Lookup("db_id").Int64(),
-		bits: slices.Clone(bits),
+		kind:        kind,
+		node:        doc.Lookup("node").StringValue(),
+		incarnation: doc.Lookup("incarnation").Int64(),
+		db:          doc.Lookup("db_id").Int64(),
+		bits:        slices.Clone(bits),
 	})
 	fn := w.sendFn
 	w.mu.Unlock()
@@ -362,5 +381,181 @@ func TestReconcileSaysWhetherARecordIsStillSeeding(t *testing.T) {
 	w.setRecord(2, 4, machine.SeedSeeding) // database 2 is not in the committed state
 	if r.Reconcile() {
 		t.Fatal("Reconcile counted a seeding record of a database that is gone")
+	}
+}
+
+// replaceNode is what a replace commits for reportNode: its row moves to a newer incarnation and
+// every bit it held is cleared.
+func (w *reportWorld) replaceNode(incarnation int64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	members := slices.Clone(w.committed.Members)
+	for i := range members {
+		if members[i].ID == reportNode {
+			members[i].Incarnation = incarnation
+		}
+	}
+	w.committed.Members = members
+	w.committed.SeedBitmaps = nil
+	w.committed.StateSeq++
+}
+
+// TestAReportCarriesTheIncarnationOfTheRowItWasBuiltFrom: SEEDED and RETIRE of one batch carry the
+// incarnation of the node's committed row, not a process or clock value.
+func TestAReportCarriesTheIncarnationOfTheRowItWasBuiltFrom(t *testing.T) {
+	w := newReportWorld(1)
+	w.setRecord(1, 1, machine.SeedReady)
+	w.setRecord(1, 2, machine.SeedSeeding)
+	w.setCommittedBit(t, 1, 2)
+	r := w.reporter()
+	r.Reconcile()
+	w.advance(reportInterval)
+	r.Flush(context.Background())
+	sends := w.allSends()
+	if len(sends) != 2 {
+		t.Fatalf("%d proposals, want a SEEDED and a RETIRE", len(sends))
+	}
+	for _, send := range sends {
+		if send.incarnation != reportIncarnation {
+			t.Errorf("kind 0x%02x carries incarnation %d, want the row's %d", send.kind, send.incarnation, reportIncarnation)
+		}
+	}
+}
+
+// TestABatchWhoseLifeEndedWhileItWasBuiltIsNotSent: a replace commits between the read the batch is
+// stamped from and the send. The send re-checks, sends nothing, and the next flush derives the
+// bits again from the records and sends them under the new incarnation.
+// [BREAK: delete the re-check in propose.]
+func TestABatchWhoseLifeEndedWhileItWasBuiltIsNotSent(t *testing.T) {
+	w := newReportWorld(1)
+	w.setRecord(1, 5, machine.SeedReady)
+	r := w.reporter()
+	r.Note(1, 5, false)
+	w.advance(reportInterval)
+	replaced := false
+	w.recordHook = func() {
+		if !replaced {
+			replaced = true
+			w.replaceNode(reportIncarnation + 1)
+		}
+	}
+	r.Flush(context.Background())
+	if sends := w.allSends(); len(sends) != 0 {
+		t.Fatalf("a report built for incarnation %d was sent after the row moved to %d (%d proposals)", reportIncarnation, reportIncarnation+1, len(sends))
+	}
+	w.advance(reportInterval)
+	r.Flush(context.Background())
+	sends := w.proposals(cluster.CommandSeeded)
+	if len(sends) != 1 || sends[0].incarnation != reportIncarnation+1 || !slices.Equal(setSlots(t, sends[0].bits), []uint16{5}) {
+		t.Fatalf("after the replace the reporter sent %d SEEDED, want one of slot 5 at incarnation %d", len(sends), reportIncarnation+1)
+	}
+}
+
+// TestAStaleSeedReportRefusalMakesTheReporterDeriveAgain: the leader refuses a report as CONFLICT
+// (the row moved after the re-check). The batch is not sent again; the candidates come back from
+// the records and the state as they are now, under the new incarnation.
+// [BREAK: restore the batch on any refusal, or never derive again after one.]
+func TestAStaleSeedReportRefusalMakesTheReporterDeriveAgain(t *testing.T) {
+	w := newReportWorld(1)
+	w.setRecord(1, 5, machine.SeedReady)
+	r := w.reporter()
+	r.Note(1, 5, false)
+	w.advance(reportInterval)
+	w.sendFn = func(call int) error {
+		if call == 1 {
+			w.replaceNode(reportIncarnation + 1)
+			return &cluster.Error{Code: cluster.CodeConflict, Message: "stale seed report"}
+		}
+		return nil
+	}
+	r.Flush(context.Background())
+	w.advance(reportInterval)
+	r.Flush(context.Background())
+	sends := w.proposals(cluster.CommandSeeded)
+	if len(sends) != 2 {
+		t.Fatalf("%d SEEDED proposals, want the refused one and one derived again", len(sends))
+	}
+	if sends[0].incarnation != reportIncarnation || sends[1].incarnation != reportIncarnation+1 {
+		t.Fatalf("incarnations %d then %d, want %d then %d", sends[0].incarnation, sends[1].incarnation, reportIncarnation, reportIncarnation+1)
+	}
+	if got := setSlots(t, sends[1].bits); !slices.Equal(got, []uint16{5}) {
+		t.Fatalf("the second report carries %v, want [5] derived again", got)
+	}
+}
+
+// runReporter starts r.Run and returns a stop that waits for it to return.
+func runReporter(t *testing.T, r *seedReporter) (stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.Run(ctx)
+	}()
+	stopped := false
+	stop = func() {
+		if !stopped {
+			stopped = true
+			cancel()
+			<-done
+		}
+	}
+	t.Cleanup(stop)
+	return stop
+}
+
+// awaitSeeded waits up to 5 s for the want-th SEEDED proposal and returns its slots.
+func awaitSeeded(t *testing.T, w *reportWorld, want int) []uint16 {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		w.advance(reportInterval) // the fake clock ages the pending bits past their flush interval
+		if sent := w.proposals(cluster.CommandSeeded); len(sent) >= want {
+			return setSlots(t, sent[want-1].bits)
+		}
+	}
+	t.Fatalf("no SEEDED proposal number %d within 5 s; sent %d", want, len(w.proposals(cluster.CommandSeeded)))
+	return nil
+}
+
+// TestAFinishedSeedingPassMakesTheReporterLookAgain is the order that lost a joiner's report: the
+// reporter looked at the records at the last state_seq and found none, then the node's seeding
+// driver wrote the records, and nothing committed after it. state_seq does not move and no record
+// the reporter saw is seeding, so only the driver's pass count can say there is something new.
+func TestAFinishedSeedingPassMakesTheReporterLookAgain(t *testing.T) {
+	w := newReportWorld(1)
+	w.committed.StateSeq = 20
+	r := w.reporter()
+	runReporter(t, r)
+	time.Sleep(4 * reportTick) // the boot look and three more: no record yet, nothing pending
+	w.setRecord(1, 7, machine.SeedReady)
+	w.setRecord(1, 9, machine.SeedReady)
+	w.advance(2 * reportInterval)
+	time.Sleep(4 * reportTick)
+	if sent := w.proposals(cluster.CommandSeeded); len(sent) != 0 {
+		t.Fatalf("sent %d SEEDED with no new state_seq and no finished pass: the reporter looked without a reason", len(sent))
+	}
+	w.passes.Add(1)
+	if got := awaitSeeded(t, w, 1); !slices.Equal(got, []uint16{7, 9}) {
+		t.Fatalf("the SEEDED after a finished pass carries slots %v, want [7 9]", got)
+	}
+}
+
+// TestARescanMakesTheReporterDeriveEveryCandidateAgain is the self-heal for a report lost for any
+// other reason: the leader refused the joiner's activation for lack of committed bits.
+func TestARescanMakesTheReporterDeriveEveryCandidateAgain(t *testing.T) {
+	w := newReportWorld(1)
+	w.committed.StateSeq = 20
+	r := w.reporter()
+	w.setRecord(1, 3, machine.SeedReady)
+	runReporter(t, r)
+	awaitSeeded(t, w, 1) // the boot look reports slot 3, and its commit is the test's to withhold
+	w.setRecord(1, 4, machine.SeedReady)
+	time.Sleep(4 * reportTick)
+	if sent := w.proposals(cluster.CommandSeeded); len(sent) != 1 {
+		t.Fatalf("sent %d SEEDED before the rescan, want 1: slot 4 has no reason to be looked at yet", len(sent))
+	}
+	r.Rescan()
+	if got := awaitSeeded(t, w, 2); !slices.Contains(got, 4) {
+		t.Fatalf("the SEEDED after a rescan carries slots %v, want slot 4 among them", got)
 	}
 }

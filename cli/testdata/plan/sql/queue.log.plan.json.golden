@@ -1,0 +1,398 @@
+{
+  "inputs": [
+    "source: sql; thresholds version 1",
+    "job_events: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "jobs: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "queues: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "workers: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "presence: a schema cannot measure it, so every field counts as present in every row and the sparse-field detector never fires",
+    "note: 2 references are declared by a foreign key",
+    "note: query log (MySQL slow log): 211 statements read, 0 not understood (0.0 %), 523 housekeeping statements set aside",
+    "note: capture window: 2026-11-23 11:00:01 to 2026-11-23 11:06:07",
+    "trace: 7 lines"
+  ],
+  "scorecard": {
+    "rules": [
+      {
+        "number": 1,
+        "name": "dynamic filters",
+        "cell": "P",
+        "counts": "none found"
+      },
+      {
+        "number": 2,
+        "name": "client sorting",
+        "cell": "P",
+        "counts": "none found"
+      },
+      {
+        "number": 3,
+        "name": "non-reducible joins",
+        "cell": "P",
+        "counts": "none found"
+      },
+      {
+        "number": 4,
+        "name": "permissions in the query",
+        "cell": "P",
+        "counts": "none found"
+      },
+      {
+        "number": 5,
+        "name": "atomic multi-entity writes",
+        "cell": "P",
+        "counts": "none found"
+      }
+    ],
+    "verdict": "yes",
+    "decided_by": "No rule found a trace line to count against.",
+    "limits": [
+      "This verdict is built on what the inputs claim: the schema, and the statements in the log with how often each ran. It does not see which statements are on the admin surface (every shape counts as primary; mark an admin line in the saved model), the fans you supplied, or any query the log did not capture. A line left out can only make the verdict kinder.",
+      "To change a verdict, change the design the trace describes and then update the trace. Editing a line to move a cell changes the claim, not the application.",
+      "The log covers 2026-11-23 11:00:01 to 2026-11-23 11:06:07: a report that runs monthly, or a screen nobody opened in that window, is not in it, so its reads are missing and the verdict can only be kinder."
+    ]
+  },
+  "workload": {
+    "understood_executions": 211,
+    "seek_or_keyed_batch": 40,
+    "merge_or_scatter": 0,
+    "scan": 15,
+    "will_not_port": 0,
+    "writes_set_aside": 156,
+    "not_understood": 0,
+    "text": "Workload: of 55 understood statement executions in the log, 72.7 % are seeks or keyed batches, 0 % are merges or scatters, 27.2 % are scans and 0 % will not port (156 writes are set aside: they have no read to serve)."
+  },
+  "reductions": [
+    {
+      "shape": "read across owners",
+      "source": "get queues by name",
+      "replacement": "db.Queue.list({filter: {name: ...}})",
+      "cost_class": "scan",
+      "needs": "indexes (not available yet)",
+      "lines": [
+        3
+      ]
+    }
+  ],
+  "suggestions": [
+    {
+      "name": "Job",
+      "sources": [
+        "jobs"
+      ],
+      "fields": [
+        {
+          "name": "queue_id",
+          "type": "int",
+          "source": "queue_id"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "source": "status"
+        },
+        {
+          "name": "payload",
+          "type": "any",
+          "source": "payload"
+        },
+        {
+          "name": "run_at",
+          "type": "datetime",
+          "source": "run_at"
+        },
+        {
+          "name": "locked_by",
+          "type": "int",
+          "source": "locked_by"
+        },
+        {
+          "name": "attempts",
+          "type": "int",
+          "source": "attempts"
+        }
+      ],
+      "store_fields": [
+        {
+          "name": "JobEvents",
+          "source": "job_events",
+          "order_open": true,
+          "alternatives": [
+            "fifoStore",
+            "lifoStore",
+            "hashStore",
+            "btreeStore"
+          ],
+          "grade": "shape",
+          "evidence": [
+            {
+              "detector": "S1",
+              "kind": "job_events",
+              "field": "_id",
+              "pattern": "P1",
+              "note": "job_events has a single-column key in the schema: the key"
+            },
+            {
+              "detector": "S5",
+              "kind": "job_events",
+              "field": "job_id",
+              "pattern": "P9",
+              "other": "jobs",
+              "note": "job_events.job_id refers to jobs (declared by a foreign key)"
+            },
+            {
+              "detector": "S6",
+              "kind": "job_events",
+              "field": "job_id",
+              "pattern": "P2/P3/P4/P5",
+              "other": "jobs",
+              "note": "job_events refers only to jobs through job_id (declared by a foreign key) and nothing refers to job_events: a candidate owned collection of jobs"
+            },
+            {
+              "detector": "R-transactions",
+              "kind": "job_events",
+              "field": "tx1",
+              "other": "job_events,jobs",
+              "lines": [
+                1,
+                6
+              ],
+              "note": "atomic group tx1 spans 2 kinds: job_events, jobs"
+            },
+            {
+              "detector": "R-transactions",
+              "kind": "job_events",
+              "field": "tx2",
+              "other": "job_events,jobs",
+              "lines": [
+                2,
+                7
+              ],
+              "note": "atomic group tx2 spans 2 kinds: job_events, jobs"
+            }
+          ]
+        }
+      ],
+      "grade": "trace",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "jobs",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "jobs has a single-column key in the schema: the key"
+        },
+        {
+          "detector": "R-hand-counters",
+          "kind": "jobs",
+          "field": "attempts",
+          "lines": [
+            7
+          ],
+          "note": "trace line 7 increments attempts by hand"
+        },
+        {
+          "detector": "S5",
+          "kind": "jobs",
+          "field": "queue_id",
+          "pattern": "P9",
+          "other": "queues",
+          "note": "jobs.queue_id refers to queues (declared by a foreign key)"
+        },
+        {
+          "detector": "T5",
+          "kind": "jobs",
+          "field": "queue_id",
+          "pattern": "P2",
+          "lines": [
+            5
+          ],
+          "note": "trace line 5 takes the oldest element by queue_id, status; claim and ack is the lossless form"
+        }
+      ],
+      "open": [
+        "job_events.order"
+      ]
+    },
+    {
+      "name": "Queue",
+      "sources": [
+        "queues"
+      ],
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "planned": "unique",
+          "source": "name"
+        },
+        {
+          "name": "paused",
+          "type": "bool",
+          "source": "paused"
+        }
+      ],
+      "grade": "trace",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "queues",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "queues has a single-column key in the schema: the key"
+        },
+        {
+          "detector": "S1",
+          "kind": "queues",
+          "field": "name",
+          "pattern": "P8",
+          "note": "queues.name has a UNIQUE key in the schema: unique"
+        },
+        {
+          "detector": "T6",
+          "kind": "queues",
+          "field": "name",
+          "pattern": "P8",
+          "lines": [
+            3
+          ],
+          "note": "trace line 3 reads queues by name: a read across owners, so a bucket"
+        }
+      ]
+    },
+    {
+      "name": "Worker",
+      "sources": [
+        "workers"
+      ],
+      "fields": [
+        {
+          "name": "host",
+          "type": "string",
+          "source": "host"
+        },
+        {
+          "name": "seen_at",
+          "type": "datetime",
+          "source": "seen_at"
+        }
+      ],
+      "grade": "shape",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "workers",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "workers has a single-column key in the schema: the key"
+        }
+      ]
+    }
+  ],
+  "source_map": {
+    "buckets": [
+      {
+        "bucket": "Job",
+        "tables": [
+          "jobs"
+        ],
+        "entries": [
+          {
+            "decision": "key (_id)",
+            "from": "jobs.id"
+          },
+          {
+            "decision": "JobEvents (store field)",
+            "from": "job_events (job_id → jobs)"
+          }
+        ]
+      },
+      {
+        "bucket": "Queue",
+        "tables": [
+          "queues"
+        ],
+        "entries": [
+          {
+            "decision": "key (_id)",
+            "from": "queues.id"
+          },
+          {
+            "decision": "reads across owners",
+            "statement": "select * from queues where name = ?",
+            "executions": 5
+          }
+        ]
+      },
+      {
+        "bucket": "Worker",
+        "tables": [
+          "workers"
+        ],
+        "entries": [
+          {
+            "decision": "key (_id)",
+            "from": "workers.id"
+          }
+        ]
+      }
+    ]
+  },
+  "wont_port": [
+    "atomic group tx1 spans 2 kinds: job_events, jobs: writes to several kinds that must commit together; fold them into one document or keep the application's transaction",
+    "atomic group tx2 spans 2 kinds: job_events, jobs: writes to several kinds that must commit together; fold them into one document or keep the application's transaction"
+  ],
+  "cost": [
+    {
+      "design": "Design A (as suggested)",
+      "buckets": 3,
+      "store_fields": 1,
+      "retired_fields": 0,
+      "declaration_bytes": 1334,
+      "documents": 0,
+      "approximate": false,
+      "store_elements": 0,
+      "keys_per_document": "Job 1+6+0, Queue 1+2+0, Worker 1+2+0",
+      "scans_today": [
+        "scan: get queues by name (weight 5)"
+      ],
+      "counts_unknown": true
+    }
+  ],
+  "hql": [
+    {
+      "heading": "Job",
+      "text": "create bucket Job { queue_id int, status string, payload any, run_at datetime, locked_by int, attempts int, JobEvents fifoStore }",
+      "alternative": false
+    },
+    {
+      "heading": "Job (JobEvents as lifoStore)",
+      "text": "create bucket Job { queue_id int, status string, payload any, run_at datetime, locked_by int, attempts int, JobEvents lifoStore }",
+      "alternative": true
+    },
+    {
+      "heading": "Job (JobEvents as hashStore)",
+      "text": "create bucket Job { queue_id int, status string, payload any, run_at datetime, locked_by int, attempts int, JobEvents hashStore }",
+      "alternative": true
+    },
+    {
+      "heading": "Job (JobEvents as btreeStore)",
+      "text": "create bucket Job { queue_id int, status string, payload any, run_at datetime, locked_by int, attempts int, JobEvents btreeStore }",
+      "alternative": true
+    },
+    {
+      "heading": "Queue",
+      "text": "create bucket Queue { name string, paused bool }",
+      "marks": [
+        "-- not available yet: index Queue.name (list filters scan)",
+        "-- not available yet: unique name (a unique field cannot be declared at create)"
+      ],
+      "alternative": false
+    },
+    {
+      "heading": "Worker",
+      "text": "create bucket Worker { host string, seen_at datetime }",
+      "alternative": false
+    }
+  ]
+}

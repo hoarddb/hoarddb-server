@@ -24,7 +24,7 @@ func joinCluster(t *testing.T, size, late int, extra func(*harness.Options)) *ha
 
 func joinAt(t *testing.T, c *harness.Cluster, entry, id string, witness bool) (wire.MembershipOutcome, error) {
 	t.Helper()
-	return c.Membership(entry).Join(askCtx(t), id, c.Addr(id), witness)
+	return c.Membership(entry).Join(askCtx(t), id, c.Addr(id), c.KeyID(id), witness)
 }
 
 func mustJoin(t *testing.T, c *harness.Cluster, entry, id string) wire.MembershipOutcome {
@@ -68,10 +68,11 @@ func TestAJoinEnteredOnAFollowerRunsOnTheLeader(t *testing.T) {
 	}
 }
 
-func membershipMessage(t *testing.T, id byte, cmd byte, node, addr string, witness bool) transport.Message {
+// keyID is join's --key-id, empty for the other commands.
+func membershipMessage(t *testing.T, id byte, cmd byte, node, addr, keyID string, witness bool) transport.Message {
 	t.Helper()
 	msg, err := transport.NewControlMessage(transport.Envelope{}, transport.MembershipRelay{
-		RequestID: [transport.RelayRequestIDLen]byte{id}, Cmd: cmd, Witness: witness, NodeID: node, DataAddr: addr,
+		RequestID: [transport.RelayRequestIDLen]byte{id}, Cmd: cmd, Witness: witness, NodeID: node, DataAddr: addr, KeyID: keyID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +108,7 @@ func TestTheLeaderNeverForwardsAMembershipCommand(t *testing.T) {
 	}
 	before := c.AwaitConverged(10 * time.Second).StateSeq
 	joiner := c.OpenJoiner()
-	msg, err := c.CallAs(leader, follower, transport.ChannelControl, membershipMessage(t, 1, transport.MembershipJoin, joiner, c.Addr(joiner), false))
+	msg, err := c.CallAs(leader, follower, transport.ChannelControl, membershipMessage(t, 1, transport.MembershipJoin, joiner, c.Addr(joiner), c.KeyID(joiner), false))
 	reply := membershipReplyOf(t, msg, err)
 	if reply.Status != transport.MembershipNotLeader || reply.Leader != leader {
 		t.Fatalf("a follower answered %+v, want NOT_LEADER naming %s", reply, leader)
@@ -128,7 +129,7 @@ func TestAForwardedJoinRetriedAfterALostReplyIsAnsweredFromTheLedger(t *testing.
 	}
 	joiner := c.OpenJoiner()
 	send := func() transport.MembershipRelayReply {
-		msg, err := c.CallAs(follower, leader, transport.ChannelControl, membershipMessage(t, 7, transport.MembershipJoin, joiner, c.Addr(joiner), false))
+		msg, err := c.CallAs(follower, leader, transport.ChannelControl, membershipMessage(t, 7, transport.MembershipJoin, joiner, c.Addr(joiner), c.KeyID(joiner), false))
 		return membershipReplyOf(t, msg, err)
 	}
 	first := send()
@@ -152,11 +153,11 @@ func TestARequestIdReusedForAnotherCommandIsNotAnsweredFromTheLedger(t *testing.
 		follower = "n2"
 	}
 	first, second := c.OpenJoiner(), c.OpenJoiner()
-	msg, err := c.CallAs(follower, leader, transport.ChannelControl, membershipMessage(t, 21, transport.MembershipJoin, first, c.Addr(first), false))
+	msg, err := c.CallAs(follower, leader, transport.ChannelControl, membershipMessage(t, 21, transport.MembershipJoin, first, c.Addr(first), c.KeyID(first), false))
 	if reply := membershipReplyOf(t, msg, err); reply.Status != transport.MembershipDone {
 		t.Fatalf("the first join: %+v", reply)
 	}
-	msg, err = c.CallAs(follower, leader, transport.ChannelControl, membershipMessage(t, 21, transport.MembershipJoin, second, c.Addr(second), false))
+	msg, err = c.CallAs(follower, leader, transport.ChannelControl, membershipMessage(t, 21, transport.MembershipJoin, second, c.Addr(second), c.KeyID(second), false))
 	reply := membershipReplyOf(t, msg, err)
 	if reply.Status != transport.MembershipRefused || !strings.Contains(reply.Message, "already used for a different membership command") {
 		t.Fatalf("a reused request id answered %+v", reply)
@@ -177,7 +178,7 @@ func TestAnActivateRelayFromAClientIsRefused(t *testing.T) {
 	}
 	joiner := c.OpenJoiner()
 	mustJoin(t, c, leader, joiner)
-	ask := membershipMessage(t, 3, transport.MembershipActivate, joiner, "", false)
+	ask := membershipMessage(t, 3, transport.MembershipActivate, joiner, "", "", false)
 	var refusal *transport.WireError
 	if _, err := c.NewRogue("ghost", false).Call(leader, transport.ChannelControl, ask); err == nil || errors.As(err, &refusal) {
 		t.Fatalf("a pinned non-member reached the leader's handler: %v", err)
@@ -199,7 +200,7 @@ func TestAnActivateAskForAnActiveMemberCommitsNothingNew(t *testing.T) {
 	mustJoin(t, c, leader, joiner)
 	before := c.Node(leader).State().StateSeq
 	for id := byte(10); id < 13; id++ {
-		msg, err := c.CallAs(joiner, leader, transport.ChannelControl, membershipMessage(t, id, transport.MembershipActivate, joiner, "", false))
+		msg, err := c.CallAs(joiner, leader, transport.ChannelControl, membershipMessage(t, id, transport.MembershipActivate, joiner, "", "", false))
 		if reply := membershipReplyOf(t, msg, err); reply.Status != transport.MembershipDone || !strings.Contains(reply.Result, "already active") {
 			t.Fatalf("ask %d answered %+v", id, reply)
 		}

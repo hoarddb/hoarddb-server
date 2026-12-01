@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -312,4 +313,76 @@ func TestAForwardedWriteWaitEndsWhenThisNodeShutsDown(t *testing.T) {
 	}
 	_, refusal := DecodeForwardWriteReply(reply.Body)
 	requireNamedUnavailable(t, refusal, "777777")
+}
+
+// endlessLog is a log whose read never reaches its end: every batch is one entry of another
+// pair, handed over after a pause. It stands for a log long enough that the read outlives its
+// caller. Closing stop ends the read with an error.
+type endlessLog struct {
+	Log
+	stop  chan struct{}
+	other []byte
+	next  uint64
+}
+
+var errEndlessLogStopped = errors.New("the endless log was stopped")
+
+func (l *endlessLog) OpenCursor(uint64) (storage.WALCursor, error) { return storage.WALCursor{}, nil }
+
+func (l *endlessLog) SyncedSequence() uint64 { return math.MaxUint64 }
+
+func (l *endlessLog) FirstSequence() (uint64, error) { return 1, nil }
+
+func (l *endlessLog) ReadBatch(cur storage.WALCursor, _ uint64, _ int) ([]storage.WALEntry, storage.WALCursor, error) {
+	select {
+	case <-l.stop:
+		return nil, cur, errEndlessLogStopped
+	case <-time.After(5 * time.Millisecond):
+	}
+	l.next++
+	return []storage.WALEntry{{Seq: l.next, Key: l.other}}, cur, nil
+}
+
+// TestAnAbandonedCatchUpStopsReadingWithinTheCallTimeout (BUG-0980 part B): the peer channel
+// hands every handler the server's lifetime context, so a catch-up whose caller gave up was read
+// to the end of the log and its answer thrown away. The handler bounds itself with the longest
+// time any caller waits for it, linkCallTimeout: the read ends then, with the deadline as its
+// error.
+// [BREAK: serveCatchUp passes the channel's context to the read unbounded]
+func TestAnAbandonedCatchUpStopsReadingWithinTheCallTimeout(t *testing.T) {
+	c := newCatchUpPinNode(t)
+	if !c.may("n2", t2Slot, t2DB) {
+		t.Fatalf("the fixture is wrong: n2 is not a copy of slot %d", t2Slot)
+	}
+	repl := c.node.cl.repl
+	// The source holds records the requester lacks, so the answer needs the log.
+	repl.cfg.Pairs.With(t2Slot, t2DB, func(pair *cluster.Pair) { pair.AppliedPos = cluster.Position{Epoch: 3, Seq: 9} })
+	stop := make(chan struct{})
+	repl.cfg.Log = &endlessLog{Log: repl.cfg.Log, stop: stop, other: storage.PositionKey(t2Slot+1, t2DB, storage.LogPosition(cluster.Position{Epoch: 3, Seq: 1}))}
+
+	// The channel server's context: it ends when the node stops, never when a caller leaves.
+	serverCtx := context.WithoutCancel(t.Context())
+	env := transport.Envelope{Epoch: 3, Slot: t2Slot, DBID: t2DB}
+	body := EncodeCatchUpReqBody(CatchUpRequest{From: cluster.Position{Epoch: 3, Seq: 1}})
+	returned := make(chan error, 1)
+	started := time.Now()
+	go func() {
+		_, err := c.node.serveCatchUp(serverCtx, transport.Handshake{NodeID: "n2"}, env, body)
+		returned <- err
+	}()
+	select {
+	case err := <-returned:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("the abandoned catch-up ended with %v, want its own deadline", err)
+		}
+		if took := time.Since(started); took < linkCallTimeout/2 {
+			t.Fatalf("the catch-up was cut after %s, well before the %s a caller may wait for it", took, linkCallTimeout)
+		}
+	case <-time.After(2 * linkCallTimeout):
+		close(stop)
+		t.Fatalf("the catch-up was still reading the log %s after it began, with no caller left to answer: want it stopped at %s (it ended with: %v)", 2*linkCallTimeout, linkCallTimeout, <-returned)
+	}
+	if _, pinned := repl.PinnedFloor(); pinned {
+		t.Fatal("the stopped catch-up left its floor pinned")
+	}
 }

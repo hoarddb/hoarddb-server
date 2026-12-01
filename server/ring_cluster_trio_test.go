@@ -23,8 +23,10 @@ import (
 // trioNode is one member: its configuration, its log, and the service while it runs.
 type trioNode struct {
 	id, listen, driver string
-	cfg                *config.Config
-	logs               *ringClusterBuffer
+	// keyID is the node's key id, what it prints on its start-up line and what join takes.
+	keyID string
+	cfg   *config.Config
+	logs  *ringClusterBuffer
 	// operator is what the node told its operator (cmd/server's stderr).
 	operator *ringClusterBuffer
 	qs       *Service
@@ -62,7 +64,7 @@ func newTrio(t *testing.T, ids []string, edit func(id string, cfg *config.Config
 			t.Fatal(err)
 		}
 		driver := listener.Addr().String()
-		tr.nodes[id] = &trioNode{id: id, listen: ringClusterPorts(t), driver: driver, driverLn: listener, logs: &ringClusterBuffer{}, operator: &ringClusterBuffer{}}
+		tr.nodes[id] = &trioNode{id: id, keyID: fingerprint, listen: ringClusterPorts(t), driver: driver, driverLn: listener, logs: &ringClusterBuffer{}, operator: &ringClusterBuffer{}}
 	}
 	first := ids[0]
 	for _, id := range ids {
@@ -202,7 +204,7 @@ func (tr *trio) join(root *ringclient.Client, ids ...string) {
 	defer cancel()
 	for _, id := range ids {
 		node := tr.nodes[id]
-		if _, err := root.Join(ctx, id, node.listen, node.cfg.Cluster.Witness); err != nil {
+		if _, err := root.Join(ctx, id, node.listen, node.keyID, node.cfg.Cluster.Witness); err != nil {
 			tr.t.Fatalf("join %s: %v", id, err)
 		}
 	}

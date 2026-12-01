@@ -226,7 +226,7 @@ func (s *RingSession) membership(ctx context.Context, st Statement) (RingOutput,
 	var outcome ringclient.MembershipResult
 	var err error
 	if st.Verb == "join" {
-		outcome, err = s.api.Join(ctx, ringText(st, "node"), ringText(st, "addr"), false)
+		outcome, err = s.api.Join(ctx, ringText(st, "node"), ringText(st, "addr"), ringText(st, "key_id"), false)
 	} else {
 		outcome, err = s.api.Promote(ctx, ringText(st, "node"))
 	}
@@ -247,7 +247,7 @@ func (s *RingSession) replaceNode(ctx context.Context, st Statement) (RingOutput
 				"Start <node> again on an empty ring directory and run 'replace-node <node> --with <node>@<addr>'"))
 	}
 	_, acceptLoss := st.Arg("accept_loss")
-	outcome, err := s.api.ReplaceNode(ctx, node, addr, acceptLoss)
+	outcome, err := s.api.ReplaceNode(ctx, node, addr, ringText(st, "key_id"), acceptLoss)
 	if err != nil {
 		return RingOutput{}, err
 	}

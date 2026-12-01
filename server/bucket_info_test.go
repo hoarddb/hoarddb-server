@@ -103,56 +103,6 @@ func TestBucketInfoMissingAnswersAsBucketStatsDoes(t *testing.T) {
 	}
 }
 
-// TestBucketInfoOnTheWire: the opcode answers a found bucket under its own
-// opcode with the wire names the vectors pin, and a missing one with the same
-// error frame BUCKET_STATS gives, on every node of a cluster (the request is
-// routed to the bucket's owner like BUCKET_STATS).
-func TestBucketInfoOnTheWire(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: "Post", Type: BucketTypeHash, Options: storesOption(StoreDeclaration{Name: "Tags", Engine: "hashStore"})})
-
-	for index := range tc.nodes {
-		found := tc.frame(index, transport.OpBucketInfo, BucketInfoRequest{Database: testDatabase, Bucket: "Post"})
-		if found.Opcode != transport.OpBucketInfo {
-			t.Fatalf("node %d answered %s: %s", index+1, found.Opcode, found.Payload)
-		}
-		raw := bson.Raw(found.Payload)
-		if ok, _ := raw.Lookup("found").BooleanOK(); !ok {
-			t.Errorf("node %d: found is not true: %s", index+1, raw)
-		}
-		info, ok := raw.Lookup("bucket").DocumentOK()
-		if !ok {
-			t.Fatalf("node %d: no bucket document under \"bucket\": %s", index+1, raw)
-		}
-		if name, _ := info.Lookup("name").StringValueOK(); name != "Post" {
-			t.Errorf("node %d: bucket.name = %q", index+1, name)
-		}
-		stores, _ := info.Lookup("stores").ArrayOK()
-		if values, _ := stores.Values(); len(values) != 1 || values[0].StringValue() != "Tags" {
-			t.Errorf("node %d: bucket.stores = %v, want [Tags]", index+1, stores)
-		}
-		if _, err := info.LookupErr("replication_factor"); err != nil {
-			t.Errorf("node %d: no replication_factor under that name: %s", index+1, info)
-		}
-
-		missing := tc.frame(index, transport.OpBucketInfo, BucketInfoRequest{Database: testDatabase, Bucket: "Ghost"})
-		statsMissing := tc.frame(index, transport.OpBucketStats, BucketStatsRequest{Database: testDatabase, Bucket: "Ghost"})
-		if missing.Opcode != transport.OpError || statsMissing.Opcode != transport.OpError {
-			t.Fatalf("node %d: a missing bucket answered %s, BUCKET_STATS answered %s; want both ERROR", index+1, missing.Opcode, statsMissing.Opcode)
-		}
-		if !reflect.DeepEqual(errorCodeAndMessage(t, missing), errorCodeAndMessage(t, statsMissing)) {
-			t.Errorf("node %d: a missing bucket answered %v, BUCKET_STATS answered %v", index+1, errorCodeAndMessage(t, missing), errorCodeAndMessage(t, statsMissing))
-		}
-	}
-}
-
-func errorCodeAndMessage(t *testing.T, frame *transport.Frame) [2]string {
-	t.Helper()
-	return [2]string{fmt.Sprint(decodeErrorCode(t, frame.Payload)), decodeErrorMessage(t, frame.Payload)}
-}
-
 // TestBucketInfoNeedsTheReadGrantBucketStatsNeeds: a user without a read
 // grant on the database is refused with the same message BUCKET_STATS gives,
 // naming the grant.
@@ -469,39 +419,5 @@ func TestBucketInfoWithoutStoreFieldsSendsNoStoreFields(t *testing.T) {
 	}
 	if _, err := bson.Raw(encoded).LookupErr("store_fields"); err == nil {
 		t.Errorf("a bucket with no store fields sent store_fields: %s", bson.Raw(encoded))
-	}
-}
-
-// TestBucketInfoStoreFieldsOnTheWire: the opcode's reply carries store_fields
-// under that name, with name and engine members, and the bucket row inside
-// "bucket" gains nothing, so ListBuckets rows keep their shape.
-func TestBucketInfoStoreFieldsOnTheWire(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: "Post", Type: BucketTypeHash, Options: storesOption(StoreDeclaration{Name: "Tags", Engine: "hashStore"}, StoreDeclaration{Name: "Wall", Engine: "lifoStore"})})
-
-	found := tc.frame(0, transport.OpBucketInfo, BucketInfoRequest{Database: testDatabase, Bucket: "Post"})
-	if found.Opcode != transport.OpBucketInfo {
-		t.Fatalf("answered %s: %s", found.Opcode, found.Payload)
-	}
-	raw := bson.Raw(found.Payload)
-	fields, err := raw.LookupErr("store_fields")
-	if err != nil {
-		t.Fatalf("no store_fields in the reply: %s", raw)
-	}
-	values, _ := fields.Array().Values()
-	if len(values) != 2 {
-		t.Fatalf("store_fields = %s, want two entries", fields)
-	}
-	first := values[0].Document()
-	if name, _ := first.Lookup("name").StringValueOK(); name != "Tags" {
-		t.Errorf("store_fields[0].name = %q, want Tags", name)
-	}
-	if engine, _ := first.Lookup("engine").StringValueOK(); engine != "hash" {
-		t.Errorf("store_fields[0].engine = %q, want hash", engine)
-	}
-	if _, err := raw.Lookup("bucket").Document().LookupErr("store_fields"); err == nil {
-		t.Errorf("store_fields leaked into the bucket row, which ListBuckets shares: %s", raw)
 	}
 }

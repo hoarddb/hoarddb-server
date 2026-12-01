@@ -24,10 +24,14 @@ var applierPackageNames = allowlisted(map[string][]string{
 		"CommandRegisterMember", "CommandRemoveMember", "CommandRetire", "CommandSeeded", "CommandSetClusterVersion", "CommandSetMemberState", "CommandSetSetting", "CommandSetVoters", "CommandVersion", "MaxBumpRetired", "MemberLeaving", "StorageWordDisk", "StorageWordMemory",
 		"MemberActive", "MemberDead", "MemberDown", "MemberJoining", "StorageDisk", "StorageMemory", "seedBitmapBytes",
 	},
+	"the slot ranking the still-copying check counts copies with: a pure function of the state it is given (a hash of ids), and the build's slot count": {
+		"BuildTable", "buildTable", "rankScore", "tableSlots",
+	},
 	"a refusal code, condition or text: constants and pure formatters of the build": {
-		"CodeClusterMismatch", "CodeConflict", "CodeInvalidArgument", "CodeNotFound", "CodeReservedName", "CodeSchemaNotCurrent", "CodeStateMoved", "CodeRFUnsupported", "CondConflict", "CondStateMoved",
-		"CodeUserExists", "CondUserExists", "clipName",
+		"CodeClusterMismatch", "CodeConflict", "CodeInvalidArgument", "CodeNotFound", "CodeReservedName", "CodeSchemaNotCurrent", "CodeStateMoved", "CodeRFUnsupported", "CondConflict", "CondStaleSeedReport", "CondStateMoved",
+		"CodeUserExists", "CondUserExists", "clipName", "ClipOnRune",
 		"CondRFUnsupportedCreateData", "CondRFUnsupportedCreateVoters", "MemoryRFRefusal",
+		"CheckAlterRF", "CheckCreateRF1", "CondCreateMemoryJoinerHoldsPairs", "CondCreateRF1JoinerHoldsPairs", "CopiesReady", "CopiesReadyOn", "holdsPairs", "CodeUnavailable", "CondAlterLowering", "CondAlterMemberNotActive", "CondAlterStillCopying", "CondRFUnsupportedAlterData", "CondRFUnsupportedAlterVoters",
 		"commandRefusal", "conflict", "schemaNotCurrent", "stateMovedRefusal", "unknownDatabaseID", "unknownMember", "echoClipped",
 		"joinVersionRefused", "membersChanged",
 	},
@@ -37,6 +41,11 @@ var applierPackageNames = allowlisted(map[string][]string{
 	"a helper of the apply path that takes only its arguments (its body is followed by this test, and so are the helpers it calls; cross-build purity is the golden's and the digest's)": {
 		"ParseStorageWord", "storageWordTable", "checkCommandShape", "compareBitmaps", "databaseNamePolicy", "decodeStateWord", "expectSetting",
 		"newCommandFieldsObserving", "readBumpNote", "ringProjection", "checkCommandHeader", "differs", "knownCommandKind", "rankedState", "stateRefusal", "unpackRetired",
+	},
+	"the trust chain (replication admission spec 4.4): the removed state and the level it came at, the ledger entry kinds, and the genesis and ledger codecs and verifiers, which compute from the command and the state alone (an ed25519 verification is a function of the key, the message and the signature)": {
+		"MemberRemoved", "LevelMemberRemoved", "memberStateNeedsVersion", "LedgerAdmit", "LedgerVoter", "LedgerRemove",
+		"GenesisRuleVoters", "genesisVersion", "genesisDomain", "trustKeyBytes", "MaxMemberTextBytes",
+		"DecodeGenesis", "EncodeGenesis", "VerifyGenesis", "applyGenesis", "KeyID", "appendTrustRow", "checkTrustRow", "readTrustRow", "trustRefusal", "newStateFields",
 	},
 	"the one package variable an applier reads: the bootstrap's settings, never written after init": {
 		"defaultSettings",
@@ -64,6 +73,14 @@ var applierImportedPackages = map[string]bool{
 	// standard packages that read no clock, file, randomness or configuration. math gives only the
 	// uint32 bound and unicode only the fixed control-character table.
 	"authrules": true, "math": true, "unicode": true,
+	// utf8 is called only by ClipOnRune, which cuts a name a refusal text repeats on a rune boundary:
+	// utf8.RuneStart is a pure table lookup on one byte, and the clipped text goes into a refusal
+	// message only, never into stored state and never into a comparison.
+	"utf8": true,
+	// The trust chain's appliers verify signatures and name a key by its id. ed25519.Verify and
+	// the two size constants are all they take from ed25519: no key is generated and nothing is
+	// signed in an apply (TestNoApplierSignsOrMintsAKey holds that). sha256 and hex make the key id.
+	"ed25519": true, "sha256": true, "hex": true,
 }
 
 // chainRoot is the identifier a selector, call, index or parenthesised chain starts from:

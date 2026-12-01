@@ -17,8 +17,8 @@ import (
 func TestAHeldReporterSendsNothing(t *testing.T) {
 	const db = 1
 	w := newReportWorld(db)
-	for slot := range uint16(reportDueSlots) {
-		w.setRecord(db, slot, machine.SeedReady) // enough to be due without waiting
+	for slot := range uint16(64) {
+		w.setRecord(db, slot, machine.SeedReady)
 	}
 	w.setRecord(db, 100, machine.SeedSeeding)
 	w.setCommittedBit(t, db, 100) // a RETIRE candidate

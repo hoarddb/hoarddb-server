@@ -85,10 +85,14 @@ func (n *Node) serveData(ctx context.Context, from transport.Handshake, req tran
 		return nil, n.handoff.OnHandoffReady(from.NodeID, env, msg)
 	case kindPositionQuery:
 		return n.servePosition(env, req.Body)
+	case kindPositionBatchQuery:
+		return n.servePositions(env, req.Body)
 	case transport.KindForwardWrite:
 		return n.serveForwardWrite(ctx, env, req.Body)
 	case transport.KindForwardRead:
 		return n.serveForwardRead(ctx, env, req.Body)
+	case KindSlotCount:
+		return n.serveSlotCount(ctx, env, req.Body)
 	}
 	return nil, fmt.Errorf("%w: the data channel of this node does not serve kind 0x%02x", transport.ErrInvalidKind, env.Kind)
 }
@@ -137,10 +141,17 @@ func (n *Node) serveCatchUp(ctx context.Context, from transport.Handshake, env t
 			"kind": "CATCHUP_REQ", "node": from.NodeID, "e": strconv.FormatUint(env.Epoch, 10), "e_seen": strconv.FormatUint(uint64(n.topology.Committed()), 10),
 		})}
 	}
-	chunk, err := n.answerCatchUp(ctx, req)
+	// ctx is the channel server's, which ends when the node stops and not when the caller does
+	// (transport.ChannelServer.answer). No caller waits longer than linkCallTimeout for this
+	// answer, so a read still running then is for nobody: on a long log it used to run to the
+	// end, and a joiner that gave up every 250 ms kept its sources busy with it (BUG-0980).
+	readCtx, cancel := context.WithTimeout(ctx, linkCallTimeout)
+	defer cancel()
+	chunk, err := n.answerCatchUp(readCtx, req)
 	if err != nil {
 		return nil, err
 	}
+	n.ensureReverseForCatchUp(req.DB, chunk.Records)
 	raw, err := EncodeCatchUpChunkBody(chunk)
 	if err != nil {
 		return nil, err
@@ -163,25 +174,66 @@ func (n *Node) servePosition(env transport.Envelope, body []byte) (*transport.Me
 	if err != nil {
 		return nil, err
 	}
-	if n.pairDeferred(query.Slot, query.DB) {
+	state, applied, replaying := n.positionAnswer(query.Slot, query.DB)
+	if replaying {
 		// Before the position is read, and an error, never a state: the pair's log holds
 		// acknowledged records above its applied position, and a "not ready" reply would let
 		// Handoff.Target account for this copy and open the pair without it.
 		return nil, pairReplayingError(n.cfg.NodeID, query.Slot, query.DB)
 	}
-	pair := n.pairs.Snapshot(query.Slot, query.DB)
-	state := positionState(n.cl.seeding.Load().slotsView().State(query.Slot, query.DB))
-	if state == PositionStateReady && pair.Flags&flagAwaiting != 0 {
-		// This node's own awaiting hold is open: its record may lack what the copy it waits for
-		// ordered, so it is evidence of what it holds (it raises a target, a catch-up may read
-		// from it) and never a ready copy that answers for an epoch (BUG-0926).
-		state = PositionStateRetired
-	}
-	raw, err := EncodePositionReply(PositionReply{Slot: query.Slot, DB: query.DB, State: state, AppliedPos: pair.AppliedPos})
+	raw, err := EncodePositionReply(PositionReply{Slot: query.Slot, DB: query.DB, State: state, AppliedPos: applied})
 	if err != nil {
 		return nil, err
 	}
 	return n.reply(kindPositionReply, env, raw), nil
+}
+
+// servePositions answers a POSITION_BATCH_QUERY: one entry per slot the bitmap names, each what
+// servePosition answers for it, and state PositionBatchReplaying with no position where
+// servePosition refuses (BUG-0973).
+func (n *Node) servePositions(env transport.Envelope, body []byte) (*transport.Message, error) {
+	query, err := DecodePositionBatchQuery(body)
+	if err != nil {
+		return nil, err
+	}
+	slots := SlotsOfBitmap(query.Bitmap)
+	if len(slots) == 0 {
+		return nil, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: "a POSITION_BATCH_QUERY names no slot: its bitmap is all zeros. The message was dropped; a node that sends this has a bug, so report it with its version"}
+	}
+	entries := make([]PositionBatchEntry, len(slots))
+	for i, slot := range slots {
+		entries[i].Slot = slot
+		state, applied, replaying := n.positionAnswer(slot, env.DBID)
+		if replaying {
+			entries[i].State = PositionBatchReplaying
+			continue
+		}
+		entries[i].State, entries[i].AppliedPos = state, applied
+	}
+	raw, err := EncodePositionBatchReply(entries)
+	if err != nil {
+		return nil, err
+	}
+	return n.reply(kindPositionBatchReply, env, raw), nil
+}
+
+// positionAnswer is this node's own record of the pair as a position query reads it: its state
+// and applied position, or replaying when the pair's boot replay has not finished and it gives no
+// position at all.
+func (n *Node) positionAnswer(slot uint16, db uint64) (state uint8, applied cluster.Position, replaying bool) {
+	if n.pairDeferred(slot, db) {
+		return 0, cluster.Position{}, true
+	}
+	pair := n.pairs.Snapshot(slot, db)
+	state = positionState(n.cl.seeding.Load().slotsView().State(slot, db))
+	if state == PositionStateReady && (pair.Flags&flagAwaiting != 0 || n.handoff.EvidenceOnly(slot, db)) {
+		// This node's own awaiting hold is open, or a further epoch moved the pair away before it
+		// ended and the new owner has not sent READY: its record may lack what the copy it waits
+		// for ordered, so it is evidence of what it holds (it raises a target, a catch-up may read
+		// from it) and never a ready copy that answers for an epoch (BUG-0926).
+		state = PositionStateRetired
+	}
+	return state, pair.AppliedPos, false
 }
 
 // forwardCatchUpWait caps how long a forwarded frame about an unknown database waits for this

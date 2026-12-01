@@ -21,8 +21,9 @@ import (
 // The tests in this file cover the features that run in the first section of an RF 1 owner write (the guard,
 // the expiry rules and the aggregate dry run) on the pipelined path, where earlier writes of the pair can be
 // appended and not yet applied while a later write plans. Each feature reads the document it writes, so the
-// pending-key rule (pendingKeys, Pipeline.Conflicts) must make a write wait for every pending write to the
-// same document before its guard, its expiry judgement or its aggregate check reads.
+// pending-key rule (pendingKeys, Pipeline.Overlap) must make a write see every pending write to the same
+// document when its guard, its expiry judgement or its aggregate check reads: it is judged on the pending
+// state, or it waits for the pending writes to apply.
 
 // writeOpAs is writeOp with a whole request id, for tests that send more writes than one byte can name.
 func (fx *fixture) writeOpAs(op cluster.Op, requestID [16]byte) (WriteAnswer, error) {
@@ -66,10 +67,11 @@ func scalarInt32(t *testing.T, raw []byte) int32 {
 	return int32(binary.LittleEndian.Uint32(raw[1:]))
 }
 
-// TestAPipelinedGuardSeesTheEarlierPendingWriteToItsDocument: [GUARD: a conflict rule without the document key,
-// or a guard judged in the first section without waiting for the pending list]. Write A (if Name is "Ada" set
-// "Bob") is appended and its flush is held. Write B (if Name is "Bob" set "Cy") on the same document must not
-// plan while A is pending: it waits, then sees A's result and applies. Write C (if Name is "Ada") is then
+// TestAPipelinedGuardSeesTheEarlierPendingWriteToItsDocument: [GUARD: an overlap rule without the document key,
+// or a guard judged in the first section on the committed store while a write to its document is pending].
+// Write A (if Name is "Ada" set "Bob") is appended and its flush is held. Write B (if Name is "Bob" set "Cy")
+// on the same document is judged on the pending state, where A has applied: its guard holds, it is appended
+// behind A and shares the flush, and it is not answered before that flush. Write C (if Name is "Ada") is then
 // NOT_APPLIED with the current document, Name "Cy", and takes no position.
 func TestAPipelinedGuardSeesTheEarlierPendingWriteToItsDocument(t *testing.T) {
 	fx := newGuardFixture(t)
@@ -81,15 +83,12 @@ func TestAPipelinedGuardSeesTheEarlierPendingWriteToItsDocument(t *testing.T) {
 	first := fx.startOp(guardedUpdate(t, "s1", []cluster.GuardTerm{{FieldID: 2, Value: guardString("Ada")}}, setField(2, guardString("Bob"))), pipelineRequestID(1, 1))
 	fx.waitForLog(t, base, 1)
 	second := fx.startOp(guardedUpdate(t, "s1", []cluster.GuardTerm{{FieldID: 2, Value: guardString("Bob")}}, setField(2, guardString("Cy"))), pipelineRequestID(1, 2))
-	time.Sleep(150 * time.Millisecond)
-	if got := fx.wal.LastSequence() - base; got != 1 {
-		release()
-		t.Fatalf("the log holds %d new records while the first guarded write is pending, want 1: the second write to the same document planned without waiting for it", got)
-	}
+	fx.waitForLog(t, base, 2)
+	time.Sleep(100 * time.Millisecond)
 	select {
 	case got := <-second:
 		release()
-		t.Fatalf("the second guarded write was answered (%+v, %v) while the first was still pending: its guard read a state missing the first", got.answer, got.err)
+		t.Fatalf("the second guarded write was answered (%+v, %v) while the first was still pending: it is durable only once the flush it shares has returned", got.answer, got.err)
 	default:
 	}
 	release()
@@ -217,8 +216,8 @@ func (fx *fixture) seedExpiring(t *testing.T, id string, until int64, requestID 
 // TestAPipelinedGuardFindsAnExpiredDocumentAbsent: [GUARD: the guard judged without the attempt's clock, or with
 // no wait for a pending write to its document]. While another document's write is pending, a guard on a document
 // past its time is NOT_FOUND at once, takes no position and does not wait for the flush (it overlaps). When the
-// pending write is to the same document and moves its expire time later, the guard waits for it and then finds the
-// document live and applies.
+// pending write is to the same document and moves its expire time later, the guard is judged on the pending
+// state, where the document is live: it is not answered before that write's flush, and it applies.
 func TestAPipelinedGuardFindsAnExpiredDocumentAbsent(t *testing.T) {
 	t.Run("expired, another document pending", func(t *testing.T) {
 		fx, clock := newExpiringGuardFixture(t)

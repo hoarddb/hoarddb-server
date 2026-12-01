@@ -1,0 +1,474 @@
+{
+  "inputs": [
+    "source: sql; thresholds version 1",
+    "customers: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "order_lines: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "orders: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "products: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "regions: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "stock: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "presence: a schema cannot measure it, so every field counts as present in every row and the sparse-field detector never fires",
+    "note: 5 references are declared by a foreign key",
+    "note: 3 statement shapes on order_lines vary in their grouping, so the aggregate is dynamic: read as one list",
+    "note: query log (PostgreSQL text log): 390 statements read, 0 not understood (0.0 %), 60 housekeeping statements set aside",
+    "note: capture window: 2026-11-23 12:00:01 to 2026-11-23 12:07:30",
+    "trace: 9 lines"
+  ],
+  "scorecard": {
+    "rules": [
+      {
+        "number": 1,
+        "name": "dynamic filters",
+        "cell": "P",
+        "counts": "none found"
+      },
+      {
+        "number": 2,
+        "name": "client sorting",
+        "cell": "P",
+        "counts": "none found"
+      },
+      {
+        "number": 3,
+        "name": "non-reducible joins",
+        "cell": "F",
+        "counts": "4 primary read or write: joins that are not a fetch by the far side's key",
+        "evidence": [
+          5,
+          6,
+          7,
+          8
+        ]
+      },
+      {
+        "number": 4,
+        "name": "permissions in the query",
+        "cell": "P",
+        "counts": "none found"
+      },
+      {
+        "number": 5,
+        "name": "atomic multi-entity writes",
+        "cell": "F",
+        "counts": "3 primary read or write: writes to more than one kind that must commit together",
+        "evidence": [
+          1,
+          2,
+          9
+        ]
+      }
+    ],
+    "verdict": "not a good candidate for hoardDB",
+    "reason": "94.8 % of statement executions in the log have no hoardDB read that serves them",
+    "decided_by": "Decided by the workload, not by one trace line: 94.8 % of statement executions in the log have no hoardDB read that serves them.",
+    "limits": [
+      "This verdict is built on what the inputs claim: the schema, and the statements in the log with how often each ran. It does not see which statements are on the admin surface (every shape counts as primary; mark an admin line in the saved model), the fans you supplied, or any query the log did not capture. A line left out can only make the verdict kinder.",
+      "To change a verdict, change the design the trace describes and then update the trace. Editing a line to move a cell changes the claim, not the application.",
+      "The log covers 2026-11-23 12:00:01 to 2026-11-23 12:07:30: a report that runs monthly, or a screen nobody opened in that window, is not in it, so its reads are missing and the verdict can only be kinder."
+    ]
+  },
+  "workload": {
+    "understood_executions": 390,
+    "seek_or_keyed_batch": 20,
+    "merge_or_scatter": 0,
+    "scan": 0,
+    "will_not_port": 370,
+    "writes_set_aside": 0,
+    "not_understood": 0,
+    "text": "Workload: of 390 understood statement executions in the log, 5.1 % are seeks or keyed batches, 0 % are merges or scatters, 0 % are scans and 94.8 % will not port."
+  },
+  "reductions": [
+    {
+      "shape": "key read",
+      "source": "get orders by _id",
+      "replacement": "db.Order[\"<id>\"].get()",
+      "cost_class": "seek",
+      "lines": [
+        3
+      ]
+    }
+  ],
+  "suggestions": [
+    {
+      "name": "Customer",
+      "sources": [
+        "customers"
+      ],
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "source": "name"
+        },
+        {
+          "name": "region_id",
+          "type": "int",
+          "source": "region_id"
+        }
+      ],
+      "grade": "shape",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "customers",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "customers has a single-column key in the schema: the key"
+        },
+        {
+          "detector": "S5",
+          "kind": "customers",
+          "field": "region_id",
+          "pattern": "P9",
+          "other": "regions",
+          "note": "customers.region_id refers to regions (declared by a foreign key)"
+        }
+      ]
+    },
+    {
+      "name": "Order",
+      "sources": [
+        "orders"
+      ],
+      "fields": [
+        {
+          "name": "customer_id",
+          "type": "int",
+          "source": "customer_id"
+        },
+        {
+          "name": "placed_at",
+          "type": "datetime",
+          "source": "placed_at"
+        },
+        {
+          "name": "total",
+          "type": "decimal",
+          "source": "total"
+        }
+      ],
+      "store_fields": [
+        {
+          "name": "OrderLines",
+          "source": "order_lines",
+          "order_open": true,
+          "alternatives": [
+            "fifoStore",
+            "lifoStore",
+            "hashStore",
+            "btreeStore"
+          ],
+          "grade": "shape",
+          "evidence": [
+            {
+              "detector": "S1",
+              "kind": "order_lines",
+              "field": "_id",
+              "pattern": "P1",
+              "note": "order_lines has a single-column key in the schema: the key"
+            },
+            {
+              "detector": "S5",
+              "kind": "order_lines",
+              "field": "order_id",
+              "pattern": "P9",
+              "other": "orders",
+              "note": "order_lines.order_id refers to orders (declared by a foreign key)"
+            },
+            {
+              "detector": "S6",
+              "kind": "order_lines",
+              "field": "order_id",
+              "pattern": "P2/P3/P4/P5",
+              "other": "orders",
+              "note": "order_lines refers only to orders through order_id (declared by a foreign key) and nothing refers to order_lines: a candidate owned collection of orders"
+            },
+            {
+              "detector": "S5",
+              "kind": "order_lines",
+              "field": "product_id",
+              "pattern": "P9",
+              "other": "products",
+              "note": "order_lines.product_id refers to products (declared by a foreign key)"
+            },
+            {
+              "detector": "R-transactions",
+              "kind": "order_lines",
+              "field": "tx1",
+              "other": "order_lines,orders,stock",
+              "lines": [
+                1,
+                2,
+                9
+              ],
+              "note": "atomic group tx1 spans 3 kinds: order_lines, orders, stock"
+            }
+          ]
+        }
+      ],
+      "grade": "trace",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "orders",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "orders has a single-column key in the schema: the key"
+        },
+        {
+          "detector": "T1",
+          "kind": "orders",
+          "field": "_id",
+          "pattern": "P1",
+          "lines": [
+            3
+          ],
+          "note": "trace line 3 reads orders by _id"
+        },
+        {
+          "detector": "S5",
+          "kind": "orders",
+          "field": "customer_id",
+          "pattern": "P9",
+          "other": "customers",
+          "note": "orders.customer_id refers to customers (declared by a foreign key)"
+        }
+      ],
+      "open": [
+        "order_lines.order"
+      ]
+    },
+    {
+      "name": "Product",
+      "sources": [
+        "products"
+      ],
+      "fields": [
+        {
+          "name": "sku",
+          "type": "string",
+          "source": "sku"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "source": "name"
+        },
+        {
+          "name": "price",
+          "type": "decimal",
+          "source": "price"
+        }
+      ],
+      "grade": "shape",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "products",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "products has a single-column key in the schema: the key"
+        }
+      ]
+    },
+    {
+      "name": "Region",
+      "sources": [
+        "regions"
+      ],
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "source": "name"
+        }
+      ],
+      "grade": "shape",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "regions",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "regions has a single-column key in the schema: the key"
+        }
+      ]
+    },
+    {
+      "name": "Stock",
+      "sources": [
+        "stock"
+      ],
+      "fields": [
+        {
+          "name": "quantity",
+          "type": "int",
+          "source": "quantity"
+        }
+      ],
+      "grade": "shape",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "stock",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "stock has a single-column key in the schema: the key"
+        },
+        {
+          "detector": "S5",
+          "kind": "stock",
+          "field": "_id",
+          "pattern": "P9",
+          "other": "products",
+          "note": "stock._id refers to products (declared by a foreign key)"
+        },
+        {
+          "detector": "R-hand-counters",
+          "kind": "stock",
+          "field": "quantity",
+          "lines": [
+            9
+          ],
+          "note": "trace line 9 increments quantity by hand"
+        }
+      ]
+    }
+  ],
+  "source_map": {
+    "buckets": [
+      {
+        "bucket": "Customer",
+        "tables": [
+          "public.customers"
+        ],
+        "entries": [
+          {
+            "decision": "key (_id)",
+            "from": "public.customers.id"
+          }
+        ]
+      },
+      {
+        "bucket": "Order",
+        "tables": [
+          "public.orders"
+        ],
+        "entries": [
+          {
+            "decision": "key (_id)",
+            "from": "public.orders.id"
+          },
+          {
+            "decision": "OrderLines (store field)",
+            "from": "public.order_lines (order_id → orders)"
+          },
+          {
+            "decision": "key reads",
+            "statement": "select * from orders where id = ?",
+            "executions": 20
+          }
+        ]
+      },
+      {
+        "bucket": "Product",
+        "tables": [
+          "public.products"
+        ],
+        "entries": [
+          {
+            "decision": "key (_id)",
+            "from": "public.products.id"
+          }
+        ]
+      },
+      {
+        "bucket": "Region",
+        "tables": [
+          "public.regions"
+        ],
+        "entries": [
+          {
+            "decision": "key (_id)",
+            "from": "public.regions.id"
+          }
+        ]
+      },
+      {
+        "bucket": "Stock",
+        "tables": [
+          "public.stock"
+        ],
+        "entries": [
+          {
+            "decision": "key (_id)",
+            "from": "public.stock.product_id"
+          }
+        ]
+      }
+    ]
+  },
+  "wont_port": [
+    "join order_lines to orders on order_id (join to aggregate, trace line 5): no reduction; serve it in the application or an external engine",
+    "join orders to customers on customer_id (join to aggregate, trace line 6): no reduction; serve it in the application or an external engine",
+    "join customers to regions on region_id (join to aggregate, trace line 7): no reduction; serve it in the application or an external engine",
+    "join order_lines to products on product_id (join to aggregate, trace line 8): no reduction; serve it in the application or an external engine",
+    "atomic group tx1 spans 3 kinds: order_lines, orders, stock: writes to several kinds that must commit together; fold them into one document or keep the application's transaction"
+  ],
+  "cost": [
+    {
+      "design": "Design A (as suggested)",
+      "buckets": 5,
+      "store_fields": 1,
+      "retired_fields": 0,
+      "declaration_bytes": 2206,
+      "documents": 0,
+      "approximate": false,
+      "store_elements": 0,
+      "keys_per_document": "Customer 1+2+0, Order 1+3+0, Product 1+3+0, Region 1+1+0, Stock 1+1+0",
+      "counts_unknown": true
+    }
+  ],
+  "hql": [
+    {
+      "heading": "Customer",
+      "text": "create bucket Customer { name string, region_id int }",
+      "alternative": false
+    },
+    {
+      "heading": "Order",
+      "text": "create bucket Order { customer_id int, placed_at datetime, total decimal, OrderLines fifoStore }",
+      "alternative": false
+    },
+    {
+      "heading": "Order (OrderLines as lifoStore)",
+      "text": "create bucket Order { customer_id int, placed_at datetime, total decimal, OrderLines lifoStore }",
+      "alternative": true
+    },
+    {
+      "heading": "Order (OrderLines as hashStore)",
+      "text": "create bucket Order { customer_id int, placed_at datetime, total decimal, OrderLines hashStore }",
+      "alternative": true
+    },
+    {
+      "heading": "Order (OrderLines as btreeStore)",
+      "text": "create bucket Order { customer_id int, placed_at datetime, total decimal, OrderLines btreeStore }",
+      "alternative": true
+    },
+    {
+      "heading": "Product",
+      "text": "create bucket Product { sku string, name string, price decimal }",
+      "alternative": false
+    },
+    {
+      "heading": "Region",
+      "text": "create bucket Region { name string }",
+      "alternative": false
+    },
+    {
+      "heading": "Stock",
+      "text": "create bucket Stock { quantity int }",
+      "alternative": false
+    }
+  ]
+}

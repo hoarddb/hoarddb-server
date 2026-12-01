@@ -174,6 +174,8 @@ func (s *ringServer) serveAdmin(ctx context.Context, req RingAdminRequest) (Ring
 		return s.serveMembership(ctx, req)
 	case AdminSeedingStatus, AdminSeedingRetry, AdminSeedingForget:
 		return s.serveSeeding(ctx, req)
+	case AdminAlterDatabase:
+		return s.alterDatabase(ctx, req)
 	case AdminDescribeDatabase:
 		if err := s.admitAdmin(ctx, RingClassDescribeDatabase, req.Database, ""); err != nil {
 			return RingAdminReply{}, err
@@ -240,7 +242,7 @@ func (s *ringServer) showDatabases(ctx context.Context, req RingAdminRequest) (R
 // only for a session already allowed to run the command on every database it could name:
 // every other session was refused before this point with the one denial text.
 func (s *ringServer) describeDatabase(ctx context.Context, req RingAdminRequest) (RingAdminReply, error) {
-	id, err := s.node.database(req.Database)
+	id, err := s.node.database(ctx, req.Database)
 	if err != nil {
 		return RingAdminReply{}, err
 	}
@@ -254,7 +256,62 @@ func (s *ringServer) describeDatabase(ctx context.Context, req RingAdminRequest)
 	}
 	reply.Name, reply.DatabaseID, reply.RF = req.Database, int64(id), int32(info.RF)
 	reply.Storage = storageWordOf(info.Memory)
+	if s.node.cl != nil {
+		state := s.node.topology.Refresh()
+		var table *cluster.SlotTable // the topology's table for this state_seq: no re-ranking per call
+		if view := s.node.topology.current(); view.seq == state.StateSeq {
+			table = view.table
+		}
+		reply.CopiesReady, reply.CopiesTotal = describeProgress(state, int64(id), table)
+	}
 	return reply, nil
+}
+
+// describeProgress is copies_ready and copies_total of database id in state: 0 and 0 when the
+// state has no such database. table is the slot table of state, or nil to rank it here.
+func describeProgress(state cluster.ClusterState, id int64, table *cluster.SlotTable) (ready, total int32) {
+	i := slices.IndexFunc(state.Databases, func(row cluster.Database) bool { return row.ID == id })
+	if i < 0 {
+		return 0, 0
+	}
+	if table == nil {
+		table = cluster.BuildTable(state)
+	}
+	copiesReadyCount, copiesTotal := cluster.CopiesReadyOn(state, state.Databases[i], table)
+	return int32(copiesReadyCount), int32(copiesTotal)
+}
+
+// alterDenied is the one PERMISSION_DENIED answer of alter_database. It names no database: a
+// raise spends every member's disk and network, so it is run by the cluster-manager role granted
+// on every database, as the seeding commands are (owner ruling 2026-11-23).
+func alterDenied() error {
+	return &cluster.Error{Code: cluster.CodePermissionDenied, Message: "this session cannot run that command: raising a database's replication factor is run by the cluster-manager role granted on every database (cluster-manager@*). " +
+		"Nothing was done. Ask an administrator to run 'grant role cluster-manager@* to <user>' if the user should run it"}
+}
+
+// alterDatabase raises a database's replication factor. The one ask is class-only: the raise is
+// a property of the cluster, not of one database. Raises are serialized with the other
+// declaration changes under adminMu. The reply is read from the committed row after the commit,
+// as a create's is, so it states the factor in force and how many copies are ready.
+func (s *ringServer) alterDatabase(ctx context.Context, req RingAdminRequest) (RingAdminReply, error) {
+	if err := s.authz.Authorize(ctx, RingAccess{Class: RingClassAlterDatabase}); err != nil {
+		return RingAdminReply{}, alterDenied()
+	}
+	rf := int(*req.RF)
+	s.adminMu.Lock()
+	defer s.adminMu.Unlock()
+	result, err := s.node.AlterDatabaseRF(ctx, req.Database, rf)
+	if err != nil {
+		return RingAdminReply{}, s.databaseRefusal(err, rf)
+	}
+	state := s.node.topology.Refresh()
+	i := slices.IndexFunc(state.Databases, func(row cluster.Database) bool { return row.Name == req.Database })
+	if i < 0 {
+		return RingAdminReply{}, fmt.Errorf("database %q was altered but has no row in the committed state", req.Database)
+	}
+	row := state.Databases[i]
+	ready, total := copiesReady(state, row)
+	return RingAdminReply{Cmd: req.Cmd, DatabaseID: row.ID, RF: row.RF, WasRF: int32(result.Was), CopiesReady: int32(ready), CopiesTotal: int32(total)}, nil
 }
 
 // createDatabase creates a database with the replication factor the request names, 1 when it

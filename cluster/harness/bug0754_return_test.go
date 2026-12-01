@@ -172,7 +172,7 @@ func TestAHandAskedActivationOfADownMemberIsCommitted(t *testing.T) {
 		t.Fatal("n2 won the election after its restart; the test needs another node to lead")
 	}
 
-	msg, err := c.CallAs("n2", leader, transport.ChannelControl, membershipMessage(t, 21, transport.MembershipActivate, "n2", "", false))
+	msg, err := c.CallAs("n2", leader, transport.ChannelControl, membershipMessage(t, 21, transport.MembershipActivate, "n2", "", "", false))
 	first := membershipReplyOf(t, msg, err)
 	if first.Status != transport.MembershipDone || !strings.Contains(first.Result, "Activated n2") {
 		t.Fatalf("the leader %s answered n2's activation ask with status %v result %q (%s), want done and %q: a down member is never activated", leader, first.Status, first.Result, first.Message, "Activated n2")
@@ -189,7 +189,7 @@ func TestAHandAskedActivationOfADownMemberIsCommitted(t *testing.T) {
 	})
 	stateSeq := c.AwaitConverged(10 * time.Second).StateSeq
 
-	msg, err = c.CallAs("n2", leader, transport.ChannelControl, membershipMessage(t, 22, transport.MembershipActivate, "n2", "", false))
+	msg, err = c.CallAs("n2", leader, transport.ChannelControl, membershipMessage(t, 22, transport.MembershipActivate, "n2", "", "", false))
 	second := membershipReplyOf(t, msg, err)
 	if second.Status != transport.MembershipDone || !strings.Contains(second.Result, "already active") {
 		t.Fatalf("the second ask answered status %v result %q (%s), want done and %q", second.Status, second.Result, second.Message, "already active")

@@ -260,7 +260,7 @@ func (r *dropRun) attempt() (done bool, err error) {
 func (r *dropRun) lostName() error {
 	decl, _, found, err := r.cfg.Declarations.Read(r.ctx, r.dbID, r.name)
 	if err != nil {
-		return fmt.Errorf("reading the declaration of bucket %q in database %q: %w", r.name, r.dbName, err)
+		return codedLookup(fmt.Errorf("reading the declaration of bucket %q in database %q: %w", r.name, r.dbName, err))
 	}
 	if !found || decl.BucketID == r.pinned {
 		return nil
@@ -272,7 +272,7 @@ func (r *dropRun) lostName() error {
 func (r *dropRun) attempt1() (done bool, err error) {
 	decl, _, found, err := r.cfg.Declarations.Read(r.ctx, r.dbID, r.name)
 	if err != nil {
-		return false, fmt.Errorf("reading the declaration of bucket %q in database %q: %w", r.name, r.dbName, err)
+		return false, codedLookup(fmt.Errorf("reading the declaration of bucket %q in database %q: %w", r.name, r.dbName, err))
 	}
 	if !found {
 		if r.pinned != 0 {
@@ -324,7 +324,7 @@ func (r *dropRun) attempt1() (done bool, err error) {
 	var swept []byte
 	decl, swept, found, err = r.cfg.Declarations.Read(r.ctx, r.dbID, r.name)
 	if err != nil {
-		return false, fmt.Errorf("reading the declaration of bucket %q in database %q: %w", r.name, r.dbName, err)
+		return false, codedLookup(fmt.Errorf("reading the declaration of bucket %q in database %q: %w", r.name, r.dbName, err))
 	}
 	if !found || decl.BucketID != r.pinned {
 		return true, nil

@@ -42,6 +42,9 @@ type ReadGateConfig struct {
 	// Undecided says, after a restart and before the node knows which pairs it owns, what it is
 	// waiting for ("" when decided or never restarted). Nil is always decided.
 	Undecided func() string
+	// Demand is told which rank-1 pair a read found held, so the Handoff advances it first
+	// (BUG-0973). Nil is no-op.
+	Demand func(slot uint16, db uint64)
 }
 
 // ReadGate is the admission of a read: conv §8 checks 1, 2, 3, 3a and 4 through
@@ -152,6 +155,7 @@ func (g *ReadGate) holdCause(pair cluster.Pair, rank1, settled bool, req ReadReq
 		if cause := g.undecidedCause(); cause != "" {
 			return cause
 		}
+		noteNotReplayed(req.Slot, req.DBID, pair)
 		return "its log tail has not been replayed since the restart"
 	case pair.Flags&flagStopProved == 0:
 		return "the previous owner has not yet been proved stopped"
@@ -207,6 +211,9 @@ func (g *ReadGate) evaluateAs(req ReadRequest, dbRow DatabaseInfo, readmitted, a
 	settled := g.cfg.Settled == nil || g.cfg.Settled(g.cfg.Topology.Committed())
 	pair := g.cfg.Pairs.ReadView(req.Slot, req.DBID)
 	cause := g.holdCause(pair, rank1 && !asCopy, settled, req)
+	if cause != "" && rank1 && !asCopy && g.cfg.Demand != nil {
+		g.cfg.Demand(req.Slot, req.DBID)
+	}
 	if cause == "" && asCopy && pair.Flags&(flagReplayNeeded|flagBootReplay) != 0 {
 		// A copy whose apply failed, or that has not replayed its log since a restart, is
 		// behind by an unbounded amount: "no read, no ordered write, no copy apply".
@@ -449,11 +456,15 @@ func (g *ReadGate) refusalFor(code cluster.Code, req ReadRequest, lease machine.
 	if seen != 0 {
 		args["e_seen"], args["kind"] = strconv.FormatUint(seen, 10), "request"
 	}
+	// The same two figures the writer prints (BUG-0965): a dump's reads reach this text.
+	args["v"], args["n"] = voterFigure(g.cfg.Topology), "too few"
 	condition := refusalConditions[code]
+	if _, dbKnown := g.cfg.Topology.Database(req.DBID); code == cluster.CodeNotFound && dbKnown {
+		condition = bucketIDNotFound(args, req.BucketID)
+	}
 	if code == cluster.CodeSchemaNotCurrent {
 		condition = fillSchemaNotCurrent(args, g.cfg.Schema, g.cfg.Topology, req.DBID, req.BucketID)
 	}
-	args["v"] = strconv.Itoa(g.cfg.Topology.Members())
 	if code == cluster.CodeLeaseLapsed {
 		fillLeaseLapsed(args, lease, g.cfg.Clock.BootNow(), g.cfg.Topology)
 	}

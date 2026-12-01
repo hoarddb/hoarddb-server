@@ -166,6 +166,20 @@ type EngineResolver interface {
 	ResolveEngines(db uint64, op cluster.Op) error
 }
 
+// PendingApplier is implemented by an Applier that can judge a write on the pending state of a
+// pair: the store as it will be once the pair's writes that are appended and not yet applied
+// have applied. The Writer asks for it when a write's document has such a write ahead of it
+// (same-document group commit), so the write joins the group commit instead of waiting for
+// the pending ones to apply. An Applier that does not implement it makes such a write wait.
+type PendingApplier interface {
+	// OverPending opens a view of the store that the caller lays the pending writes over, and
+	// returns an applier whose Precondition, guard check and Fill read through that view. ok
+	// is false when the store cannot open one. The caller discards the view; the returned
+	// applier must not be used after that, writes no pair record of its own and hands a
+	// claim's messages to nobody.
+	OverPending() (applier Applier, view storage.KVOverlay, ok bool)
+}
+
 // RefusalExplainer is implemented by an Applier whose precondition refusals have words of
 // their own. Without it a refused precondition is worded by the code alone, which for
 // INVALID_ARGUMENT and NOT_FOUND would name the wrong thing.
@@ -174,6 +188,15 @@ type RefusalExplainer interface {
 	// (slot, db), or reports false when it has nothing more to say than the code. The pair
 	// lets it read the state the refusal came from, because one code has several causes.
 	Explain(code cluster.Code, slot uint16, db uint64, op cluster.Op) (string, bool)
+}
+
+// RefusalWorder is an Applier whose precondition can word its own refusal in the call that judged
+// it. The text then describes the very state the write was judged on (the pending state on the
+// pipelined path), and the pair lock pays for one judgement instead of a second one in Explain. An
+// empty text leaves the wording to Explain.
+type RefusalWorder interface {
+	// PreconditionWorded is Precondition with the refusal's text, "" when it has none of its own.
+	PreconditionWorded(slot uint16, db uint64, op cluster.Op) (cluster.Code, string, error)
 }
 
 // ServeChecker is the node's lease (conv §15). The real one wraps machine.LeaseState.
@@ -318,9 +341,18 @@ type WriterConfig struct {
 	// never called for a deduped answer or an op with no guard. It must not block.
 	GuardObserved func(applied bool)
 	// DrainObserved, when set, is called once for each time the first section of an RF 1 owner
-	// write waited for the pair's pending list to drain, with the wait. Nil observes nothing. It
-	// must not block, and it is called with the pair lock held.
+	// write waited for the pair's pending list to drain, with the wait. A write whose document has
+	// a pending write does not wait when it can be decided on the pending state and is admitted
+	// on it; the waits left are an epoch opener, a catalog write, a retry behind its own original,
+	// a write behind the one that creates the pair's record, and a write that was not admitted on
+	// the pending state or could not be decided on it. Nil observes nothing. It must not block,
+	// and it is called with the pair lock held.
 	DrainObserved func(waited time.Duration)
+	// StoreManyObserved, when set, is called once per push many or put many the owner applied, after
+	// the answer is decided, with the verb and its element count. It is never called for a deduped
+	// answer, a refusal or a durable write whose apply failed (the pair replays it), and it runs
+	// outside the pair lock. It must not block.
+	StoreManyObserved func(verb byte, elements int)
 	// Floor is the node's log-floor tracker, handed to the LocalAdvancer NewWriter builds when no
 	// Advancer is given; nil registers no hold (store-vouched-cut-spec.md §3.6).
 	Floor *logFloor
@@ -570,28 +602,47 @@ type ordered struct {
 	guard *GuardVerdict
 }
 
+// preconditionVerdict is check 6a's refusal code, with its text when the applier worded it in the call
+// that judged the write.
+type preconditionVerdict struct {
+	code cluster.Code
+	text string
+}
+
+// preconditionOf runs check 6a on applier, taking the refusal's words from the same call when the
+// applier can give them.
+func preconditionOf(applier Applier, slot uint16, db uint64, op cluster.Op) (preconditionVerdict, error) {
+	if worder, ok := applier.(RefusalWorder); ok {
+		code, text, err := worder.PreconditionWorded(slot, db, op)
+		return preconditionVerdict{code: code, text: text}, err
+	}
+	code, err := applier.Precondition(slot, db, op)
+	return preconditionVerdict{code: code}, err
+}
+
 // evaluate is checks 1 to 6a under the pair lock, with Published re-read at this
-// instant: the second evaluation of the fence, immediately before the append.
-func (w *Writer) evaluate(p cluster.Pair, req WriteRequest, dbRow DatabaseInfo, readmitted bool) (machine.AdmissionResult, *machine.DedupeEntry, cluster.Code, machine.Admission, *GuardVerdict, error) {
+// instant: the second evaluation of the fence, immediately before the append. applier reads
+// check 6a and the guard: the Writer's own, or one over the pair's pending state.
+func (w *Writer) evaluate(p cluster.Pair, req WriteRequest, dbRow DatabaseInfo, readmitted bool, applier Applier) (machine.AdmissionResult, *machine.DedupeEntry, preconditionVerdict, machine.Admission, *GuardVerdict, error) {
 	adm := w.admission(p, req, dbRow, readmitted)
 	res := machine.Check(adm)
 	w.noteBehind(req, res)
 	if !res.Admitted() {
-		return res, nil, 0, adm, nil, nil
+		return res, nil, preconditionVerdict{}, adm, nil, nil
 	}
 	entry, err := w.cfg.Dedupe.Lookup(req.Slot, req.DBID, req.Op.BucketID, machine.DedupeKey{RequestID: req.RequestID, OpIndex: req.OpIndex})
 	if err != nil {
-		return res, nil, 0, adm, nil, fmt.Errorf("reading the dedupe entry of request %x: %w", req.RequestID, err)
+		return res, nil, preconditionVerdict{}, adm, nil, fmt.Errorf("reading the dedupe entry of request %x: %w", req.RequestID, err)
 	}
 	// The pair's ordinal is the window's clock (conv §18), and it is read under the same
 	// lock the apply moves it under.
 	window := machine.Window{Ordinal: p.Ordinal}
 	if verdict := window.Apply(machine.LookupGiven{Entry: entry}, w.cfg.DedupeWindow); verdict.Live {
 		if verdict.Recorded.Fingerprint != opFingerprint(req.Op) {
-			return res, nil, 0, adm, nil, errRequestIDReused
+			return res, nil, preconditionVerdict{}, adm, nil, errRequestIDReused
 		}
 		adm.Deduped = true
-		return machine.Check(adm), verdict.Recorded, 0, adm, nil, nil
+		return machine.Check(adm), verdict.Recorded, preconditionVerdict{}, adm, nil, nil
 	}
 	// The precondition judges expiry under the declaration this write was admitted with, the one the
 	// stamp will use, not under a second read of the cache.
@@ -599,26 +650,26 @@ func (w *Writer) evaluate(p cluster.Pair, req WriteRequest, dbRow DatabaseInfo, 
 	judged.AdmittedExpire = admittedExpireOf(machine.EffectiveExpire(adm.Decl, adm.Published))
 	// The aggregate stamp is taken from the same admitted declaration and rides the dry run of check 6a.
 	judged.Aggregates = aggregateStampFor(adm.Decl, req.Op)
-	code, err := w.cfg.Applier.Precondition(req.Slot, req.DBID, judged)
+	verdict, err := preconditionOf(applier, req.Slot, req.DBID, judged)
 	if err != nil {
-		return res, nil, 0, adm, nil, fmt.Errorf("reading the precondition of request %x: %w", req.RequestID, err)
+		return res, nil, preconditionVerdict{}, adm, nil, fmt.Errorf("reading the precondition of request %x: %w", req.RequestID, err)
 	}
-	if code != 0 {
+	if verdict.code != 0 {
 		adm.PreconditionFails = true
-		return machine.Check(adm), nil, code, adm, nil, nil
+		return machine.Check(adm), nil, verdict, adm, nil, nil
 	}
-	guard, err := w.checkGuard(req, judged)
+	guard, err := w.checkGuard(applier, req, judged)
 	if err != nil {
-		return res, nil, 0, adm, nil, err
+		return res, nil, preconditionVerdict{}, adm, nil, err
 	}
 	if guard.NotFound {
 		adm.PreconditionFails = true
-		return machine.Check(adm), nil, cluster.CodeNotFound, adm, nil, nil
+		return machine.Check(adm), nil, preconditionVerdict{code: cluster.CodeNotFound}, adm, nil, nil
 	}
 	if guard.Refused {
-		return res, nil, 0, adm, &guard, nil
+		return res, nil, preconditionVerdict{}, adm, &guard, nil
 	}
-	return res, nil, 0, adm, nil, nil
+	return res, nil, preconditionVerdict{}, adm, nil, nil
 }
 
 // checkGuard asks the applier whether the op's guard holds, under the pair lock the caller
@@ -626,11 +677,11 @@ func (w *Writer) evaluate(p cluster.Pair, req WriteRequest, dbRow DatabaseInfo, 
 // answered before its guard is read. An op with no guard is not asked. An applier that
 // cannot read a guard refuses the op: applying it unguarded would answer "applied" to a
 // condition nobody checked.
-func (w *Writer) checkGuard(req WriteRequest, judged cluster.Op) (GuardVerdict, error) {
+func (w *Writer) checkGuard(applier Applier, req WriteRequest, judged cluster.Op) (GuardVerdict, error) {
 	if len(req.Op.Guard) == 0 {
 		return GuardVerdict{}, nil
 	}
-	guarder, ok := w.cfg.Applier.(Guarder)
+	guarder, ok := applier.(Guarder)
 	if !ok {
 		return GuardVerdict{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: "this node cannot check a guard, so nothing was written. Send the write without 'if'"}
 	}
@@ -641,9 +692,13 @@ func (w *Writer) checkGuard(req WriteRequest, judged cluster.Op) (GuardVerdict, 
 	return verdict, nil
 }
 
-// preconditionRefusal is the refusal of check 6a: the applier's own words when it has
-// them, otherwise the code's.
-func (w *Writer) preconditionRefusal(code cluster.Code, req WriteRequest) error {
+// preconditionRefusal is the refusal of check 6a: the words the judging call gave, else the
+// applier's Explain, otherwise the code's.
+func (w *Writer) preconditionRefusal(verdict preconditionVerdict, req WriteRequest) error {
+	code := verdict.code
+	if verdict.text != "" {
+		return &cluster.Error{Code: code, Message: verdict.text}
+	}
 	if explainer, ok := w.cfg.Applier.(RefusalExplainer); ok {
 		if message, said := explainer.Explain(code, req.Slot, req.DBID, req.Op); said {
 			return &cluster.Error{Code: code, Message: message}
@@ -714,7 +769,7 @@ func (w *Writer) order(ctx context.Context, req WriteRequest, dbRow DatabaseInfo
 // stage is the body of the critical section, run under the pair lock by the advancer. A
 // durable result with no applyFailure has filled batch and names the record to move to.
 func (w *Writer) stage(p *cluster.Pair, batch storage.KVBatch, req WriteRequest, dbRow DatabaseInfo, readmitted bool) (ordered, AdvanceTo, error) {
-	plan, out, proceed, err := w.planStage(p, req, dbRow, readmitted, 0, w.cfg.Topology.Committed)
+	plan, out, proceed, err := w.planStage(p, req, dbRow, readmitted, pendingView{applier: w.cfg.Applier}, w.cfg.Topology.Committed)
 	if !proceed {
 		return out, AdvanceTo{}, err
 	}
@@ -749,6 +804,17 @@ func (w *Writer) stage(p *cluster.Pair, batch storage.KVBatch, req WriteRequest,
 	return out, AdvanceTo{Applied: pos, WALCursor: cursor, Ordinal: rec.Ordinal}, nil
 }
 
+// pendingView is what a write's checks are judged over while writes of its pair are appended and not
+// applied yet (the RF 1 pipeline); the locked path has none ahead and judges on the store.
+type pendingView struct {
+	// ahead is the number of the pair's owner writes that are appended and not applied yet: the dedupe
+	// window's clock is the pair's ordinal as it will be when they apply (write path I7).
+	ahead uint64
+	// applier reads check 6a and the guard: the Writer's own, which reads the committed store, or one
+	// that reads the pair's pending state (PendingApplier).
+	applier Applier
+}
+
 // stagePlan is what the checks of a write assign: the operation as it will be logged, its position and
 // its log entry.
 type stagePlan struct {
@@ -764,11 +830,10 @@ type stagePlan struct {
 // then the order decision, with one clock read for the precondition, the guard and the expiry and lease
 // stamps, the expire and aggregate stamps from the admitted declaration, and the encoding. proceed false
 // means the write is refused, held, forwarded, deduped, re-admitted or its guard did not hold (out.guard),
-// none of which takes a position, and out and err are what stage returns for it. ahead is the number of this pair's owner writes that are
-// appended and not applied yet: the dedupe window's clock is the pair's ordinal as it will be when they
-// apply (write path I7). committedNow is read once, where the epoch is assigned, so a caller that
-// decided something on an epoch can hand the same value in.
-func (w *Writer) planStage(p *cluster.Pair, req WriteRequest, dbRow DatabaseInfo, readmitted bool, ahead uint64, committedNow func() uint64) (plan stagePlan, out ordered, proceed bool, err error) {
+// none of which takes a position, and out and err are what stage returns for it. over is what the checks
+// are judged over when writes of the pair are appended and not applied yet. committedNow is read once,
+// where the epoch is assigned, so a caller that decided something on an epoch can hand the same value in.
+func (w *Writer) planStage(p *cluster.Pair, req WriteRequest, dbRow DatabaseInfo, readmitted bool, over pendingView, committedNow func() uint64) (plan stagePlan, out ordered, proceed bool, err error) {
 	if req.Rewrite != nil {
 		fields, err := req.Rewrite()
 		if err != nil {
@@ -777,13 +842,13 @@ func (w *Writer) planStage(p *cluster.Pair, req WriteRequest, dbRow DatabaseInfo
 		req.Op.Fields = fields
 	}
 	view := *p
-	view.Ordinal += ahead
+	view.Ordinal += over.ahead
 	// The one clock read of this ordering attempt: the precondition, the guard, the record's ExpireNow and
 	// the lease stamps all use it, so none of them can disagree at a boundary instant.
 	attemptNow := w.cfg.WallMillis()
 	probe := req
 	probe.Op.ExpireNow = attemptNow
-	res, entry, code, admitted, verdict, err := w.evaluate(view, probe, dbRow, readmitted)
+	res, entry, precondition, admitted, verdict, err := w.evaluate(view, probe, dbRow, readmitted, over.applier)
 	if errors.Is(err, errRequestIDReused) {
 		return stagePlan{}, ordered{}, false, err
 	}
@@ -804,7 +869,7 @@ func (w *Writer) planStage(p *cluster.Pair, req WriteRequest, dbRow DatabaseInfo
 	case res.PreconditionRefused:
 		probe.Op.Aggregates = aggregateStampFor(admitted.Decl, req.Op)
 		probe.Op.AdmittedExpire = admittedExpireOf(machine.EffectiveExpire(admitted.Decl, admitted.Published))
-		return stagePlan{}, ordered{}, false, w.preconditionRefusal(code, probe)
+		return stagePlan{}, ordered{}, false, w.preconditionRefusal(precondition, probe)
 	}
 
 	if !w.mayOrderPair(view, req.Slot, req.DBID, dbRow) {
@@ -846,6 +911,10 @@ func (w *Writer) planStage(p *cluster.Pair, req WriteRequest, dbRow DatabaseInfo
 	op.Guard = nil
 	// The index stamp is the owner's alone and is taken here, under the pair lock, from the
 	// table the write was admitted with, so every copy indexes exactly as the owner did.
+	// StampIndexes is given the op alone and reads the committed store, not the pair's pending
+	// state (over.applier). Nothing sets it today. Whoever wires it must make an index-stamped
+	// write wait for the pending list to drain, or give the stamp a read through the pending
+	// state: a stamp taken past pending writes would index on a state that is missing them.
 	if w.cfg.StampIndexes != nil {
 		if op.Stamp, err = w.cfg.StampIndexes(op); err != nil {
 			return stagePlan{}, ordered{}, false, fmt.Errorf("stamping the indexes of request %x: %w", req.RequestID, err)
@@ -1134,7 +1203,18 @@ func (w *Writer) conclude(ctx context.Context, req WriteRequest, dbRow DatabaseI
 	if len(req.Op.Guard) > 0 && out.deduped == nil && out.durable {
 		w.observeGuard(true)
 	}
+	if out.deduped == nil && out.durable && out.applyFailure == nil {
+		w.observeStoreMany(req.Op)
+	}
 	return answer, nil
+}
+
+// observeStoreMany counts an applied push many or put many and its elements.
+func (w *Writer) observeStoreMany(op cluster.Op) {
+	if w.cfg.StoreManyObserved == nil || op.Class != cluster.OpStoreVerb || len(op.Fields) != 1 || !manyVerb(op.Fields[0].Verb) {
+		return
+	}
+	w.cfg.StoreManyObserved(op.Fields[0].Verb, manyArgCount(op.Fields[0].Verb, op.Fields[0].Value))
 }
 
 func (w *Writer) observeGuard(applied bool) {
@@ -1366,6 +1446,17 @@ func fillSchemaNotCurrent(args map[string]string, schema Schema, topo Topology, 
 	return cluster.CondSchemaNotCurrent
 }
 
+// voterFigure is the "<v>" of the NO_QUORUM text: the number of voters the committed state
+// lists, when the topology can say (a ClusterTopology does), and the member count otherwise,
+// which is the same number in a cluster whose members all vote. "<n>" is the literal "too few":
+// a node that has lost its quorum knows that fewer than a majority answered, not how many.
+func voterFigure(topology Topology) string {
+	if counted, ok := topology.(interface{ Voters() int }); ok {
+		return strconv.Itoa(counted.Voters())
+	}
+	return strconv.Itoa(topology.Members())
+}
+
 // refusal is the coded error of a write that took no position. The owner path holds
 // ids, not names, so a placeholder it cannot fill stays visible in the text rather
 // than hiding; the schema fence resolves its names with fillSchemaNotCurrent.
@@ -1387,7 +1478,7 @@ func (w *Writer) refusalFor(code cluster.Code, req WriteRequest, pos cluster.Pos
 		"epoch":  strconv.FormatUint(w.cfg.Topology.Committed(), 10),
 		"seq":    strconv.FormatUint(pos.Seq, 10),
 	}
-	args["v"] = strconv.Itoa(w.cfg.Topology.Members())
+	args["v"], args["n"] = voterFigure(w.cfg.Topology), "too few"
 	if seen != 0 {
 		args["e_seen"], args["kind"], args["owner"] = strconv.FormatUint(seen, 10), "request", w.cfg.Topology.Self()
 	}
@@ -1398,6 +1489,12 @@ func (w *Writer) refusalFor(code cluster.Code, req WriteRequest, pos cluster.Pos
 		args["cause"] = cause.Error()
 	}
 	condition := refusalConditions[code]
+	if row, ok := w.cfg.Topology.Database(req.DBID); ok && code == cluster.CodeNotFound {
+		if row.Name != "" {
+			args["db"] = row.Name
+		}
+		condition = bucketIDNotFound(args, req.Op.BucketID)
+	}
 	if code == cluster.CodeSchemaNotCurrent {
 		condition = fillSchemaNotCurrent(args, w.cfg.Schema, w.cfg.Topology, req.DBID, req.Op.BucketID)
 	}

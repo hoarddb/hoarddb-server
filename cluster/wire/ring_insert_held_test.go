@@ -184,7 +184,8 @@ func TestARingBatchInsertIsHeldOrDegradedAsTheOwnerSaid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := &ringServer{node: node, authz: u70AllowAll{}, resultBudget: maxRingBatchBudget, elementCeiling: maxResultBytes + ringReplyEnvelopeBytes}
+	server := &ringServer{node: node, authz: u70AllowAll{}, resultBudget: maxRingBatchBudget, elementCeiling: maxResultBytes + ringReplyEnvelopeBytes,
+		batchWorkers: newBatchWorkerPool(batchWorkerIdle)}
 
 	node.coord = NewCoordinator(CoordinatorConfig{Sender: heldSender{}})
 	held := server.serveBatch(ctx, [16]byte{10}, RingBatchRequest{Ops: []cluster.Op{ringInsertOp(t, ref, "batch-held", "one")}})

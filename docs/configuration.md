@@ -19,9 +19,9 @@ A variable that holds a number or a switch must parse. A number is a plain integ
 | `HOARDDB_TCP_ADVERTISE` | empty | The `host:port` a member of the entry-ring cluster tells drivers to connect to (yaml `tcp.advertise`); it takes effect once the node is in a ring cluster (`cluster.enabled`), and a node that is not logs a warning and ignores it. Set it when `HOARDDB_TCP_LISTEN` is a wildcard or loopback address. It must be on the same host as the node's cluster address (`cluster.advertise`, else `cluster.listen`), and a different port is fine: a node refuses to start with any other host. Empty: the node publishes `HOARDDB_TCP_LISTEN` when another machine could dial it, and nothing when it is a wildcard or loopback address; a member that publishes nothing has no driver address, and a driver that routes by the cluster's topology skips it. |
 | `HOARDDB_TCP_INTERNODE_LISTEN` | derived from `HOARDDB_LISTEN` | The internode listener address, when it must differ from `HOARDDB_LISTEN`'s port plus one. |
 | `HOARDDB_DATA_DIR` | `./data` | Data directory, relative to the working directory. |
-| `HOARDDB_BLOB_DIR` | `<HOARDDB_DATA_DIR>/blobs` | Where blob buckets keep their payload files. Set it to put large payloads on a volume of their own, for example `HOARDDB_BLOB_DIR=/mnt/blobs`. It belongs to one node: the server refuses to start on a directory another running node holds, and refuses one inside the data directory's `store`, `keys`, `wal` or `cluster`. A database cannot be named after the directory (`blobs` by default). When the directory is on a different filesystem from the data directory, the disk ratio and the join guard cover both (a `blob_disk` resource beside `disk`). |
-| `HOARDDB_MAX_BLOB_BYTES` | `16777216` (16 MiB) | The largest blob, in bytes, this node accepts from a client. Raise it to store bigger blobs, up to `33488896` (31.9 MiB), the largest blob that fits one 32 MiB frame with its envelope and its copy for a replica. A value below 1 or above that stops the server from starting, with an error naming the key and the range. A larger blob is refused with the limit in the message; keep larger files on your own storage instead, see [Large file stores](large-files.md). A write that reaches a replica is not checked against the replica's own value, so keep the setting the same across a cluster. YAML key: `storage.max_blob_bytes`. |
-| `HOARDDB_MAX_DOCUMENT_BYTES` | `25165824` (24 MiB) | The largest single document, in encoded bytes, this node accepts from a client. It counts one document's own bytes, not its bucket and not the elements of its store fields, which are stored separately. Lower it to as little as `4096`, or raise it to at most `31457280` (30 MiB), the largest document that fits a write frame, its copy for a replica and a dump. A value outside that range stops the server from starting, with an error naming the key and the range. A larger document is refused with the limit in the message; a list that grows belongs in a nested store field, and a large value in a blob bucket or behind a pointer document, see [Large file stores](large-files.md). A write that reaches a replica is not checked against the replica's own value, so keep the setting the same across a cluster. YAML key: `storage.max_document_bytes`. |
+| `HOARDDB_BLOB_DIR` | `<HOARDDB_DATA_DIR>/blobs` | Where blob buckets keep their payload files. Set it to put large payloads on a volume of their own, for example `HOARDDB_BLOB_DIR=/mnt/blobs`. It belongs to one node: the server refuses to start on a directory another running node holds, refuses the data directory itself, and refuses one named `store`, `keys`, `wal` or `cluster`, or inside such a directory. The node keeps everything it holds in `<data directory>/ring`, so point it outside that directory too ([Where the data lives](store-types.md#where-the-data-lives)). A database cannot be named after the directory (`blobs` by default). When the directory is on a different filesystem from the data directory, the disk ratio and the join guard cover both (a `blob_disk` resource beside `disk`). |
+| `HOARDDB_MAX_BLOB_BYTES` | `16777216` (16 MiB) | A ring node does not read this key, and a blob store cannot be written yet ([Limitations](limitations.md)). The real ceiling on what one write may carry is 16 MiB less 64 KiB (about 15.9 MiB), see [Limits](limits.md); keep larger files on your own storage instead, see [Large file stores](large-files.md). YAML key: `storage.max_blob_bytes`. |
+| `HOARDDB_MAX_DOCUMENT_BYTES` | `25165824` (24 MiB) | A ring node does not read this key, so setting it changes nothing. The real ceiling is fixed: the values one write carries may be at most 16 MiB less 64 KiB (16,711,680 bytes, about 15.9 MiB), because a write travels to its owner and to every copy in one message of at most 16 MiB. A larger write is refused with `INVALID_ARGUMENT`, naming the size and the limit, and nothing is written. An update that would make the stored document larger than this is refused too, and nothing is written. A list that grows belongs in a nested store field, and a large value on your own storage behind a pointer document, see [Large file stores](large-files.md) and [Limits](limits.md). YAML key: `storage.max_document_bytes`. |
 | `HOARDDB_NODE_ID` | `hostname` | Unique node identifier. The host name default is never matched to a `HOARDDB_SEED_NODES` entry by id, because cloned hosts share one: a node listening on `0.0.0.0` and listed as `<node-id>@<address>` must set it. A node whose id is listed at another node's address stops at start. |
 | `HOARDDB_SEED_NODES` | (none) | Comma-separated `host:port` list for cluster formation |
 
@@ -47,7 +47,7 @@ A variable that holds a number or a switch must parse. A number is a plain integ
 
 With `HOARDDB_CLUSTER_ENABLED=true` the node starts as an entry-ring cluster member: it binds one extra listener, the peer listener, and keeps its cluster state in `<data dir>/ring`. A node with none of these keys set runs as it always has and binds no peer listener.
 
-The peer listener binds `HOARDDB_CLUSTER_LISTEN`, which defaults to `HOARDDB_LISTEN` (port 4433). It may not share a port with the driver listener (`HOARDDB_TCP_LISTEN`) or the node-to-node listener of the hash ring, which stays on `HOARDDB_LISTEN` plus one (4434): the start is refused, naming `cluster.listen`. Every peer connection is mutual TLS and is accepted only from a key you pinned: there is no trust on first use, and a connection to a node is accepted only if that node presents the key pinned under its id. A node never dials an address that no member and no configured server names: `join` registers the address first.
+The peer listener binds `HOARDDB_CLUSTER_LISTEN`, which defaults to `HOARDDB_LISTEN` (port 4433). It may not share a port with the driver listener (`HOARDDB_TCP_LISTEN`) or the node-to-node listener of the hash ring, which stays on `HOARDDB_LISTEN` plus one (4434): the start is refused, naming `cluster.listen`. Every peer connection is mutual TLS and is accepted only from a key the cluster recorded for that node: there is no trust on first use, and a connection to a node is accepted only if that node presents the key recorded under its id. A node never dials an address that no member and no configured server names: `join` registers the address first.
 
 An address with an IPv6 zone, such as `[fe80::1%eth0]:4433`, only means something on this host, so a node in cluster mode refuses to start with one as the address peers would be told to dial: `HOARDDB_CLUSTER_LISTEN` (`cluster.listen`) or `HOARDDB_CLUSTER_ADVERTISE` (`cluster.advertise`), or, when `cluster.listen` and `cluster.advertise` are both unset, `HOARDDB_LISTEN` (`server.listen`). The message names the key you set. Use the node's routable address instead, for example `192.0.2.1:4433`.
 
@@ -55,18 +55,19 @@ An address with an IPv6 zone, such as `[fe80::1%eth0]:4433`, only means somethin
 
 **Which node starts the cluster.** One rule: a node starts a new cluster when `HOARDDB_SEED_NODES` is empty or names only itself, and joins when it names any other node. So the first node lists nobody (or only itself), and every later node lists the nodes that already exist, not itself. Do not give every node the same list: all of them would wait to be joined and none would start the cluster. A node that waits to be joined logs a warning, and `entry-ring node open` shows `join` instead of `bootstrap`.
 
-**Pinning.** Give each node, in `HOARDDB_SEED_FINGERPRINTS`, one `<node-id>=SHA256:<64 hex>` entry per node it lists (each node prints its own fingerprint on its start-up line); the node adds its own key itself. List the nodes in `HOARDDB_SEED_NODES` as `<node-id>@<address>`. The address form `<host:port>=SHA256:<64 hex>` also works for a seed listed at that address. A seed with no pinned fingerprint stops the start and names the entry to add on both nodes; one key under two node ids, and an entry with an empty id, are refused. A seed that names this node's own id at an address other than its advertised one is refused, naming both. The start-up line `entry-ring node open` shows the node id, its advertised address, `bootstrap` or `join`, and its fingerprint.
+**Trust.** A node is not started with its peers' keys. Each node prints its own key id on its start-up line (`entry-ring node open`, field `key_id`), and a member admits the node with `join <node>@<host:port> --key-id <key id>`. List the nodes in `HOARDDB_SEED_NODES` as `<node-id>@<address>`; seeds need no fingerprints. A seed that names this node's own id at an address other than its advertised one is refused, naming both. The start-up line shows the node id (`id`), its key id (`key_id`), the cluster's identity (`cluster_identity`, or `none yet (waiting to be joined: ...)`), its advertised address (`data_addr`), `bootstrap` or `join` (`mode`) and its directory (`dir`). A node that founds a cluster prints its cluster identity once the cluster exists. `hash_ring.seed_fingerprints` (`HOARDDB_SEED_FINGERPRINTS`) is removed: a start that sets either is refused, with the text `hash_ring.seed_fingerprints (HOARDDB_SEED_FINGERPRINTS) is set, and a node is no longer started with its peers' keys. Remove seed_fingerprints from the configuration file and unset HOARDDB_SEED_FINGERPRINTS, then restart this node. ...`.
 
-**Adding a node: pin, restart, join.** The full procedure, with the refusals you can meet and their fixes, is [Add a node to a cluster](cluster-add-a-node.md). A node joins in three steps, in this order, because every node trusts only the keys it was told about and reads that list when it starts.
+**The cluster identity.** A cluster has an identity, `SHA256:<64 hex>`: the key id of the anchor key the founding node minted. Every member prints it on its start-up line. Set it on a node that is about to join, with `HOARDDB_CLUSTER_IDENTITY` (`cluster.identity`) or `--cluster-identity` (the flag wins over the setting), and that node refuses any other cluster from the start. It is optional but recommended. Without it, a node that holds no cluster state accepts the first cluster that admits it, logs `this node joined cluster SHA256:... and is bound to it: it refuses any other cluster from now on. Start it with --cluster-identity SHA256:... to say so from the start`, and records that identity in the file `cluster.identity` in its ring directory (`<data dir>/ring/`). From then on it refuses any other cluster, with a text that names the identity it is bound to; to move the node to another cluster, stop it, move its data directory aside (keep it) and start it again on an empty one. A node started with a `--cluster-identity` that differs from the one it is bound to, or from its own log, refuses to start and names both. **Without `--cluster-identity`, whoever reaches the new node's internode port first binds it.** Any process that can connect to that port and presents a self-consistent ledger of its own (one it minted itself) is accepted as the node's cluster, and the node then refuses your real cluster. On any network you do not fully control, start a joining node with `--cluster-identity`.
 
-1. Start the new node with **every** existing node in its seed list and every existing node's key pinned. The second node (`node-b`) lists `node-a` alone: `HOARDDB_SEED_NODES=node-a@192.0.2.1:4433` and `HOARDDB_SEED_FINGERPRINTS=node-a=SHA256:<64 hex>`. The third (`node-c`) lists both: `HOARDDB_SEED_NODES=node-a@192.0.2.1:4433,node-b@192.0.2.2:4433` and `HOARDDB_SEED_FINGERPRINTS=node-a=SHA256:<64 hex>,node-b=SHA256:<64 hex>`. Pinning only the first node is not enough from the third node on: the Raft leader dials the new node during the join and can be any member, and a node refuses a key it did not pin. It waits to be joined and prints its own fingerprint on its start-up line.
-2. Pin the new node's key on every node that is already in the cluster, `node-c=SHA256:<64 hex>` in `HOARDDB_SEED_FINGERPRINTS`, and restart each of them, one at a time (a node reads the list at start; a reload without a restart does not exist yet).
-3. Run `join` on any member. The statement is forwarded to the cluster's leader, which asks the new node who it is over its pinned key, adds it, and activates it:
+**Adding a node: start it, then join it.** The full procedure, with the refusals you can meet and their fixes, is [Add a node to a cluster](cluster-add-a-node.md). A node joins in two steps. Existing members are not reconfigured or restarted: each learns the new node's key from the committed member row.
+
+1. Start the new node with the nodes that already exist in its seed list, and, if you can, `--cluster-identity SHA256:<64 hex>` copied from a member's start-up line. The second node (`node-b`) lists `node-a` alone: `HOARDDB_SEED_NODES=node-a@192.0.2.1:4433`. The third (`node-c`) lists both: `HOARDDB_SEED_NODES=node-a@192.0.2.1:4433,node-b@192.0.2.2:4433`. The node waits to be joined and prints its own key id on its start-up line. No member answers a node it does not know, and the new node takes the leader's connection only on the identity channel and only with a trust ledger that names the leader's key.
+2. Run `join` on any member, with the key id the new node printed. The statement is forwarded to the cluster's leader, which dials the new node, pushes it the cluster's trust ledger (the anchor-signed founding record and every admission since), which the new node verifies, and commits the node only if it answered with that key. A `join` without `--key-id` is refused and changes nothing:
 
 ```
-join node-b@192.0.2.2:4433
-join node-w@192.0.2.3:4433
-join node-c@192.0.2.4:4433
+join node-b@192.0.2.2:4433 --key-id SHA256:<64 hex>
+join node-w@192.0.2.3:4433 --key-id SHA256:<64 hex>
+join node-c@192.0.2.4:4433 --key-id SHA256:<64 hex>
 ```
 
 ```
@@ -75,9 +76,9 @@ Added node-w@192.0.2.3:4433 as a witness: it votes and holds no documents (epoch
 Added node-c@192.0.2.4:4433 as a member: joining (not a voter: the cluster already has its 3 voters) (epoch 3)
 ```
 
-A node that votes is promoted by the join while the cluster has a free voter slot (`cluster.voters`, 3 by default, witnesses included); a node that finds none joins without a vote, and `promote <node>` gives it one after a slot is freed. A witness is a node started with `HOARDDB_CLUSTER_WITNESS=true`; the join takes that from the node itself. The address you type must be the one the node advertises (`HOARDDB_CLUSTER_ADVERTISE`, else `HOARDDB_CLUSTER_LISTEN`); if it is not, the refusal prints the one to use. Running the same `join` again answers the same line.
+A node that votes is promoted by the join while the cluster has a free voter slot (`cluster.voters`, 3 by default, witnesses included); a node that finds none joins without a vote, and `promote <node>` gives it one after a slot is freed. A node that would make the voters an even number (1 to 2, 3 to 4 with `cluster.voters: 5`) is given its vote once it is active instead. After that, the leader gives any active member without a vote one whenever a slot is free and the member answers, so raising `cluster.voters` gives members without a vote their votes. A witness is a node started with `HOARDDB_CLUSTER_WITNESS=true`; the join takes that from the node itself. The address you type must be the one the node advertises (`HOARDDB_CLUSTER_ADVERTISE`, else `HOARDDB_CLUSTER_LISTEN`); if it is not, the refusal prints the one to use. Running the same `join` again answers the same line.
 
-**Form the cluster before you create data.** In this release `join` is refused while any database exists, because a node that joins a cluster with data cannot yet be filled with the slots it would own. Start the members on fresh data directories, join them, then `create database`. `replace-node` brings back a member that lost its data, under its own id and at its own address ([If a member lost its data](cluster-add-a-node.md#if-a-member-lost-its-data)); `leave` and `remove-node` are not available. A joined node publishes the client address it is configured with (`HOARDDB_TCP_ADVERTISE`, else a listen address another machine can dial); a node with none publishes no driver address, and a driver that routes by the cluster's topology skips it. Set `HOARDDB_TCP_ADVERTISE` on a node before you join it if drivers should reach it directly.
+**Joining a cluster that holds data.** The new node copies the pairs it will own, then the leader activates it; `status seeding` on it shows the copy, and there is no cancel in this release ([Add a node](cluster-add-a-node.md)). `join` refuses while a database keeps one copy of each document, and in this release a database's copies cannot be raised afterwards, so only a cluster of 3 or more nodes with databases created at `replication_factor: 2` or more can take a node while it holds data. `replace-node` brings back a member that lost its data, under its own id and at its own address ([If a member lost its data](cluster-add-a-node.md#if-a-member-lost-its-data)); `leave` and `remove-node` are not available. A joined node publishes the client address it is configured with (`HOARDDB_TCP_ADVERTISE`, else a listen address another machine can dial); a node with none publishes no driver address, and a driver that routes by the cluster's topology skips it. Set `HOARDDB_TCP_ADVERTISE` on a node before you join it if drivers should reach it directly.
 
 `HOARDDB_CLUSTER_ALLOW_MEMBERSHIP` is the lock on these statements: `false` refuses every membership statement on this node, and on the leader on behalf of the members that forward to it.
 
@@ -86,6 +87,7 @@ A node that votes is promoted by the join while the cluster has a free voter slo
 | `HOARDDB_CLUSTER_ENABLED` | `false` | Starts the node as an entry-ring cluster member. It needs `server.node_id` set to a name no other node uses; a start without it is refused, naming the key to set. YAML: `cluster.enabled`. |
 | `HOARDDB_CLUSTER_LISTEN` | (`HOARDDB_LISTEN`) | The address the peer listener binds, as `host:port`. Empty uses `HOARDDB_LISTEN`. YAML: `cluster.listen`. |
 | `HOARDDB_CLUSTER_ADVERTISE` | (`HOARDDB_CLUSTER_LISTEN`) | The address peers are told to dial, as `host:port`. Required with cluster mode when the listen address is a wildcard (`0.0.0.0` or `::`), because no other machine can dial a wildcard; set it to this node's own address, such as `192.0.2.1:4443`. YAML: `cluster.advertise`. |
+| `HOARDDB_CLUSTER_IDENTITY` | (none) | The identity of the cluster this node may join, `SHA256:<64 hex>`, as a member prints it on its start-up line (`cluster_identity`). With it the node refuses any other cluster from the start; without it a node that holds no cluster state accepts the first cluster that admits it and is bound to that one from then on. Optional, recommended on every node that joins. The `hoarddb-server --cluster-identity` flag wins over it. YAML: `cluster.identity`. |
 | `HOARDDB_CLUSTER_WITNESS` | `false` | Joins the node as a witness: it votes in elections and holds no data. YAML: `cluster.witness`. |
 | `HOARDDB_CLUSTER_ALLOW_MEMBERSHIP` | `true` in cluster mode | `false` refuses `join`, `promote`, `leave`, `remove-node` and `replace-node` on this node and, when it leads, for the members that forward to it; a change window is the use. `true` with `HOARDDB_CLUSTER_ENABLED` false is refused at start. YAML: `cluster.allow_membership`. |
 
@@ -94,8 +96,8 @@ A node that votes is promoted by the join while the cluster has a free voter slo
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `HOARDDB_REPLICATION_FACTOR` | `1` | Above `1` without `HOARDDB_CLUSTER_ENABLED=true`, the server refuses to start: this setting used to select the old replicated mode, which is gone (see [Replication Factor](#replication-factor)). Above `1` is refused too, because the ring would ignore it and keep one copy; a database sets its own copies with `create database <name> { replication_factor: N }`. |
-| `HOARDDB_SEED_NODES` | (none) | Comma-separated seed addresses (`host:port`, or `node-id@host:port`). With `HOARDDB_CLUSTER_ENABLED=true` it lists the nodes of the entry-ring cluster, as `node-id@host:port`, and each other node needs a pinned fingerprint (see [Cluster mode](#cluster-mode)). Without `HOARDDB_CLUSTER_ENABLED=true` a seed list is refused at start (it used to select the old replicated mode, which is gone). See [Cluster mode](#cluster-mode) (the first node lists nobody else). A list that names one node id at two addresses, or one address under two node ids, stops the server at start, naming both; a node whose list places a node id at another address than a member's list is never confirmed by that member and serves nothing, naming the id and both addresses. |
-| `HOARDDB_SEED_FINGERPRINTS` | (none) | **Required whenever `HOARDDB_SEED_NODES` is set.** Comma-separated trust anchors: `SHA256:<64 hex>` (trusted for any seed) or `host:port=SHA256:<64 hex>` (trusted only for that address). With `HOARDDB_CLUSTER_ENABLED=true`, write `<node-id>=SHA256:<64 hex>` for every node you list (see [Cluster mode](#cluster-mode)). Without it the server refuses to start. |
+| `HOARDDB_SEED_NODES` | (none) | Comma-separated seed addresses (`host:port`, or `node-id@host:port`). With `HOARDDB_CLUSTER_ENABLED=true` it lists the nodes of the entry-ring cluster, as `node-id@host:port`, and a later node is admitted by `join <node>@<host:port> --key-id <key id>` on a member (see [Cluster mode](#cluster-mode)). Without `HOARDDB_CLUSTER_ENABLED=true` a seed list is refused at start (it used to select the old replicated mode, which is gone). See [Cluster mode](#cluster-mode) (the first node lists nobody else). A list that names one node id at two addresses, or one address under two node ids, stops the server at start, naming both; a node whose list places a node id at another address than a member's list is never confirmed by that member and serves nothing, naming the id and both addresses. |
+| `HOARDDB_SEED_FINGERPRINTS` | (none) | **Removed.** A server start that sets it, or `hash_ring.seed_fingerprints`, is refused: a node is no longer started with its peers' keys. Unset it and restart (see [Cluster mode](#cluster-mode)). |
 | `HOARDDB_WRITE_CONCERN` | per RF | `1` (or `one`), `majority` or `all`; default is `majority` for RF>1, `one` otherwise. Any other value stops the server at start and names these |
 | `HOARDDB_TTL_SWEEP_SECONDS` | `60` | Seconds between TTL sweeps (YAML `server.ttl_sweep_seconds`). A document in a bucket with a TTL index can be read for up to one interval after it expires, plus the time a backlog takes to drain. `0` disables the sweeper: nothing expires. See [indexes.md](indexes.md). |
 | `HOARDDB_TTL_SWEEP_BUDGET_SECONDS` | `5` | Longest one TTL sweep runs (YAML `server.ttl_sweep_budget_seconds`). A sweep that ends on its budget with expired documents left starts the next one at once. `0` or less uses the default. |
@@ -112,52 +114,9 @@ membership at all if either node dies (a majority of 2 is 2) — this is logged
 loudly at startup, but there is no automatic recovery from it. Use an odd
 member count of three or more in production.
 
-### Seed pinning (required for every join)
+### Cluster trust
 
-hoardDB uses self-signed certificates, so a node cannot learn a seed's identity
-from a CA. Every join must be told what it is connecting to: `seed_fingerprints`
-(`HOARDDB_SEED_FINGERPRINTS`) lists the expected certificates. It is required
-whenever seed nodes are configured — a server with seeds and no fingerprints
-refuses to start, with an error naming the variable. Without an anchor, any host
-could impersonate a member of the cluster.
-
-Two forms are accepted in the comma-separated list:
-
-- `SHA256:<64 hex>` — trusted for any seed address.
-- `host:port=SHA256:<64 hex>` — trusted only for that address. The mapped form
-  is recommended because a bare fingerprint would also be accepted if the same
-  key ever appeared at another seed's address.
-
-Every node prints its fingerprint at startup; the log line carries a
-`fingerprint` field:
-
-    grep fingerprint <seed startup log>
-
-On one host, leave ring ports at least two apart (for example 4433, 4435, 4437). A node dials the
-ring port plus one, so a mapped entry for `host:4433` also covers `host:4434`; if another entry is
-for `host:4434`, it silently replaces the first, and the dial to the node on 4433 fails with a
-fingerprint mismatch. Nodes on different hosts do not collide.
-
-A peer verified once is remembered in `{data_dir}/cluster/known_servers` (keyed
-by its internode address), so later dials do not need the configured list. The
-node creates `{data_dir}/cluster` owner-only and refuses to start when that
-directory or file is writable by another user or owned by one (the error names
-the `chmod` or `chown` to run), which matters for a volume prepared by another
-tool or user. A
-certificate that changes for an already-known peer is a hard failure, never a
-silent re-trust. Legitimate rotation is explicit:
-
-1. Update `seed_fingerprints` with the new `host:port=SHA256:<hex>` value (or
-   remove that peer's line from `{data_dir}/cluster/known_servers` on the
-   dialing node), then restart the node.
-2. The mismatch error names both fingerprints and both possible causes, so a
-   real rotation is never "fixed" by turning the check off.
-
-A new node added after the cluster is running must also be pinned by the nodes
-that dial it; because its key is generated on first start, add its
-`host:port=SHA256:<hex>` entry to the other nodes' `seed_fingerprints` (or trust
-its entry in `known_servers`) before adding it. A single node with no seed nodes
-never dials a peer and is unaffected.
+hoardDB uses self-signed certificates, so a node cannot learn a peer's identity from a CA. A cluster records the key of every member in its own state: a founding record signed by the anchor key, and a signed entry for every node admitted since. A node that joins is told which node to trust by the `--key-id` of the `join` statement, and the members learn its key from the committed member row. No node is started with a list of peer keys, and `hash_ring.seed_fingerprints` (`HOARDDB_SEED_FINGERPRINTS`) is removed. See [Cluster mode](#cluster-mode) and [Add a node to a cluster](cluster-add-a-node.md).
 
 ### Storage (BadgerDB tuning)
 
@@ -166,6 +125,7 @@ never dials a peer and is unaffected.
 | `HOARDDB_BADGER_BLOCK_CACHE_MB` | `128` | BadgerDB block cache, in MiB. A node keeps one BadgerDB instance that every bucket shares, so this is a node-wide cost and does not multiply by bucket count. Raise it when the working set outgrows it and reads start to touch the disk. |
 | `HOARDDB_BADGER_INDEX_CACHE_MB` | `64` | BadgerDB index cache, in MiB. Node-wide, like the block cache. |
 | `HOARDDB_BADGER_NUM_COMPACTORS` | `4` | BadgerDB background compaction goroutines for the node. Node-wide; lower it to bound background CPU. |
+| `HOARDDB_DOCUMENT_CACHE_MB` | `0` (off) | The budget of the document cache, in MiB, for the whole node. When it is on, a read of a document by its `_id_` (`get`, `get` with named fields, and each key of `get-many`) is answered from memory when the document was read before and has not changed, and every write to the document makes the next read see it. `0` turns the cache off. The smallest budget is `8`; `1` to `7`, or a negative number, stops the server from starting, with an error naming the key and both fixes. A document over 32 KiB is never cached, at any budget. It holds documents only: reads of a store field (`peek`, `list`, `count`) and `list` and `count` of a bucket do not use it. The cache is one per node and costs nothing per bucket. Its memory is about twice the budget once it is full, and that memory is no longer available to the operating system's file cache, so set it with the block cache in mind; the server logs the budget at start and warns when the two caches together pass half of the node's memory limit. YAML key: `storage.document_cache_mb`. |
 | `HOARDDB_BADGER_TABLE_SYNC` | `msync` | How the store makes each new table file durable: `msync` or `stepwise`. `stepwise` can lower write tail latency, but has been tested only on ext4 with a journal (XFS is expected to be safe but is not yet tested); see "New table files and your filesystem" below. Any other value stops the server from starting, with an error naming the key and both values. YAML key: `storage.badger_table_sync`. |
 
 ### Storage memtable
@@ -466,10 +426,6 @@ instead of letting the heap grow to several times what it holds. Set
 `GOMEMLIMIT` (for example `GOMEMLIMIT=3GiB`) to choose another value; yours is
 always used.
 
-Secondary indexes (declared on a bucket) open their own BadgerDB instance per
-indexed field and always use the defaults above, regardless of these
-settings — an index is normally much smaller than its bucket's primary data.
-
 ### Networking
 
 | Variable | Default | Description |
@@ -580,8 +536,8 @@ tcp:
 storage:
   data_dir: "/var/lib/hoarddb"
   # blob_dir: "/mnt/blobs"           # blob payloads; default <data_dir>/blobs
-  # max_blob_bytes: 16777216         # largest blob accepted; default 16 MiB, at most 33488896
-  # max_document_bytes: 25165824     # largest document accepted; default 24 MiB, 4096 to 31457280
+  # max_blob_bytes: 16777216         # ignored by a ring node (see "Limits"); one write carries at most 16711680 bytes
+  # max_document_bytes: 25165824     # ignored by a ring node; the same 16711680-byte ceiling per write applies
   # memtable_mb: 256                 # see "How big is my memtable, and why"
   # unsafe_ack_before_sync: true     # benchmarks only: can lose acknowledged writes, see "Storage durability"
   # badger_table_sync: stepwise      # opt-in, tested on ext4 with a journal only (XFS not yet tested); see "New table files and your filesystem"
@@ -595,11 +551,13 @@ hash_ring:
     - "node1@node1:4433"
     - "node2@node2:4433"
     - "node3@node3:4433"
-  # Required when seed_nodes is set. Mapped form is recommended.
-  seed_fingerprints:
-    - "node1:4433=SHA256:<64 hex>"
-    - "node2:4433=SHA256:<64 hex>"
-    - "node3:4433=SHA256:<64 hex>"
+  # seed_fingerprints is removed: a start that sets it is refused.
+  # A node is admitted with 'join <node>@<host:port> --key-id <key id>' on a member.
+
+cluster:
+  # Optional, recommended on a node that is about to join: the identity a
+  # member prints at start-up. The node then refuses any other cluster.
+  # identity: "SHA256:<64 hex>"
 
 tls:
   mode: auto                   # the only mode in this version; any other value stops the server
@@ -661,7 +619,7 @@ tls.mode (HOARDDB_TLS_MODE) is "custom", but custom certificates are not availab
 ```
 
 Remove the setting to start. If you need to know what a node presents, read its fingerprint from the
-start-up log and pin it with `HOARDDB_SEED_FINGERPRINTS`, as described under "Seed pinning" above.
+start-up log (the `key_id` field of the `entry-ring node open` line, for a cluster node) and, to add the node to a cluster, give it to `join` as `--key-id` (see [Cluster mode](#cluster-mode)).
 
 ### Transport Details
 
@@ -680,7 +638,7 @@ with either, before it opens a port or touches the data directory, and the error
 names the setting and the fix:
 
 ```
-HOARDDB_REPLICATION_FACTOR=3 (server.replication_factor) selects the old replicated mode, which is no longer supported. To run a cluster, start the ring instead: set HOARDDB_CLUSTER_ENABLED=true; the first node lists nobody (or only itself) in HOARDDB_SEED_NODES, and each later node lists the nodes already in the cluster as <node-id>@<host:port>; HOARDDB_SEED_FINGERPRINTS holds one <node-id>=SHA256:<64 hex> entry per node listed ... (see Cluster mode). In the ring a database gets its copies from 'create database <name> { replication_factor: N }' ... The ring does not read the data the old mode wrote: it opens <data dir>/ring and leaves the old files alone. No command of this build moves that data into the ring: keep the old data directory untouched and start the ring in a fresh one. To run one node on fresh data, remove HOARDDB_REPLICATION_FACTOR and HOARDDB_SEED_NODES.
+HOARDDB_REPLICATION_FACTOR=3 (server.replication_factor) selects the old replicated mode, which is no longer supported. To run a cluster, start the ring instead: set HOARDDB_CLUSTER_ENABLED=true; the first node lists nobody (or only itself) in HOARDDB_SEED_NODES, and each later node lists the nodes already in the cluster as <node-id>@<host:port>; then run 'join <node-id>@<host:port> --key-id <key id>' on a member for each later node, with the key id that node prints at its start (see the Cluster mode section ...). In the ring a database gets its copies from 'create database <name> { replication_factor: N }' ... The ring does not read the data the old mode wrote: it opens <data dir>/ring and leaves the old files alone. No command of this build moves that data into the ring: keep the old data directory untouched and start the ring in a fresh one. To run one node on fresh data, remove HOARDDB_REPLICATION_FACTOR and HOARDDB_SEED_NODES.
 ```
 
 To run one node, remove both settings. To run a cluster, use [Cluster mode](#cluster-mode): the first node lists no seeds, later nodes list the nodes already in the cluster, and each pin is `<node-id>=SHA256:<64 hex>`.
@@ -768,6 +726,9 @@ Prometheus endpoint at `http://<listen>:9090/metrics` (when enabled).
 | `hoarddb_node_slots_retired` | gauge | Slots this node gave up, retired or retiring, whose range is kept until the deletion gate passes; one series per node, no label |
 | `hoarddb_node_seed_bytes_total` | counter | Bytes of seed chunks this node applied as a receiver since the process started; one series per node, no label |
 | `hoarddb_node_seed_retries_total` | counter | Seed pulls this node moved to another source or restarted on a fresh cut since the process started; one series per node, no label |
+| `hoarddb_document_cache_hits_total`, `hoarddb_document_cache_misses_total` | counter | Document reads the cache answered, and ones that read the store; present only when `HOARDDB_DOCUMENT_CACHE_MB` is set; one series per node, no label |
+| `hoarddb_document_cache_fills_refused_total`, `hoarddb_document_cache_invalidations_total`, `hoarddb_document_cache_downgrades_total`, `hoarddb_document_cache_evictions_total` | counter | Fills the cache refused because a write landed during the read; documents it dropped because a write changed them; documents that stopped answering reads of every field because a store field changed; documents evicted to stay within the budget |
+| `hoarddb_document_cache_bytes`, `hoarddb_document_cache_entries`, `hoarddb_document_cache_budget_bytes` | gauge | What the cache holds now (bytes charged, documents) and its budget |
 
 Which resource is red decides what to do, and for disk, adding a node is not the
 fix. None of the

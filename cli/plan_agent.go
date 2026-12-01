@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -123,7 +122,7 @@ func planSchemaJSON() []byte {
 	schema := schemaOf(reflect.TypeOf(PlanModel{}))
 	schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
 	schema["title"] = "hoarddb plan model file"
-	encoded, err := json.MarshalIndent(schema, "", "  ")
+	encoded, err := plainJSONIndent(schema, "", "  ")
 	if err != nil {
 		// Invariant: the schema holds only strings, booleans and maps, which always encode.
 		panic("plan schema is built from basic values and always encodes: " + err.Error())

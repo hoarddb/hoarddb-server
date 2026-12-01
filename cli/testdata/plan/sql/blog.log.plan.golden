@@ -1,0 +1,248 @@
+<!-- hoarddb-plan v1 -->
+# hoardDB plan
+
+A suggestion, not a change: nothing here was created, and you pick every structure.
+
+## 1. Inputs
+
+- source: sql; thresholds version 1
+- comments: documents not counted (a schema holds no rows; pass --counts for estimates)
+- page_views: documents not counted (a schema holds no rows; pass --counts for estimates)
+- post_tags: documents not counted (a schema holds no rows; pass --counts for estimates)
+- posts: documents not counted (a schema holds no rows; pass --counts for estimates)
+- tags: documents not counted (a schema holds no rows; pass --counts for estimates)
+- users: documents not counted (a schema holds no rows; pass --counts for estimates)
+- presence: a schema cannot measure it, so every field counts as present in every row and the sparse-field detector never fires
+- note: 2 tables of one shape (page_views_001, page_views_002) are read as one kind page_views
+- note: post_tags has the composite key (post_id, tag_id): the bucket needs one text key; join them in the export
+- note: posts.body may hold large bytes; a schema does not say how large
+- note: users.avatar may hold large bytes; a schema does not say how large
+- note: bigint unsigned columns can hold a value above 9223372036854775807, which does not fit the int type, and ingest refuses that row: comments.id, comments.post_id, comments.author_id, page_views_001.post_id, post_tags.post_id, posts.id, posts.author_id, users.id
+- note: 3 references are declared by a foreign key
+- note: references inferred from the column name, with no declared key: comments.post_id -> posts, page_views_001.post_id -> posts
+- note: columns named like a reference that name no table, so no reference is read: comments.author_id
+- note: post_tags is a link table of posts and tags
+- note: 1 view is read but not planned as kinds: recent_posts
+- note: statements not read: create trigger x1
+- note: data in the dump was skipped unread: 177 bytes
+- note: query log (MySQL general log): 123 statements read, 0 not understood (0.0 %), 4 housekeeping statements set aside
+- note: capture window: 2026-11-23 10:00:02 to 2026-11-23 10:02:18
+- trace: 8 lines
+
+## 2. Scorecard
+
+| # | Rule | Cell | Finding |
+| --- | --- | --- | --- |
+| 1 | dynamic filters | P | none found |
+| 2 | client sorting | P | none found |
+| 3 | non-reducible joins | P | none found |
+| 4 | permissions in the query | P | none found |
+| 5 | atomic multi-entity writes | P | none found |
+
+P is a pass, p is partial (admin surface only, or a sort that comes from a setting), F is a fail.
+
+Workload: of 111 understood statement executions in the log, 83.7 % are seeks or keyed batches, 0 % are merges or scatters, 16.2 % are scans and 0 % will not port (12 writes are set aside: they have no read to serve).
+
+### Verdict: yes
+
+#### Confidence and limits
+
+No rule found a trace line to count against.
+This verdict is built on what the inputs claim: the schema, and the statements in the log with how often each ran. It does not see which statements are on the admin surface (every shape counts as primary; mark an admin line in the saved model), the fans you supplied, or any query the log did not capture. A line left out can only make the verdict kinder.
+To change a verdict, change the design the trace describes and then update the trace. Editing a line to move a cell changes the claim, not the application.
+The log covers 2026-11-23 10:00:02 to 2026-11-23 10:02:18: a report that runs monthly, or a screen nobody opened in that window, is not in it, so its reads are missing and the verdict can only be kinder.
+
+## 3. Query reductions
+
+- child rows by parent key, ordered (trace line 2)
+  - source: `list comments by post_id sort created_at:asc`
+  - hoardDB: `db.Post["<id>"].Comments.list()  (fifoStore)`
+  - cost: seek
+- read across owners (trace line 3)
+  - source: `list posts by author_id sort created_at:desc`
+  - hoardDB: `db.Post.list({filter: {author_id: ...}})`
+  - cost: scan  needs indexes (not available yet)
+- key read (trace line 4)
+  - source: `get posts by _id`
+  - hoardDB: `db.Post["<id>"].get()`
+  - cost: seek
+- read across owners (trace line 5)
+  - source: `get users by email`
+  - hoardDB: `db.User.list({filter: {email: ...}})`
+  - cost: scan  needs indexes (not available yet)
+- child rows by parent key, ordered (trace line 6)
+  - source: `list post_tags by post_id`
+  - hoardDB: `db.Post["<id>"].PostTags.list()  (<store>)`
+  - cost: seek
+- join to a row by its primary key (trace line 7)
+  - source: `join post_tags to tags on tag_id`
+  - hoardDB: `keep the id; db.<Bucket>["<id>"].<Field>.list({expand: true})`
+  - cost: keyed batch  needs F6 (not available yet)
+
+## 4. Kinds and suggestions
+
+### PageView (from page_views; grade: shape)
+
+- [S1] page_views has a single-column key in the schema: the key
+
+### Post (from posts; grade: trace)
+
+- Comments is a store field (fifoStore; grade: trace), from comments
+  - [S1] comments has a single-column key in the schema: the key
+  - [S5] comments.post_id refers to posts (inferred from the column name)
+  - [T2] trace line 2 lists comments within one document of posts sorted created_at:asc
+- PostTags is a store field (order open: fifoStore or lifoStore or hashStore or btreeStore; grade: trace), from post_tags
+  - [S5] post_tags.post_id refers to posts (declared by a foreign key)
+  - [T2] trace line 6 lists post_tags within one document of posts, order not stated
+  - [S5] post_tags.tag_id refers to tags (declared by a foreign key)
+- [S1] posts has a single-column key in the schema: the key
+- [T1] trace line 4 reads posts by _id
+- [T6] trace line 3 reads posts by author_id: a read across owners, so a bucket
+- open choice: post_tags.order
+
+### Tag (from tags; grade: shape)
+
+- [S1] tags has a single-column key in the schema: the key
+- [S1] tags.name has a UNIQUE key in the schema: unique
+
+### User (from users; grade: trace)
+
+- [S1] users has a single-column key in the schema: the key
+- [S1] users.email has a UNIQUE key in the schema: unique
+- [T6] trace line 5 reads users by email: a read across owners, so a bucket
+
+## 4b. Source map
+
+Where each bucket and store field came from, and the statement shapes behind each decision, cut at 160 bytes.
+
+### PageView (tables: page_views_001, page_views_002)
+
+- key (_id) ← page_views_001, page_views_002.id
+
+### Post (tables: posts)
+
+- key (_id) ← posts.id
+- Comments (store field) ← comments (post_id → posts): `select * from comments where post_id = ? order by created_at asc limit ?` 60 executions
+- PostTags (store field) ← post_tags (post_id → posts): `select t.name from post_tags pt join tags t on t.id = pt.tag_id where pt.post_id = ?` 8 executions
+- key reads: `select * from posts where id = ?` 25 executions
+- reads across owners: `select * from posts where author_id = ? order by created_at desc limit ?` 12 executions
+
+### Tag (tables: tags)
+
+- key (_id) ← tags.id
+
+### User (tables: users)
+
+- key (_id) ← users.id
+- reads across owners: `select * from users where email = ?` 6 executions
+
+## 5. Will not port
+
+Nothing in the inputs is outside what hoardDB serves.
+
+## 6. Cost
+
+Computed from the formats, not measured. A bucket costs no file, descriptor, mapping or goroutine.
+
+| Design | Buckets | Store fields | Declaration bytes | Documents | Store elements | Keys per document |
+| --- | --- | --- | --- | --- | --- | --- |
+| Design A (as suggested) | 4 | 2 | 1796 | unknown | unknown | PageView 1+2+0, Post 1+4+0, Tag 1+1+0, User 1+5+0 |
+
+Design A (as suggested): reads that scan today or cannot be served: scan: get users by email (weight 6); scan: list posts by author_id sort created_at:desc (weight 12)
+
+## 7. HQL
+
+1 choice is open; this section has more than one statement for `Post`. Pick one.
+
+### PageView
+
+```text
+create bucket PageView { post_id int, seen_at datetime }
+```
+
+### Post
+
+```text
+create bucket Post { author_id int, title string, body string, created_at datetime, Comments fifoStore, PostTags fifoStore }
+-- not available yet: index Post.author_id (list filters scan)
+```
+
+### Post (PostTags as lifoStore)
+
+```text
+create bucket Post { author_id int, title string, body string, created_at datetime, Comments fifoStore, PostTags lifoStore }
+-- not available yet: index Post.author_id (list filters scan)
+```
+
+### Post (PostTags as hashStore)
+
+```text
+create bucket Post { author_id int, title string, body string, created_at datetime, Comments fifoStore, PostTags hashStore }
+-- not available yet: index Post.author_id (list filters scan)
+```
+
+### Post (PostTags as btreeStore)
+
+```text
+create bucket Post { author_id int, title string, body string, created_at datetime, Comments fifoStore, PostTags btreeStore }
+-- not available yet: index Post.author_id (list filters scan)
+```
+
+### Tag
+
+```text
+create bucket Tag { name string }
+-- not available yet: unique name (a unique field cannot be declared at create)
+```
+
+### User
+
+```text
+create bucket User { email string, name string, avatar binary, active bool, created_at datetime }
+-- not available yet: index User.email (list filters scan)
+-- not available yet: unique email (a unique field cannot be declared at create)
+```
+
+## Next
+
+1. In a hoardDB shell, pick a database: `create database app`, then `use app`.
+2. Run the statement you picked for each bucket.
+3. Loading is not one command for SQL data. `hoarddb ingest` reads BSON and JSON Lines and refuses a document with no `_id` or with a field the bucket did not declare, so export each table with its key as `_id` and its columns under the declared field names. Every value is exported as JSON text, so check the types against the statement.
+
+### PageView
+
+```sh
+mysql --default-character-set=utf8mb4 -B -N -r -e "SET time_zone = '+00:00'; SELECT JSON_OBJECT('_id', CONCAT_WS(':', 'page_views_001', \`id\`), 'post_id', \`post_id\`, 'seen_at', IF(\`seen_at\` IS NULL, NULL, JSON_OBJECT('\$date', DATE_FORMAT(\`seen_at\`, '%Y-%m-%dT%H:%i:%s.%fZ')))) FROM \`page_views_001\`" <db> > page_views.jsonl
+mysql --default-character-set=utf8mb4 -B -N -r -e "SET time_zone = '+00:00'; SELECT JSON_OBJECT('_id', CONCAT_WS(':', 'page_views_002', \`id\`), 'post_id', \`post_id\`, 'seen_at', IF(\`seen_at\` IS NULL, NULL, JSON_OBJECT('\$date', DATE_FORMAT(\`seen_at\`, '%Y-%m-%dT%H:%i:%s.%fZ')))) FROM \`page_views_002\`" <db> >> page_views.jsonl
+```
+
+PageView reads 2 tables whose keys overlap, so each _id is written as <table>:<key>
+
+### Post
+
+```sh
+mysql --default-character-set=utf8mb4 -B -N -r -e "SET time_zone = '+00:00'; SELECT JSON_OBJECT('_id', \`id\`, 'author_id', \`author_id\`, 'title', \`title\`, 'body', \`body\`, 'created_at', IF(\`created_at\` IS NULL, NULL, JSON_OBJECT('\$date', DATE_FORMAT(\`created_at\`, '%Y-%m-%dT%H:%i:%s.%fZ')))) FROM \`posts\`" <db> > posts.jsonl
+```
+
+### Tag
+
+```sh
+mysql --default-character-set=utf8mb4 -B -N -r -e "SET time_zone = '+00:00'; SELECT JSON_OBJECT('_id', \`id\`, 'name', \`name\`) FROM \`tags\`" <db> > tags.jsonl
+```
+
+### User
+
+```sh
+mysql --default-character-set=utf8mb4 -B -N -r -e "SET time_zone = '+00:00'; SELECT JSON_OBJECT('_id', \`id\`, 'email', \`email\`, 'name', \`name\`, 'active', IF(\`active\` IS NULL, NULL, IF(\`active\`, CAST('true' AS JSON), CAST('false' AS JSON))), 'created_at', IF(\`created_at\` IS NULL, NULL, JSON_OBJECT('\$date', DATE_FORMAT(\`created_at\`, '%Y-%m-%dT%H:%i:%s.%fZ')))) FROM \`users\`" <db> > users.jsonl
+```
+
+User.avatar is binary and is not exported: neither database writes bytes as JSON in a form ingest reads, so add it from your application
+
+Then load the files, one command each, with your connection flags added:
+
+- `hoarddb ingest page_views.jsonl --into app.PageView`
+- `hoarddb ingest posts.jsonl --into app.Post`
+- comments (comments.jsonl) has no ingest target: it becomes the Comments field of Post, and ingest loads documents into buckets, not elements into a store field. Add its elements from your application, or choose the design that makes it its own bucket and load it into that bucket
+- post_tags (post_tags.jsonl) has no ingest target: it becomes the PostTags field of Post, and ingest loads documents into buckets, not elements into a store field. Add its elements from your application, or choose the design that makes it its own bucket and load it into that bucket
+- `hoarddb ingest tags.jsonl --into app.Tag`
+- `hoarddb ingest users.jsonl --into app.User`

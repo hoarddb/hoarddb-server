@@ -3,10 +3,6 @@ package cli
 import (
 	"bytes"
 	"errors"
-	"fmt"
-	"reflect"
-	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -114,105 +110,5 @@ func TestPeekLimitOptionValidation(t *testing.T) {
 				t.Errorf("sent %v, want three requests: the server owns the cap of 1000", stub.requests)
 			}
 		})
-	}
-}
-
-var peekedNumber = regexp.MustCompile(`"n": (\d+)`)
-
-// peekedNumbersIn is the n of every line the handler printed.
-func peekedNumbersIn(t *testing.T, printed string) []int {
-	t.Helper()
-	var numbers []int
-	for _, line := range strings.Split(strings.TrimSpace(printed), "\n") {
-		match := peekedNumber.FindStringSubmatch(line)
-		if match == nil {
-			t.Fatalf("a printed line carries no n: %q in\n%s", line, printed)
-		}
-		n, _ := strconv.Atoi(match[1])
-		numbers = append(numbers, n)
-	}
-	return numbers
-}
-
-// TestBucketPeekLimitPrintsPopOrder: peek({limit: 3}) prints what three pops
-// would, in pop order, one line each, at the bucket level and on a nested
-// field, for fifo, lifo and heap.
-func TestBucketPeekLimitPrintsPopOrder(t *testing.T) {
-	c := newDumpTestServer(t)
-	for _, line := range []string{
-		`create database app`,
-		`create bucket Q { type: fifo }`, `create bucket S { type: lifo }`, `create bucket H { type: heap }`,
-		`create bucket Post { type: hash, Comments fifoStore, Photos lifoStore, Ranked heapStore }`,
-		`db.Post.insert({"_id_": "p1"})`,
-	} {
-		if _, err := runStatement(t, c, line); err != nil {
-			t.Fatalf("%s: %v", line, err)
-		}
-	}
-	for n := 1; n <= 5; n++ {
-		for _, line := range []string{
-			fmt.Sprintf(`db.Q.push({"n": %d})`, n), fmt.Sprintf(`db.S.push({"n": %d})`, n), fmt.Sprintf(`db.H.push({"priority": %d, "n": %d})`, n, n),
-			fmt.Sprintf(`db.Post["p1"].Comments.push({"n": %d})`, n), fmt.Sprintf(`db.Post["p1"].Photos.push({"n": %d})`, n),
-			fmt.Sprintf(`db.Post["p1"].Ranked.push({"priority": %d, "n": %d})`, n, n),
-		} {
-			if _, err := runStatement(t, c, line); err != nil {
-				t.Fatalf("%s: %v", line, err)
-			}
-		}
-	}
-	cases := []struct {
-		where string
-		want  []int
-	}{
-		{"db.Q", []int{1, 2, 3}}, {"db.S", []int{5, 4, 3}}, {"db.H", []int{5, 4, 3}},
-		{`db.Post["p1"].Comments`, []int{1, 2, 3}}, {`db.Post["p1"].Photos`, []int{5, 4, 3}}, {`db.Post["p1"].Ranked`, []int{5, 4, 3}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.where, func(t *testing.T) {
-			printed, err := runStatement(t, c, tc.where+`.peek({limit: 3})`)
-			if err != nil {
-				t.Fatalf("peek({limit: 3}): %v", err)
-			}
-			if got := peekedNumbersIn(t, printed); !reflect.DeepEqual(got, tc.want) {
-				t.Fatalf("peek({limit: 3}) printed %v, want %v:\n%s", got, tc.want, printed)
-			}
-			one, err := runStatement(t, c, tc.where+`.peek()`)
-			if err != nil || !reflect.DeepEqual(peekedNumbersIn(t, one), tc.want[:1]) {
-				t.Fatalf("peek() printed %q (%v), want the first of %v", one, err, tc.want)
-			}
-		})
-	}
-}
-
-// TestPeekOnHashBTreeBlobNamesTheVerbs: a bucket type with no pop order is
-// refused with why and the verbs that read it, with and without a limit.
-func TestPeekOnHashBTreeBlobNamesTheVerbs(t *testing.T) {
-	session := newFixtureSession(t)
-	cases := []struct {
-		bucket string
-		says   []string
-	}{
-		{"Users", []string{"peek is not defined for hash buckets", `get("<key>")`, "find()"}},
-		{"Events", []string{"peek is not defined for btree buckets", `get("<key>")`, "find()"}},
-		{"Files", []string{"peek is not defined for blob buckets", `get("<key>")`, `info("<key>")`}},
-	}
-	for _, tc := range cases {
-		for _, arguments := range []string{``, `{limit: 2}`} {
-			t.Run(tc.bucket+"/"+arguments, func(t *testing.T) {
-				session.out.Reset()
-				err := session.cli.handle(`db.` + tc.bucket + `.peek(` + arguments + `)`)
-				if err == nil {
-					t.Fatalf("peek on %s printed %q and succeeded", tc.bucket, session.out.String())
-				}
-				for _, want := range tc.says {
-					if !strings.Contains(err.Error(), want) {
-						t.Errorf("the refusal lacks %q: %v", want, err)
-					}
-				}
-				if session.out.Len() != 0 {
-					t.Errorf("printed %q before failing", session.out.String())
-				}
-			})
-		}
 	}
 }

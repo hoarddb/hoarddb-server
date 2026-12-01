@@ -28,8 +28,28 @@ func TestANodeThatBootstrappedAloneCannotBeJoined(t *testing.T) {
 		t.Fatalf("a fresh node was refused: %v", err)
 	}
 	reply.HoldsRaftState, reply.ClusterID = true, [16]byte{1}
-	if got, err := verifyIdentity(reply, 9, "n2", "h:2", [16]byte{1}); err != nil || !got.HoldsRaftState {
-		t.Fatalf("a returning member of this cluster was refused: %v", err)
+	if got, err := verifyIdentityAs(reply, 9, "n2", "h:2", [16]byte{1}, true); err != nil || !got.HoldsRaftState {
+		t.Fatalf("a registered node that holds this cluster's state was refused: %v", err)
+	}
+}
+
+// TestANodeWithNoRowThatHoldsThisClustersStateCannotBeJoined: [fourth security pass, S3: a node
+// with no row that holds Raft state and names this cluster holds a log no member of this cluster
+// gave it (a removed member's, at a term and state_seq of its choosing), so the join must refuse
+// it before AddJoiner and say to move its data directory aside]. Red while the unregistered case
+// refuses only a node that names no cluster.
+func TestANodeWithNoRowThatHoldsThisClustersStateCannotBeJoined(t *testing.T) {
+	reply := identityReplyFor("n2", "h:2")
+	reply.HoldsRaftState, reply.ClusterID = true, [16]byte{1}
+	_, err := verifyIdentity(reply, 9, "n2", "h:2", [16]byte{1})
+	var refusal *cluster.Error
+	if !errors.As(err, &refusal) || refusal.Code != cluster.CodeClusterMismatch {
+		t.Fatalf("a node with no row that holds this cluster's state: %v, want CLUSTER_MISMATCH", err)
+	}
+	for _, want := range []string{"holds Raft state of this cluster", "left from a join that did not finish", "Nothing was changed", "move its data directory", "'join n2@h:2 --key-id <key id>'"} {
+		if !strings.Contains(refusal.Message, want) {
+			t.Errorf("the refusal lacks %q:\n%s", want, refusal.Message)
+		}
 	}
 }
 
@@ -73,9 +93,10 @@ func TestAClientAddrOnAnotherHostIsRefusedByTheJoin(t *testing.T) {
 	}
 }
 
-// TestAnUnreachableIdentityNamesTheStandaloneAndWrongPinCause (I5, pi S10): a node started with no
-// seeds pins only its own key, so the leader's connection is refused at TLS before any reply exists;
-// the operator who sees "did not answer" is told that alternative too, and the fix.
+// TestAnUnreachableIdentityNamesTheStandaloneAndWrongPinCause (I5, pi S10): a node that belongs to
+// another cluster answers only that cluster's members, so the leader's connection is refused at TLS
+// before any reply exists; the operator who sees "did not answer" is told that alternative too, and
+// the fix.
 // [BREAK: drop the sentence from identityUnreachable]
 func TestAnUnreachableIdentityNamesTheStandaloneAndWrongPinCause(t *testing.T) {
 	err := identityUnreachable("n2", "h:2", errors.New("tls: bad certificate"))
@@ -83,7 +104,7 @@ func TestAnUnreachableIdentityNamesTheStandaloneAndWrongPinCause(t *testing.T) {
 	if !errors.As(err, &refusal) || refusal.Code != cluster.CodeUnavailable {
 		t.Fatalf("I5: %v", err)
 	}
-	for _, text := range []string{"hold a cluster of its own", "pinned to other keys", "before it can answer", "fresh data directory", "hash_ring.seed_fingerprints", "'join n2@h:2'", "tls: bad certificate"} {
+	for _, text := range []string{"belong to another cluster", "--cluster-identity", "before it can answer", "fresh data directory", "'join n2@h:2'", "tls: bad certificate"} {
 		if !strings.Contains(refusal.Message, text) {
 			t.Errorf("I5 lacks %q:\n%s", text, refusal.Message)
 		}

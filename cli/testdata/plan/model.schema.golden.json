@@ -6,6 +6,14 @@
       "description": "the application name, for the plan heading",
       "type": "string"
     },
+    "counted": {
+      "description": "source database only: the document counts were read, not left at 0",
+      "type": "boolean"
+    },
+    "dialect": {
+      "description": "for source sql: mysql or postgres, which picks the export commands in the plan",
+      "type": "string"
+    },
     "fans": {
       "description": "children per parent, such as containers per principal",
       "items": {
@@ -100,6 +108,10 @@
                   "description": "median size in bytes",
                   "type": "integer"
                 },
+                "column": {
+                  "description": "for source sql: the table column when the field is named differently, as _id is",
+                  "type": "string"
+                },
                 "distinct_permille": {
                   "description": "share of distinct values, 0 to 1000",
                   "type": "integer"
@@ -115,6 +127,10 @@
                   "additionalProperties": false,
                   "description": "the field holds the key of another kind",
                   "properties": {
+                    "evidence": {
+                      "description": "how the reference was found: declared, join or name",
+                      "type": "string"
+                    },
                     "resolve_permille": {
                       "type": "integer"
                     },
@@ -145,6 +161,13 @@
             },
             "type": "array"
           },
+          "files": {
+            "description": "the files the kind was read from, as given on the command line, so the plan can print the ingest command for each",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "indexes": {
             "description": "indexes the source declares, each a list of field names",
             "items": {
@@ -155,12 +178,26 @@
             },
             "type": "array"
           },
+          "key_columns": {
+            "description": "for source sql: the columns of a composite key, which the export joins into _id",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "name": {
             "type": "string"
           },
           "sampled": {
             "description": "documents the counts were taken from",
             "type": "integer"
+          },
+          "tables": {
+            "description": "for source sql: the tables this kind reads, more than one when numbered tables were grouped",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -197,8 +234,78 @@
       },
       "type": "array"
     },
+    "log": {
+      "additionalProperties": false,
+      "description": "for source sql: what the query log held, so the plan can say how much of it it understood",
+      "properties": {
+        "first": {
+          "description": "the earliest time in the log",
+          "type": "string"
+        },
+        "format": {
+          "description": "the log format read, such as MySQL general log",
+          "type": "string"
+        },
+        "housekeeping": {
+          "description": "executions of SET, SHOW, BEGIN and the like, set aside",
+          "type": "integer"
+        },
+        "last": {
+          "description": "the latest time in the log",
+          "type": "string"
+        },
+        "not_understood": {
+          "description": "executions the reader did not understand, by first keyword",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "executions": {
+                "type": "integer"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "label",
+              "executions"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "other_shapes": {
+          "description": "executions of statement shapes past the cap of distinct shapes",
+          "type": "integer"
+        },
+        "sessions": {
+          "description": "the log names the connection of each statement, so transactions are visible",
+          "type": "boolean"
+        },
+        "shape_cap": {
+          "description": "the cap of distinct shapes, named when it was reached",
+          "type": "integer"
+        },
+        "statements": {
+          "description": "executions of statements that read or write data, housekeeping not counted",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "format",
+        "statements"
+      ],
+      "type": "object"
+    },
+    "notes": {
+      "description": "what the producer read, skipped or inferred; printed under Inputs",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "source": {
-      "description": "dump, hand or agent",
+      "description": "dump, hand, agent, database or sql",
       "type": "string"
     },
     "trace": {
@@ -301,7 +408,7 @@
             "type": "string"
           },
           "order": {
-            "description": "for take: oldest, newest or priority:\u003cfield\u003e",
+            "description": "for take: oldest, newest or priority:<field>",
             "type": "string"
           },
           "sort": {
@@ -313,6 +420,10 @@
           },
           "sort_from": {
             "description": "who chooses the sort: client, fixed or setting",
+            "type": "string"
+          },
+          "statement": {
+            "description": "the normalised statement this line came from, with no literal values",
             "type": "string"
           },
           "substring": {

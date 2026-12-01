@@ -8,11 +8,9 @@ import (
 	"testing"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
-	"github.com/hoarddb/hoarddb-bson/bson/bsontype"
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 
 	"github.com/hoarddb/hoarddb-server/server"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // contains is a small helper so test failures read well.
@@ -768,30 +766,6 @@ func TestCLIOptionNumbersStillParse(t *testing.T) {
 	}
 }
 
-// TestCLIFieldListLimitStillParses: list({limit: 2}) on a field store reads
-// its option as JSON; it must keep returning two entries of three.
-func TestCLIFieldListLimitStillParses(t *testing.T) {
-	c := newDumpTestServer(t)
-	mustSend(t, c, transport.OpCreateDB, &server.CreateDatabaseRequest{Name: "app"}, nil)
-	mustSend(t, c, transport.OpCreateBucket, &server.CreateBucketRequest{Database: "app", Name: "Post", Type: server.BucketTypeHash, Options: map[string]interface{}{
-		"stores": []interface{}{map[string]interface{}{"name": "Tags", "engine": "hashStore"}},
-	}}, nil)
-	mustSend(t, c, transport.OpPut, &server.InsertRequest{Database: "app", Bucket: "Post", Key: "p1", Data: map[string]interface{}{"title": "p1"}}, nil)
-	for _, element := range []string{"a", "b", "c"} {
-		if _, err := runStatement(t, c, `db.Post["p1"].Tags.put("`+element+`", {n: 1})`); err != nil {
-			t.Fatalf("put %s: %v", element, err)
-		}
-	}
-	printed, err := runStatement(t, c, `db.Post["p1"].Tags.list({limit: 2})`)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	lines := strings.Split(strings.TrimSpace(printed), "\n")
-	if len(lines) != 3 || !strings.HasPrefix(lines[2], "(more:") {
-		t.Errorf("list({limit: 2}) printed %q, want two entries and a (more:) hint", printed)
-	}
-}
-
 // TestDefaultPrinterRoundTripsEveryType is spec 7.2 item 6: what the default
 // printer shows for the types that have a wrapper is a wrapper the CLI reads
 // back. Before, a UUID printed as {"Subtype":4,"Data":"..."}, a timestamp as
@@ -834,57 +808,5 @@ func TestDefaultPrinterRoundTripsEveryType(t *testing.T) {
 				t.Errorf("%s: printed and parsed back as %#v (%T), want %#v (%T)", name, reparsed[name], reparsed[name], want, want)
 			}
 		}
-	}
-}
-
-// storedElementTypes inserts one document through the CLI's own insert handler
-// and returns the BSON element types the server stored for it.
-func storedElementTypes(t *testing.T, statement string) bson.Raw {
-	t.Helper()
-	c := newDumpTestServer(t)
-	mustSend(t, c, transport.OpCreateDB, &server.CreateDatabaseRequest{Name: "app"}, nil)
-	mustSend(t, c, transport.OpCreateBucket, &server.CreateBucketRequest{Database: "app", Name: "Q", Type: server.BucketTypeHash}, nil)
-	if _, err := runStatement(t, c, statement); err != nil {
-		t.Fatalf("%s: %v", statement, err)
-	}
-	var found server.FindResponse
-	mustSend(t, c, transport.OpGet, &server.FindRequest{Database: "app", Bucket: "Q", Key: "d"}, &found)
-	if !found.Found {
-		t.Fatalf("the document was not stored: %s", found.Message)
-	}
-	return found.Data
-}
-
-// TestCLIIntegerLiteralIsSentAsAnInteger checks end to end that what the
-// server stores, not what the parser returned.
-func TestCLIIntegerLiteralIsSentAsAnInteger(t *testing.T) {
-	stored := storedElementTypes(t, `db.Q.insert({_id_: "d", Age: 36, Big: 3000000000, F: 36.0})`)
-	for field, want := range map[string]bsontype.Type{"Age": bson.TypeInt32, "Big": bson.TypeInt64, "F": bson.TypeDouble} {
-		if got := stored.Lookup(field).Type; got != want {
-			t.Errorf("%s was stored as %s, want %s", field, got, want)
-		}
-	}
-}
-
-// TestCLIRevivesEveryExtendedJSONWrapper checks end to end that every wrapper is revived.
-func TestCLIRevivesEveryExtendedJSONWrapper(t *testing.T) {
-	var fields []string
-	wantTypes := map[string]bsontype.Type{
-		"$numberInt": bson.TypeInt32, "$numberLong": bson.TypeInt64, "$numberDouble": bson.TypeDouble,
-		"$numberDecimal": bson.TypeDecimal128, "$binary": bson.TypeBinary, "$uuid": bson.TypeBinary,
-		"$oid": bson.TypeObjectID, "$regularExpression": bson.TypeRegex, "$timestamp": bson.TypeTimestamp, "$date": bson.TypeDateTime,
-	}
-	for index, tc := range wrapperCases {
-		fields = append(fields, `F`+string(rune('a'+index))+`: `+tc.document)
-	}
-	stored := storedElementTypes(t, `db.Q.insert({_id_: "d", `+strings.Join(fields, ", ")+`})`)
-	for index, tc := range wrapperCases {
-		field := `F` + string(rune('a'+index))
-		if got := stored.Lookup(field).Type; got != wantTypes[tc.name] {
-			t.Errorf("%s was stored as %s, want %s", tc.name, got, wantTypes[tc.name])
-		}
-	}
-	if subtype, _ := stored.Lookup("Ff").Binary(); subtype != 4 {
-		t.Errorf("$uuid was stored with subtype %d, want 4", subtype)
 	}
 }

@@ -3,15 +3,15 @@
 `hoarddb dump` writes **one file** for the session's view of the database: every
 database, bucket, entity and store element the session may see. On a cluster it reads every
 member, because each member answers only for the data it owns (see
-[Dump a cluster](#dump-a-cluster)). Blob payloads, users,
-roles and the other items listed under [What a dump guarantees](#what-a-dump-guarantees)
-are not in it. It runs while the database keeps serving: it takes no lock
+[Dump a cluster](#dump-a-cluster)). Users, roles and the other items listed under
+[What a dump guarantees](#what-a-dump-guarantees) are not in it, and the file itself lists
+what it left out (see [What the file says it left out](#what-the-file-says-it-left-out)). It runs while the database keeps serving: it takes no lock
 and blocks no write. It is **not a point-in-time copy** — stop the writers first if you
 need the file to be one moment. A dump run by a user who is not root holds only what that
 user may see; the file records the user in its header, and the end of the run says so.
 
 `hoarddb restore` puts a dump back into a ring that does not hold the database yet.
-Users, roles and blob payloads are not in a dump, so they are not restored either;
+Users and roles are not in a dump, so they are not restored either;
 [Restore a dump](#restore-a-dump) covers what a restore does carry and where it stops.
 
 ## Take a dump
@@ -23,16 +23,21 @@ $ hoarddb dump --out app.hoarddump
 Dumping while the database stays online. This dump is not a point-in-time copy: each entity is read once, entities are read at different moments, and an entity that is written to while it is read can be saved half-updated. For a copy of one moment, stop the writers (or dump during a quiet period) first.
 Dumped what user "root" may see. Databases that user may not see are not in this file.
 Done: app.hoarddump, 3 entities, 0 elements. This dump is not a point-in-time copy (see the start of this output); if writers were active, it may mix moments.
+Left out of this file:
+  users: User accounts are not in this file: this version of hoarddb does not dump them. Create the accounts again on the target cluster after the restore.
 ```
 
-The first and last lines say what the file is not. Every line goes to standard error, so
-`--json` can print its one object on standard output for a script.
+The first line and the `Done:` line say what the file is not; the list after it says what the
+file left out. Every line goes to standard error, so `--json` can print its one object on
+standard output for a script.
 
 Check the file before you rely on it, with no server involved:
 
 ```sh
 $ hoarddb restore app.hoarddump --verify
 This dump was taken online and is not a point-in-time copy: entities were read at different moments, and an entity written to during the dump may be half-updated.
+Left out of this file when it was dumped:
+  users: User accounts are not in this file: this version of hoarddb does not dump them. Create the accounts again on the target cluster after the restore.
 Verified app.hoarddump: databases 1, buckets 1, entities 3, elements 0
 ```
 
@@ -92,11 +97,77 @@ password.
 >
 > **How to get a copy of one moment.** Stop the writers (or take the dump during a quiet period when nothing writes), then run `hoarddb dump`. With no writes during the run, the file is exactly the database as it was.
 >
-> **Queue messages that are claimed or dead-lettered are not included in a dump.** A message a consumer has claimed and not yet acknowledged, and a message that was dead-lettered after five failed deliveries, are not in the file, and the dump cannot tell how many there were; it says so at its end whenever it holds a queue (`fifoStore` or `lifoStore`) field, and restore says so too. To include claimed messages, stop the consumers or let them acknowledge or release their messages, then dump; if a consumer died holding a lease, a claim or an acknowledgement on that queue returns its messages after the lease runs out (a message on its fifth return goes to the dead letters instead), and waiting alone does not. Dead-lettered messages cannot be included, listed or cleared. A dump exits 0 when it wrote a whole file; the exit code says nothing about queue messages or about writes during the dump.
+> **Queue messages under a lease, and dead-lettered messages, are not carried by an ordinary dump; `--settle-queues` returns the ones whose lease has run out.** A message a consumer has claimed and not yet acknowledged is under a lease and is not in a list of the queue; a message that was dead-lettered after five failed deliveries is gone from it. The dump cannot tell how many there were: it says so at its end whenever it holds a queue (`fifoStore` or `lifoStore`) field, and restore says so too. For an upgrade run, stop the consumers, wait out the longest lease (30 seconds unless the consumer asked for another), and add `--settle-queues`. The dump then gives every lease that has run out back to its queue, in its own position, before it reads the queue, so those messages are normally in the file, and some may still be missing (see "What it cannot prove" below). A message on its fifth return goes to the dead letters instead, and dead-lettered messages cannot be included, listed or cleared: handle them before you dump.
 >
-> **What a dump does not contain.** Users, roles, blob payloads, aggregate values, the dedupe window, claimed and dead-lettered queue messages, data in a node's earlier single-node store, and anything the user who ran it may not see.
+> `--settle-queues` writes to the ring: it needs the writer role on every database it dumps (a reader is refused by name and nothing is written to the file), and it costs one replicated write per queue field of every entity per round, whether or not the field holds a lease, because a lease cannot be seen. It stops on a field when one more round returns nothing, when the field's count falls (a consumer or a writer is running, or elements expired) or after 1,000 rounds; the last two put the field under `queue-changed` in the list below. What it cannot prove: a lease whose messages are all on their fifth return is dead-lettered by the round that meets it, so the count does not move and the loop can stop with a returnable lease still waiting behind it. The cost is measured in "What settling costs" below. It is for an upgrade run, not for nightly backups; without the flag the dump stays read-only. A dump exits 0 when it wrote a whole file; the exit code says nothing about queue messages or about writes during the dump.
+>
+> **What a dump does not contain.** Users, roles, aggregate values (a restore's own writes rebuild them), the dedupe window, claimed and dead-lettered queue messages, data in a node's earlier single-node store, and anything the user who ran it may not see. A `blobStore` field is carried as a declaration: the ring takes no blob payload today, so there is none to carry.
 >
 > Dump is read-only: it takes no lock and no pin, so it never blocks a write or a membership change.
+
+## What settling costs
+
+`--settle-queues` writes once to every queue field of every entity per round, so its time grows with
+the number of entities and queue fields, not with the number of messages. Measured with 10,000
+entities of two queue fields each (a `fifoStore` and a `lifoStore`, no lease, so one round per
+field), on a test VM with disk storage, the members of the three-member run all on that one VM:
+
+| Layout | One ack, p50 / p99 | `dump --parallel 1` | `dump --parallel 8` | Same dump without the flag |
+| --- | --- | --- | --- | --- |
+| One node, one copy | 6.7 ms / 16 ms | 154 s | 82 s | 1.7 s |
+| Three members, three copies | 15 ms / 31 ms | 345 s | 313 s | 3.4 s |
+
+Extrapolated to 1,000,000 entities with two queue fields each, the same rates give about 4.3 hours
+(one node, `--parallel 1`) and 2.3 hours (`--parallel 8`), and for three members at three copies
+about 9.6 hours (`--parallel 1`) and 8.7 hours (`--parallel 8`). More readers help little, because
+each write waits for the replicas to confirm it. Members on separate machines add network time to
+every ack. Plan an upgrade run of that size as a night's work, or dump with `--db` one database at a
+time. A dump without the flag takes minutes at the same size (170 and 340 seconds at the rates above), because it only reads.
+
+## What the file says it left out
+
+A dump knows some things it did not carry, and it writes them into the file itself, so
+every restore of the file says them again. At its end the dump prints the list:
+
+```text
+Left out of this file:
+  queue-messages: Queue messages that are claimed or dead-lettered are not included in this dump. To include a claimed message, let its consumer acknowledge or release it before you dump. (app.Orders)
+  users: User accounts are not in this file: this version of hoarddb does not dump them. Create the accounts again on the target cluster after the restore.
+```
+
+Each line names what was left out, why, what to do, and up to five of the places (a
+bucket, or a node), then `and N more`. The file keeps up to 100 places per line and counts
+the rest. A dump that left nothing out prints `Nothing this session could read was left out.`
+The entries are:
+
+| Entry | When |
+|---|---|
+| `queue-messages` | The file holds a bucket with a `fifoStore` or `lifoStore` field: messages under a lease and dead-lettered messages may exist and are not in it. With `--settle-queues`, the messages whose lease had run out are given back and are usually in it, but some may be missing (the loop can stop early), and messages under a lease that had not run out and dead letters are not. |
+| `queue-changed` | `--settle-queues` saw a queue field's count fall, or still rising after 1,000 rounds: a consumer or a writer is running, or elements expired. The fields are named. |
+| `dead-link` | A field links to a bucket that no longer exists (or that the session may not see). Restore creates the field without its link. |
+| `users` | A whole dump (no `--db`, no `--bucket`): the accounts are not in the file. |
+| `dropped-bucket` | A bucket was being dropped, or was dropped while the dump read it. |
+| `earlier-store` | `--leave-legacy-store-data` was given and a node holds data in its earlier single-node store. |
+
+`restore` and `restore --verify` print the list under `Left out of this file when it was
+dumped:` before they contact any server, and `restore` prints it again after its closing
+line; `--json` carries it as `left_out`.
+
+### Dump format 2
+
+This release writes dump format 2: format 1 (what 1.1.0 and 1.1.1 write) plus records that
+name the members the file was read from and hold the list above. `restore` reads both. A
+file of format 1 has no list, and restore says `This file is dump format 1: it holds no user
+accounts and no list of what it left out.` The `restore` of 1.1.0 and 1.1.1 does not read
+format 2; given such a file, it prints:
+
+```text
+This dump is format version 2 and this version of hoarddb reads version 1. Use the hoarddb that wrote it, or take a new dump with this version.
+```
+
+When this release's `dump` meets a server that does not know a request it needs (a server
+of another release), it stops with exit `2`, writes no file, and names the request and the
+release the server runs.
 
 ## Flags
 
@@ -106,7 +177,7 @@ password.
 | `--db <name>` | Dump only this database. Repeat for more than one. |
 | `--bucket <name>` | Dump only this bucket. Needs exactly one `--db`. |
 | `--parallel <n>` | How many entities of a bucket are read at once, from 1 to 64. Default 8. For a database nobody writes to, the file is the same whatever the number; `--parallel 1` reads one entity at a time. One reader holds up to about 170 MiB with maximum-size elements (measured), and the total is not linear in the number; see [Memory, speed and `--parallel`](#memory-speed-and---parallel). |
-| `--json` | Print one JSON object to standard output after the text report: the file, the four counts, the consistency word and statement, whether queue messages were left out, and the lines about data in a node's earlier store (`earlier_store_left_out`). |
+| `--json` | Print one JSON object to standard output after the text report: the file, the four counts, the consistency word and statement, `users` (what became of the accounts), `left_out` (the list the file holds), whether queue messages were left out, and the lines about data in a node's earlier store (`earlier_store_left_out`). |
 | `--member <node id>=<host:port>` | The client address of a cluster member that publishes none. Repeat for each such member. |
 | `--leave-legacy-store-data` | Dump the ring even when a node also holds data in its earlier single-node store, which the file does not carry; see [Data in a node's earlier store](#data-in-a-nodes-earlier-store). |
 | `--address`, `--user`, `--password`, `--fingerprint`, `--insecure` | The connection, as [Get started](getting-started.md#connect-the-cli) shows. On a cluster, repeat `--fingerprint` once for each member. |
@@ -154,8 +225,9 @@ These lines go to standard error and do not change the exit code.
 
 ## Data in a node's earlier store
 
-Programs that use the earlier driver interface (the public Node and Python drivers, the Go
-driver's root package) write to a store on each node that the ring does not read. **That data
+Programs that used the earlier driver interface (the public Node and Python drivers, the Go
+driver's root package) wrote to a store on each node that the ring does not read; a ring node
+now refuses those opcodes, but data written before stays there. **That data
 is not part of a ring dump: dump and restore do not carry it.** Before it writes anything,
 the dump asks every member whether it holds such buckets, and if one does (or cannot say), it
 refuses with exit `2`, names the nodes, and names the flag that goes on:
@@ -235,6 +307,8 @@ run before it writes anything, and the refusal names the two ways forward:
 ```sh
 $ hoarddb restore app.hoarddump
 This dump was taken online and is not a point-in-time copy: entities were read at different moments, and an entity written to during the dump may be half-updated.
+Left out of this file when it was dumped:
+  users: User accounts are not in this file: this version of hoarddb does not dump them. Create the accounts again on the target cluster after the restore.
 Restore refused: database "app" already holds 1 bucket (users), and restore never merges into existing data. Nothing was written.
 Restore into a new name:  hoarddb restore app.hoarddump --db app --as app_restored
 Or empty "app" first, then wait until 'show buckets in app' lists nothing:  drop bucket users in app
@@ -247,13 +321,15 @@ under another name leaves the original database alone:
 ```sh
 $ hoarddb restore app.hoarddump --db app --as app_restored
 This dump was taken online and is not a point-in-time copy: entities were read at different moments, and an entity written to during the dump may be half-updated.
+Left out of this file when it was dumped:
+  users: User accounts are not in this file: this version of hoarddb does not dump them. Create the accounts again on the target cluster after the restore.
 Restoring database app from app.hoarddump: databases 1, buckets 1, entities 3, elements 0
 Restored app_restored.users: 3 entities, 0 elements
 Restored app.hoarddump: databases 1, buckets 1, entities 3, elements 0 in <time>.
 ```
 
 Every line goes to standard error, so `--json` can print its one object on standard output.
-The line after these names the engine the restore wrote to.
+The list of what the file left out is printed again after the closing line.
 
 ### What restore does
 
@@ -276,8 +352,8 @@ The line after these names the engine the restore wrote to.
 3. It recreates each database and bucket with the same fields in the same order, then puts
    back every entity and every store element in the store's own order, so a fifo or lifo pops
    in its original order. It confirms each document's insert before it pushes into it.
-   Aggregates are declared again and rebuild on the server; the run says how many are
-   rebuilding.
+   Aggregates are declared again, and the restore's own writes maintain them, so their values
+   are whole when the run ends.
 4. It prints one line per bucket and a summary.
 
 Restore needs a session that may create databases and buckets and write to them; a refusal
@@ -293,10 +369,8 @@ to one in b, and b holds one linked to one in a) are created together, then ever
 bucket of theirs in one order, targets first, and only then is anything filled. It refuses,
 before anything is created:
 
-- A link to a bucket that was dropped before the dump, shown as `#<number>`. Fix the field on the
-  source, for example with `alter bucket Post in app { drop Author }`, take a new dump, and
-  restore that.
-- A link to a bucket that is not in the dump and not on the target ring. A target on the
+- A link to a bucket that is not in the dump, not reported by the dump as a dead link, and not on
+  the target ring. A target on the
   ring is checked by name only: restore checks nothing about its fields or documents.
 - Buckets that link to each other in a circle. The ring cannot make one, so a dump the ring
   wrote never holds it.
@@ -307,6 +381,38 @@ and restores it whole. With `--db`, a database whose links point into a database
 on the ring is refused, so databases that link into each other cannot be restored one at a
 time; `--db a` alone works when nothing in `a` links out. A link from the selected database
 into one that is already on the ring is fine.
+
+### Large documents
+
+A page of `list` holds at most 16 MiB of documents, and a ring node takes at most about 15.9 MiB
+(16 MiB less 64 KiB) in one write, so a document is under the page size when it is written; a
+document can grow past it later (an update that adds to a field) and two large documents do not
+fit one page. When the ring refuses a page of the dump because its first document alone is over
+the page (`RESULT_TOO_LARGE`), `dump` lists the same page again with only the ids, reads each document
+by key, writes it as any other and goes on with full pages. `restore` sends such a document on
+its own. A document whose own read is refused as too large cannot be in a dump: the run stops with
+`Document "<id>" of <db>.<bucket> cannot be read in one frame, so the dump cannot carry it. Shrink
+or delete that document, then dump again.`, exit 2 and no file, so a document is never left out
+silently.
+
+### Links whose bucket was dropped
+
+A field can still be `of` a bucket that was dropped, and 1.1 has no statement that removes the link
+from the field. The dump writes such a field as it is and lists it under `dead-link` (a field whose
+link `describe bucket` prints as `<unavailable>`, or whose target the ring no longer describes).
+`restore --verify` runs restore's link check with no server, so `Verified` means restore will not
+refuse the file for a link, apart from what the target holds (a link to a database that is not in the file is checked against the target ring only when you restore). `restore` creates each of those fields with the same store type and no
+link, restores its elements as written, and prints one line for it:
+
+```text
+Bucket "Room" field "Members" of database "lnk" was created without its link: the bucket it linked to was gone (or hidden from the session that dumped it) when the dump was taken. Its elements are restored as written.
+```
+
+`--json` counts them as `links_dropped`. A dump of one bucket (`--db app --bucket Room`) whose fields link
+to buckets it leaves out prints a line for each of the first five, because restore refuses such a file
+(a link to a bucket that is not in the file): dump the whole database instead. No stored element is lost; the restored declaration differs
+from the source by a link that pointed nowhere. A session that may not describe a bucket sees its
+links as `<unavailable>` too, so dump as a user who may see every database if a live link must stay.
 
 With `--as`, a link written `<Database>.<Bucket>` that names the renamed database follows the
 new name.
@@ -324,9 +430,11 @@ new name.
 | `--address`, `--user`, `--password`, `--fingerprint`, `--insecure` | The connection, as [Get started](getting-started.md#connect-the-cli) shows. On a cluster, repeat `--fingerprint` once for each member. |
 
 The object of a completed restore holds `file`, `databases`, `buckets`, `entities`,
-`elements`, `blob_fields_left_empty`, `aggregates_rebuilding` and `consistency` (its `word`
-and `statement`); when the file has a queue field it adds `queue_messages_left_out` and
-`queue_messages_left_out_text`. A run that failed prints `error`, `exit` and `state`, which
+`elements`, `blob_fields_left_empty` (always 0 for a dump of this release), `aggregates_rebuilding`
+(the number of aggregates declared; the name is kept for scripts, and nothing is rebuilding
+when the run ends), `consistency` (its `word` and `statement`) and `left_out` (the file's
+list, empty for a file of format 1); when the file has a queue field it adds
+`queue_messages_left_out` and `queue_messages_left_out_text`. A run that failed prints `error`, `exit` and `state`, which
 is what it left behind.
 
 ### When a restore stops
@@ -373,11 +481,13 @@ Restore never exits `3`.
 
 - **Users and roles.** A dump holds neither; create them on the target before or after the
   restore.
-- **Blob payloads.** The blob field is re-created empty, and the run prints `Bucket <db>.<bucket> field <field> (blobStore): payloads are not in a dump, so this field restored empty.` once
-  per field.
-- **Aggregate values.** They are rebuilt from the documents.
-- **Claimed and dead-lettered queue messages.** When the file has a queue field, restore
-  prints: `Queue messages that were claimed or dead-lettered when the dump ran are not in this file, so they are not restored.`
+- **Aggregate values.** The restore's own writes rebuild them from the documents.
+- **Queue messages under a lease, and dead-lettered ones.** Without `--settle-queues` they are in
+  the file's list as `queue-messages`, which restore prints; with it, the ones whose lease had run
+  out are given back and may be missing. A file of format 1 has no list; for it, restore
+  prints `Queue messages that were claimed or dead-lettered when the dump ran are not in this file, so they are not restored.`
+- **Blob payloads of a format 1 file.** A file written by 1.1.0 or 1.1.1 named its
+  `blobStore` fields as left empty, and its restore still prints `Bucket <db>.<bucket> field <field> (blobStore): payloads are not in a dump, so this field restored empty.` once per field.
 - **The dedupe window.** It is not in a dump.
 - **Anything the user who ran the dump could not see.**
 
@@ -403,8 +513,6 @@ A restore is not one moment either: it carries the dump's own statement forward.
   and refused if it holds a bucket the restore did not make; a writer that adds one after
   that read is not noticed, as for any database.
 - Restore keeps one record in memory for each bucket that declares or is the target of a
-  link: about 0.6 KB for a bucket of two fields and about 0.9 KB for eight, growing with the
-  number of fields (about 60 MiB and 90 MiB at 100,000 such buckets; measured on one host by
-  an opt-in test). It creates those buckets
-  before it fills any, so a restore killed with a million linked buckets leaves a million
-  empty buckets to drop.
+  link, so its memory grows with the number of buckets a restore creates. It creates those
+  buckets before it fills any, so a restore killed with a million linked buckets leaves a
+  million empty buckets to drop.

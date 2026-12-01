@@ -423,9 +423,10 @@ func TestASeedingNodeIsRefusedReason4AndANonHolderReason3(t *testing.T) {
 }
 
 // TestTheFifthIncomingSeedGetsBusyWithRetryAfter: incoming_seeds_max pins at once; the next
-// registration is told when to come back, and a known seed_id is never busy.
+// registration is told how long until the oldest place frees, and a known seed_id is never
+// busy.
 func TestTheFifthIncomingSeedGetsBusyWithRetryAfter(t *testing.T) {
-	rig := newT2Rig(t, SeedOptions{IncomingMax: 4, BusyRetryAfter: 1500 * time.Millisecond})
+	rig := newT2Rig(t, SeedOptions{IncomingMax: 4, ResumeHold: 25 * time.Second, BusyRetryAfter: 1500 * time.Millisecond})
 	// Four different receivers: one receiver has one pin per pair (SPEC-GAP T3-8).
 	for n := byte(1); n <= 4; n++ {
 		rig.mustAccept(rig.register(fmt.Sprintf("r%d", n), t2ID(n), 0, nil))
@@ -435,8 +436,8 @@ func TestTheFifthIncomingSeedGetsBusyWithRetryAfter(t *testing.T) {
 		t.Fatalf("the fifth seed got %s, want SEED_BUSY", rig.describe(busy))
 	}
 	msg, err := transport.DecodeSeedBusy(payloadOf(*busy))
-	if err != nil || msg.RetryAfterMs != 1500 {
-		t.Fatalf("SEED_BUSY retryAfterMs %d (err %v), want 1500", msg.RetryAfterMs, err)
+	if want := uint32((25 * time.Second).Milliseconds()); err != nil || msg.RetryAfterMs != want {
+		t.Fatalf("SEED_BUSY retryAfterMs %d (err %v), want %d: the time left of the oldest place's hold", msg.RetryAfterMs, err, want)
 	}
 	if rig.src.Pins() != 4 || rig.kv.open.Load() != 4 {
 		t.Errorf("a busy answer changed the pins: %d pins, %d snapshots", rig.src.Pins(), rig.kv.open.Load())

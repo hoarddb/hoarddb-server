@@ -92,6 +92,10 @@ type Config struct {
 	// Floor is the node's log-floor tracker (store-vouched-cut-spec.md §3.6): a step to a pair
 	// with no log cursor registers a hold in it before it appends. Nil registers none.
 	Floor *logFloor
+	// PairReset is told, under the pair's lock, of every pair whose state a fresh attempt replaced
+	// with the zero Pair, so whatever marked the old state forgets it (PairOwnership.Forget,
+	// BUG-0974). Nil tells nobody.
+	PairReset func(slot uint16, dbID uint64)
 }
 
 // reconcilePair is one held (slot, database): the lifecycle machine, the
@@ -238,6 +242,20 @@ func (r *Reconciler) needLoaded(what string) error {
 // caller must not hold it. The new state is staged on a copy and installed only
 // after the commit succeeds; a failed commit leaves the pair as it was.
 func (r *Reconciler) Feed(slot uint16, dbID uint64, ev machine.SlotEvent) (machine.SlotAction, error) {
+	return r.feed(slot, dbID, ev, false)
+}
+
+// FeedUnsynced is Feed whose commit is not synced: the record is in the store and in memory,
+// and it is durable only once the caller has synced the store. It is for a caller that feeds
+// the same step to a group of pairs and syncs once for all of them (the retire gate), and that
+// caller must sync before it acts on any action that needs the record durable: RetireStarted's
+// before the first delete. A power cut before that sync reopens each record at its earlier
+// state, from which the step is simply taken again (vouched cut I-1).
+func (r *Reconciler) FeedUnsynced(slot uint16, dbID uint64, ev machine.SlotEvent) (machine.SlotAction, error) {
+	return r.feed(slot, dbID, ev, true)
+}
+
+func (r *Reconciler) feed(slot uint16, dbID uint64, ev machine.SlotEvent, unsynced bool) (machine.SlotAction, error) {
 	if err := r.needLoaded("Feed"); err != nil {
 		return machine.SlotAction{}, err
 	}
@@ -252,7 +270,7 @@ func (r *Reconciler) Feed(slot uint16, dbID uint64, ev machine.SlotEvent) (machi
 		}
 		sp := r.stageFrom(key, shared)
 		w := r.newWriter()
-		w.inline = shared
+		w.inline, w.unsynced = shared, unsynced
 		defer w.abort()
 		staged := sp.p.slot.Apply(ev)
 		if err = r.settle(w, key, sp, staged); err != nil {
@@ -531,7 +549,8 @@ func (r *Reconciler) feedSeedLocked(key reconcileKey, shared *cluster.Pair, req 
 // still syncs before its registration (Puller.resetRange). Every other event, a restart's fresh
 // attempt, a redirect and the ready record among them, keeps its synced commit
 // (TestASeedRestartAndARedirectAreCommittedWithASync, seeding-speed-note.md). Retire events do
-// not come here: they go through Reconciler.Feed, whose commits are all synced.
+// not come here: they go through Reconciler.Feed, or through FeedUnsynced from the retire gate,
+// which syncs once for a group of pairs before it acts (gateDriver.retireGroup).
 func seedStepCommitsUnsynced(event machine.SeedEvent, out machine.SeedOutcome) bool {
 	if out.Restart != 0 {
 		return false
@@ -1413,7 +1432,7 @@ func (r *Reconciler) freshAttempt(sp *stagedPair) {
 	p.seed = nil
 	// The range is about to be reset, so the pair claims no position and no
 	// ordinal; the zero value is installed with the record.
-	sp.shared, sp.setShared = cluster.Pair{}, true
+	sp.shared, sp.setShared, sp.reset = cluster.Pair{}, true, true
 }
 
 // interimReady makes the staged absent pair ready with the interim's signature: a zero cut,
@@ -1506,6 +1525,7 @@ type stagedPair struct {
 	p         reconcilePair
 	shared    cluster.Pair
 	setShared bool // shared replaces the pair-set state at install
+	reset     bool // shared is a fresh attempt's zero Pair, which drops every flag
 }
 
 // stageFrom copies the pair's confirmed state. mu and the pair lock are held.
@@ -1555,9 +1575,30 @@ func (r *Reconciler) installLocked(key reconcileKey, sp *stagedPair, shared *clu
 		r.pairs[key] = &installed
 	}
 	if sp.setShared {
+		barrier := shared.Flags & resetKeptFlags
+		peer, drainTo := shared.Peer, shared.DrainTo
 		*shared = sp.shared
+		if sp.reset && barrier != 0 {
+			// An open barrier is the Handoff's, not the record's: the range reset does not end it.
+			// Read here, under the pair lock, and not when the pass staged the pair, because the
+			// barrier may have opened while the batch committed. Without its bits the next touch
+			// would mark the pair orderable before the Handoff's next step put them back, and a
+			// new owner whose seed finished in between would order with the old owner unproved
+			// (review R1 on BUG-0974).
+			shared.Flags, shared.Peer, shared.DrainTo = barrier, peer, drainTo
+		}
+	}
+	if sp.reset && r.cfg.PairReset != nil {
+		// The pair's other marks went with the state, so whatever set them decides again at the
+		// next touch (BUG-0974). With a barrier's bits kept the flags are not zero, and
+		// PairOwnership.Acquire marks nothing: the barrier's READY does.
+		r.cfg.PairReset(key.slot, key.db)
 	}
 }
+
+// resetKeptFlags are the pair flags a fresh attempt's reset keeps: an open barrier's, which the
+// Handoff owns and ends.
+const resetKeptFlags = flagSending | flagAwaiting | flagRestarted
 
 func (r *Reconciler) mintSeedID() [16]byte {
 	r.seedSeq++
@@ -1713,8 +1754,9 @@ type reconcileWriter struct {
 	// inline is the pair-set state of the one pair whose lock the caller holds
 	// together with mu (Feed, FeedSeed); nil when commit runs with no lock held.
 	inline *cluster.Pair
-	// unsynced commits without a store sync; only FeedSeed sets it, for the steps of an
-	// attempt the ready record's synced commit covers (seedStepCommitsUnsynced).
+	// unsynced commits without a store sync: FeedSeed sets it for the steps of an attempt the
+	// ready record's synced commit covers (seedStepCommitsUnsynced), and FeedUnsynced for a
+	// caller that syncs the store itself.
 	unsynced bool
 }
 

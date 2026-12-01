@@ -13,55 +13,6 @@ import (
 // standard missing-bucket text, at the bucket's owner and through any other
 // node. It was UNAVAILABLE ("has no local copy"), the class a driver retries.
 
-// requireNotFoundNotApplied fails unless frame is the standard missing-bucket
-// refusal of bucket in testDatabase: NOT_FOUND, write_outcome not_applied and
-// the text every other verb gives (bucketNotFoundErr).
-func requireNotFoundNotApplied(t *testing.T, frame *transport.Frame, bucket string) {
-	t.Helper()
-	refused := refusalOf(t, frame)
-	if refused.Code != int(transport.ErrNotFound) {
-		t.Errorf("code %d, want NOT_FOUND (%d): %q", refused.Code, transport.ErrNotFound, refused.Message)
-	}
-	if refused.WriteOutcome != outcomeNotApplied {
-		t.Errorf("write_outcome %q, want %q: %q", refused.WriteOutcome, outcomeNotApplied, refused.Message)
-	}
-	if want := bucketNotFoundErr(testDatabase, bucket).Error(); refused.Message != want {
-		t.Errorf("message %q, want the standard missing-bucket text %q", refused.Message, want)
-	}
-}
-
-func TestAnAlterOfAMissingBucketIsNotFoundAtTheOwnerAndThroughANonOwner(t *testing.T) {
-	tc := newTestCluster(t, 3, 1)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	waitForAlterFeature(t, tc)
-	bucket := bucketOwnedBy(t, tc, 0, "ghost")
-	req := AlterBucketRequest{Database: testDatabase, Name: bucket, ReplicationFactor: 2}
-
-	t.Run("at the owner", func(t *testing.T) {
-		requireNotFoundNotApplied(t, alterFrame(t, tc, 0, req), bucket)
-	})
-	t.Run("through a non-owner", func(t *testing.T) {
-		requireNotFoundNotApplied(t, alterFrame(t, tc, 1, req), bucket)
-	})
-	requireNoAlterLogged(t, tc, bucket)
-}
-
-// TestAnAlterOfAHeldBucketIsStillAcceptedThroughANonOwner guards the fix's
-// other side: the question a missing bucket now meets must not touch a bucket
-// the owner holds.
-func TestAnAlterOfAHeldBucketIsStillAcceptedThroughANonOwner(t *testing.T) {
-	tc := newTestCluster(t, 3, 1)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	waitForAlterFeature(t, tc)
-	bucket := bucketOwnedBy(t, tc, 0, "sessions")
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: bucket, Type: BucketTypeHash})
-	if answer := alterAccepted(t, alterFrame(t, tc, 1, AlterBucketRequest{Database: testDatabase, Name: bucket, ReplicationFactor: 2})); answer.ReplicationFactor != 2 {
-		t.Errorf("the alter through a non-owner answered factor %d, want 2", answer.ReplicationFactor)
-	}
-}
-
 // TestAnAlterOnAStandaloneNodeIsRefusedInBand pins the answer a standalone
 // node gives an alter that asks for a second copy: success false with the
 // words that name the fix, whether or not the bucket exists, because the shape

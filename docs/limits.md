@@ -15,19 +15,25 @@ These are the sizes and counts a node enforces on a write or a read.
 | What | Limit | You can set | When you reach it |
 | --- | --- | --- | --- |
 | One protocol frame (one request, with its key, bucket name and envelope) | 32 MiB (33,554,432 bytes) | fixed | The client library refuses the request before sending it, with an error that names the 32 MiB limit and says to split it, and the connection stays usable. A client that sends one anyway gets an `INVALID_ARGUMENT` reply that names the limit |
+| The values one write carries (an insert or upsert's document, an update's values) | 16 MiB less 64 KiB: 16,711,680 bytes, about 15.9 MiB | fixed | The entry refuses it with `INVALID_ARGUMENT`, naming the size and the limit, and nothing is written on any copy. The limit is what one cluster member can send another in one message, less room for the framing; a larger document could not be forwarded to its owner or replicated. An update, or an upsert over an existing document, that would make the stored document larger than this is refused too. Keep the file on your own storage and store a pointer document, see [Large file stores](large-files.md) |
+| One store element, and the argument of one store verb (a `push`, `addToSet` or `put` value, one heap entry, key included) | 1 MiB (1,048,576 bytes) | fixed | The entry refuses it with `INVALID_ARGUMENT`, naming the size and the limit, and nothing is written on any copy |
 | One request sent before the connection has logged in | 64 KiB (65,536 bytes) | fixed | The server replies `INVALID_ARGUMENT`, naming the limit and saying to send AUTH first and wait for `AUTH_OK`, and closes the connection |
 | What an update operator may leave in one field (`push`, `addToSet`) | 16 MiB | fixed | The update is refused with a message that names the field and the limit, and nothing is changed. Keep the array shorter, or store the elements in a store field |
 | One batch | 255 writes | fixed | The batch is refused with `INVALID_ARGUMENT` and nothing in it is written. Split it into batches of 255 or fewer |
 | The answers of one batch | 16 MiB kept whole | fixed | Answers past the budget are not kept whole; the error answers are always kept |
 | One page of `list` | 100 documents unless you ask for another number, at most 10,000, and at most 16 MiB of documents | the `limit` option, up to 10,000 | The page ends early, and the cursor it returns continues from there |
+| One document in a dump | the largest document one 32 MiB frame can carry (a dump record may be the frame plus 1 MiB, for the record's own members) | fixed | A page of `list` is at most 16 MiB, so a document over 16 MiB (one that grew past the 15.9 MiB a write may carry) cannot be in a page. `dump` then reads that page again with the ids only and reads each document by key. A document no frame can carry is refused by name, with exit 2 and no file: shrink or delete it, then dump again ([Large documents](backup-restore.md#large-documents)) |
 | One statement typed in the CLI | 64 KiB per line | fixed | `CLI error: read input: bufio.Scanner: token too long` |
 | A database name, or a bucket name | 255 bytes each | fixed | The create is refused before anything is written, with an error that names the limit |
 | A bucket's size, or the documents in it | no limit | | The disk is the bound |
 
 A ring node does not read `storage.max_document_bytes` (`HOARDDB_MAX_DOCUMENT_BYTES`)
 or `storage.max_blob_bytes` (`HOARDDB_MAX_BLOB_BYTES`). Setting them changes
-nothing. A document has no limit of its own: it must fit in one frame,
-so a document and everything else in its request together stay under 32 MiB.
+nothing. The ceiling on a ring node is the one in the table: a write that carries
+more than 16 MiB less 64 KiB (about 15.9 MiB) of values is refused, even
+though a request frame may be up to 32 MiB, because a document travels to its
+owner and to every copy in a message of at most 16 MiB. The request as a whole
+still has to fit one 32 MiB frame.
 A blob store cannot be written yet ([Limitations](limitations.md)).
 
 **Why a name has a limit.** A node keeps one record per bucket, under a key made
@@ -43,6 +49,21 @@ short id.
   stored separately and do not count towards the parent document.
 - A file that is large belongs on storage you run, with a pointer document in
   hoardDB. [Large file stores](large-files.md) is the pattern.
+
+## If a log shows a record that can never be sent
+
+A node log or a replication report can say `record <position> of slot <n> is <size> bytes, over what a member can send another member, and can never be sent to <node>: the copy stays behind on this slot until the record is removed or the bound is raised`.
+
+- **What it means.** One write of that slot is larger than the 16 MiB one member can send another, so that copy cannot receive it, and it stays behind on this slot (this slot of this database only) because later records of the slot cannot be sent past it. Retrying does not help, and the copy is not marked `suspect` for it. Other slots, and other databases, replicate normally.
+- **It should not happen on this release.** A write over the ceiling in [the table above](#how-big-can-one-thing-be) is refused at the node that receives it, with nothing written on any copy, and this release refuses data directories written by earlier releases, so no older oversize record can be carried in. If you see this message, it is a defect: please report it.
+- **What to do.** Bring the stalled copy back as a new copy of its slots: replace it. The node named in the message (`<node>`) is the one that stays behind; the node that holds the record keeps serving, and every write it acknowledged stays on it.
+  1. Run `nodes` and `status seeding` and keep their output and the message text: if you see this message, it is a defect, and the maintainers want them.
+  2. Check that the other copy of every slot the node holds is up and current. `replace-node` refuses a node that is the only holder of a slot unless you pass `--accept-loss`; do not pass it here.
+  3. Stop `<node>` and move its ring directory aside (`mv <data dir>/ring <data dir>/ring.lost`). Do not delete the directory, and keep `<data dir>/keys`.
+  4. Start `<node>` again with its own id and address, wait until `nodes` shows it down on another member, then run `replace-node <node> --with <node>@<address> --key-id <key id>` on another member. The steps, with the exact flags and the checks, are in [If a member lost its data](cluster-add-a-node.md#if-a-member-lost-its-data).
+  5. The node pulls its slots from the other copies and becomes active; `status seeding` shows the progress. It then holds every document of the slot that the other copy holds, the one that could not be sent included, and the message stops.
+
+  Without these steps, do not remove the node or its `ring` directory on the strength of this message. Nothing else clears the stall in this release: there is no statement that removes a record from a replication log, and the bound cannot be raised. Until the replacement is active, the other copies of the slot keep serving it.
 
 ## How many buckets
 

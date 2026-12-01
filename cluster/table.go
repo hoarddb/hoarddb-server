@@ -137,6 +137,18 @@ func (t *SlotTable) Copies(slot uint16, rf int) []Member {
 	return out
 }
 
+// ForEachCopy calls visit with the id of each member of slot's copy set at factor rf, best rank
+// first, without allocating: Copies builds a slice per call, which a count over every slot should not.
+func (t *SlotTable) ForEachCopy(slot uint16, rf int, visit func(id string)) {
+	row := t.row(slot)
+	if row == nil || rf <= 0 {
+		return
+	}
+	for _, idx := range row[:min(rf, len(row))] {
+		visit(t.members[idx].ID)
+	}
+}
+
 // Encode writes the wire table of queries Formats: for each of the 8192 slots,
 // count:uvarint then count rank indices:uvarint into Members(), the full
 // ranking (a driver must see a down name to skip it), never truncated by RF.

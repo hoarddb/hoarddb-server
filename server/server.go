@@ -33,6 +33,9 @@ type Server struct {
 	// ringPasswordKey, when set, is the ring node's password_key status for health (ring user
 	// store spec 5.2); nil before the ring node opens and after it closes.
 	ringPasswordKey atomic.Pointer[func() string]
+	// ringMembershipFacts, when set, is the ring cluster member's membership facts for health
+	// (admission spec 4.10), read from the cluster state the node has applied.
+	ringMembershipFacts atomic.Pointer[func() string]
 	// refusalsWarned says a bucket's refusal record grew past
 	// failedSeqsWarnAt, once (recordRefusal).
 	refusalsWarned atomic.Bool
@@ -63,6 +66,8 @@ type Server struct {
 	walMetrics *prometheus.Registry
 	// seedMetrics is the seeding counters' registry, nil on a node with no entry-ring node.
 	seedMetrics *prometheus.Registry
+	// documentCacheMetrics is the document read cache's registry, nil when the node has no cache.
+	documentCacheMetrics *prometheus.Registry
 	// newLogMarkScans counts the walks of every bucket's applied mark that an
 	// open finding the log new made (passMarksUnderANewLog); a test reads it.
 	newLogMarkScans atomic.Int64

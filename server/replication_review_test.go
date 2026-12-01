@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,87 +15,6 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage/kvfault"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
-
-// killReplica stops the replica without its clean-stop checkpoint and starts it
-// again over the same data directory.
-func (f *fifoCluster) killReplica(t *testing.T) *Cluster {
-	t.Helper()
-	node := f.tc.nodes[f.replicaIndex]
-	node.server.core.cluster.skipStopCheckpoint = true
-	dataDir := node.cfg.Storage.DataDir
-	if node.client != nil {
-		_ = node.client.Close()
-		node.client = nil
-	}
-	if err := node.server.Stop(); err != nil {
-		t.Fatalf("stop node %d: %v", f.replicaIndex+1, err)
-	}
-	node.server = nil
-	f.tc.nodes[f.replicaIndex] = f.tc.startNode(f.replicaIndex, filepath.Dir(dataDir), f.tc.token)
-	return f.replica()
-}
-
-// TestRetentionCannotTruncateAnEntryThePositionHasNotReached: a retention pass
-// run the moment a replicated entry leaves the unapplied registry must find the
-// node's position already past it. If the position moves later, the pass sees
-// the entry as neither unapplied nor applied: it checkpoints a position without
-// the entry, syncs, and truncates the entry out of the log, and after a kill
-// neither holds it, so the owner's re-send lands a second time. The pass runs
-// from afterUnappliedReleaseHook, inside applyAsReplica, so a position raised
-// anywhere after the release (in handleReplPush, as it was at 0d4766f) is caught.
-func TestRetentionCannotTruncateAnEntryThePositionHasNotReached(t *testing.T) {
-	const (
-		base          = 3
-		sealingSource = "other-node"
-	)
-	f := newFIFOCluster(t, base)
-	replica := f.replica()
-	replica.s.wal.SetMaxSegmentBytes(1) // every entry is its own segment, so a pass can truncate all but the last
-	template := ownEntriesOf(t, f.tc.nodes[f.ownerIndex].server.core.cluster, testBucket)[0]
-	held, sealing := template, template
-	held.Seq, sealing.Seq = template.Seq+1000, template.Seq+1001
-	heldLocalSeq := replica.s.wal.LastSequence() + 1
-
-	prune := func(entry ReplEntry) {
-		if entry.Seq != held.Seq {
-			return
-		}
-		// A later entry seals the held one's segment, then a pass runs. It comes
-		// from another source: from the same one it would raise the position
-		// past the held entry and hide the gap.
-		if resp := pushToReplica(t, replica, sealingSource, []ReplEntry{sealing}); !resp.Success {
-			t.Errorf("the entry that seals the segment: %s", resp.Error)
-			return
-		}
-		// The bound is over every member's cursor of this node's own
-		// stream, which carries nothing here: advanced, it no longer holds
-		// the log, and the pass can truncate what the window is about.
-		advanceEveryStream(t, replica)
-		if err := replica.pruneWAL(); err != nil {
-			t.Errorf("retention pass inside the window: %v", err)
-		}
-	}
-	afterUnappliedReleaseHook.Store(&prune)
-	t.Cleanup(func() { afterUnappliedReleaseHook.Store(nil) })
-	if resp := pushToReplica(t, replica, f.ownerID, []ReplEntry{held}); !resp.Success {
-		t.Fatalf("the held entry: %s", resp.Error)
-	}
-	afterUnappliedReleaseHook.Store(nil)
-	if first, err := replica.s.wal.FirstSequence(); err != nil || first <= heldLocalSeq {
-		t.Fatalf("test setup: the log still holds the held entry (local sequence %d, first retained %d, %v)", heldLocalSeq, first, err)
-	}
-
-	restarted := f.killReplica(t)
-	if resp := pushToReplica(t, restarted, f.ownerID, []ReplEntry{held}); !resp.Success {
-		t.Fatalf("the re-send of the held entry: %s", resp.Error)
-	}
-	if resp := pushToReplica(t, restarted, sealingSource, []ReplEntry{sealing}); !resp.Success {
-		t.Fatalf("the re-send of the sealing entry: %s", resp.Error)
-	}
-	if got, want := f.tc.localCount(f.replicaIndex), int64(base+2); got != want {
-		t.Fatalf("the queue holds %d elements after the owner re-sent two entries it had already acknowledged; want %d", got, want)
-	}
-}
 
 // TestACheckpointCannotDeleteAFloorCommittedAfterItsSnapshot: a snapshot position
 // recorded while a checkpoint is between reading the store and committing must

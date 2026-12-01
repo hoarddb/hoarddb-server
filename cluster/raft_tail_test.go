@@ -25,7 +25,7 @@ func TestAnUncommittedTrailingCommandReplacedByANoopStillLoadsTheState(t *testin
 	cfg.Bootstrap = false
 	addr := cfg.Listener.Addr().String()
 	follower := openOrFail(t, cfg)
-	if _, err := leader.Join(JoinRequest{Member: Member{ID: "n2", Incarnation: 1, DataAddr: addr}, RaftAddr: addr, PlacingSet: make([]byte, 1024)}); err != nil {
+	if _, err := leader.Join(JoinRequest{Member: Member{ID: "n2", PublicKey: trustPublic("n2"), Incarnation: 1, DataAddr: addr}, RaftAddr: addr, PlacingSet: make([]byte, 1024)}); err != nil {
 		t.Fatalf("join: %v", err)
 	}
 	createDatabase(t, leader, "d0", 1)

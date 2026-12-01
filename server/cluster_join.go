@@ -40,7 +40,7 @@ var (
 	ErrNotMember = errors.New("the node is not a cluster member; run 'nodes' to list the members")
 	// ErrRemoveSelf is returned when a node tries to remove itself; removal
 	// must be issued from another member so the leaving node can drain first.
-	ErrRemoveSelf = errors.New("cannot remove this node from itself; run 'remove-node' against another member")
+	ErrRemoveSelf = errors.New("cannot remove this node from itself; run 'remove-node <node>' against another member")
 	// ErrJoinSyncIncomplete is the fence a node raises when it is the ring
 	// owner of a bucket it does not hold locally. In steady state an owner
 	// always has its bucket (DDL is placed on the replica set), so this names
@@ -315,7 +315,7 @@ func (c *Cluster) admitNewcomer(ctx context.Context, newcomer ring.Node) error {
 		// slow now may start plaintext a moment later, and a join admitted
 		// then could never settle. The operator retries once it answers.
 		refusal = fmt.Errorf("refusing to add %s to the cluster: could not ask %s whether its store is encrypted "+
-			"(this cluster's stores are encrypted at rest); start %s and run 'join' again",
+			"(this cluster's stores are encrypted at rest); start %s and run 'join <node>@<host:port> --key-id <key id>' again",
 			describePeer(newcomer), newcomer.ID, newcomer.ID)
 	case known.claim == claimPlaintext:
 		refusal = plaintextJoinerRefusal(newcomer, known)
@@ -335,7 +335,7 @@ func (c *Cluster) admitNewcomer(ctx context.Context, newcomer ring.Node) error {
 func plaintextJoinerRefusal(newcomer ring.Node, known peerKnowledge) error {
 	return fmt.Errorf("refusing to add %s to the cluster: %s, and this cluster's stores are encrypted at rest (encryption.mode=on), "+
 		"which never places data on an unencrypted node: its join would never finish, and schema changes would stay paused. "+
-		"%s, then run 'join' again; or, for a cluster without encryption at rest, start every member from a fresh data directory with encryption.mode=off",
+		"%s, then run 'join <node>@<host:port> --key-id <key id>' again; or, for a cluster without encryption at rest, start every member from a fresh data directory with encryption.mode=off",
 		describePeer(newcomer), peerStoreState(newcomer, known), peerStoreFix(newcomer, known, "encryption.mode=on"))
 }
 

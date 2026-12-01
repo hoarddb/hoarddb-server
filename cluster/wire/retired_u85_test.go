@@ -42,7 +42,7 @@ func TestADropWhileAPopNIsInFlightWedgesNoPair(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	dbID, _ := node.database(u30iDB)
+	dbID, _ := node.database(context.Background(), u30iDB)
 	gate := &u40GateLog{class: cluster.OpStoreVerb, inner: node.writer.cfg.Log, reached: make(chan struct{}), release: make(chan struct{})}
 	node.writer.cfg.Log = gate
 

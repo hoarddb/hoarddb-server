@@ -63,8 +63,9 @@ const (
 	// MaxUserGrants bounds the grants one request or one row carries, and so the grants one
 	// account may hold: a store must refuse the grant past it, or no reply could list the account.
 	MaxUserGrants = 64
-	// ringMaxUserResult bounds the result line of a user change reply, in bytes.
-	ringMaxUserResult = 512
+	// MaxUserResult bounds the result line of a user change reply, in bytes. Exported so the vector generator
+	// writes it into server-limits.json for the drivers.
+	MaxUserResult = 512
 	// ringMaxArgon2Factor bounds memory and iterations: Argon2id takes them as uint32.
 	ringMaxArgon2Factor = 1<<32 - 1
 	// ringMaxArgon2Threads bounds parallelism: Argon2id takes it as uint8.
@@ -555,8 +556,8 @@ func checkUserReply(reply RingAdminReply, zeroRest bool) error {
 	if err := checkUserText(reply.Cmd, "name", users.Name); err != nil {
 		return err
 	}
-	if len(users.Result) == 0 || len(users.Result) > ringMaxUserResult || !utf8.ValidString(users.Result) || strings.IndexFunc(users.Result, unicode.IsControl) >= 0 {
-		return ringRefusal("a %s reply's result is one line of 1 to %d bytes of printable UTF-8", reply.Cmd, ringMaxUserResult)
+	if len(users.Result) == 0 || len(users.Result) > MaxUserResult || !utf8.ValidString(users.Result) || strings.IndexFunc(users.Result, unicode.IsControl) >= 0 {
+		return ringRefusal("a %s reply's result is one line of 1 to %d bytes of printable UTF-8", reply.Cmd, MaxUserResult)
 	}
 	return nil
 }
@@ -676,7 +677,7 @@ func echoClipped(text string) string {
 	if len(text) <= 64 {
 		return strconv.Quote(text)
 	}
-	return strconv.Quote(text[:64]) + "…"
+	return strconv.Quote(cluster.ClipOnRune(text, 64)) + "…"
 }
 
 // clipBare is at most 64 bytes of a member name a refusal repeats, unquoted.
@@ -684,5 +685,5 @@ func clipBare(text string) string {
 	if len(text) <= 64 {
 		return text
 	}
-	return text[:64] + "…"
+	return cluster.ClipOnRune(text, 64) + "…"
 }

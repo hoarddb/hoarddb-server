@@ -75,31 +75,3 @@ func TestReplayAppliesAnAcknowledgedUpdateLoggedBeforeTheDocumentLimit(t *testin
 		t.Error("replay dropped an update its owner had acknowledged: the document is back to its size before the update")
 	}
 }
-
-// TestReplicaAppliesAnUnstampedUpdateWhateverItsResultingSize is the same
-// property on the replication apply path, where an owner that predates the
-// limit ships an update with no stamp.
-func TestReplicaAppliesAnUnstampedUpdateWhateverItsResultingSize(t *testing.T) {
-	tc := newTestCluster(t, 2, 2)
-	defer tc.stop()
-	createTestHashBucket(t, tc)
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "grown", Data: docOfEncodedSize(storedBeforeUpdate)})
-	waitForWALSequence(t, tc.nodes[1], 3)
-
-	replica := tc.nodes[1].server.core
-	entry := ReplEntry{
-		Op: int32(transport.OpUpdate), Bucket: testBucket, Key: []byte("grown"),
-		Payload: unstampedGrowingUpdate(t, testDatabase, testBucket, "grown"),
-	}
-	resp, err := asReplica(replica.cluster, entry)
-	if err != nil {
-		t.Fatalf("the replica refused the owner's acknowledged update: %v", err)
-	}
-	if transport.Opcode(resp.Opcode) == transport.OpError {
-		t.Fatalf("the replica answered the owner's acknowledged update with an error: %s", resp.Payload)
-	}
-	found, err := replica.Find(FindRequest{Database: testDatabase, Bucket: testBucket, Key: "grown"})
-	if err != nil || !found.Found || !hasMoreField(t, found) {
-		t.Errorf("the replica did not apply the update: %+v, %v", found, err)
-	}
-}

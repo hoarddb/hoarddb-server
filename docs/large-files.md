@@ -15,6 +15,10 @@ per file, no store fields, nothing to configure.
   same storage.
 - The files are large enough that you want the webserver's own `sendfile` or
   range handling, rather than the bytes travelling through a database.
+- The file is larger than one write can carry. A write that carries more than
+  16 MiB less 64 KiB (about 15.9 MiB) of values is refused, because it must
+  travel to its owner and to every copy ([Limits](limits.md)). A pointer document
+  is a few hundred bytes whatever the file's size.
 - You already have backups, retention and permissions for that storage and want
   to keep them.
 
@@ -79,8 +83,9 @@ To serve a request, a webserver:
 2. Opens `Path` on its own mount and serves it with `ContentType`.
 3. Uses `SHA256` as the `ETag`, and `Size` as the expected length.
 
-hoardDB doesn't ship a client library yet, so a webserver talks to
-hoardDB over its wire protocol.
+A webserver reaches hoardDB through a client library. The Go, Node.js and
+Python libraries are public at `github.com/hoarddb` and pre-release: their
+APIs can still change.
 
 ## Removing a file
 

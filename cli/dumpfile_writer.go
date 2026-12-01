@@ -26,7 +26,7 @@ type dumpCounters struct {
 
 // dumpWriter writes one dump file of format version 1
 // (the ring cli parity build spec section 3.1). It streams: at most one encoded
-// record is held (maxDumpRecordBytes, 31 MiB today), plus the sha256 state of about
+// record is held (maxDumpRecordBytes, the 32 MiB frame plus 1 MiB), plus the sha256 state of about
 // 100 bytes and the two paths. It keeps no list of records, entities or buckets, so
 // its memory does not grow with the dump.
 //

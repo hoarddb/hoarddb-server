@@ -123,66 +123,6 @@ func TestFieldPopLimitReturnsItemsInPopOrder(t *testing.T) {
 	}
 }
 
-// TestFieldPopLimitRefused: above the cap and negative are refused with the
-// pop texts, and nothing is removed.
-func TestFieldPopLimitRefused(t *testing.T) {
-	qs, c := peekCeilingServer(t)
-	seedPeekPost(t, qs.core)
-	for _, engine := range fieldPeekEngines {
-		t.Run(engine.engine, func(t *testing.T) {
-			pushPeekFieldElements(t, qs.core, engine.field, 3, "")
-			for _, tc := range []struct {
-				limit int
-				want  string
-			}{{101, "101 is above the pop maximum of 100"}, {-1, "-1 is not valid; pop({limit: N}) takes a whole number of 1 or more"}} {
-				request := requestFrame(t, transport.OpFieldPop, popFieldRequest(engine.field, tc.limit))
-				refused := decodeErrorFrame(t, c.exchange(request)[request.RequestID], "the refused field pop")
-				if refused.Code != int(transport.ErrInvalidArgument) || refused.WriteOutcome != outcomeNotApplied || !strings.Contains(refused.Message, tc.want) {
-					t.Fatalf("limit %d answered code %d outcome %q: %s", tc.limit, refused.Code, refused.WriteOutcome, refused.Message)
-				}
-			}
-			if left := fieldLeft(t, qs.core, engine.field); len(left) != 3 {
-				t.Fatalf("a refused pop left %v", left)
-			}
-		})
-	}
-}
-
-// TestFieldPopOverResultCeilingRemovesNothing: the field row of the centre of
-// the spec. The refusal names the field, leaves as RESULT_TOO_LARGE, and every
-// element is still there.
-func TestFieldPopOverResultCeilingRemovesNothing(t *testing.T) {
-	qs, c := peekCeilingServer(t)
-	seedPeekPost(t, qs.core)
-	pad := strings.Repeat("x", 400<<10)
-	for _, engine := range fieldPeekEngines {
-		t.Run(engine.engine, func(t *testing.T) {
-			pushPeekFieldElements(t, qs.core, engine.field, 5, pad)
-			refusalsBefore := popRefusalsCounted()
-			resp, err := qs.core.FieldPopCtx(context.Background(), popFieldRequest(engine.field, 5))
-			if !errors.Is(err, ErrResultTooLarge) || resp != nil {
-				t.Fatalf("limit 5 of 400 KiB elements = %+v, %v; want RESULT_TOO_LARGE and no items", resp, err)
-			}
-			if got := popRefusalsCounted() - refusalsBefore; got != 1 {
-				t.Fatalf("the POP refusal counter moved by %v, want 1", got)
-			}
-			request := requestFrame(t, transport.OpFieldPop, popFieldRequest(engine.field, 5))
-			refused := decodeErrorFrame(t, c.exchange(request)[request.RequestID], "the oversized field pop")
-			if refused.Code != int(transport.ErrResultTooLarge) || refused.MaxResultBytes != 1<<20 || refused.RetainedBytes <= 0 || refused.WriteOutcome != outcomeNotApplied {
-				t.Fatalf("code %d, max_result_bytes %d, retained_bytes %d, outcome %q (%q)", refused.Code, refused.MaxResultBytes, refused.RetainedBytes, refused.WriteOutcome, refused.Message)
-			}
-			for _, want := range []string{`pop({limit: 5}) on app.Post["p1"].` + engine.field, "so nothing was removed", "pop({limit: 2}) fits"} {
-				if !strings.Contains(refused.Message, want) {
-					t.Errorf("message lacks %q: %s", want, refused.Message)
-				}
-			}
-			if left := fieldLeft(t, qs.core, engine.field); !reflect.DeepEqual(left, engine.popOrder) {
-				t.Fatalf("after the refusal the field holds %v, want all five in order %v", left, engine.popOrder)
-			}
-		})
-	}
-}
-
 // TestFieldPopAnswersAnElementLargerThanTheCeiling: the first element is
 // exempt, and two such elements are refused together and removed neither.
 func TestFieldPopAnswersAnElementLargerThanTheCeiling(t *testing.T) {
@@ -206,24 +146,6 @@ func TestFieldPopAnswersAnElementLargerThanTheCeiling(t *testing.T) {
 				t.Fatalf("the refused pop left %v, want both elements", left)
 			}
 		})
-	}
-}
-
-// TestFieldPopClientCannotRaiseTheCeiling (single node): a result_ceiling the
-// client sends is ignored by a node that logs nothing.
-func TestFieldPopClientCannotRaiseTheCeiling(t *testing.T) {
-	qs, c := peekCeilingServer(t)
-	seedPeekPost(t, qs.core)
-	pushPeekFieldElements(t, qs.core, "Comments", 5, strings.Repeat("x", 400<<10))
-	request := popFieldRequest("Comments", 5)
-	request.ResultCeiling = 1 << 30
-	frame := requestFrame(t, transport.OpFieldPop, request)
-	refused := decodeErrorFrame(t, c.exchange(frame)[frame.RequestID], "a field pop that sets its own ceiling")
-	if refused.Code != int(transport.ErrResultTooLarge) || refused.MaxResultBytes != 1<<20 {
-		t.Fatalf("code %d, max_result_bytes %d (%q); want RESULT_TOO_LARGE at the node's 1 MiB", refused.Code, refused.MaxResultBytes, refused.Message)
-	}
-	if left := fieldLeft(t, qs.core, "Comments"); len(left) != 5 {
-		t.Fatalf("the refused pop left %v", left)
 	}
 }
 

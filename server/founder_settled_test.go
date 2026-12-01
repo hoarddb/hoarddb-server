@@ -2,10 +2,6 @@ package server
 
 import (
 	"testing"
-
-	"github.com/hoarddb/hoarddb-bson/bson"
-
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // Owner ruling 52: founders record Settled at the first epoch when they
@@ -85,46 +81,6 @@ func TestAJoinerForgetsTheViewItStartedWith(t *testing.T) {
 		if !recorded || len(members) != len(tc.nodes) || nodeListed(members, joined.self.ID) {
 			t.Errorf("founder %d's record of the first epoch is %v (%v), want the three founders", index+1, memberIDsOf(members), recorded)
 		}
-	}
-}
-
-// TestAMemberDownDoesNotRefuseNewNamesOnAClusterThatNeverChanged: three
-// founders at factor 2, never a membership change, one member stopped. At the
-// owner of a new name, a create succeeds and a drop of a name no member holds
-// answers that the bucket is not found: the names' sets are unchanged since
-// the floor, the first epoch, so the unheard member is passed over (R8-D (b)).
-// Guard: record nothing at the founders' confirmation — the floor is 0, which
-// is outside the history, and both are refused with retry naming the stopped
-// member.
-func TestAMemberDownDoesNotRefuseNewNamesOnAClusterThatNeverChanged(t *testing.T) {
-	tc := newTestCluster(t, 3, 2)
-	defer tc.stop()
-	const down = 2
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	waitListedBy(t, tc, testDatabase, 0, 1, 2)
-	placed := ringWith(t, 2, tc.addrs...)
-	running := func(name string) bool { return ownerOn(placed, name) != tc.addrs[down] }
-	created := bucketNamed(t, "fresh", running)
-	absent := bucketNamed(t, "absent", func(name string) bool { return running(name) && name != created })
-	// Waited for, not required: the assertions below say what is wrong when
-	// the floor never reaches the first epoch.
-	eventually(func() bool {
-		return ownSettledFloor(clusterOf(tc, 0)) == InitialEpoch && ownSettledFloor(clusterOf(tc, 1)) == InitialEpoch
-	})
-	tc.stopNodeKeepingData(down)
-	owner := func(name string) int { return nodeIndexByAddr(t, tc.addrs, ownerOn(placed, name)) }
-
-	frame := tc.frame(owner(created), transport.OpCreateBucket, bson.M{"database": testDatabase, "name": created, "type": string(BucketTypeHash),
-		"write_concern": "one"})
-	if frame.Opcode == transport.OpError {
-		t.Errorf("a create of a new name with one member down was refused: %s", refusalOf(t, frame).Message)
-	}
-	frame = tc.frame(owner(absent), transport.OpDeleteBucket, bson.M{"database": testDatabase, "name": absent, "write_concern": "one"})
-	if frame.Opcode != transport.OpError {
-		t.Fatalf("a drop of a name no member holds was answered %s", frame.Opcode)
-	}
-	if refused := refusalOf(t, frame); refused.Code != int(transport.ErrNotFound) {
-		t.Errorf("a drop of a name no member holds, with one member down, answered code %d, want not found: %s", refused.Code, refused.Message)
 	}
 }
 

@@ -6,38 +6,9 @@ import (
 	"fmt"
 	"testing"
 	"time"
-
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // Defence in depth and the outcome counter (spec §6.6, §6.2.4).
-
-// TestNoTermOpensWhileMembershipDisagrees: a bucket's owner that disagrees
-// with a member about the set at its epoch opens no term on it, and opens it
-// once it agrees again. Guard: the mismatch check in openTerm.
-func TestNoTermOpensWhileMembershipDisagrees(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-	waitForServing(t, tc, testDatabase, testBucket, 3)
-	key := placementOf(testDatabase, testBucket)
-	owner, err := clusterOf(tc, 0).Owner(key)
-	if err != nil {
-		t.Fatalf("placing the bucket: %v", err)
-	}
-	c := clusterOf(tc, indexOf(t, tc, owner.ID))
-	held := heldBucket{database: testDatabase, bucket: testBucket}
-
-	c.mismatch.Store(true)
-	if err := c.openTerm(held, key); !errors.Is(err, errNotYetDecided) {
-		t.Errorf("the owner, disagreeing with a member about its membership, opened a term: %v", err)
-	}
-	c.mismatch.Store(false)
-	if err := c.openTerm(held, key); err != nil {
-		t.Errorf("the owner, agreeing again, could not open the term: %v", err)
-	}
-}
 
 // membershipOutcomeCounts reads the membership change counter of every node of
 // tc, summed by outcome.

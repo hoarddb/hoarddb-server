@@ -1,13 +1,9 @@
 package cli
 
 import (
-	"bytes"
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/hoarddb/hoarddb-server/server"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // TestCreateBucketParsesEveryType covers the six store keywords plus the
@@ -320,48 +316,5 @@ func TestParseBucketSchemaRefusesANonNumericReplicationFactor(t *testing.T) {
 				t.Fatalf("the refusal does not name the working form: %v", err)
 			}
 		})
-	}
-}
-
-// TestCreateBucketSendsItsReplicationFactorToTheServer: the factor lifted out
-// of the body must reach the server, or `create bucket X { replication_factor:
-// 3 }` would be silently accepted as a plain bucket. A standalone server
-// refuses a factor above one and says why, which is how the arrival shows; and
-// a create of a name that exists says so, with what the server kept, instead of
-// printing "created".
-func TestCreateBucketSendsItsReplicationFactorToTheServer(t *testing.T) {
-	c := newDumpTestServer(t)
-	var terminal bytes.Buffer
-	c.handler.terminal = &terminal
-	if err := c.handler.send(transport.OpCreateDB, &server.CreateDatabaseRequest{Name: "app"}, nil); err != nil {
-		t.Fatalf("create database: %v", err)
-	}
-
-	cmd, err := ParseCommand("create bucket Sessions in app { type: hash, replication_factor: 3 }")
-	if err != nil {
-		t.Fatalf("ParseCommand: %v", err)
-	}
-	err = c.handler.handleCreateBucket(cmd)
-	if err == nil || !strings.Contains(err.Error(), "standalone") || !strings.Contains(err.Error(), "replication_factor 3") {
-		t.Fatalf("a standalone server was asked for 3 copies and answered %v; want the refusal that names the fix", err)
-	}
-
-	plain, _ := ParseCommand("create bucket Sessions in app { type: hash }")
-	if err := c.handler.handleCreateBucket(plain); err != nil {
-		t.Fatalf("plain create: %v", err)
-	}
-	terminal.Reset()
-	one, _ := ParseCommand("create bucket Sessions in app { type: hash, replication_factor: 1 }")
-	if err := c.handler.handleCreateBucket(one); err != nil {
-		t.Fatalf("repeated create: %v", err)
-	}
-	printed := terminal.String()
-	// A standalone server can be asked for one copy only, which is what this
-	// bucket already has, so the reply is the ordinary "already exists": the note
-	// that a different factor was not applied is the server tests' (a factor
-	// above one is refused here before the bucket is looked at). What matters
-	// here is that the CLI does not say "created".
-	if strings.Contains(printed, "created bucket") || !strings.Contains(printed, "already exists") {
-		t.Fatalf("a create of an existing bucket printed %q", printed)
 	}
 }

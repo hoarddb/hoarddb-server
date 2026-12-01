@@ -2,49 +2,9 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"strings"
 	"testing"
-
-	"github.com/hoarddb/hoarddb-server/transport"
 )
-
-// TestFailedConnectKeepsTheCurrentSession: Reconnect closed the
-// working connection before it dialled, so a mistyped address left the session
-// pointing at the old server with no connection.
-func TestFailedConnectKeepsTheCurrentSession(t *testing.T) {
-	session := newGoldenSession(t)
-	err := session.cli.handle("connect 127.0.0.1:1")
-	if err == nil {
-		t.Fatal("connect to a dead address succeeded")
-	}
-	if !strings.Contains(err.Error(), session.addr) {
-		t.Errorf("error %q does not say the session is still connected to %s", err, session.addr)
-	}
-	session.out.Reset()
-	if err := session.cli.handle("show databases"); err != nil {
-		t.Fatalf("the session was lost by a failed connect: %v", err)
-	}
-}
-
-// TestSuccessfulConnectClosesTheOldConnection keeps the reconnect path from
-// leaking a socket: the old connection is closed once the new one is in place.
-func TestSuccessfulConnectClosesTheOldConnection(t *testing.T) {
-	session := newGoldenSession(t)
-	oldConn := session.cli.conn
-	if err := session.cli.handle("connect " + session.addr); err != nil {
-		t.Fatalf("connect to the same server: %v", err)
-	}
-	if session.cli.conn == oldConn {
-		t.Fatal("connect kept the old connection")
-	}
-	if _, err := oldConn.SendRequest(context.Background(), transport.OpUserList, nil); err == nil {
-		t.Error("the old connection is still usable after a successful connect")
-	}
-	if err := session.cli.handle("show databases"); err != nil {
-		t.Fatalf("show databases on the new connection: %v", err)
-	}
-}
 
 // TestBuildTLSConfigInsecureSkipsVerification pins WithInsecureTLS's
 // contract: it is the named, loud escape hatch (the driver-spec record

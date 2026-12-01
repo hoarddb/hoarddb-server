@@ -15,8 +15,8 @@ import (
 )
 
 // ringMaxEncodedID is the largest document id the ring takes, in the bytes of its
-// store.EncodeComponent encoding: cluster/wire/delete_reclaim.go:maxEncodedID, which is
-// unexported and which the CLI may not edit, so the value is copied here and a live test
+// store.EncodeComponent encoding: cluster/wire/delete_reclaim.go:MaxEncodedID, which is
+// exported; the value is copied here as a constant and a live test
 // (TestIngestIDRefusesAnOverlongRenderingAndNamesTheDocument) is what notices a drift.
 const ringMaxEncodedID = 1024
 

@@ -182,52 +182,6 @@ func (h *heldHandles) expand(line string) string {
 	return line
 }
 
-// runQuiet runs setup statements whose output the test does not record, and
-// fails the test if one of them errors.
-func runQuiet(t *testing.T, s *goldenSession, lines ...string) {
-	t.Helper()
-	for _, line := range lines {
-		s.out.Reset()
-		if err := s.cli.handle(line); err != nil {
-			t.Fatalf("fixture statement %q failed: %v", line, err)
-		}
-	}
-	s.out.Reset()
-}
-
-// goldenFixture is the state every route row starts from: database app, one
-// bucket of each type, a nested bucket with two field stores, and one
-// document (or element) in each so the reads have something to print.
-var goldenFixture = []string{
-	"create database app",
-	"use app",
-	"create bucket Users { type: hash }",
-	"create bucket Events { type: btree }",
-	"create bucket Jobs { type: fifo }",
-	"create bucket Tasks { type: heap }",
-	"create bucket Files { type: blob }",
-	"create bucket Post { type: hash, Comments fifoStore, Tags hashStore }",
-	"create bucket Emails { type: hash, placement: whole, Email string unique }",
-	`db.Users.insert({"_id_": "u1", "n": 1})`,
-	`db.Users.insert({"_id_": "u2", "n": 9})`,
-	`db.Events.insert({"_id_": "e5", "kind": "click"})`,
-	`db.Jobs.push({"task": "x"})`,
-	`db.Tasks.push({"task": "t"})`,
-	`db.Files.put({"_id_": "f1", "data": "hi"})`,
-	`db.Post.insert({"_id_": "p1", "title": "hello"})`,
-	`db.Post["p1"].Comments.push({"by": "ada"})`,
-	`db.Post["p1"].Tags.put("t1", {"n": 1})`,
-	`db.Emails.insert({"_id_": "e1", "Email": "a@example.com"})`,
-}
-
-// newFixtureSession is a golden session with goldenFixture applied.
-func newFixtureSession(t *testing.T, extra ...CLIOption) *goldenSession {
-	t.Helper()
-	s := newGoldenSession(t, extra...)
-	runQuiet(t, s, goldenFixture...)
-	return s
-}
-
 // The normaliser replaces exactly the values that differ between runs, in a
 // fixed order, and nothing else. Every substitution is listed here so an
 // over-eager rule cannot hide a regression:
@@ -287,10 +241,6 @@ type normaliser struct {
 	deadAddr string
 }
 
-func (s *goldenSession) normaliser() *normaliser {
-	return &normaliser{dataDir: s.dataDir, outDir: s.outDir, addr: s.addr}
-}
-
 func (n *normaliser) apply(transcript string) string {
 	transcript = strings.ReplaceAll(transcript, n.dataDir, "<DATA-DIR>")
 	transcript = strings.ReplaceAll(transcript, n.outDir, "<OUT-DIR>")
@@ -316,29 +266,6 @@ func (n *normaliser) apply(transcript string) string {
 		"version=<VERSION> commit=<COMMIT> build_date=<BUILD-DATE>")
 	transcript = strings.ReplaceAll(transcript, "hoardDB CLI "+version.Version, "hoardDB CLI <VERSION>")
 	return transcript
-}
-
-// assertGolden compares transcript with testdata/golden/<slug>.golden, or
-// rewrites the file when HOARDDB_UPDATE_GOLDENS=1.
-func assertGolden(t *testing.T, slug, transcript string) {
-	t.Helper()
-	path := filepath.Join(goldenDir, slug+".golden")
-	if os.Getenv(goldenUpdateEnv) == "1" {
-		if err := os.MkdirAll(goldenDir, 0o755); err != nil {
-			t.Fatalf("creating %s: %v", goldenDir, err)
-		}
-		if err := os.WriteFile(path, []byte(transcript), 0o644); err != nil {
-			t.Fatalf("writing %s: %v", path, err)
-		}
-		return
-	}
-	want, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("reading %s: %v\nrecord it with %s=1 go test ./cli/ -run TestREPLTranscriptUnchanged", path, err, goldenUpdateEnv)
-	}
-	if got := transcript; got != string(want) {
-		t.Errorf("%s changed.\n--- golden ---\n%s\n--- now ---\n%s", path, want, got)
-	}
 }
 
 // extraGoldenSlugs are the goldens that are not REPL rows (the verbs'

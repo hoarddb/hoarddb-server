@@ -29,7 +29,7 @@ slot 17 of app is owned by n1 at epoch 3 and this request carried epoch 2, so th
 create bucket app.users: n1 owns 5 of the 8192 slots this call must read and did not answer, so a partial result would look complete. Nothing was returned. Run 'nodes' to see n1; retry in a few seconds, or start its replacement with 'replace-node n1 --with n1@192.0.2.1:7000'
 
 == NO_QUORUM 0x16 exit=8
-this node cannot see a majority of the cluster's 3 voters, so it refuses reads and writes: what it holds may be missing acknowledged writes. Run 'nodes' to see which voters are down, and retry when a majority answers
+this node cannot see a majority of the cluster's 3 voters (5 answered), so it refuses reads and writes: what it holds may be missing acknowledged writes. Run 'nodes' to see which voters are down, and retry when a majority answers
 
 == RF_UNSUPPORTED 0x17 exit=2
 replication factor 3 needs at least 3 voters, at least 3 of them holding data; this cluster has 3 voters and 2 data members. Run 'nodes' to see the members, add a data node with 'join n2@192.0.2.1:7000', or set 'alter database app { replication_factor: 5 }'
@@ -39,6 +39,9 @@ replication factor 3 needs at least 3 voters, and this cluster has 3. Nothing wa
 
 == RF_UNSUPPORTED (create, data members) 0x17 exit=2
 replication factor 3 needs at least 3 data members, and this cluster has 2. Nothing was created. Run 'nodes' to see the members, add a data node with 'join n2@192.0.2.1:7000', then re-run 'create database app'
+
+== RF_UNSUPPORTED (alter, voters) 0x17 exit=2
+replication factor 3 needs at least 3 voters, and this cluster has 3. Nothing was changed. Run 'nodes' to see the members. A witness is the way to add a voter now: it holds no data and is not held back by a database at replication factor 1. Start a node with cluster.witness: true (HOARDDB_CLUSTER_WITNESS=true), run 'join n2@192.0.2.1:7000 --key-id <key id>' with the key id it printed at start-up, then run 'alter database app { replication_factor: 5 }' again
 
 == LEASE_LAPSED 0x18 exit=8
 node n2 stopped serving reads and writes V_lapsed_ms ms ago because it could not renew its lease (step_down_ms V_step_down_ms). Nothing was written. Run 'nodes': the cluster elects an owner for the slot, then retry; 'show placement for u-1 in app.users' names it
@@ -58,6 +61,9 @@ refused: the cluster state moved to state_seq 5 while this command was built on 
 == CONFLICT 0x1D exit=8
 node "n2" is still active at epoch 3, so a replacement cannot take its identity: two nodes writing as n2 would both own its slots. Stop it and wait for it to be declared down ('nodes' shows the state), then 'replace-node n2 --with n2@192.0.2.1:7000'
 
+== CONFLICT (stale seed report) 0x1D exit=8
+seed report of n2 was built for incarnation V_got and n2 is at incarnation V_committed now, so it describes a life this cluster no longer counts and changed no bits. Nothing was changed. The node reports again from the pairs it holds now, so no action is needed; run 'nodes' to see its incarnation, and 'status seeding' on the node to follow the report
+
 == CLUSTER_MISMATCH 0x1E exit=2
 node "n2" belongs to cluster V_node_cluster… but this node belongs to cluster V_this_cluster…. Start it with 'join n2@V_seed_addr'; its own state is discarded and its documents are re-seeded
 
@@ -71,7 +77,7 @@ app.users is not writable: its declaration is at schema version 2 and the databa
 app.users changed after this client read it: the client holds declaration version 2 and the table in force is version V_s, so a field may have been added or retired and this write might use the wrong ones. Nothing was written. Read the bucket again and send the write once more, which the hoardDB drivers do by themselves: 'describe bucket users in app' shows the fields in force
 
 == BUCKET_DROPPING 0x21 exit=8
-bucket "users" in database "app" is being dropped, and a dropping bucket accepts no reads or writes. Run 'show buckets in app' to watch it leave the list; the name is free when the sweep finishes and the declaration is deleted
+bucket "users" in database "app" is being dropped (5 of 8192 slots swept), and a dropping bucket accepts no reads or writes. Run 'show buckets in app' to watch it leave the list; the name is free when the sweep finishes and the declaration is deleted
 
 == DECL_UNAVAILABLE 0x22 exit=8
 cannot read the declaration of bucket "users" in database "app": the node that stores it did not answer in time (it may be busy, or down), and this node holds no cached declaration for that name. Nothing was written. Run 'nodes': if every member is active, run 'status' on each node: Serving: ok means the read was only slow, so send the write again; a member that is not active is the one to bring back
@@ -105,6 +111,15 @@ slot 17 of database "app" is active on this node, and a forget removes only a re
 
 == USER_EXISTS 0x2B exit=2
 create user "V_user" was not applied: a user named "V_user" already exists, so nothing was changed. Run 'user describe V_user' to see it, or choose another name
+
+== INVALID_ARGUMENT (document too large) 0x04 exit=2
+document "u-1" in bucket "users" in database "app" is V_size, and the largest document a cluster member can forward or replicate is V_limit. Nothing was written. Keep the file on your own storage and store a pointer document that says where it is (see Large file stores in the user guide)
+
+== INVALID_ARGUMENT (message too large) 0x04 exit=2
+this write is larger than a cluster member can send another member (the limit is V_limit). Nothing was written. Send smaller values, or keep the file on your own storage and store a pointer document that says where it is (see Large file stores in the user guide)
+
+== UNAVAILABLE (create memory database, joiner holds pairs) 0x06 exit=8
+memory database "app" was not created: n2 is joining and already holds pairs, and a memory database keeps one copy and would hold its activation (a memory database is refused any factor above 1). Nothing was created. Wait until the join finishes ('status seeding' on n2 follows it), then run 'create database app' again
 
 == UNAVAILABLE (forwarded write, owner unreachable) 0x06 exit=8
 this node forwarded the write to n1, which owns its slot, and could not reach n1 (the connection failed, or n1 is in backoff after a recent failure). Whether the write was applied is UNKNOWN: n1 may have applied it before the connection broke. Run 'nodes' to see n1, then retry with the same request id, which is safe

@@ -179,3 +179,27 @@ func TestMembershipRelayCodecSurvivesMutation(t *testing.T) {
 		t.Fatal("no mutated input was accepted: the round-trip half of the test checked nothing")
 	}
 }
+
+// TestAMembershipRelayCarriesJoinsKeyID: flags bit 2 carries join's --key-id after the data address,
+// length-prefixed; it round-trips, and a key id on any other command, or the bit with no key id
+// after the address, is refused.
+func TestAMembershipRelayCarriesJoinsKeyID(t *testing.T) {
+	join := MembershipRelay{RequestID: [16]byte{9}, Cmd: MembershipJoin, NodeID: "ab", DataAddr: "h:1", KeyID: "SHA256:0f"}
+	raw, err := join.appendBody(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw[17] != membershipFlagKeyID {
+		t.Fatalf("flags byte %#02x, want bit 2", raw[17])
+	}
+	got, err := decodeMembershipRelay(raw)
+	if err != nil || got != join {
+		t.Fatalf("decoded %+v (%v), want %+v", got, err, join)
+	}
+	if _, err := decodeMembershipRelay(raw[:len(raw)-len(join.KeyID)-1]); err == nil {
+		t.Error("the key id bit with no key id after the address accepted")
+	}
+	if _, err := (MembershipRelay{Cmd: MembershipPromote, NodeID: "ab", KeyID: "SHA256:0f"}).appendBody(nil); err == nil {
+		t.Error("a key id on promote accepted")
+	}
+}

@@ -267,7 +267,7 @@ func (r *createRun) create() (uint64, error) {
 func (r *createRun) readDeclaration() (machine.Declaration, bool, error) {
 	existing, _, found, err := r.cfg.Declarations.Read(r.ctx, r.dbID, r.name)
 	if err != nil {
-		return machine.Declaration{}, false, fmt.Errorf("reading the declaration of bucket %q in database %q: %w", r.name, r.dbName, err)
+		return machine.Declaration{}, false, codedLookup(fmt.Errorf("reading the declaration of bucket %q in database %q: %w", r.name, r.dbName, err))
 	}
 	return existing, found, nil
 }

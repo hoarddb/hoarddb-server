@@ -94,7 +94,8 @@ func ApplyDelete(snap storage.KVSnapshot, batch storage.KVBatch, doc DocumentKey
 type InsertPath struct {
 	// Insert is the document to write.
 	Insert store.DocumentInsert
-	// Limit is storage.KV.MaxBatchBytes.
+	// Limit is the batch bound the owner judges by: DocumentApplier.batchLimit, the cluster-wide
+	// bound or this store's own when smaller.
 	Limit int64
 }
 

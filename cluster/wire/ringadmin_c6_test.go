@@ -312,8 +312,11 @@ func (o *c6Ops) record(call string) (MembershipOutcome, error) {
 	return MembershipOutcome{Epoch: 3, StateSeq: 11, Result: "done " + call}, nil
 }
 
-func (o *c6Ops) Join(_ context.Context, id, addr string, witness bool) (MembershipOutcome, error) {
+func (o *c6Ops) Join(_ context.Context, id, addr, keyID string, witness bool) (MembershipOutcome, error) {
 	call := "join " + id + " " + addr
+	if keyID != "" {
+		call += " key " + keyID
+	}
 	if witness {
 		call += " witness"
 	}
@@ -328,7 +331,7 @@ func (o *c6Ops) Leave(_ context.Context, id string) (MembershipOutcome, error) {
 func (o *c6Ops) RemoveNode(_ context.Context, id string) (MembershipOutcome, error) {
 	return o.record("remove_node " + id)
 }
-func (o *c6Ops) ReplaceNode(_ context.Context, id, addr string, acceptLoss bool) (MembershipOutcome, error) {
+func (o *c6Ops) ReplaceNode(_ context.Context, id, addr, keyID string, acceptLoss bool) (MembershipOutcome, error) {
 	if acceptLoss {
 		return o.record("replace_node " + id + " " + addr + " accept_loss")
 	}
@@ -381,7 +384,7 @@ func TestC6DefaultNodeRefusesEveryMembershipCommandWithTheFix(t *testing.T) {
 			t.Errorf("%s: refusal %q, want %q", req.Cmd, refusal.Message, want)
 		}
 	}
-	_, err := NoMembership{}.Join(context.Background(), "a", "h.example:4433", false)
+	_, err := NoMembership{}.Join(context.Background(), "a", "h.example:4433", "", false)
 	if !errors.Is(err, ErrMembershipDisabled) {
 		t.Errorf("NoMembership.Join returned %v, want ErrMembershipDisabled", err)
 	}
@@ -390,7 +393,7 @@ func TestC6DefaultNodeRefusesEveryMembershipCommandWithTheFix(t *testing.T) {
 		func() error { _, err := NoMembership{}.Leave(context.Background(), "a"); return err },
 		func() error { _, err := NoMembership{}.RemoveNode(context.Background(), "a"); return err },
 		func() error {
-			_, err := NoMembership{}.ReplaceNode(context.Background(), "a", "h.example:4433", false)
+			_, err := NoMembership{}.ReplaceNode(context.Background(), "a", "h.example:4433", "", false)
 			return err
 		},
 	} {

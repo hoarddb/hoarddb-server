@@ -29,6 +29,8 @@ type restoreVerifyReport struct {
 	Entities                 int64  `json:"entities"`
 	Elements                 int64  `json:"elements"`
 	Records                  int64  `json:"records"`
+	// LeftOut is the list the file's totals record holds, empty for a version 1 file.
+	LeftOut []dumpLeftOut `json:"left_out"`
 }
 
 // runRestoreVerify is `hoarddb restore <file> --verify`: it reads the whole dump once,
@@ -74,6 +76,11 @@ func runRestoreVerify(args []string, stdout, stderr io.Writer) int {
 		return ExitUsage
 	}
 
+	if err := checkLinksInFile(path); err != nil {
+		restoreVerifyStderr(stderr, ringFailure(err).Message+"\n")
+		return ExitUsage
+	}
+
 	statement, known := consistencyStatement(verification.Consistency)
 	if !known {
 		// verifyDump refuses every word that has no statement, so this is a bug here,
@@ -93,6 +100,7 @@ func runRestoreVerify(args []string, stdout, stderr io.Writer) int {
 			Entities:             verification.Entities,
 			Elements:             verification.Elements,
 			Records:              verification.Records,
+			LeftOut:              dumpLeftOutOf(verification),
 		}
 		if verification.HasQueueField {
 			report.QueueMessagesLeftOutText = restoreQueueLeftOutLine
@@ -105,14 +113,13 @@ func runRestoreVerify(args []string, stdout, stderr io.Writer) int {
 		return writeRestoreVerifyReport(stdout, stderr, string(payload)+"\n")
 	}
 
-	lines := []string{statement}
-	if verification.HasQueueField {
-		lines = append(lines, restoreQueueLeftOutLine)
-	}
-	lines = append(lines, fmt.Sprintf("Verified %s: databases %s, buckets %s, entities %s, elements %s",
+	var report strings.Builder
+	report.WriteString(statement + "\n")
+	printDumpLeftOut(&report, verification)
+	fmt.Fprintf(&report, "Verified %s: databases %s, buckets %s, entities %s, elements %s\n",
 		path, formatCount(verification.Databases), formatCount(verification.Buckets),
-		formatCount(verification.Entities), formatCount(verification.Elements)))
-	return writeRestoreVerifyReport(stdout, stderr, strings.Join(lines, "\n")+"\n")
+		formatCount(verification.Entities), formatCount(verification.Elements))
+	return writeRestoreVerifyReport(stdout, stderr, report.String())
 }
 
 // writeRestoreVerifyReport writes the whole report in one write. A failed write to stdout

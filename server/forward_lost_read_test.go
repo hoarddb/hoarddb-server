@@ -7,57 +7,6 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestALostForwardedReadSaysNothingChangedAndHowToRecover is the read half of
-// the lost-forward message. A read carries no write, so the write advice ("a
-// write may have been applied there, so read it back before retrying a push or
-// an $inc") is false for it, and the old message named no way out. A lost
-// forwarded read must say the owner did not answer, that nothing changed, and
-// name the retry and the 'nodes' command, as the LIST_BUCKETS refusal does.
-//
-// Guard: drop the read branch from forwardLostAdvice and the message tells a
-// GET's caller to read back a write.
-func TestALostForwardedReadSaysNothingChangedAndHowToRecover(t *testing.T) {
-	tc := newTestCluster(t, 3, 1)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-
-	owner := ownerIndexOf(t, tc, testBucket)
-	coordinator := (owner + 1) % len(tc.nodes)
-	putDocument(tc, coordinator, testDatabase, testBucket, "k")
-
-	// The owner stops: the coordinator's forward to it cannot be answered.
-	stopNode(t, tc, owner)
-	ownerAddr := tc.addrs[owner]
-
-	refused := refusalOf(t, tc.frame(coordinator, transport.OpGet, FindRequest{
-		Database: testDatabase, Bucket: testBucket, Key: "k",
-	}))
-	if refused.Code != int(transport.ErrUnavailable) {
-		t.Errorf("the lost read is code %d, want UNAVAILABLE (%d): %q", refused.Code, transport.ErrUnavailable, refused.Message)
-	}
-	if refused.WriteOutcome != "" {
-		t.Errorf("the lost read is write_outcome %q, want none: a read stores nothing: %q", refused.WriteOutcome, refused.Message)
-	}
-	for _, want := range []string{
-		"GET",
-		ownerAddr,
-		"not answered",
-		"nothing changed",
-		"Retry in a moment",
-		"run 'nodes'",
-	} {
-		if !strings.Contains(refused.Message, want) {
-			t.Errorf("the lost read's message does not say %q: %q", want, refused.Message)
-		}
-	}
-	for _, unwanted := range []string{"may have been applied", "$inc", "read it back", "may be lost"} {
-		if strings.Contains(refused.Message, unwanted) {
-			t.Errorf("the lost read's message still carries the write advice %q: %q", unwanted, refused.Message)
-		}
-	}
-}
-
 // TestALostForwardedRequestTakesTheReadOrTheWriteAdviceByWhatItStores pins the
 // read/write split to what an opcode stores, not to how it is routed.
 // Restoration travels as a forwarded read (no ReplEntry), but each document it

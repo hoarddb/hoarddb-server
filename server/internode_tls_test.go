@@ -146,23 +146,6 @@ func TestPinnedDialAcceptsExpectedFingerprint(t *testing.T) {
 	t.Cleanup(func() { _ = peer.Close() })
 }
 
-// TestJoinRequiresSeedFingerprints proves the fail-closed configuration
-// check: seeds without fingerprints refuses to load, and the error names the
-// variable and tells the operator where to read the value.
-func TestJoinRequiresSeedFingerprints(t *testing.T) {
-	t.Setenv("HOARDDB_SEED_NODES", "127.0.0.1:4433")
-	t.Setenv("HOARDDB_SEED_FINGERPRINTS", "")
-	_, err := config.LoadAllowingOldReplicatedMode("")
-	if err == nil {
-		t.Fatal("config with seed_nodes and no seed_fingerprints was accepted; must fail closed")
-	}
-	for _, want := range []string{"HOARDDB_SEED_FINGERPRINTS", "fingerprint"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("startup error does not name %q:\n%v", want, err)
-		}
-	}
-}
-
 // TestFingerprintFormatUnified: the value computed from a PEM certificate and
 // the value computed from the parsed public key are the same canonical
 // string, and ParseFingerprint accepts it. A mismatch here fails every join

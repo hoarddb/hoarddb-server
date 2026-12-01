@@ -23,10 +23,10 @@ here.
     opened with `WithVouchedCut(version)` discards every memtable-log entry above it, durably, before the first
     commit; the calls that write out of version order are refused under it. With or without the cut, a flush
     removes its memtable's log, durably, after the MANIFEST names the table and before the table is in level 0,
-    and `Open` removes a log whose table the MANIFEST already names instead of replaying it (hoardDB's BUG-0858).
+    and `Open` removes a log whose table the MANIFEST already names instead of replaying it.
 13. A memtable flush syncs the value log before its table is built, so before the MANIFEST names it; a failed
     value-log msync made through `valueLog.sync`, `logFile.doneWriting` or `logFile.Truncate` is kept and returned by
-    every later one; a flush that follows a new value-log file fsyncs the value directory (hoardDB's BUG-0827, slice 2
+    every later one; a flush that follows a new value-log file fsyncs the value directory (slice 2
     of the vouched cut).
 
 Each change's reasoning, tradeoff and exit condition are summarised in its section below.
@@ -64,7 +64,7 @@ Each change's reasoning, tradeoff and exit condition are summarised in its secti
   `levels.go` (a compaction whose iterator stopped on an error fails and keeps its inputs),
   `y/iterator.go` (`y.IteratorError`), `table/table.go` (`Table.block` verifies the checksum before it
   decodes the entry count and bounds-checks the trailer; `Block.verifyCheckSum` refuses an unknown
-  checksum algorithm: BUG-0377), each with a modification notice in its header, and two new test
+  checksum algorithm), each with a modification notice in its header, and two new test
   files, `badger/corrupt_block_test.go` and `badger/table/block_trailer_test.go`. The whole change is
   [`badger-v4.9.6-corrupt-block-errors.patch`](badger-v4.9.6-corrupt-block-errors.patch), a `patch -p1`
   diff against the upstream module; it touches no file the first patch does.
@@ -88,7 +88,7 @@ Each change's reasoning, tradeoff and exit condition are summarised in its secti
   [`badger-v4.9.6-sync-outgrown-vlog.patch`](badger-v4.9.6-sync-outgrown-vlog.patch), a `patch -p1` diff;
   its test hunk applies on top of change 1's.
 - **Why:** a file that one request grew past its preallocation rotates without the msync `Truncate` would
-  have done, and `DB.Sync` syncs only the newest file, so its tail was not durable (BUG-0217).
+  have done, and `DB.Sync` syncs only the newest file, so its tail was not durable.
 - **Exit:** when an upstream release syncs such a file at rotation, bump, drop the patch from the
   procedure below, and run `TestSyncCoversAValueLogFileThatOutgrewItsPreallocation` on the upstream tree.
 
@@ -124,7 +124,7 @@ Each change's reasoning, tradeoff and exit condition are summarised in its secti
   other four**.
 - **Why:** after change 2 a compaction that meets a damaged block keeps its inputs, so a damaged level-0 table
   keeps level 0 at its stall limit; the flush goroutine waits for room that no compaction will make, the channel
-  behind it fills, and `Close` waited for room in that channel forever (BUG-0381). The node could not be stopped.
+  behind it fills, and `Close` waited for room in that channel forever. The node could not be stopped.
   The stall of writes is not changed: it is a documented limitation.
 - **Why a patch:** the wait is inside Badger and nothing above it can reach the flush goroutine.
 - **Exit:** when an upstream release makes `Close` independent of the level-0 stall, or keeps a table with an
@@ -139,8 +139,7 @@ Each change's reasoning, tradeoff and exit condition are summarised in its secti
   test file, `badger/stalled_write_test.go`. The whole change is
   [`badger-v4.9.6-refuse-writes-behind-damaged-l0.patch`](badger-v4.9.6-refuse-writes-behind-damaged-l0.patch),
   a `patch -p1` diff **after the other five**.
-- **Why:** after change 5 the node can be stopped, but a write blocked by the stall still waited forever
-  (BUG-0381). The refusal needs both facts, a recorded compaction failure on an unreadable block and level 0
+- **Why:** after change 5 the node can be stopped, but a write blocked by the stall still waited forever. The refusal needs both facts, a recorded compaction failure on an unreadable block and level 0
   at its stall limit; there is no timeout, so a slow flush of a healthy store is never refused
   (`TestAWriteBlockedByASlowFlushIsNeverRefusedWithoutACorruptBlock`). It wraps `ErrWritesRefused` and
   `ErrL0StalledByDamagedTable`; the node store words it with the restore advice, and `/ready` reports it.
@@ -162,7 +161,7 @@ Each change's reasoning, tradeoff and exit condition are summarised in its secti
 - **Why:** every durable write ends in `DB.Sync`, an msync of the memory-mapped memtable WAL. A kernel that sizes
   page-cache folios for a file mapping by the readahead window (seen on Linux 7.0, ext4, `read_ahead_kb` 8192)
   grows the folios at the tail of an appended log toward megabytes, and each msync writes whole folios back:
-  67 to 80 GB written to seed a 230 MB dataset (BUG-0700). `MADV_RANDOM` turns readahead off for the mapping,
+  67 to 80 GB written to seed a 230 MB dataset. `MADV_RANDOM` turns readahead off for the mapping,
   so a fault allocates one page and an msync writes the pages that changed. `logFile.open` and
   `logFile.Truncate` are the only places a WAL or value-log mapping is created or replaced; the other mappings, the
   discard file and the table files, are not synced per write and are left as they are. Linux's `mremap` keeps the advice; `Truncate` gives it again because on
@@ -202,7 +201,7 @@ Each change's reasoning, tradeoff and exit condition are summarised in its secti
 - **What it relies on:** a filesystem that commits its journal in order, so the MANIFEST fsync also commits
   the table's allocation and size (ext4 with its journal, in its default `data=ordered` mode; XFS). On btrfs,
   ZFS or ext4 without a journal that does not hold, and on ext4 with `fast_commit` it is not established.
-- **Opt-in at every level (owner, 2026-10-26):** upstream's msync is the default of `DefaultOptions`, of the zero
+- **Opt-in at every level:** upstream's msync is the default of `DefaultOptions`, of the zero
   `Options` and of a zero `table.Options` (`TableSyncMsync` is the zero value of `options.TableSyncMode`), and of
   hoardDB's `storage.badger_table_sync`. The filesystem cannot be checked from here and the failure is silent
   until a power cut, so nothing gets the stepwise writeback without asking for it: not a node, not a tool or test
@@ -257,7 +256,7 @@ Each change's reasoning, tradeoff and exit condition are summarised in its secti
   file, so it does not apply on a tree that already has `db_sync_order_linux_test.go`.
 - **Why:** synced active-first, a power cut between the active log's msync and a rotated log's kept a later commit
   and lost an earlier one. hoardDB's boot replay skips a record at or below the position its pair record names, so
-  an acknowledged write lost that way was never applied again (BUG-0824). Every commit in one memtable precedes
+  an acknowledged write lost that way was never applied again. Every commit in one memtable precedes
   every commit in the next, so synced oldest first, what `Sync` has forced to disk is a prefix of the commits at
   every instant. A log synced after an older one failed would leave the same state, hence the stop. The stop
   holds for the call that saw the failure, not for the store: a concurrent `Sync` the kernel did not report the
@@ -266,7 +265,7 @@ Each change's reasoning, tradeoff and exit condition are summarised in its secti
   writeback can still put the active log's pages on disk before a rotated log's, with or without a `Sync` in
   flight; closing that needs a sync at the rotation (`DB.ensureRoomForWrite`) or a change to hoardDB's replay. It
   does not make the store a prefix after a real write error on an older log either, and a value in the value log,
-  which `Sync` still writes last, can be left as a pointer without its bytes (hoardDB's BUG-0827 tracks all three). The
+  which `Sync` still writes last, can be left as a pointer without its bytes. The
   sync-order patch decision record in the hoardDB repository has
   the invariant, the cut points and what stays open.
 - **Cost:** none: the same msyncs in another order. Nothing per bucket.
@@ -355,7 +354,7 @@ Each change's reasoning, tradeoff and exit condition are summarised in its secti
 - **Why:** a ring node's store runs with `SyncWrites` off, so after a power cut or a write error its memtable logs can
   hold a later commit without an earlier one (kernel writeback of a newer log, a failed msync of an older one, or a
   value pointer whose value-log bytes never reached the disk), and hoardDB's boot replay, which skips by position,
-  never restores the earlier, acknowledged write (hoardDB's BUG-0827). hoardDB records the version each reported sync
+  never restores the earlier, acknowledged write. hoardDB records the version each reported sync
   returned (its `VOUCHED` marker file, written by hoardDB after `DB.SyncVouched` returns) and opens the store with it:
   Badger then discards everything above it, truncates each log there and makes that durable before the first commit,
   so the store opens as a real past state and hoardDB replays its own log from a floor below every record above the
@@ -380,7 +379,7 @@ Each change's reasoning, tradeoff and exit condition are summarised in its secti
   until a power cut; hoardDB writes its marker before `badger.Open` creates the first file and only after
   `DB.SyncVouched` returned; and every call that writes out of version order is refused under the option (a new one
   in an upstream release must be added to the refusals).
-- **The flushed log's retirement (added 2026-11-18, hoardDB's BUG-0858; applies to every store on disk, with or
+- **The flushed log's retirement (added 2026-11-18; applies to every store on disk, with or
   without the cut).** *What changed:* `levels.go` (`levelsController.addLevel0Table` split into `nameLevel0Table`,
   the synced MANIFEST change, and `insertLevel0Table`, the level-0 insert after the stall wait; `addLevel0Table`
   calls both, unchanged for its other uses), `db.go` (`DB.handleMemTableFlush` on disk is `DB.flushToNamedTable`:
@@ -415,7 +414,7 @@ Each change's reasoning, tradeoff and exit condition are summarised in its secti
   the life of the process (a later fsync can succeed without the unlink having reached the disk), so the table stays
   out of level 0, the memtable keeps serving reads, change 4 refuses writes, `Close` closes and keeps the table and
   says so, and the next `Open` removes the log if it still sees it and fsyncs the directory either way. **A failed
-  MANIFEST change during a flush (added 2026-11-19, hoardDB's BUG-0868; the same failure in a compaction,
+  MANIFEST change during a flush (added 2026-11-19; the same failure in a compaction,
   `levelsController.runCompactDef`, is not covered and is filed as its own bug):** `manifestFile.addChanges` applies the change in memory and
   writes it before the sync, so a failed sync may leave the MANIFEST naming the table; upstream's failure path then
   deleted the file and the retry named a second table, and the store did not reopen ("file does not exist for table
@@ -428,7 +427,7 @@ Each change's reasoning, tradeoff and exit condition are summarised in its secti
   `TestALogLeftBesideItsNamedTableIsNotReplayed`, `TestTheRemovalIsDurableBeforeTheTableIsInALevel`,
   `TestACrashInsideTheRemovalLeavesTheKeyDeleted`, `TestAFailedDirectoryFsyncNamesNoSecondTable`,
   `TestAFailedDirectoryFsyncIsNotRetriedIntoSuccess`,
-  `TestAManifestSyncFailingOnceInAFlushLeavesAStoreThatReopens` (BUG-0868, below),
+  `TestAManifestSyncFailingOnceInAFlushLeavesAStoreThatReopens` (below),
   `TestAFailedUnlinkIsRetriedWithoutASecondTable`,
   `TestARetiredLogServesItsReaderAndAParkedSync`, `TestAFailedRemovalInsideDropPrefixLosesNoAcknowledgedWrite`,
   `TestTheOpenSyncsTheDirectoryBeforeCompactionsStart` (which also fails when the step moves after the compactions start),
@@ -446,7 +445,7 @@ Each change's reasoning, tradeoff and exit condition are summarised in its secti
   breaks (the step is skipped there); hoardDB's legacy store calls none of them (it calls `DB.DropPrefix`, which
   keeps versions), and a new caller of one of them on a store opened without the cut would turn the step into a loss
   of that caller's writes.
-- **The log-file count (added 2026-11-19, hoardDB's slice S-3 of the vouched cut, BUG-0860):** `DB.LogFilesCreated`
+- **The log-file count (added 2026-11-19, hoardDB's slice S-3 of the vouched cut):** `DB.LogFilesCreated`
   returns a count that `DB.newMemTable` and `valueLog.createVlogFile` move when they create a file, before any commit is
   written to it, and that `Open` starts at 1 (`db.go`, `memtable.go`, and `value.go`, which gains a modification notice).
   hoardDB writes its `VOUCHED` marker in place (two slots, one fdatasync, no rename) and fsyncs the store directory
@@ -485,7 +484,7 @@ Each change's reasoning, tradeoff and exit condition are summarised in its secti
   syncs no value log. A power cut after the MANIFEST named the table could keep the table and lose the value-log bytes
   its pointers name; the value then read back empty with no error (`VerifyValueChecksum` is off). hoardDB's values of
   1 MiB or more are in the value log, and under a write load a memtable is flushed within seconds of the write, well
-  inside the kernel's writeback delay, so this was the normal case for such a value (BUG-0827, route (c) through a
+  inside the kernel's writeback delay, so this was the normal case for such a value (route (c) through a
   flush; the vouched cut spec's T3b).
 - **What it syncs, and why that is enough:** the memtable is immutable, so its pointers name bytes written before the
   flush: in the newest value-log file, which `valueLog.sync` msyncs whole, or in a rotated one, which
@@ -588,8 +587,8 @@ Whoever bumps Badger owns this. Until upstream has the change:
     ../scripts/badger-patch-tests.sh
 
 `scripts/badger-patch-tests.sh` runs the named patch tests in `third_party/badger` and `./table/` with
-`TMPDIR` on a real disk (it fails on tmpfs and on a skipped test), and is gate 14 of `scripts/ci.sh`
-(BUG-0479). **The test names live in that script's `PATCH_TESTS` and nowhere else: a new patch adds its
+`TMPDIR` on a real disk (it fails on tmpfs and on a skipped test), and is gate 14 of `scripts/ci.sh`.
+**The test names live in that script's `PATCH_TESTS` and nowhere else: a new patch adds its
 test there once.**
 
 If a patch does not apply, read the functions it changes in the new version before forcing it: for the
@@ -602,5 +601,5 @@ condition. Regenerate the patch file under the new version's name and update its
 module cache and fails unless the result is `third_party/badger` (upstream's `.vscode` aside). Run it after
 any edit under `third_party/badger`; when it fails, regenerate the patch of the change you edited as the diff
 from upstream plus the patches before it to the tree, and the patches after it if they no longer apply (added
-2026-11-19, review R2 F-8: the vouched-cut patch had dropped S-5's seams and the BUG-0868 fix). An edit of change
+2026-11-19, review R2 F-8: the vouched-cut patch had dropped S-5's seams and the manifest-change fix). An edit of change
 12's code goes into `badger-v4.9.6-vouched-cut.patch` and changes 13's context: regenerate both.

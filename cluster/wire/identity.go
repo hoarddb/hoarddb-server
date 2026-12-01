@@ -2,6 +2,7 @@ package wire
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
 	"strings"
 	"unicode"
@@ -25,6 +26,9 @@ const (
 	// identityRequestAdmit is the request's flags bit 0: the asker admits the node to its Raft
 	// channel. It is the request's only flag.
 	identityRequestAdmit = 1 << 0
+	// identityRequestLedger is the request's flags bit 1: the cluster's trust ledger follows the
+	// flags byte, one document (cluster.EncodeLedger) to the end of the body.
+	identityRequestLedger = 1 << 1
 	// identityMaxBytes bounds an IDENTITY_REPLY body; the longest valid one is 802 bytes without the range and the build.
 	identityMaxBytes = 802 + 3 + 1 + identityMaxBuild
 	// identityFlagHoldsState is flags bit 0: the node holds Raft state (it has bootstrapped or
@@ -52,6 +56,9 @@ type IdentityRequest struct {
 	// Admit is flags bit 0: the asking leader is about to add the node, so a node that opened with
 	// no Raft state may take the leader's Raft traffic from now on.
 	Admit bool
+	// Ledger is flags bit 1: the cluster's trust ledger, pushed by the leader so a node that does not
+	// know its key yet can verify it (replication admission spec 4.5); nil when none is sent.
+	Ledger *cluster.Ledger
 }
 
 // IdentityReply is the body of IDENTITY_REPLY: what a node says about itself to the leader that
@@ -88,20 +95,37 @@ func EncodeIdentityRequest(request IdentityRequest) []byte {
 	if request.Admit {
 		flags |= identityRequestAdmit
 	}
-	return append(out, flags)
+	if request.Ledger == nil {
+		return append(out, flags)
+	}
+	return append(append(out, flags|identityRequestLedger), cluster.EncodeLedger(*request.Ledger)...)
 }
 
-// DecodeIdentityRequest reads an IDENTITY_REQUEST body: exactly the nonce and the flags byte, with no
-// flag bit but bit 0 set. What it accepts encodes back to the same bytes.
+// DecodeIdentityRequest reads an IDENTITY_REQUEST body: the nonce and the flags byte, then the ledger
+// when flags bit 1 is set and nothing otherwise, with no flag bit but bits 0 and 1 set. What it
+// accepts encodes back to the same bytes.
 func DecodeIdentityRequest(body []byte) (IdentityRequest, error) {
-	if len(body) != identityRequestBytes {
-		return IdentityRequest{}, ringRefusal("an IDENTITY_REQUEST body is %d bytes and it is exactly %d, the nonce and the flags byte", len(body), identityRequestBytes)
+	if len(body) < identityRequestBytes {
+		return IdentityRequest{}, ringRefusal("an IDENTITY_REQUEST body is %d bytes and it is at least %d, the nonce and the flags byte", len(body), identityRequestBytes)
 	}
 	flags := body[8]
-	if flags&^identityRequestAdmit != 0 {
-		return IdentityRequest{}, ringRefusal("an IDENTITY_REQUEST sets flag bits 0x%02x of which this build defines only bit 0", flags)
+	if flags&^(identityRequestAdmit|identityRequestLedger) != 0 {
+		return IdentityRequest{}, ringRefusal("an IDENTITY_REQUEST sets flag bits 0x%02x of which this build defines only bits 0 and 1", flags)
 	}
-	return IdentityRequest{Nonce: binary.BigEndian.Uint64(body), Admit: flags&identityRequestAdmit != 0}, nil
+	request := IdentityRequest{Nonce: binary.BigEndian.Uint64(body), Admit: flags&identityRequestAdmit != 0}
+	rest := body[identityRequestBytes:]
+	if flags&identityRequestLedger == 0 {
+		if len(rest) != 0 {
+			return IdentityRequest{}, ringRefusal("an IDENTITY_REQUEST without a ledger is exactly %d bytes, and this one is %d", identityRequestBytes, len(body))
+		}
+		return request, nil
+	}
+	ledger, err := cluster.DecodeLedger(rest)
+	if err != nil {
+		return IdentityRequest{}, fmt.Errorf("the ledger of an IDENTITY_REQUEST: %w", err)
+	}
+	request.Ledger = &ledger
+	return request, nil
 }
 
 // checkIdentityText bounds a node id or an address of the reply.

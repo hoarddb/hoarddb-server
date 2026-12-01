@@ -134,13 +134,6 @@ func (s *Server) forwardInFlight() int {
 	return len(s.queryGate().forward)
 }
 
-// forwardedResultBytes is the bytes of forwarded read answers this node holds
-// for its clients right now: the direct measure of §3.1.1's forwarded-result
-// bound, independent of the process heap.
-func (s *Server) forwardedResultBytes() int64 {
-	return s.queryGate().forwardedBytes.Load()
-}
-
 // queryRetainedBytes is the encoded bytes queries executing on this node hold
 // in their result budgets right now: the direct measure of §3.2's execution
 // bound (S × C), independent of the process heap.

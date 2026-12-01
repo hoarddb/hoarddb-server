@@ -28,7 +28,7 @@ func u41Node(t *testing.T) (*Node, uint64) {
 			t.Fatalf("insert into %s: %v", name, err)
 		}
 	}
-	dbID, err := node.database(u30iDB)
+	dbID, err := node.database(context.Background(), u30iDB)
 	if err != nil {
 		t.Fatal(err)
 	}

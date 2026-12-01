@@ -300,6 +300,21 @@ func TestStatusShowsTheRangeAndRefusedPeers(t *testing.T) {
 	}
 }
 
+// TestStatusShowsTheKeyIDAndTheClusterIdentity: [owner ruling 2026-11-23, item 5: status names the
+// node's key id (what join --key-id takes) and its cluster's identity (what --cluster-identity
+// takes), each on its own line].
+func TestStatusShowsTheKeyIDAndTheClusterIdentity(t *testing.T) {
+	session, fake := u52Session()
+	fake.node, fake.view = c3Cluster()
+	fake.node.KeyID, fake.node.ClusterIdentity = "SHA256:"+strings.Repeat("a", 64), "SHA256:"+strings.Repeat("b", 64)
+	got := c3Run(t, session, "status")
+	for _, want := range []string{"Key id:", "SHA256:" + strings.Repeat("a", 64), "Cluster identity:", "SHA256:" + strings.Repeat("b", 64)} {
+		if !strings.Contains(got, want) {
+			t.Errorf("status lacks %q:\n%s", want, got)
+		}
+	}
+}
+
 // TestStatusOnANodeWithNoClusterStateKeepsTheSetupNote: [GUARD only a node with no cluster state (no members,
 // epoch 0, no leader) is told to set cluster.enabled; a bootstrapped cluster of one is not.]
 func TestStatusOnANodeWithNoClusterStateKeepsTheSetupNote(t *testing.T) {

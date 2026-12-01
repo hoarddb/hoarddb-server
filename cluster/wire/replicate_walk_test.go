@@ -347,6 +347,46 @@ func TestACancelledBatchedPassSendsNothingItHadRead(t *testing.T) {
 	}
 }
 
+// TestDispatchQueuesEveryPairBeforeItStartsALane (BUG-0967): dispatch starts a peer's lane at the
+// first pair it queues, so a lane could run a pass over that one pair while dispatch was still
+// queueing the rest: one frame per pass instead of one frame for the whole dispatch, and a pass
+// that finished before a stop arrived (TestACancelledBatchedPassSendsNothingItHadRead failed one
+// run in thirty on it). The copy list of the second pair waits for the first pair's frame, which
+// a lane started early would have sent by then.
+// [GUARD: start the lane inside the loop that queues the pairs]
+func TestDispatchQueuesEveryPairBeforeItStartsALane(t *testing.T) {
+	const pairs = 3
+	owner, _ := walkOwnerWith(t, true, nil)
+	for _, slot := range walkSlots(pairs) {
+		owner.ownAppend(slot, u32Pos(u32Epoch, 1), cluster.Position{})
+		noiseUnsynced(owner, 5*maxTailLead)
+	}
+	for _, slot := range walkSlots(pairs) {
+		owner.rep.ShipTail(slot, u32DB)
+	}
+	var lookups int
+	copies := owner.rep.cfg.Copies
+	owner.rep.cfg.Copies = func(slot uint16, db uint64) []string {
+		lookups++
+		if lookups == 2 {
+			// Bounded: with the fix no lane exists yet, so nothing arrives and this waits it out.
+			deadline := time.Now().Add(300 * time.Millisecond)
+			for len(owner.link.sent("copy")) == 0 && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+		}
+		return copies(slot, db)
+	}
+	if err := owner.flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	link := owner.rep.writeBatch.(*writeBatchLink)
+	calls := link.sentCalls()
+	if len(calls) != 1 || len(calls[0]) != pairs {
+		t.Fatalf("one dispatch of %d pairs sent %d frames, want one frame holding all %d tail records", pairs, len(calls), pairs)
+	}
+}
+
 // TestALaneReadDoesNotWaitForThePairLock (BUG-0865, F1): the owner's write holds the pair's lock
 // through its apply and queues the record inside it, so a lane that took the lock to read the
 // tail cursor would ship only after every apply. The read uses the pair's published view.

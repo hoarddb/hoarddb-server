@@ -49,6 +49,8 @@ type AggregateError struct {
 	Overflow bool
 	// Element is the element the dry run refused, set by CheckAggregates so the refusal text can name it.
 	Element []byte
+	// Index is the change CheckAggregatesInOrder refused, counted from 0; 0 for every other check.
+	Index int
 }
 
 // Error implements error.
@@ -277,6 +279,57 @@ func CheckAggregates(snap storage.KVSnapshot, storePrefix []byte, specs []Aggreg
 		}
 	}
 	return nil
+}
+
+// AggregateChange is what one element of a many-element write does to a store: Remove is the
+// element it replaces (nil when it replaces none) and Add the element it stores.
+type AggregateChange struct {
+	Remove, Add []byte
+}
+
+// AggregateKeys is how many distinct aggregate keys a write sets or deletes and the sum of their
+// lengths.
+type AggregateKeys struct {
+	Keys     int
+	KeyBytes int64
+}
+
+// CheckAggregatesInOrder is the dry run of a many-element write: for each change in index order it
+// removes the replaced element and then adds the new one, exactly the order the apply follows, so a
+// list the dry run passes cannot fail the apply's range check after the append. It writes nothing.
+// grown[i] is the distinct keys the first i+1 changes touch, so one run gives the batch need of every
+// leading part of the list. The error is the first *AggregateError, with Index set to its change.
+func CheckAggregatesInOrder(snap storage.KVSnapshot, storePrefix []byte, specs []AggregateSpec, changes []AggregateChange) (grown []AggregateKeys, err error) {
+	dry := NewAggregateBatch(snap, nil, storePrefix, specs)
+	grown = make([]AggregateKeys, len(changes))
+	var touched AggregateKeys
+	counted := 0
+	for index, change := range changes {
+		for _, step := range []struct {
+			element []byte
+			sign    int
+		}{{change.Remove, -1}, {change.Add, 1}} {
+			if step.element == nil {
+				continue
+			}
+			if err := addForCheck(dry, step.element, step.sign); err != nil {
+				var refused *AggregateError
+				if errors.As(err, &refused) {
+					refused.Index = index
+				}
+				return nil, err
+			}
+		}
+		// A successful Add touches every cell it loads, and loading appends to order, so the cells
+		// past counted are the ones this change touched first.
+		for _, name := range dry.order[counted:] {
+			touched.Keys++
+			touched.KeyBytes += int64(len(name))
+		}
+		counted = len(dry.order)
+		grown[index] = touched
+	}
+	return grown, nil
 }
 
 // addForCheck adds one element to the dry-run accumulator and, when it refuses the element, records the

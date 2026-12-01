@@ -16,7 +16,11 @@ import (
 const PlanModelVersion = 1
 
 // planSourceWords are the producers a model file may name in "source".
-var planSourceWords = []string{"dump", "hand", "agent"}
+var planSourceWords = []string{"dump", "hand", "agent", "database", "sql"}
+
+// planEvidenceWords say how a reference was found: a declared foreign key, a
+// join in a query log, or the column name. An empty word is an older file.
+var planEvidenceWords = []string{"declared", "join", "name"}
 
 // planRoleWords are the roles a field may carry; an empty role means none.
 var planRoleWords = []string{"counter", "period", "ttl_at", "soft_delete"}
@@ -25,22 +29,49 @@ var planRoleWords = []string{"counter", "period", "ttl_at", "soft_delete"}
 // reads it (spec section 17.1).
 type PlanModel struct {
 	Version int         `json:"version" doc:"must be 1"`
-	Source  string      `json:"source" doc:"dump, hand or agent"`
+	Source  string      `json:"source" doc:"dump, hand, agent, database or sql"`
 	App     string      `json:"app,omitempty" doc:"the application name, for the plan heading"`
 	Kinds   []ModelKind `json:"kinds" doc:"one per source collection or table"`
 	Links   []ModelLink `json:"links,omitempty" doc:"link tables read from both sides"`
 	Fans    []ModelFan  `json:"fans,omitempty" doc:"children per parent, such as containers per principal"`
+	Counted bool        `json:"counted,omitempty" doc:"source database only: the document counts were read, not left at 0"`
 	Trace   []TraceLine `json:"trace,omitempty" doc:"the access trace: what the application does with the data"`
+	Notes   []string    `json:"notes,omitempty" doc:"what the producer read, skipped or inferred; printed under Inputs"`
+	Dialect string      `json:"dialect,omitempty" doc:"for source sql: mysql or postgres, which picks the export commands in the plan"`
+	Log     *ModelLog   `json:"log,omitempty" doc:"for source sql: what the query log held, so the plan can say how much of it it understood"`
+}
+
+// ModelLog is what a SQL query log held: how many statements, how many the
+// reader did not understand, and the window the log covers.
+type ModelLog struct {
+	Format        string       `json:"format" doc:"the log format read, such as MySQL general log"`
+	Statements    int64        `json:"statements" doc:"executions of statements that read or write data, housekeeping not counted"`
+	Housekeeping  int64        `json:"housekeeping,omitempty" doc:"executions of SET, SHOW, BEGIN and the like, set aside"`
+	NotUnderstood []ModelCount `json:"not_understood,omitempty" doc:"executions the reader did not understand, by first keyword"`
+	OtherShapes   int64        `json:"other_shapes,omitempty" doc:"executions of statement shapes past the cap of distinct shapes"`
+	ShapeCap      int          `json:"shape_cap,omitempty" doc:"the cap of distinct shapes, named when it was reached"`
+	First         string       `json:"first,omitempty" doc:"the earliest time in the log"`
+	Last          string       `json:"last,omitempty" doc:"the latest time in the log"`
+	Sessions      bool         `json:"sessions,omitempty" doc:"the log names the connection of each statement, so transactions are visible"`
+}
+
+// ModelCount is a number of executions under a label.
+type ModelCount struct {
+	Label      string `json:"label"`
+	Executions int64  `json:"executions"`
 }
 
 // ModelKind is one source collection or table.
 type ModelKind struct {
 	Name        string       `json:"name"`
+	Files       []string     `json:"files,omitempty" doc:"the files the kind was read from, as given on the command line, so the plan can print the ingest command for each"`
 	Documents   int64        `json:"documents" doc:"documents in the source"`
 	Sampled     int64        `json:"sampled" doc:"documents the counts were taken from"`
 	ExpireWhole bool         `json:"expire_whole,omitempty" doc:"the whole collection expires"`
 	Fields      []ModelField `json:"fields" doc:"every field of the kind"`
 	Indexes     [][]string   `json:"indexes,omitempty" doc:"indexes the source declares, each a list of field names"`
+	KeyColumns  []string     `json:"key_columns,omitempty" doc:"for source sql: the columns of a composite key, which the export joins into _id"`
+	Tables      []string     `json:"tables,omitempty" doc:"for source sql: the tables this kind reads, more than one when numbered tables were grouped"`
 }
 
 // ModelField is one field of a kind. Every fraction is an integer per-mille
@@ -52,6 +83,7 @@ type ModelField struct {
 	DistinctPermille int         `json:"distinct_permille,omitempty" doc:"share of distinct values, 0 to 1000"`
 	BytesP50         int64       `json:"bytes_p50,omitempty" doc:"median size in bytes"`
 	Role             string      `json:"role,omitempty" doc:"counter, period, ttl_at or soft_delete"`
+	Column           string      `json:"column,omitempty" doc:"for source sql: the table column when the field is named differently, as _id is"`
 	Ref              *ModelRef   `json:"ref,omitempty" doc:"the field holds the key of another kind"`
 	Array            *ModelArray `json:"array,omitempty" doc:"facts about an array field"`
 }
@@ -60,6 +92,7 @@ type ModelField struct {
 type ModelRef struct {
 	To              string `json:"to"`
 	ResolvePermille int    `json:"resolve_permille"`
+	Evidence        string `json:"evidence,omitempty" doc:"how the reference was found: declared, join or name"`
 }
 
 // ModelArray carries the length and element facts of an array field.
@@ -144,7 +177,7 @@ func planModelKeys() []string {
 	types := []reflect.Type{
 		reflect.TypeOf(PlanModel{}), reflect.TypeOf(ModelKind{}), reflect.TypeOf(ModelField{}),
 		reflect.TypeOf(ModelRef{}), reflect.TypeOf(ModelArray{}), reflect.TypeOf(ModelLink{}),
-		reflect.TypeOf(ModelFan{}),
+		reflect.TypeOf(ModelFan{}), reflect.TypeOf(ModelLog{}), reflect.TypeOf(ModelCount{}),
 	}
 	var keys []string
 	for _, typ := range types {
@@ -168,8 +201,11 @@ func ValidatePlanModel(model *PlanModel) error {
 			model.Version, PlanModelVersion, PlanModelVersion)
 	}
 	if !slices.Contains(planSourceWords, model.Source) {
-		return fmt.Errorf("plan model: source %q is not one of dump, hand or agent. Fix the source to name the producer",
+		return fmt.Errorf("plan model: source %q is not one of dump, hand, agent, database or sql. Fix the source to name the producer",
 			model.Source)
+	}
+	if model.Dialect != "" && model.Dialect != string(sqlMySQL) && model.Dialect != string(sqlPostgres) {
+		return fmt.Errorf("plan model: dialect %q is not mysql or postgres. Fix the word, or leave it empty", model.Dialect)
 	}
 	kindNames := make(map[string]bool, len(model.Kinds))
 	for _, kind := range model.Kinds {
@@ -206,6 +242,10 @@ func validatePlanKind(kind ModelKind, kindNames map[string]bool) error {
 		if field.Ref != nil {
 			if err := planCheckPermille(where, "ref.resolve_permille", field.Ref.ResolvePermille); err != nil {
 				return err
+			}
+			if field.Ref.Evidence != "" && !slices.Contains(planEvidenceWords, field.Ref.Evidence) {
+				return fmt.Errorf("plan model: %s: ref.evidence %q is not one of declared, join or name. Fix the word, or leave it empty",
+					where, field.Ref.Evidence)
 			}
 			if !kindNames[field.Ref.To] {
 				return fmt.Errorf("plan model: %s: ref.to %q is not a kind in this model (kinds: %s). Fix the name, or add the kind",

@@ -42,7 +42,7 @@ var baselineGoroutines int
 // two equal.
 func TestAnEmptyFingerprintNeverMatchesAnEmptyFingerprint(t *testing.T) {
 	cfg := quickRaft(t, t.TempDir(), "n1")
-	cfg.PeerFingerprint = func(string) (string, bool) { return "", true }
+	cfg.VerifyKeys = true
 	r := openOrFail(t, cfg)
 	hello := r.Identity()
 	hello.PeerFingerprint = ""

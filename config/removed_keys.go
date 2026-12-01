@@ -59,3 +59,16 @@ func refuseRemovedClusterEnv() error {
 	}
 	return fmt.Errorf("environment: %s", strings.Join(problems, "\n"))
 }
+
+// refuseSeedFingerprints is the refusal of a start that still names peer keys
+// (hash_ring.seed_fingerprints or HOARDDB_SEED_FINGERPRINTS). A node is no longer started with its
+// peers' keys: the cluster's identity and the join's --key-id replace them (replication admission
+// spec 4.5, owner ruling 2026-11-23). There is one trust model, so the old one is refused rather
+// than ignored.
+func refuseSeedFingerprints() error {
+	return fmt.Errorf("hash_ring.seed_fingerprints (HOARDDB_SEED_FINGERPRINTS) is set, and a node is no longer started with its peers' keys. " +
+		"Remove seed_fingerprints from the configuration file and unset HOARDDB_SEED_FINGERPRINTS, then restart this node. " +
+		"To join a cluster, start the node with --cluster-identity SHA256:<the cluster identity a member prints at start-up> " +
+		"(or without it, to join the first cluster that admits it), then run 'join <node>@<host:port> --key-id <key id>' on a member, " +
+		"with the key id this node prints at start-up")
+}

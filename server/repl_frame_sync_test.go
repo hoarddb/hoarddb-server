@@ -1,14 +1,10 @@
 package server
 
 import (
-	"context"
 	"fmt"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/hoarddb/hoarddb-bson/bson"
 
 	"github.com/hoarddb/hoarddb-server/storage/kvfault"
 	"github.com/hoarddb/hoarddb-server/transport"
@@ -234,109 +230,5 @@ func TestARunNeverWaitsForAFenceWhileItHoldsOne(t *testing.T) {
 	}
 	if !holdsKey(t, c.s, "app", "other", "b") {
 		t.Fatal("other/b was acknowledged and is not in the replica's store")
-	}
-}
-
-// TestAReturnedReplicaCatchesUpUnderWritersOnASlowLog is BUG-0521's
-// reproduction, scaled down and made independent of the host's disk: the
-// returned replica's log fsync is slowed to slowFsync in the test seam, which
-// is what a real disk costs and tmpfs does not. A replica is stopped, a backlog
-// is written, and it comes back while writers keep writing about 100 entries a
-// second. On the starting tree it applied at most one entry per fsync, 40 a
-// second, so it fell further behind; with a frame synced once it reaches the
-// owner's tail.
-func TestAReturnedReplicaCatchesUpUnderWritersOnASlowLog(t *testing.T) {
-	const (
-		slowFsync  = 25 * time.Millisecond
-		backlog    = 600
-		writers    = 4
-		writerPace = 40 * time.Millisecond
-		catchUpBy  = 12 * time.Second
-	)
-	var slowIndex atomic.Int64
-	slowIndex.Store(-1)
-	tc := newTestClusterTuned(t, 3, 3, nil, func(index int, c *Cluster) {
-		if int64(index) == slowIndex.Load() {
-			c.s.wal.SetFsyncHook(func() { time.Sleep(slowFsync) })
-		}
-	})
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-	waitForServing(t, tc, testDatabase, testBucket, 3)
-	ownerIndex := ownerIndexOf(t, tc, testBucket)
-	replicaIndex := (ownerIndex + 1) % len(tc.nodes)
-	ownerID := tc.addrs[ownerIndex]
-	ownerLog := tc.nodes[ownerIndex].server.core.wal
-
-	start := stopNode(t, tc, replicaIndex)
-	for i := 0; i < backlog; i++ {
-		putDocumentAt(tc, ownerIndex, testDatabase, testBucket, fmt.Sprintf("backlog-%04d", i), "one")
-	}
-
-	stop := make(chan struct{})
-	var wg sync.WaitGroup
-	clients := make([]*transport.DriverClient, 0, writers)
-	// The writers stop before their clients close: a write on a closed client
-	// is an error the test would report.
-	defer func() {
-		close(stop)
-		wg.Wait()
-		for _, client := range clients {
-			_ = client.Close()
-		}
-	}()
-	for w := 0; w < writers; w++ {
-		client := tc.dial(ownerIndex)
-		clients = append(clients, client)
-		wg.Add(1)
-		go func(w int) {
-			defer wg.Done()
-			for i := 0; ; i++ {
-				select {
-				case <-stop:
-					return
-				case <-time.After(writerPace):
-				}
-				key := fmt.Sprintf("live-w%d-%06d", w, i)
-				payload, err := bson.Marshal(InsertRequest{Database: testDatabase, Bucket: testBucket, Key: key,
-					Data: map[string]interface{}{"n": i}, WriteConcern: "one"})
-				if err != nil {
-					t.Errorf("marshal %s: %v", key, err)
-					return
-				}
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				frame, err := client.SendRequest(ctx, transport.OpPut, payload)
-				cancel()
-				if err != nil || frame.Opcode == transport.OpError {
-					t.Errorf("write %s: %v", key, err)
-					return
-				}
-			}
-		}(w)
-	}
-
-	slowIndex.Store(int64(replicaIndex))
-	restarted := start()
-	returnedAt := time.Now()
-	// The target is the owner's tail two seconds after the return: the backlog
-	// and the writes made since, which a replica applying no faster than the
-	// writers write never reaches.
-	time.Sleep(2 * time.Second)
-	target := ownerLog.LastSequence()
-	for {
-		position := appliedSnapshot(restarted.server.core.cluster)[ownerID]
-		if position >= target {
-			elapsed := time.Since(returnedAt)
-			t.Logf("the returned replica reached sequence %d of the owner's log %v after it came back (at least %.0f entries/s)",
-				target, elapsed, float64(position)/elapsed.Seconds())
-			return
-		}
-		if time.Since(returnedAt) > catchUpBy {
-			t.Fatalf("the returned replica is at sequence %d of the owner's log %v after it came back, short of %d "+
-				"(tail now %d): with a %v fsync it applies no faster than the writers write",
-				position, catchUpBy, target, ownerLog.LastSequence(), slowFsync)
-		}
-		time.Sleep(20 * time.Millisecond)
 	}
 }

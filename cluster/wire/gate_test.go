@@ -82,7 +82,7 @@ func newGateFixtureAt(t *testing.T, pick func(slotsOf) uint16) *gateFixture {
 	putFence(t, kv, slot, fence)
 	g := newRig(t, kv, st, testSelf, true)
 	g.boot(t)
-	copies := gateCopies(st, testSelf, slot, reconDB)
+	copies := gateCopies(reconcilePlacingTable(st, testSelf), st, testSelf, slot, reconDB)
 	slices.Sort(copies)
 	return &gateFixture{rig: g, kv: kv, slot: slot, fence: fence, copies: copies, epoch: uint64(st.Epoch)}
 }
@@ -167,6 +167,7 @@ func (fx *gateFixture) deps(asks *gateAsks, errs *[]error) gateDeps {
 			fx.deletes.Add(1)
 			return nil
 		},
+		Sync:    fx.kv.Sync,
 		OnError: func(err error) { *errs = append(*errs, err) },
 	}
 }
@@ -202,7 +203,7 @@ func bitFor(t *testing.T, st *cluster.ClusterState, node string, slot uint16) {
 	t.Helper()
 	bits := make([]byte, machine.BitmapBytes)
 	bits[slot/8] |= 1 << (slot % 8)
-	apply(t, st, cluster.CommandSeeded, bsonDoc(bsonStr("node", node), bsonI64("db_id", int64(reconDB)), bsonBin("bits", bits)))
+	apply(t, st, cluster.CommandSeeded, seedBodyOf(*st, node, bits))
 }
 
 // fenceKeys lists every 's' reclaim record of the pair, in key order.

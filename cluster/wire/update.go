@@ -292,26 +292,31 @@ func (a *DocumentApplier) updateStateRefusal(slot uint16, db uint64, op cluster.
 	prefix := store.DocumentPrefix(slot, db, op.BucketID, op.EncID)
 	keyBytes := int64(len(prefix) + 2 + batchEntryOverhead)
 	var written int64
+	// next is the size each field the update touches will hold, for the document bound below.
+	next := make(map[uint16]int64, len(op.Fields))
 	for _, field := range op.Fields {
 		switch {
 		case field.OpCode == cluster.UpdateSet:
 			written += keyBytes + a.batchValueBytes(int64(len(field.Value)))
+			next[field.FieldID] = int64(len(field.Value))
 		case field.OpCode == cluster.UpdateUnset:
 			written += keyBytes
+			next[field.FieldID] = 0
 		case updateComputes(field.OpCode):
 			stored, err := readScalar(snapshot, prefix, field.FieldID)
 			if err != nil {
 				return "", err
 			}
-			next, err := updateResult(field.OpCode, stored, field.Value)
+			result, err := updateResult(field.OpCode, stored, field.Value)
 			if err != nil {
 				return fmt.Sprintf("%s of field %d: %v. Nothing was changed. %s", updateCodeName(field.OpCode), field.FieldID, err, updateFix(field.OpCode)), nil
 			}
-			if len(next) > maxUpdateValueBytes && (field.OpCode == cluster.UpdatePush || field.OpCode == cluster.UpdateAddToSet) {
-				return fmt.Sprintf("%s of field %d would leave a value of %d bytes and a field holds at most %d (16 MiB, MongoDB's document limit). Nothing was changed. Keep the array shorter, or store the elements in a store field", updateCodeName(field.OpCode), field.FieldID, len(next), maxUpdateValueBytes), nil
+			if len(result) > maxUpdateValueBytes && (field.OpCode == cluster.UpdatePush || field.OpCode == cluster.UpdateAddToSet) {
+				return fmt.Sprintf("%s of field %d would leave a value of %d bytes and a field holds at most %d (16 MiB, MongoDB's document limit). Nothing was changed. Keep the array shorter, or store the elements in a store field", updateCodeName(field.OpCode), field.FieldID, len(result), maxUpdateValueBytes), nil
 			}
-			if next != nil {
-				written += keyBytes + a.batchValueBytes(int64(len(next)))
+			if result != nil {
+				written += keyBytes + a.batchValueBytes(int64(len(result)))
+				next[field.FieldID] = int64(len(result))
 			}
 		case field.OpCode == cluster.UpdateRenameTo:
 			stored, err := readScalar(snapshot, prefix, field.FieldID)
@@ -320,6 +325,8 @@ func (a *DocumentApplier) updateStateRefusal(slot uint16, db uint64, op cluster.
 			}
 			if stored != nil {
 				written += 2*keyBytes + a.batchValueBytes(int64(len(stored)))
+				next[field.FieldID] = 0
+				next[binary.BigEndian.Uint16(field.Value)] = int64(len(stored))
 			}
 		}
 	}
@@ -329,6 +336,28 @@ func (a *DocumentApplier) updateStateRefusal(slot uint16, db uint64, op cluster.
 	path := a.insertPath(slot, db, cluster.Op{BucketID: op.BucketID, EncID: op.EncID})
 	if need := written + insertBatchReserve; path.Limit > 0 && need > path.Limit {
 		return fmt.Sprintf("this update would write about %d bytes and one batch holds at most %d. Nothing was changed. Split the update, shorten the arrays, or store the large value as a blobStore field", need, path.Limit), nil
+	}
+	return a.resultBoundRefusal(snapshot, prefix, op.EncID, next)
+}
+
+// resultBoundRefusal judges the document an update leaves against maxDocumentBytes, on the snapshot
+// the rest of the refusal read (the committed state under the pair lock, with any staged writes
+// laid over it). An update that only unsets, or that writes nothing, cannot grow a document and
+// is not measured; every other update costs one key-only walk of the document's scalar fields.
+func (a *DocumentApplier) resultBoundRefusal(snapshot storage.KVSnapshot, prefix, encID []byte, next map[uint16]int64) (string, error) {
+	var adds int64
+	for _, size := range next {
+		adds += size
+	}
+	if adds == 0 {
+		return "", nil
+	}
+	stored, result, err := documentSizes(snapshot, prefix, encID, next)
+	if err != nil {
+		return "", err
+	}
+	if growsPastTheBound(stored, result) {
+		return resultTooLarge(result), nil
 	}
 	return "", nil
 }

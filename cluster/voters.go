@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -58,6 +59,19 @@ func (r *Raft) ReconcileVoters() (int, error) {
 	}
 	changed := 0
 	var orphaned []string
+	// This leader first: every SET_VOTERS below carries its signature, and a signature counts
+	// only from a committed voter. A leader the committed voters do not list yet records itself
+	// with another voter's signature (recordOwnVote), and waits for one if none answers.
+	if self := r.cfg.NodeID; slices.Contains(configured, self) && !slices.Contains(state.Voters, self) {
+		if _, member := state.memberIndex(self); member {
+			recorded, err := r.recordOwnVote(state)
+			if err != nil || !recorded {
+				return changed, err
+			}
+			changed++
+			state = r.State()
+		}
+	}
 	for _, server := range conf.Servers {
 		if server.Suffrage == hraft.Voter {
 			continue
@@ -91,7 +105,7 @@ func (r *Raft) ReconcileVoters() (int, error) {
 		if slices.Contains(state.Voters, id) {
 			continue
 		}
-		if _, err := r.propose(CommandSetVoters, SetVotersBody(id, true)); err != nil {
+		if _, err := r.proposeVoter(id, true); err != nil {
 			return changed, fmt.Errorf("record %s as a voter: %w", id, err)
 		}
 		changed++
@@ -103,7 +117,7 @@ func (r *Raft) ReconcileVoters() (int, error) {
 		if i, member := state.memberIndex(id); member && state.Members[i].Witness {
 			continue
 		}
-		if _, err := r.propose(CommandSetVoters, SetVotersBody(id, false)); err != nil {
+		if _, err := r.proposeVoter(id, false); err != nil {
 			return changed, fmt.Errorf("record %s as no longer a voter: %w", id, err)
 		}
 		changed++
@@ -149,22 +163,24 @@ func (r *Raft) removeOrphan(id string) (bool, error) {
 // every grant, so the bound is a fraction of the lease and the sweep simply looks again next step.
 const reconcileBarrier = 250 * time.Millisecond
 
-// barrierWithin waits at most d for the log to be applied and reports whether it was. The library's
-// timeout bounds only the enqueue of the barrier, not the wait for the apply, so the wait is
-// timed here. The goroutine ends when the future resolves, which it always does (on shutdown it
-// resolves with an error), and the channel holds the one answer so it never blocks.
+// barrierWithin waits at most d for the FSM to apply every command the log holds now, and reports
+// whether it did: what awaitFSMCaughtUp waits for, bounded by d. It polls instead of waiting on a
+// library barrier because a barrier future the FSM goroutine still holds when the node shuts down
+// is never resolved, and a goroutine waiting on it outlived Close (a -race run of the package, with
+// the sweep's bounded-wait test holding the FSM).
 func (r *Raft) barrierWithin(d time.Duration) bool {
-	future := r.raft.Barrier(d)
-	settled := make(chan error, 1)
-	go func() { settled <- future.Error() }()
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case err := <-settled:
-		return err == nil
-	case <-timer.C:
+	last, err := lastCommandIndex(r.store)
+	if err != nil {
 		return false
 	}
+	deadline := time.Now().Add(d)
+	for r.appliedFloor() < last {
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	return true
 }
 
 // hasUnrecordedServer reports whether a server of the configuration has no member row in state and
@@ -183,4 +199,82 @@ func (r *Raft) hasUnrecordedServer(conf hraft.Configuration, state ClusterState)
 		return true
 	}
 	return false
+}
+
+// voteSignTimeout bounds one ask of a voter for its signature on this leader's own vote.
+const voteSignTimeout = 2 * time.Second
+
+// recordOwnVote commits SET_VOTERS for this leader itself, signed by a voter already in force
+// (owner ruling 2026-11-24: no node signs its own vote, so every committed ledger stays pushable).
+// It asks the committed voters in turn and commits with the first signature that verifies. When none
+// answers it records nothing and returns false with no error: the supervisor's next step asks
+// again, and until then this leader proposes no other SET_VOTERS, which it could not sign either.
+func (r *Raft) recordOwnVote(state ClusterState) (bool, error) {
+	if r.cfg.AskVoteSignature == nil {
+		return false, fmt.Errorf("leader %s is a voter of the Raft configuration and not of the committed voters, and it has no way to ask another voter to sign its vote", r.cfg.NodeID)
+	}
+	for _, voter := range state.Voters {
+		if voter == r.cfg.NodeID {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), voteSignTimeout)
+		sig, err := r.cfg.AskVoteSignature(ctx, voter, len(state.Ledger))
+		cancel()
+		if err != nil {
+			r.cfg.Logger.Debug("a voter did not sign this leader's own vote", "voter", voter, "error", err)
+			continue
+		}
+		// Checked here, not left to the proposal's dry run: a refused proposal would end the loop, and
+		// one voter answering a bad signature first would keep this vote unrecorded for good.
+		vote := LedgerEntry{Kind: LedgerVoter, ID: r.cfg.NodeID, Voting: true, Signatures: []LedgerSignature{sig}}
+		if err := verifyLedgerEntry(state.ClusterID, len(state.Ledger), vote, state.Voters, state.MemberKey); err != nil {
+			r.cfg.Logger.Warn("a voter's signature on this leader's own vote does not verify; asking the next voter", "voter", voter, "error", err)
+			continue
+		}
+		_, err = r.Propose(Command{Version: CommandVersion, Kind: CommandSetVoters, BaseSeq: uint64(state.StateSeq),
+			Body: SetVotersBody(r.cfg.NodeID, true, []LedgerSignature{sig})})
+		if isStateMoved(err) {
+			return false, nil // the next step signs again at the new position
+		}
+		if err != nil {
+			return false, fmt.Errorf("record %s as a voter with %s's signature: %w", r.cfg.NodeID, voter, err)
+		}
+		return true, nil
+	}
+	r.cfg.Logger.Warn("no committed voter signed this leader's own vote yet; it asks again at the next step", "leader", r.cfg.NodeID, "voters", state.Voters)
+	return false, nil
+}
+
+// SignVoteFor is a committed voter's signature on the ledger entry that records asker's own vote,
+// at ledger position position: what Raft.recordOwnVote on asker asks for. It signs only a vote this
+// node can see is a fact: asker is a voter of this node's Raft configuration and a committed
+// member, it is the leader this node follows, this node is a committed voter, and position is the
+// length of the ledger it has applied (a node behind or ahead refuses, and the asker asks again or
+// asks another voter).
+func (r *Raft) SignVoteFor(asker string, position int) (LedgerSignature, error) {
+	state := r.State()
+	if !slices.Contains(state.Voters, r.cfg.NodeID) {
+		return LedgerSignature{}, &Error{Code: CodeInvalidArgument, Message: fmt.Sprintf("node %s is not a committed voter, so its signature on %s's vote would count for nothing", r.cfg.NodeID, asker)}
+	}
+	if _, member := state.memberIndex(asker); !member {
+		return LedgerSignature{}, &Error{Code: CodeNotFound, Message: fmt.Sprintf("node %s holds no member row for %s, so it signs no vote for it", r.cfg.NodeID, asker)}
+	}
+	// Only a leader records its own vote (recordOwnVote), so only the leader this node follows is
+	// signed for: a voter of the uncommitted configuration that does not lead would otherwise get a
+	// signature it could use in a forged ledger (security pass 3, S3-2).
+	if leader := r.Leader(); leader != asker {
+		return LedgerSignature{}, &Error{Code: CodeInvalidArgument, Message: fmt.Sprintf("node %s follows leader %q, and only the leader asks for its own vote, so it signs no vote for %s; ask again once %s leads", r.cfg.NodeID, leader, asker, asker)}
+	}
+	if position != len(state.Ledger) {
+		return LedgerSignature{}, &Error{Code: CodeStateMoved, Message: fmt.Sprintf("node %s has applied %d ledger entries and was asked to sign at position %d; ask again", r.cfg.NodeID, len(state.Ledger), position)}
+	}
+	conf, err := r.configuration()
+	if err != nil {
+		return LedgerSignature{}, err
+	}
+	if !slices.ContainsFunc(conf.Servers, func(s hraft.Server) bool { return string(s.ID) == asker && s.Suffrage == hraft.Voter }) {
+		return LedgerSignature{}, &Error{Code: CodeInvalidArgument, Message: fmt.Sprintf("node %s's Raft configuration does not make %s a voter, so it signs no vote for it", r.cfg.NodeID, asker)}
+	}
+	e := LedgerEntry{Kind: LedgerVoter, ID: asker, Voting: true}
+	return SignLedgerEntry(r.cfg.NodeKey, r.cfg.NodeID, state.ClusterID, position, e), nil
 }

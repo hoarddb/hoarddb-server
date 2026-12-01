@@ -15,6 +15,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/namepolicy"
 	"github.com/hoarddb/hoarddb-server/storage"
+	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // marshalDumpTestRecord encodes a record the writer would write, as a reader gets it.
@@ -261,11 +262,11 @@ type dumpTestRecordBytes struct {
 }
 
 // largestDumpTestRecords builds the two records that hold the largest payload the ring
-// accepts: a doc record whose f is a document of exactly
-// config.MaxDocumentBytesCeiling encoded bytes, and an elems record holding one element
-// of that size plus the longest element key. A bound derived from DefaultMaxDocumentBytes
-// (24 MiB) instead of the ceiling (30 MiB) is too small for both, so a test built on
-// them can fail where an assertion on the constant alone could not.
+// accepts: a doc record whose f is a document one kilobyte under the 32 MiB frame that carries
+// it (transport.MaxFrameLength), and an elems record holding one element of that size plus the
+// longest element key. A bound derived from the old document ceiling (30 MiB) is too small
+// for both, so a test built on them can fail where an assertion on the constant alone could
+// not. (A ring node now takes at most about 15.9 MiB per write, so no real-server leg reaches it.)
 //
 // The lengths are the ring's own maxima: namepolicy.MaxBytes (255) for a database and a
 // bucket name (cluster/wire/names.go:databaseNameRefusal, server/name_limit.go:maxNameBytes),
@@ -273,7 +274,7 @@ type dumpTestRecordBytes struct {
 // for an element key, which bounds any hashStore or btreeStore key from above.
 func largestDumpTestRecords(t *testing.T) []dumpTestRecordBytes {
 	t.Helper()
-	document := bsonDocumentOfSize(t, config.MaxDocumentBytesCeiling)
+	document := bsonDocumentOfSize(t, transport.MaxFrameLength-(1<<10))
 	longName := strings.Repeat("n", namepolicy.MaxBytes)
 	longID := strings.Repeat("i", ringMaxEncodedID)
 	longKey := strings.Repeat("k", storage.MaxKeyBytes)
@@ -299,6 +300,19 @@ func TestMaxDumpRecordBytesCoversTheLargestDocument(t *testing.T) {
 			t.Fatalf("a %s record of the largest document the ring accepts is %d bytes, over maxDumpRecordBytes (%d) by %d bytes",
 				test.kind, len(test.raw), maxDumpRecordBytes, len(test.raw)-maxDumpRecordBytes)
 		}
+	}
+}
+
+// TestMaxDumpRecordBytesIsTheFramePlusOneMiB is the quick guard of spec 3.3: the bound is the
+// frame plus a megabyte, so it cannot go back to the 30 MiB document ceiling plus 1 MiB (31 MiB),
+// which refuses a record the frame can carry. No real-server leg reaches it, because a ring node
+// takes at most about 15.9 MiB per write.
+func TestMaxDumpRecordBytesIsTheFramePlusOneMiB(t *testing.T) {
+	if want := transport.MaxFrameLength + (1 << 20); maxDumpRecordBytes != want {
+		t.Errorf("maxDumpRecordBytes is %d, want the frame plus 1 MiB: %d", maxDumpRecordBytes, want)
+	}
+	if maxDumpRecordBytes <= config.MaxDocumentBytesCeiling+(1<<20) {
+		t.Errorf("maxDumpRecordBytes (%d) is no larger than the document ceiling plus 1 MiB", maxDumpRecordBytes)
 	}
 }
 

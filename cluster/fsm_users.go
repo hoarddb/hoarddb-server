@@ -855,5 +855,5 @@ func clipName(name string) string {
 	if len(name) <= 64 {
 		return name
 	}
-	return name[:64] + "…"
+	return ClipOnRune(name, 64) + "…"
 }

@@ -458,3 +458,62 @@ func TestAPoolOlderThanTheOwnersIdleLimitIsRedialledNotWrittenInto(t *testing.T)
 		}
 	}
 }
+
+// TestACountLaneConnectionIsNotAForwardConnection (review F2 of BUG-0849): a count is a long scan on
+// the owner, so it has a lane of its own. With every forward connection held by a slow call, a
+// count-lane call still goes through, and forwarded calls are not queued behind a held count.
+func TestACountLaneConnectionIsNotAForwardConnection(t *testing.T) {
+	release := make(chan struct{})
+	h := newPoolHarness(t, func(ctx context.Context, body string) error {
+		if body == "slow" {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	})
+	var wg sync.WaitGroup
+	for range ForwardConns {
+		wg.Add(1)
+		go func() { defer wg.Done(); _, _ = h.forward(peerCtx(t), "slow") }()
+	}
+	h.waitRunning(t, int32(ForwardConns))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, err := h.caller.Call(ctx, "owner", transport.ChannelData, LaneCount, peerWrite(0x03, "count")); err != nil {
+		t.Fatalf("a count queued behind forwarded calls: %v", err)
+	}
+	close(release)
+	wg.Wait()
+
+	hold := make(chan struct{})
+	h2 := newPoolHarness(t, func(ctx context.Context, body string) error {
+		if body == "slow" {
+			select {
+			case <-hold:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	})
+	done := make(chan struct{})
+	for range CountConns {
+		go func() {
+			_, _ = h2.caller.Call(peerCtx(t), "owner", transport.ChannelData, LaneCount, peerWrite(0x03, "slow"))
+			done <- struct{}{}
+		}()
+	}
+	h2.waitRunning(t, int32(CountConns))
+	fwd, cancelFwd := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelFwd()
+	if _, err := h2.forward(fwd, "write"); err != nil {
+		t.Fatalf("a forwarded call queued behind held counts: %v", err)
+	}
+	close(hold)
+	for range CountConns {
+		<-done
+	}
+}

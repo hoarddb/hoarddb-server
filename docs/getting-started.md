@@ -190,7 +190,11 @@ OK  id=bob
 `db.User["ada"].get()`, and `list` pages through the bucket (`list({filter: …,
 limit: 10})`; a page that is not the last prints a `more:` line to continue
 from). `upsert` adds a document or replaces the one with the same `_id_`, and
-`delete` removes a document and its stores.
+`delete` removes a document and its stores. On a cluster, `count` answers the
+whole bucket through any node (it asks every node that holds part of the bucket
+and adds the answers; while writes are running the answer is a sum of
+per-node snapshots, and a node that does not answer makes it refuse and name
+that node).
 
 `update` changes some of a document's fields, in one write, with the operators
 `$set`, `$unset`, `$inc`, `$mul`, `$min`, `$max`, `$push`, `$addToSet` and
@@ -395,9 +399,10 @@ root password again.
 
 Start a node with `HOARDDB_CLUSTER_ENABLED=true` and a second node can join it.
 [Configuration](configuration.md#cluster-mode) has the steps: pin each node's
-key, then run `join`. A node joins an empty cluster, so form the cluster first and
-create data after. Copying data between nodes is not usable
-end to end yet.
+key, then run `join`. A cluster of 3 or more nodes whose databases were created with
+`replication_factor: 2` or more can take a node while it holds data (the new node copies
+its pairs first); a cluster of 1 or 2 nodes that holds data cannot, so for a cluster you
+mean to grow, start with 3 nodes. [Add a node](cluster-add-a-node.md) has the details.
 
 ## Where to go next
 

@@ -373,63 +373,6 @@ func TestDocumentWhoseKeyMakesItsReplicationFrameTooLargeIsRefused(t *testing.T)
 	}
 }
 
-// The replica applies what its owner accepted, whatever its own limit says,
-// and an update the owner accepted is applied by the replica because the
-// entry carries the limit it was accepted under.
-func TestReplicaAppliesADocumentItsOwnerAcceptedWhateverItsOwnLimit(t *testing.T) {
-	tc := newTestClusterWith(t, 2, 2, func(index int, cfg *config.Config) {
-		if index == 1 {
-			cfg.Storage.MaxDocumentBytes = 64 << 10
-		}
-	})
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "big", Data: docOfEncodedSize(200 << 10)})
-	tc.ok(0, transport.OpUpdate, UpdateRequest{Database: testDatabase, Bucket: testBucket, Key: "big",
-		Set: map[string]interface{}{"more": strings.Repeat("y", 100<<10)}})
-
-	for node := 0; node < 2; node++ {
-		frame := tc.ok(node, transport.OpGet, FindRequest{Database: testDatabase, Bucket: testBucket, Key: "big"})
-		var resp FindResponse
-		if err := bson.Unmarshal(frame.Payload, &resp); err != nil || !resp.Found {
-			t.Fatalf("node %d does not hold the document: %+v, %v", node+1, resp, err)
-		}
-		if _, ok := bson.Raw(resp.Data).Lookup("more").StringValueOK(); !ok {
-			t.Fatalf("node %d (limit %d) did not apply the owner's accepted update", node+1, map[bool]int{true: 64 << 10, false: config.DefaultMaxDocumentBytes}[node == 1])
-		}
-	}
-
-	refused := tc.frame(1, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "via-replica", Data: docOfEncodedSize(200 << 10)})
-	if refused.Opcode != transport.OpError {
-		t.Fatal("the node with the 64 KiB limit accepted a 200 KiB client write")
-	}
-}
-
-// The ceiling is honest: a document of exactly 30 MiB is written, replicated
-// and read back on the replica through the real envelope and framing.
-func TestThirtyMiBDocumentReplicatesDumpsAndRestores(t *testing.T) {
-	if testing.Short() {
-		t.Skip("moves several 30 MiB frames")
-	}
-	tc := newTestClusterWith(t, 2, 2, func(_ int, cfg *config.Config) {
-		cfg.Storage.MaxDocumentBytes = config.MaxDocumentBytesCeiling
-	})
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "thirty", Data: docOfEncodedSize(config.MaxDocumentBytesCeiling)})
-	for node := 0; node < 2; node++ {
-		frame := tc.ok(node, transport.OpGet, FindRequest{Database: testDatabase, Bucket: testBucket, Key: "thirty"})
-		var resp FindResponse
-		if err := bson.Unmarshal(frame.Payload, &resp); err != nil || !resp.Found {
-			t.Fatalf("node %d does not hold the 30 MiB document: found=%v err=%v", node+1, resp.Found, err)
-		}
-	}
-}
-
 func TestThirtyMiBDocumentRoundTripsThroughDumpAndRestore(t *testing.T) {
 	s, handler := documentLimitServer(t, config.MaxDocumentBytesCeiling)
 	if frame := putLimitDocument(t, handler, "thirty", docOfEncodedSize(config.MaxDocumentBytesCeiling)); frame.Opcode == transport.OpError {

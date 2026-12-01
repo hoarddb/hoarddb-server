@@ -23,6 +23,7 @@ import (
 
 func main() {
 	configFlag := flag.String("config", "", "path to a YAML config file; "+config.PathEnv+" is the same setting and the flag wins")
+	identityFlag := flag.String("cluster-identity", "", "the identity of the cluster this node may join (SHA256:<64 hex>, printed by every member at start-up); cluster.identity is the same setting and the flag wins")
 	resetUser := flag.String("reset-password", "", "reset a user's password offline; the server must be stopped (prompts twice, no echo)")
 	exportKeyPath := flag.String("export-key", "", "export the node master key to <file> for escrow, then exit; the server must be stopped and <file> must be outside data_dir")
 	importKeyPath := flag.String("import-key", "", "import a node master key from <file> and rewrap it under the configured keystore, then exit; the server must be stopped")
@@ -47,6 +48,9 @@ func main() {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to load config: %v\n", err)
 		os.Exit(1)
+	}
+	if *identityFlag != "" {
+		cfg.Cluster.Identity = *identityFlag
 	}
 
 	logger := logging.New(cfg.Logging.Level, cfg.Logging.Format, cfg.Logging.Output)
@@ -96,7 +100,7 @@ func main() {
 	srv, err := prepare(cfg, logger, os.Stderr, stdinTerminal{})
 	if err != nil {
 		logger.Error("failed to prepare server", "error", err)
-		os.Exit(1)
+		os.Exit(startFailureExitCode(err))
 	}
 
 	registerSignals := func(ch chan<- os.Signal) { signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM) }
@@ -204,6 +208,12 @@ func prepare(cfg *config.Config, logger *slog.Logger, operatorOut io.Writer, ter
 		return nil, err
 	}
 
+	// Before the node store or anything else opens: a ring a later release finalized is refused
+	// with the cluster version's text and exit 70, and nothing under the data directory changes.
+	if err := server.RefuseFinalizedRing(cfg); err != nil {
+		return nil, err
+	}
+
 	// Choose the root password before anything is written either, so a
 	// refusal or a mistyped prompt leaves the data directory as it was.
 	rootUser := cfg.Server.RootUser
@@ -238,7 +248,7 @@ func prepare(cfg *config.Config, logger *slog.Logger, operatorOut io.Writer, ter
 	for _, name := range []string{"HOARDDB_CLUSTER_TOKEN", "HOARDDB_CLUSTER_TOKEN_FILE"} {
 		if os.Getenv(name) != "" {
 			logger.Warn(name + " is not used by this release: a node joins a cluster on its pinned key " +
-				"(HOARDDB_SEED_FINGERPRINTS), not on a token. Unset it")
+				"(join --key-id), not on a token. Unset it")
 			break
 		}
 	}

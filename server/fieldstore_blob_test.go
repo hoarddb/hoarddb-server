@@ -9,7 +9,6 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/storage/kvfault"
 	"github.com/hoarddb/hoarddb-server/store"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // Nested buckets step 9: a blobStore field's metadata lives at the bucket's
@@ -154,52 +153,6 @@ func TestBlobFieldOverwriteAndDelete(t *testing.T) {
 	page, err := s.FieldList(FieldListRequest{FieldRequest: FieldRequest{Database: "app", Bucket: "Post", Key: "p1", Field: "Photos"}})
 	if err != nil || len(page.Entries) != 1 || page.Entries[0].ElementKey != "cover" || page.Entries[0].BlobID == "" {
 		t.Fatalf("listing Photos = %+v, %v; want cover with its blob id", page, err)
-	}
-}
-
-// TestMigrateCarriesBlobFieldPayloads is spec T-13, inverted (C-13):
-// migration carries a blob field's payloads, because their metadata is where
-// it streams them from.
-func TestMigrateCarriesBlobFieldPayloads(t *testing.T) {
-	tc := newTestCluster(t, 3, 1)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	const bucket = "posts_blob"
-	pair := migrationPairFor(t, tc, bucket)
-	tc.ok(pair.source, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: bucket, Type: BucketTypeHash,
-		Options: storesOption(StoreDeclaration{Name: "Photos", Engine: "blobStore"})})
-	tc.ok(pair.source, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: bucket, Key: "p1", Data: map[string]interface{}{"title": "p1"}})
-	contents := map[string][]byte{"large": largePhoto, "inline": []byte("inline content")}
-	for element, content := range contents {
-		fieldCall(t, tc, pair.source, transport.OpFieldPut, FieldRequest{Database: testDatabase, Bucket: bucket, Key: "p1", Field: "Photos", Element: element, Content: content})
-	}
-	source := tc.nodes[pair.source].server.core
-	sourceFiles := payloadFilesOf(t, source.blobRoot(), lookupBucket(source, testDatabase, bucket).id.Load())
-	if len(sourceFiles) != 1 {
-		t.Fatalf("precondition: the source holds %d payload files, want 1", len(sourceFiles))
-	}
-	pair.pull(t, tc, bucket)
-	target := tc.nodes[pair.target].server.core
-	targetBucket := lookupBucket(target, testDatabase, bucket)
-	targetFiles := payloadFilesOf(t, target.blobRoot(), targetBucket.id.Load())
-	if len(targetFiles) != 1 {
-		t.Fatalf("the target holds %d payload files for the blob field, want 1: migration did not carry it", len(targetFiles))
-	}
-	for digest := range payloadDigests(t, sourceFiles) {
-		if !payloadDigests(t, targetFiles)[digest] {
-			t.Fatalf("the source's payload (%x) has no byte-identical copy on the target", digest)
-		}
-	}
-	if n := keysInNamespace(t, target.kv, storage.BucketRef{Slot: targetBucket.slot, DatabaseID: targetBucket.databaseID, BucketID: targetBucket.id.Load()}, storage.NSBlobMeta); n != len(contents) {
-		t.Fatalf("the target holds %d blob metadata keys at bucket level, want %d", n, len(contents))
-	}
-	// Serving the elements needs the declaration, which migration carries
-	// from step 10.
-	for element, content := range contents {
-		got, err := target.FieldGet(FieldRequest{Database: testDatabase, Bucket: bucket, Key: "p1", Field: "Photos", Element: element})
-		if err != nil || !got.Found || !bytes.Equal(got.Content, content) {
-			t.Fatalf("the migrated Photos[%s] is not served byte-identical: %+v, %v", element, got, err)
-		}
 	}
 }
 

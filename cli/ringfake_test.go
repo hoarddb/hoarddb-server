@@ -33,7 +33,9 @@ type u52Fake struct {
 	// view is what ClusterView answers; nil is a one-member view of the default node.
 	view *ringclient.Topology
 	// storages is each database's storage word; memoryUsed and memoryCap are what the node's memory store reports.
-	storages   map[string]string
+	storages map[string]string
+	// copies is each database's ready and total slot copies as describe database reports them; absent means no progress.
+	copies     map[string][2]int32
 	memoryUsed int64
 	memoryCap  int64
 	// users is the user store the user statements change; nil until one runs.
@@ -313,7 +315,7 @@ func (f *u52Fake) DescribeDatabase(ctx context.Context, database string, page ri
 		return ringclient.DatabaseDescription{}, err
 	}
 	return ringclient.DatabaseDescription{Name: database, ID: 0x10, RF: factor, Storage: f.storages[database],
-		MemoryBytes: f.memoryUsed, MemoryCapBytes: f.memoryCap,
+		MemoryBytes: f.memoryUsed, MemoryCapBytes: f.memoryCap, CopiesReady: f.copies[database][0], CopiesTotal: f.copies[database][1],
 		Buckets: buckets.Buckets, More: buckets.More, Cursor: buckets.Cursor}, nil
 }
 
@@ -845,8 +847,8 @@ func u52Run(session *RingSession, statements ...string) (string, error) {
 	return out.String(), nil
 }
 
-func (f *u52Fake) Join(_ context.Context, id, addr string, witness bool) (ringclient.MembershipResult, error) {
-	f.calls = append(f.calls, fmt.Sprintf("join %s@%s witness=%t", id, addr, witness))
+func (f *u52Fake) Join(_ context.Context, id, addr, keyID string, witness bool) (ringclient.MembershipResult, error) {
+	f.calls = append(f.calls, fmt.Sprintf("join %s@%s key=%s witness=%t", id, addr, keyID, witness))
 	return f.membership, f.fail("Join")
 }
 
@@ -855,7 +857,7 @@ func (f *u52Fake) Promote(_ context.Context, id string) (ringclient.MembershipRe
 	return f.membership, f.fail("Promote")
 }
 
-func (f *u52Fake) ReplaceNode(_ context.Context, id, addr string, acceptLoss bool) (ringclient.MembershipResult, error) {
+func (f *u52Fake) ReplaceNode(_ context.Context, id, addr, keyID string, acceptLoss bool) (ringclient.MembershipResult, error) {
 	f.calls = append(f.calls, fmt.Sprintf("replace-node %s@%s accept_loss=%t", id, addr, acceptLoss))
 	return f.membership, f.fail("ReplaceNode")
 }

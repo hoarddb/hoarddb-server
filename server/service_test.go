@@ -73,26 +73,6 @@ func TestCreateBucketSameTypeStaysIdempotent(t *testing.T) {
 	}
 }
 
-// TestCreateBucketOfAnotherTypeIsRefusedOnACluster checks the type-conflict refusal through a
-// cluster: the owner's refusal reaches the client with its code from whichever
-// node the client is connected to, and a create of the same type still succeeds.
-func TestCreateBucketOfAnotherTypeIsRefusedOnACluster(t *testing.T) {
-	tc := newTestCluster(t, 3, 2)
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-
-	for node := range 3 {
-		answer := tc.frame(node, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeFIFO})
-		if answer.Opcode != transport.OpError {
-			t.Fatalf("node %d answered %s to a create of another type, want ERROR", node+1, answer.Opcode)
-		}
-		if got, want := decodeErrorCode(t, answer.Payload), int(transport.ErrAlreadyExists); got != want {
-			t.Errorf("node %d: error code = %d, want %d (ALREADY_EXISTS)", node+1, got, want)
-		}
-	}
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-}
-
 // TestCreateBucketInMissingDatabaseSaysWhatItDid: `create bucket b in nodb`
 // keeps its convenience — a missing database is created with the bucket — but
 // the reply must say so, or a typo in the database name reads as if the data

@@ -9,7 +9,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-bson/bson/bsontype"
 
-	"github.com/hoarddb/hoarddb-server/config"
+	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // dumpMagic starts every dump file. Its last byte is the layout generation, not the
@@ -17,15 +17,29 @@ import (
 // refuse a file it does not know before reading a single record.
 const dumpMagic = "HDBDUMP1"
 
-// dumpFormatVersion is the v member of the header record: the member set of the
-// records below (the ring cli parity build spec section 3.1).
+// dumpFormatVersion is the format version of the first release's kinds: the v member of
+// the header of every file v1.1.0 and v1.1.1 wrote (the ring cli parity build spec
+// section 3.1). A released kind's members never change; new information is a new kind,
+// every new kind raises the version, and a reader accepts every version up to its own
+// (the ring dump-complete spec section 3.1, F-1 to F-5).
 const dumpFormatVersion = 1
 
+// dumpReadableFormatVersion is the highest header version this build reads: it accepts
+// every version from dumpFormatVersion up to it, and knows the kinds each one added. It is
+// a variable so that a test can stand in for a reader of an earlier release.
+var dumpReadableFormatVersion int32 = dumpWriteFormatVersion
+
+// dumpWriteFormatVersion is the version this build writes in every header, known before the
+// header is written, so the header is never rewritten and the file never read back to
+// rebuild its checksum (spec 3.1, F-4). Version 2 added source, user, totals and digest.
+const dumpWriteFormatVersion = 2
+
 // maxDumpRecordBytes is the most bytes one record may hold and the most the reader
-// will read for one. A record wraps one stored document, so the node's own document
-// ceiling plus a megabyte for the record's own members bounds it. It is an expression,
-// not a typed number, so a raised ceiling moves the bound with it.
-const maxDumpRecordBytes = config.MaxDocumentBytesCeiling + (1 << 20)
+// will read for one. A record wraps one stored document, and a ring document can be as large
+// as the frame that carries it, so the frame's bound plus a megabyte for the record's own
+// members bounds it (spec 3.3). The writer and the reader share it: a file the writer admits
+// and the reader refuses verifies nowhere.
+const maxDumpRecordBytes = transport.MaxFrameLength + (1 << 20)
 
 // dumpRecordDepth is the nesting a record is checked against before it is unpacked.
 // An element is an arbitrary stored document and the record wraps it two levels deep
@@ -51,6 +65,16 @@ const (
 	dumpKindElems   = "elems"
 	dumpKindSummary = "summary"
 	dumpKindFooter  = "footer"
+)
+
+// The four kind words format version 2 added (the ring dump-complete spec
+// section 3.2): what the file was read from and what it left out, the accounts, and the
+// content digest. A file of version 2 holds source second and totals last before the summary.
+const (
+	dumpKindSource = "source"
+	dumpKindUser   = "user"
+	dumpKindTotals = "totals"
+	dumpKindDigest = "digest"
 )
 
 // errUnknownRecordKind is under the refusal of a record kind format version 1 does not
@@ -216,6 +240,77 @@ type dumpFooter struct {
 
 func (*dumpFooter) kindWord() string { return dumpKindFooter }
 
+// dumpServer is one cluster member a dump read, with the release it runs.
+type dumpServer struct {
+	ID      string `bson:"id"`
+	Version string `bson:"version"`
+}
+
+// dumpSource is the second record of a version 2 file: the members the dump read, in member
+// id order, whether it was a whole dump, whether its queues were settled, and what became of
+// the user accounts (one of the dumpUsers words).
+type dumpSource struct {
+	T       string       `bson:"t"`
+	Servers []dumpServer `bson:"servers"`
+	Whole   bool         `bson:"whole"`
+	Settled bool         `bson:"settled"`
+	Users   string       `bson:"users"`
+}
+
+func (*dumpSource) kindWord() string { return dumpKindSource }
+
+// dumpUsersNotAsked is the source.users word of a dump that did not ask for the accounts.
+// The other two words, included and not-permitted, are written by the build that dumps
+// accounts (spec section 5, dispatch C).
+const dumpUsersNotAsked = "not-asked"
+
+// dumpUserRole is one grant of an account: a role on a database, "*" for all of them.
+type dumpUserRole struct {
+	Role string `bson:"role"`
+	DB   string `bson:"db"`
+}
+
+// dumpUser is one user account, without any password material: passwords never travel
+// (spec section 5). Dispatch C writes it; this build reads it.
+type dumpUser struct {
+	T       string         `bson:"t"`
+	Name    string         `bson:"name"`
+	Roles   []dumpUserRole `bson:"roles"`
+	Enabled bool           `bson:"enabled"`
+	Created time.Time      `bson:"created"`
+}
+
+func (*dumpUser) kindWord() string { return dumpKindUser }
+
+// dumpLeftOut is one thing a dump knows it did not carry: what (one of the leftOut words),
+// the sentences it printed, and up to leftOutPlaceCap places, with the count of places beyond.
+type dumpLeftOut struct {
+	What      string   `bson:"what" json:"what"`
+	Why       string   `bson:"why" json:"why"`
+	Fix       string   `bson:"fix" json:"fix"`
+	Where     []string `bson:"where" json:"where"`
+	WhereMore int64    `bson:"where_more" json:"where_more"`
+}
+
+// dumpTotals is the last record before the summary of a version 2 file: how many accounts it
+// holds and what it left out.
+type dumpTotals struct {
+	T       string        `bson:"t"`
+	Users   int64         `bson:"users"`
+	LeftOut []dumpLeftOut `bson:"left_out"`
+}
+
+func (*dumpTotals) kindWord() string { return dumpKindTotals }
+
+// dumpDigestRecord (named so beside the golden test's digest pattern) follows totals: the sha256 of every record that carries stored content, in file
+// order, so two dumps of a quiet cluster can be compared (dispatch C writes it).
+type dumpDigestRecord struct {
+	T             string `bson:"t"`
+	ContentSHA256 []byte `bson:"content_sha256"`
+}
+
+func (*dumpDigestRecord) kindWord() string { return dumpKindDigest }
+
 // dumpRecord is one record of a dump file, whatever its kind.
 type dumpRecord interface {
 	// kindWord is the t member's word, which is the record's row in section 3.1.
@@ -224,20 +319,38 @@ type dumpRecord interface {
 
 // dumpRecordKind is one row of the table of known kinds.
 type dumpRecordKind struct {
-	word      string
+	word string
+	// since is the format version that added the kind: a file that holds it says at least
+	// that version in its header.
+	since     int32
 	newRecord func() dumpRecord
 }
 
-// dumpRecordKinds is every kind of format version 1. The order is the order the
-// records are written in, and a lookup goes by the word.
+// dumpRecordKinds is every kind this build knows, with the format version that added it.
+// The order is the order the records are written in, and a lookup goes by the word.
 var dumpRecordKinds = []dumpRecordKind{
-	{word: dumpKindHeader, newRecord: func() dumpRecord { return &dumpHeader{} }},
-	{word: dumpKindDB, newRecord: func() dumpRecord { return &dumpDB{} }},
-	{word: dumpKindBucket, newRecord: func() dumpRecord { return &dumpBucket{} }},
-	{word: dumpKindDoc, newRecord: func() dumpRecord { return &dumpDoc{} }},
-	{word: dumpKindElems, newRecord: func() dumpRecord { return &dumpElems{} }},
-	{word: dumpKindSummary, newRecord: func() dumpRecord { return &dumpSummaryRecord{} }},
-	{word: dumpKindFooter, newRecord: func() dumpRecord { return &dumpFooter{} }},
+	{word: dumpKindHeader, since: dumpFormatVersion, newRecord: func() dumpRecord { return &dumpHeader{} }},
+	{word: dumpKindSource, since: 2, newRecord: func() dumpRecord { return &dumpSource{} }},
+	{word: dumpKindUser, since: 2, newRecord: func() dumpRecord { return &dumpUser{} }},
+	{word: dumpKindDB, since: dumpFormatVersion, newRecord: func() dumpRecord { return &dumpDB{} }},
+	{word: dumpKindBucket, since: dumpFormatVersion, newRecord: func() dumpRecord { return &dumpBucket{} }},
+	{word: dumpKindDoc, since: dumpFormatVersion, newRecord: func() dumpRecord { return &dumpDoc{} }},
+	{word: dumpKindElems, since: dumpFormatVersion, newRecord: func() dumpRecord { return &dumpElems{} }},
+	{word: dumpKindTotals, since: 2, newRecord: func() dumpRecord { return &dumpTotals{} }},
+	{word: dumpKindDigest, since: 2, newRecord: func() dumpRecord { return &dumpDigestRecord{} }},
+	{word: dumpKindSummary, since: dumpFormatVersion, newRecord: func() dumpRecord { return &dumpSummaryRecord{} }},
+	{word: dumpKindFooter, since: dumpFormatVersion, newRecord: func() dumpRecord { return &dumpFooter{} }},
+}
+
+// dumpKindSince is the format version that added the kind word, and 0 for a word this
+// build does not know.
+func dumpKindSince(word string) int32 {
+	for _, kind := range dumpRecordKinds {
+		if kind.word == word {
+			return kind.since
+		}
+	}
+	return 0
 }
 
 // decodeRecord reads one record strictly: its first member is t, t is a string naming
@@ -268,11 +381,11 @@ func decodeRecord(raw bson.Raw) (dumpRecord, error) {
 		return nil, fmt.Errorf("a %q dump record holds a value that cannot be read back: %w", word, err)
 	}
 	if !bytes.Equal(again, raw) {
-		return nil, fmt.Errorf("a %q dump record does not have the layout of dump format version %d: its members must be the ones of that kind, in that order, each of the stated type, with a binary member's subtype 0 and no member missing, repeated, extra or mistyped", word, dumpFormatVersion)
+		return nil, fmt.Errorf("a %q dump record does not have the layout of its kind: its members must be the ones of that kind, in that order, each of the stated type, with a binary member's subtype 0 and no member missing, repeated, extra or mistyped", word)
 	}
 	switch record := record.(type) {
 	case *dumpHeader:
-		if record.V != dumpFormatVersion {
+		if record.V < dumpFormatVersion || record.V > dumpReadableFormatVersion {
 			return nil, unknownFormatVersionError{version: record.V}
 		}
 		if record.Consistency != dumpConsistencyWord {
@@ -281,6 +394,10 @@ func decodeRecord(raw bson.Raw) (dumpRecord, error) {
 	case *dumpFooter:
 		if len(record.SHA256) != dumpRecordSHA256Bytes {
 			return nil, fmt.Errorf("a dump footer holds a sha256 of %d bytes and a sha256 is %d bytes", len(record.SHA256), dumpRecordSHA256Bytes)
+		}
+	case *dumpDigestRecord:
+		if len(record.ContentSHA256) != dumpRecordSHA256Bytes {
+			return nil, fmt.Errorf("a dump digest holds a sha256 of %d bytes and a sha256 is %d bytes", len(record.ContentSHA256), dumpRecordSHA256Bytes)
 		}
 	}
 	return record, nil
@@ -310,11 +427,11 @@ func dumpRecordWord(raw bson.Raw) (string, error) {
 	return word, nil
 }
 
-// dumpRecordForKind returns a fresh record of word's kind, and false when format
-// version 1 has no such kind.
+// dumpRecordForKind returns a fresh record of word's kind, and false when no format
+// version this build reads has such a kind.
 func dumpRecordForKind(word string) (dumpRecord, bool) {
 	for _, kind := range dumpRecordKinds {
-		if kind.word == word {
+		if kind.word == word && kind.since <= dumpReadableFormatVersion {
 			return kind.newRecord(), true
 		}
 	}
@@ -343,6 +460,23 @@ func keepEmptyDumpArrays(record dumpRecord) {
 		if record.Els == nil {
 			record.Els = []bson.Raw{}
 		}
+	case *dumpSource:
+		if record.Servers == nil {
+			record.Servers = []dumpServer{}
+		}
+	case *dumpUser:
+		if record.Roles == nil {
+			record.Roles = []dumpUserRole{}
+		}
+	case *dumpTotals:
+		if record.LeftOut == nil {
+			record.LeftOut = []dumpLeftOut{}
+		}
+		for index := range record.LeftOut {
+			if record.LeftOut[index].Where == nil {
+				record.LeftOut[index].Where = []string{}
+			}
+		}
 	}
 }
 
@@ -361,16 +495,28 @@ const (
 	// file, the entity count and the element count.
 	dumpEndStatementFormat = "Done: %s, %d entities, %d elements. This dump is not a point-in-time copy (see the start of this output); if writers were active, it may mix moments."
 
-	// dumpQueueLeftOutLine follows the end statement when the dump holds a fifoStore
-	// or lifoStore field: claimed and dead-lettered messages are in no list reply.
-	dumpQueueLeftOutLine = "Queue messages that are claimed or dead-lettered are not included in this dump. To include a claimed message, let its consumer acknowledge or release it before you dump."
+	// dumpQueueLeftOutWhy and dumpQueueLeftOutFix are the queue-messages entry of a dump
+	// that holds a fifoStore or lifoStore field: claimed and dead-lettered messages are in
+	// no list reply. dumpQueueLeftOutLine is the two together, the line 1.1 printed.
+	dumpQueueLeftOutWhy  = "Queue messages that are claimed or dead-lettered are not included in this dump."
+	dumpQueueLeftOutFix  = "To include a claimed message, let its consumer acknowledge or release it before you dump."
+	dumpQueueLeftOutLine = dumpQueueLeftOutWhy + " " + dumpQueueLeftOutFix
 
 	// restoreConsistencyStatement is the first line restore and restore --verify print:
 	// the statement the header's word maps to.
 	restoreConsistencyStatement = "This dump was taken online and is not a point-in-time copy: entities were read at different moments, and an entity written to during the dump may be half-updated."
 
+	// restoreFormatOneLine is what restore and restore --verify say of a version 1 file,
+	// which the 1.1 releases wrote: it cannot say what it left out.
+	restoreFormatOneLine = "This file is dump format 1: it holds no user accounts and no list of what it left out."
+
+	// restoreLeftOutHeading starts the list restore and restore --verify repeat from a
+	// version 2 file's totals record, and restoreNothingLeftOutLine replaces an empty list.
+	restoreLeftOutHeading     = "Left out of this file when it was dumped:"
+	restoreNothingLeftOutLine = "This file left nothing out that its session could read."
+
 	// restoreQueueLeftOutLine is printed by restore and restore --verify when pass 1
-	// saw a bucket with a fifoStore or lifoStore field.
+	// saw a bucket with a fifoStore or lifoStore field in a version 1 file.
 	restoreQueueLeftOutLine = "Queue messages that were claimed or dead-lettered when the dump ran are not in this file, so they are not restored."
 )
 

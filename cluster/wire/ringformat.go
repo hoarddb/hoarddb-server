@@ -8,18 +8,21 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
 // The ring directory's format marker (storage-format spec §5.1): one line in
 // <data_dir>/ring/FORMAT, written durably before the first Badger or log write and read
 // first at every open. A directory that holds a store and no marker is format 1 by
-// definition. The first release (1.1) is format 9, and it reads no other.
+// definition. The first release (1.1) wrote format 9. This build writes format 14 and reads no
+// other: the format moves with every state level (TestEveryStateLevelBumpBumpsTheRingFormat), and
+// a directory of the release before is taken across with dump and restore.
 const (
-	ringFormat       = 9
+	ringFormat       = 14
 	ringFormatFile   = "FORMAT"
 	ringFormatPrefix = "hoarddb ring format "
-	ringFormatLine   = ringFormatPrefix + "9\n"
+	ringFormatLine   = ringFormatPrefix + "14\n"
 )
 
 // RingFormatRefusal is why OpenNode refused a ring directory of another format (R3). Nothing
@@ -47,6 +50,39 @@ func (r *RingFormatRefusal) Error() string {
 	return fmt.Sprintf("the ring data directory %s is not in the format this release reads, which is format %d (%s). "+
 		"Nothing in the directory was read, changed or deleted. %s",
 		r.Dir, ringFormat, r.Found, advice)
+}
+
+// newerThanThisBuild reports whether the directory's marker names a format above the one this
+// build reads: one a later release wrote.
+func (r *RingFormatRefusal) newerThanThisBuild() bool {
+	number, err := strconv.Atoi(r.Format)
+	return err == nil && number > ringFormat
+}
+
+// RefuseFinalizedRingDir is the start's first look at the ring directory, before the server opens
+// its node store or writes anything under the data directory (rolling-upgrades contract G8). It
+// reads files only. A directory whose cluster version is above this build's is refused with the
+// cluster version's text (4.4), unless its FORMAT marker names an older or unreadable format: that
+// directory keeps OpenNode's format refusal, which decides everything else
+// (TestAFormat8DirectoryIsRefusedForItsFormatWhateverClusterVersionItHolds), and the start reaches
+// it as before. A directory that does not exist, or holds no marker, is judged by the cluster
+// version alone.
+func RefuseFinalizedRingDir(dir string) error {
+	marker := filepath.Join(dir, ringFormatFile)
+	raw, err := os.ReadFile(marker)
+	switch {
+	case err == nil:
+		var refusal *RingFormatRefusal
+		if errors.As(checkRingMarker(dir, string(raw)), &refusal) && !refusal.newerThanThisBuild() {
+			return nil
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("reading the ring format marker %s: %w", marker, err)
+	}
+	if err := cluster.CheckDataDirClusterVersion(dir, cluster.BuildStateRange()); err != nil {
+		return fmt.Errorf("refusing the data directory: %w", err)
+	}
+	return nil
 }
 
 // beforeStoreOpen, when set, runs right before the node opens Badger: the seam the marker

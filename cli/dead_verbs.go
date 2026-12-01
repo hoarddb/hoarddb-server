@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
@@ -21,7 +20,7 @@ import (
 // is the server's to check.
 func checkDeadIDValue(verb, where string, raw any) error {
 	if text, isText := raw.(string); !isText || text == "" {
-		shown, _ := json.Marshal(raw)
+		shown, _ := plainJSON(raw)
 		return usagef(`%s's dead_id is the text dead() returned, as in %s.%s({dead_id: "<dead_id>"}); got %s`, verb, where, verb, shown)
 	}
 	return nil
@@ -31,7 +30,7 @@ func checkDeadIDValue(verb, where string, raw any) error {
 // the page before.
 func checkAfterValue(verb, where string, raw any) error {
 	if text, isText := raw.(string); !isText || text == "" {
-		shown, _ := json.Marshal(raw)
+		shown, _ := plainJSON(raw)
 		return usagef(`%s's after is the dead_id of the last entry listed, as in %s.%s({after: "<dead_id>"}); got %s`, verb, where, verb, shown)
 	}
 	return nil
@@ -41,7 +40,7 @@ func checkAfterValue(verb, where string, raw any) error {
 // would name nothing, so it is refused rather than read as neither.
 func checkAllValue(verb, where string, raw any) error {
 	if flag, isBool := raw.(bool); !isBool || !flag {
-		shown, _ := json.Marshal(raw)
+		shown, _ := plainJSON(raw)
 		return usagef("%s's all is true, as in %s.%s({all: true}); got %s", verb, where, verb, shown)
 	}
 	return nil
@@ -152,7 +151,7 @@ func (h *CommandHandler) deadLine(item server.DeadItem) string {
 
 // jsonText quotes a string as JSON.
 func jsonText(text string) string {
-	quoted, _ := json.Marshal(text)
+	quoted, _ := plainJSON(text)
 	return string(quoted)
 }
 

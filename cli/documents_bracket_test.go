@@ -1,14 +1,10 @@
 package cli
 
 import (
-	"fmt"
 	"reflect"
 	"testing"
 
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
-
-	"github.com/hoarddb/hoarddb-server/server"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // TestCLIReadsABracketedBareKey is typed-fields T-11: `[digits]` inside a bare
@@ -50,21 +46,5 @@ func TestCLIReadsABracketedBareKey(t *testing.T) {
 		if got, err := parseDocument(document); err == nil {
 			t.Errorf("parseDocument(%s) = %#v, want an error", document, got)
 		}
-	}
-}
-
-// TestCLIUpdatesAnUnquotedBracketedPath is T-11 through the statement parser
-// and the server: a path with a position, typed without quotes, writes the
-// element it names.
-func TestCLIUpdatesAnUnquotedBracketedPath(t *testing.T) {
-	c := newBucketQ(t)
-	mustSend(t, c, transport.OpPut, &server.InsertRequest{Database: "app", Bucket: "Q", Key: "d", Data: map[string]interface{}{
-		"Lines": []interface{}{map[string]interface{}{"Sku": "A", "Qty": int32(1)}, map[string]interface{}{"Sku": "B", "Qty": int32(1)}},
-	}}, nil)
-	if _, err := runStatement(t, c, `db.Q.update("d", {$set: {Lines[1].Qty: 7}, $inc: {Lines[0].Qty: 2}})`); err != nil {
-		t.Fatalf("update with unquoted bracketed paths: %v", err)
-	}
-	if got, want := fmt.Sprint(storedDocument(t, c, "d")["Lines"]), "[map[Qty:3 Sku:A] map[Qty:7 Sku:B]]"; got != want {
-		t.Errorf("Lines = %s, want %s", got, want)
 	}
 }

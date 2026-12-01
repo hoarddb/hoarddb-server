@@ -143,8 +143,10 @@ func TestRoundTripPreservesEveryStoreType(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("restore exited %d:\n%s", code, stderr)
 	}
-	if !strings.Contains(stderr, "Bucket app.User field Data (blobStore): payloads are not in a dump, so this field restored empty.") {
-		t.Errorf("the blob field was not reported as restored empty:\n%s", stderr)
+	// A format 2 dump leaves nothing of a blob field out (no blob payload can exist on the
+	// ring), so the restore prints no blob line; the field itself is still recreated below.
+	if strings.Contains(stderr, "blobStore") {
+		t.Errorf("a format 2 restore reported a blob field, but none was left out:\n%s", stderr)
 	}
 	if !strings.Contains(stderr, "Restored app.User: 5 entities, 75 elements") {
 		t.Errorf("the progress line of the bucket is missing:\n%s", stderr)

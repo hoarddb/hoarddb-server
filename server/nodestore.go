@@ -25,7 +25,7 @@ import (
 // The node store: one ordered key-value store per node, holding the catalog,
 // the bucket id allocator and (as each engine moves into it) every bucket's
 // keys. Shared-storage spec §5.1, §5.2.2 and §3.1.1; the directory and the
-// data key are the build doc's SA-3, answered by Hermes as recommended.
+// data key are the build doc's SA-3.
 
 const (
 	// nodeStoreDirName is the store's directory under the data directory.

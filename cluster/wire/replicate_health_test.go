@@ -366,6 +366,22 @@ func TestBackoffRefusalsAfterOneFailedDialDoNotMark(t *testing.T) {
 	}
 }
 
+// TestATooLargeSendDoesNotMarkAPeerSuspect (BUG-0946): a document over the peer message bound
+// fails its send the same way on every retry, so it is not an attempt: counting it marks a peer
+// that never refused a document suspect, holds it out of every confirmation and degrades the
+// database's durability for every later write.
+// [BREAK: noteSendFailure counts peer.ErrTooLarge].
+func TestATooLargeSendDoesNotMarkAPeerSuspect(t *testing.T) {
+	owner, failWith := sendFailureOwner(t)
+	failWith(fmt.Errorf("sending 17825792 bytes to copy: %w (limit 16777216)", peer.ErrTooLarge))
+	for range 2 * suspectSendFailures {
+		flushFailing(t, owner)
+	}
+	if owner.suspects("copy") {
+		t.Fatal("a send refused for its size marked the peer")
+	}
+}
+
 // TestASuccessfulSendEndsTheRunOfFailures: failures must be consecutive, so a send that goes
 // through resets the count.
 // [BREAK: a successful send is counted as a failure].
@@ -639,5 +655,23 @@ func TestAWriteAlreadyWaitingWhenACopyIsCommittedDownIsWoken(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("a waiting write was not woken when the committed state removed its copy")
+	}
+}
+
+// TestATooLargeSendIsReportedWithItsSlotPositionAndSize (BUG-0946, review finding 2): a record
+// that can never be sent leaves its copy behind on that pair, and a stall nobody can see is the
+// defect. The reported error names the slot, the position and the size, and says the record
+// will not go through on a retry.
+func TestATooLargeSendIsReportedWithItsSlotPositionAndSize(t *testing.T) {
+	owner, failWith := sendFailureOwner(t)
+	failWith(fmt.Errorf("sending 17825792 bytes to copy: %w (limit 16777216)", peer.ErrTooLarge))
+	err := owner.flush(context.Background())
+	if err == nil {
+		t.Fatal("a send refused for its size was not reported")
+	}
+	for _, want := range []string{fmt.Sprintf("slot %d", u32Slot), fmt.Sprintf("%d:", u32Epoch), "bytes", "never be sent"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the report does not contain %q: %v", want, err)
+		}
 	}
 }

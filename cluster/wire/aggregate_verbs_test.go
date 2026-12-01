@@ -8,6 +8,7 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
 	"github.com/hoarddb/hoarddb-server/store"
 
@@ -263,6 +264,61 @@ func TestEveryStoreVerbKeepsTheSumExact(t *testing.T) {
 			m.remove(t, taken.Element)
 		})
 	}
+	// shapeElements, shapeHeapElements and shapeKeyedElements: push many and put many (GAP-47)
+	amounts := func(base int64, currencies ...string) []bson.D {
+		var docs []bson.D
+		for i, currency := range currencies {
+			docs = append(docs, bson.D{{Key: "Amount", Value: base + int64(i)}, {Key: "Currency", Value: currency}})
+		}
+		return docs
+	}
+	raws := func(docs []bson.D) [][]byte {
+		var out [][]byte
+		for _, doc := range docs {
+			raw, err := bson.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, raw)
+		}
+		return out
+	}
+	for _, field := range []string{"Fifo", "Stack"} {
+		step(field+" push many", field, func(m *aggModel) {
+			docs := amounts(100, "USD", "EUR", "GBP", "USD")
+			mustSendMany(t, node, aggTarget(field), cluster.VerbPushMany, mustManyArg(t)(ElementsArg(raws(docs))))
+			for _, doc := range docs {
+				m.add(doc)
+			}
+		})
+	}
+	step("heap push many replacing (2, b)", "Ranked", func(m *aggModel) {
+		old, _ := bson.Marshal(bson.D{{Key: "Amount", Value: int64(22)}, {Key: "Currency", Value: "EUR"}})
+		m.remove(t, old)
+		docs := amounts(200, "GBP", "USD", "EUR")
+		entries := []store.HeapElement{{Priority: 2, EntryID: "b"}, {Priority: 9, EntryID: "x"}, {Priority: 3, EntryID: "y"}}
+		for i, raw := range raws(docs) {
+			entries[i].Element = raw
+			m.add(docs[i])
+		}
+		mustSendMany(t, node, aggTarget("Ranked"), cluster.VerbPushMany, mustManyArg(t)(HeapElementsArg(entries)))
+	})
+	for _, field := range []string{"Tree", "Table"} {
+		step(field+" put many new and replacing", field, func(m *aggModel) {
+			got, err := node.GetField(ctx, StoreGetRequest{StoreTarget: aggTarget(field), Key: "a"})
+			if err != nil || !got.Found {
+				t.Fatal(got, err)
+			}
+			m.remove(t, got.Element)
+			docs := amounts(300, "USD", "EUR", "USD")
+			keyed := []store.KeyedElement{{Key: "m1"}, {Key: "a"}, {Key: "m2"}}
+			for i, raw := range raws(docs) {
+				keyed[i].Element = raw
+				m.add(docs[i])
+			}
+			mustSendMany(t, node, aggTarget(field), cluster.VerbPutMany, mustManyArg(t)(KeyedElementsArg(keyed)))
+		})
+	}
 }
 
 // TestEveryApplyVerbArmKeepsTheAggregate is the guard that a new store verb cannot forget its aggregate:
@@ -279,6 +335,10 @@ func TestEveryApplyVerbArmKeepsTheAggregate(t *testing.T) {
 		t.Fatal(err)
 	}
 	storeFile, err := parser.ParseFile(fset, "storeverbarg.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manyFile, err := parser.ParseFile(fset, "storeverb_many_apply.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,25 +364,26 @@ func TestEveryApplyVerbArmKeepsTheAggregate(t *testing.T) {
 		return found
 	}
 	funcs := map[string]*ast.FuncDecl{}
-	for _, parsed := range []*ast.File{file, incFile} {
+	for _, parsed := range []*ast.File{file, incFile, manyFile} {
 		for _, decl := range parsed.Decls {
 			if fn, ok := decl.(*ast.FuncDecl); ok {
 				funcs[fn.Name.Name] = fn
 			}
 		}
 	}
-	for _, name := range []string{"applyVerb", "fillPopN", "fillTakeKey", "fillInc"} {
+	for _, name := range []string{"applyVerb", "applyMany", "fillPopN", "fillTakeKey", "fillInc", "replaceDelta"} {
 		if funcs[name] == nil {
 			t.Fatalf("%s is gone: update this guard with it", name)
 		}
 	}
-	for _, name := range []string{"fillPopN", "fillTakeKey", "fillInc"} {
+	for _, name := range []string{"fillPopN", "fillTakeKey", "fillInc", "replaceDelta"} {
 		if !mentions(funcs[name], "aggAdd") {
 			t.Errorf("%s never calls aggAdd", name)
 		}
 	}
 	covered := map[string]bool{}
-	ast.Inspect(funcs["applyVerb"], func(n ast.Node) bool {
+	// The single verbs' arms are applyVerb's; the many-element shapes' are applyMany's (GAP-47).
+	arms := func(n ast.Node) bool {
 		clause, ok := n.(*ast.CaseClause)
 		if !ok {
 			return true
@@ -335,14 +396,16 @@ func TestEveryApplyVerbArmKeepsTheAggregate(t *testing.T) {
 			covered[ident.Name] = true
 			ok := false
 			for _, stmt := range clause.Body {
-				ok = ok || mentions(stmt, "aggAdd") || mentions(stmt, "fillPopN") || mentions(stmt, "fillTakeKey") || mentions(stmt, "fillInc")
+				ok = ok || mentions(stmt, "aggAdd") || mentions(stmt, "fillPopN") || mentions(stmt, "fillTakeKey") || mentions(stmt, "fillInc") || mentions(stmt, "replaceDelta")
 			}
 			if !ok {
-				t.Errorf("the applyVerb arm of %s never reaches aggAdd", ident.Name)
+				t.Errorf("the apply arm of %s never reaches aggAdd", ident.Name)
 			}
 		}
 		return true
-	})
+	}
+	ast.Inspect(funcs["applyVerb"], arms)
+	ast.Inspect(funcs["applyMany"], arms)
 	var missing []string
 	for name := range declared {
 		if !covered[name] {

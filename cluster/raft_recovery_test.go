@@ -31,7 +31,7 @@ func openDivergedFollower(t *testing.T, manyAfter int) *divergedFollower {
 	follower := openOrFail(t, cfg)
 	follower.fsm.hideField = hideStorage
 	if _, err := leader.Join(JoinRequest{
-		Member:     Member{ID: "n2", Incarnation: 1, DataAddr: addr},
+		Member:     Member{ID: "n2", PublicKey: trustPublic("n2"), Incarnation: 1, DataAddr: addr},
 		RaftAddr:   addr,
 		PlacingSet: make([]byte, 1024),
 	}); err != nil {

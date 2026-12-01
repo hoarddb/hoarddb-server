@@ -227,14 +227,14 @@ func TestReplaceRefusesWhenTheTargetIsTheOnlyHolderOfAPair(t *testing.T) {
 	})
 	before := wipeAndAwaitDown(t, c, victim)
 
-	_, err := c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), false)
+	_, err := c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), false)
 	requireRefusal(t, err, cluster.CodeInvalidArgument, "replace-node "+victim, "pairs", `database "`+database+`"`, "replication factor 1", "Nothing was changed", "--accept-loss")
 	requireRowUnchanged(t, c, before)
 	if !slices.ContainsFunc(c.Node(c.AwaitLeader(10*time.Second)).State().SeedBitmaps, func(row cluster.SeedBitmap) bool { return row.Node == victim }) {
 		t.Fatalf("a refused replace cleared the seed bits of %s", victim)
 	}
 
-	if _, err := c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), true); err != nil {
+	if _, err := c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), true); err != nil {
 		t.Fatalf("replace-node %s --accept-loss: %v", victim, err)
 	}
 	c.AwaitActiveWhileSeedingMoves(victim, replaceSeedStall, replaceSeedCeiling)
@@ -249,10 +249,10 @@ func TestReplaceRefusesAMemberThatIsActive(t *testing.T) {
 	victim := followerOf(t, c)
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
 	before := leader.State().StateSeq
-	_, err := c.Membership(leader.Identity().ID).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), false)
+	_, err := c.Membership(leader.Identity().ID).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), false)
 	requireRefusal(t, err, cluster.CodeConflict, "node "+victim+" is active", "Nothing was changed", "'replace-node "+victim+" --with "+victim+"@"+c.Addr(victim)+"'")
 	// Re-review F-3 (e): --accept-loss waives R4 only.
-	_, err = c.Membership(leader.Identity().ID).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), true)
+	_, err = c.Membership(leader.Identity().ID).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), true)
 	requireRefusal(t, err, cluster.CodeConflict, "node "+victim+" is active")
 	if after := leader.State().StateSeq; after != before {
 		t.Fatalf("a refused replace committed: state_seq %d -> %d", before, after)
@@ -267,9 +267,9 @@ func TestReplaceRefusesAnotherAddress(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{FastDetection: true})
 	victim := followerOf(t, c)
 	before := wipeAndAwaitDown(t, c, victim)
-	_, err := c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, "127.0.0.1:1", false)
+	_, err := c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, "127.0.0.1:1", c.KeyID(victim), false)
 	requireRefusal(t, err, cluster.CodeInvalidArgument, "127.0.0.1:1", "its own address, "+c.Addr(victim), "Nothing was changed", "'replace-node "+victim+" --with "+victim+"@"+c.Addr(victim)+"'")
-	_, err = c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, "127.0.0.1:1", true) // F-3 (e)
+	_, err = c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, "127.0.0.1:1", c.KeyID(victim), true) // F-3 (e)
 	requireRefusal(t, err, cluster.CodeInvalidArgument, "its own address, "+c.Addr(victim))
 	requireRowUnchanged(t, c, before)
 }
@@ -286,10 +286,10 @@ func TestReplaceRefusesANodeThatHoldsClusterState(t *testing.T) {
 	before := awaitRowIn(t, c, victim, 30*time.Second, cluster.MemberDown, cluster.MemberDead)
 	c.RestartUnsynced(victim)
 	c.Await(victim+" to apply the cluster's state again", 30*time.Second, func() bool { return c.Node(victim).State().StateSeq > 0 })
-	_, err := c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), false)
+	_, err := c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), false)
 	// BUG-0870 review B-4: the conventions catalog's REPLACE_TARGET_HAS_DATA is this refusal, word for word.
 	requireRefusal(t, err, cluster.CodeReplaceTargetHasData, `node "`+victim+`" cannot be replaced: the node at `+c.Addr(victim)+` holds cluster state`, "did not lose its data", "Nothing was changed")
-	_, err = c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), true) // F-3 (e)
+	_, err = c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), true) // F-3 (e)
 	requireRefusal(t, err, cluster.CodeReplaceTargetHasData, "did not lose its data")
 	requireRowUnchanged(t, c, before)
 }
@@ -328,7 +328,7 @@ func TestAReplaceRetriedAfterTheNodeRestartedMidSeedFinishes(t *testing.T) {
 	// The seed is slowed so the node is still joining here; a node that finished first would be
 	// active, and the repeat would rightly be refused.
 	before := awaitRowIn(t, c, victim, 10*time.Second, cluster.MemberJoining)
-	if _, err := c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), false); err != nil {
+	if _, err := c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), false); err != nil {
 		t.Fatalf("the repeated replace-node %s: %v", victim, err)
 	}
 	if row, _ := memberOf(c.Node(c.AwaitLeader(10*time.Second)).State(), victim); row.Incarnation != before.Incarnation {
@@ -406,11 +406,11 @@ func TestReplaceRefusesAnOwnerWhoseCopiesAreNotReportedYet(t *testing.T) {
 	}
 	before := wipeAndAwaitDown(t, c, victim)
 
-	_, err := c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), false)
+	_, err := c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), false)
 	requireRefusal(t, err, cluster.CodeInvalidArgument, "replace-node "+victim, `database "`+database+`"`, "Nothing was changed", "--accept-loss")
 	requireRowUnchanged(t, c, before)
 
-	got, err := c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), true)
+	got, err := c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), true)
 	if err != nil {
 		t.Fatalf("replace-node %s --accept-loss: %v", victim, err)
 	}
@@ -430,7 +430,7 @@ func TestReplaceRefusesAnOwnerWhoseCopiesAreNotReportedYet(t *testing.T) {
 	// Narrow review B-2: the refused repeat commits nothing, its bit clear included. The reporters are
 	// held and the node's row is joining, so nothing else moves the state in between.
 	seqBefore := c.Node(c.AwaitLeader(10 * time.Second)).State().StateSeq
-	_, err = c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), false)
+	_, err = c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), false)
 	requireRefusal(t, err, cluster.CodeInvalidArgument, "replace-node "+victim, "Nothing was changed", "--accept-loss")
 	if seqAfter := c.Node(c.AwaitLeader(10 * time.Second)).State().StateSeq; seqAfter != seqBefore {
 		t.Fatalf("the refused repeat committed: state_seq %d -> %d (its bit clear must come after the gate)", seqBefore, seqAfter)
@@ -438,7 +438,7 @@ func TestReplaceRefusesAnOwnerWhoseCopiesAreNotReportedYet(t *testing.T) {
 	if !c.Node(victim).AwaitingAdmission() {
 		t.Fatalf("a refused repeat admitted %s", victim)
 	}
-	got, err = c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), true)
+	got, err = c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), true)
 	if err != nil || !strings.Contains(got.Result, "accepted the loss of") {
 		t.Fatalf("the repeated replace-node %s --accept-loss: %q, %v; want the accepted-loss line", victim, got.Result, err)
 	}
@@ -452,7 +452,7 @@ func replaceOnceReported(t *testing.T, c *harness.Cluster, entry, victim string)
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		got, err := c.Membership(entry).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), false)
+		got, err := c.Membership(entry).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), false)
 		var refusal *cluster.Error
 		if err == nil || time.Now().After(deadline) || !errors.As(err, &refusal) || refusal.Code != cluster.CodeInvalidArgument || !strings.Contains(refusal.Message, "--accept-loss") {
 			return got, err
@@ -479,6 +479,7 @@ func TestAReplaceRetriedForAHeldJoiningNodeClearsItsBitsAgain(t *testing.T) {
 	replaceSeed(t, c, database, 2, 12)
 	victim := followerOf(t, c)
 	wipeAndAwaitDown(t, c, victim)
+	awaitStableLeader(t, c) // a replace entered while leadership still moves stops at its Raft re-entry
 	leader := c.AwaitLeader(10 * time.Second)
 	if _, err := replaceOnceReported(t, c, leader, victim); err != nil {
 		t.Fatalf("replace-node %s: %v", victim, err)

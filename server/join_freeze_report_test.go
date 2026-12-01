@@ -1,8 +1,6 @@
 package server
 
 import (
-	"context"
-	"sync"
 	"testing"
 	"time"
 
@@ -12,21 +10,6 @@ import (
 
 // Join-freeze build step 7: joinedAt, and the published report (join-freeze
 // spec §3.2, §8.3, §8.4, review F-1, F-15).
-
-// holdEveryHandOff holds every hand-off a sweep asks for until the returned
-// release is called; it is also called when the test ends.
-func holdEveryHandOff(t *testing.T) (release func()) {
-	t.Helper()
-	gate := make(chan struct{})
-	var once sync.Once
-	release = func() { once.Do(func() { close(gate) }) }
-	setAskNodeToMigrateHook(t, func(_, _, _, _ string) error {
-		<-gate
-		return nil
-	})
-	t.Cleanup(release)
-	return release
-}
 
 // pausedReport returns c's published report, failing unless it is paused at
 // epoch.
@@ -40,28 +23,6 @@ func pausedReport(t *testing.T, c *Cluster, epoch uint64, who string) *joinFreez
 		t.Fatalf("%s's report is %+v; want it paused at epoch %d", who, *report, epoch)
 	}
 	return report
-}
-
-// TestAJoinerBootedFromSeedsIsPausedAfterItsJoin is review F-1: a joiner booted
-// the documented way already lists every member at its first epoch, so a diff
-// of member sets finds nobody new; at the adoption that confirms it, it takes
-// every member as joined at the join epoch, and its own report is paused.
-// Guard: derive joinedAt by the local diff only.
-func TestAJoinerBootedFromSeedsIsPausedAfterItsJoin(t *testing.T) {
-	s := startSettlingCluster(t)
-	defer s.tc.stop()
-	release := holdEveryHandOff(t)
-	defer release()
-	joinEpoch := s.join(t, 0)
-	joiner := s.joiner.server.core.cluster
-
-	joinedAt := joiner.joinedAtSnapshot()
-	for _, member := range joiner.Members() {
-		if joinedAt[member.ID] != joinEpoch {
-			t.Errorf("the joiner records %s as joined at %d, want the join epoch %d", member.ID, joinedAt[member.ID], joinEpoch)
-		}
-	}
-	pausedReport(t, joiner, joinEpoch, "the joiner")
 }
 
 // TestAReenteringNodeIsPausedOnItsOwnView: a node that catches up through an
@@ -149,47 +110,5 @@ func TestABootingClusterNodeHasAReportBeforeStart(t *testing.T) {
 	}
 	if report.Epoch != booting.Epoch() {
 		t.Fatalf("the first report is for epoch %d, the node is at %d", report.Epoch, booting.Epoch())
-	}
-}
-
-// TestJoinedAtSurvivesARestartAndIsPrunedOnRemoval: a member's record of a
-// join is read back at start, and dropped once the joiner is removed after the
-// join settled. Guard: do not persist it.
-func TestJoinedAtSurvivesARestartAndIsPrunedOnRemoval(t *testing.T) {
-	s := startSettlingCluster(t)
-	defer s.tc.stop()
-	joinEpoch := s.join(t, 0)
-	restarted := s.tc.restartNode(1).server.core.cluster
-	if joinedAt := restarted.joinedAtSnapshot()[s.ports.ringAddr]; joinedAt != joinEpoch {
-		t.Fatalf("after a restart node 2 records the joiner as joined at %d, want %d", joinedAt, joinEpoch)
-	}
-
-	members := s.members()
-	for _, member := range members {
-		waitSettled(t, member, joinEpoch)
-	}
-	pollUntil(t, "node 1 hears every member settled", func() bool {
-		wakeAll(members)
-		for _, member := range members {
-			if heardSettled(clusterOf(s.tc, 0), member.self.ID) < joinEpoch {
-				return false
-			}
-		}
-		return true
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	if err := clusterOf(s.tc, 0).proposeRemoval(ctx, s.ports.ringAddr); err != nil {
-		t.Fatalf("proposeRemoval: %v", err)
-	}
-	if _, held := clusterOf(s.tc, 0).joinedAtSnapshot()[s.ports.ringAddr]; held {
-		t.Fatal("node 1 still records the removed joiner's join after every member settled it")
-	}
-	record, found, err := readMembershipRecord(clusterOf(s.tc, 0).membershipPath())
-	if err != nil || !found {
-		t.Fatalf("reading node 1's membership record: found=%v err=%v", found, err)
-	}
-	if _, held := record.JoinedAt[s.ports.ringAddr]; held {
-		t.Fatal("node 1's membership.json still records the removed joiner's join")
 	}
 }

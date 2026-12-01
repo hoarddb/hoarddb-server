@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"net"
 	"reflect"
 	"strings"
@@ -328,5 +329,17 @@ func TestADialThatCouldNotReadTheConfigurationIsNotCalledUnnamed(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "could not read which node holds that address") || !strings.Contains(err.Error(), "leadership could not be verified") ||
 		strings.Contains(err.Error(), "A join registers the address first") {
 		t.Fatalf("a dial whose address lookup failed: %v", err)
+	}
+}
+
+// TestAZeroMessageBoundTakesTheDefaultTheDocumentLimitIsBuiltOn: the ring's document limit is
+// derived from DefaultMaxMessageBytes, so a Network built with no bound must refuse exactly a
+// body one byte over it (BUG-0946).
+func TestAZeroMessageBoundTakesTheDefaultTheDocumentLimitIsBuiltOn(t *testing.T) {
+	idA := peerTestIdentity(t)
+	a := peerTestNode(t, "a", idA, nil, func(string) (string, bool) { return "127.0.0.1:1", true }, nil)
+	_, err := a.net.Call(peerCtx(t), "b", transport.ChannelData, LaneMain, peerWrite(0x03, string(make([]byte, DefaultMaxMessageBytes+1))))
+	if !errors.Is(err, ErrTooLarge) || !strings.Contains(err.Error(), fmt.Sprintf("limit %d", DefaultMaxMessageBytes)) {
+		t.Fatalf("a body one byte over the default bound: %v, want ErrTooLarge naming limit %d", err, DefaultMaxMessageBytes)
 	}
 }

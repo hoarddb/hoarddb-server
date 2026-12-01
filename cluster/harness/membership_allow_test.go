@@ -31,7 +31,7 @@ func TestAllowMembershipFalseRefusesEveryStatement(t *testing.T) {
 	before := c.Node("n1").State().StateSeq
 	ctx := askCtx(t)
 	ops := c.Membership("n1")
-	_, err := ops.Join(ctx, joiner, c.Addr(joiner), false)
+	_, err := ops.Join(ctx, joiner, c.Addr(joiner), c.KeyID(joiner), false)
 	assertLocked(t, err, "n1")
 	_, err = ops.Promote(ctx, joiner)
 	assertLocked(t, err, "n1")
@@ -39,7 +39,7 @@ func TestAllowMembershipFalseRefusesEveryStatement(t *testing.T) {
 	assertLocked(t, err, "n1")
 	_, err = ops.RemoveNode(ctx, joiner)
 	assertLocked(t, err, "n1")
-	_, err = ops.ReplaceNode(ctx, joiner, c.Addr(joiner), false)
+	_, err = ops.ReplaceNode(ctx, joiner, c.Addr(joiner), c.KeyID(joiner), false)
 	assertLocked(t, err, "n1")
 	if after := c.Node("n1").State().StateSeq; after != before {
 		t.Fatalf("a locked node changed the state: state_seq %d -> %d", before, after)
@@ -68,7 +68,7 @@ func lockedLeaderCluster(t *testing.T) *harness.Cluster {
 func TestAllowMembershipIsCheckedOnTheLeaderToo(t *testing.T) {
 	c := lockedLeaderCluster(t)
 	joiner := c.OpenJoiner()
-	_, err := c.Membership("n2").Join(askCtx(t), joiner, c.Addr(joiner), false)
+	_, err := c.Membership("n2").Join(askCtx(t), joiner, c.Addr(joiner), c.KeyID(joiner), false)
 	assertLocked(t, err, "n1")
 	if _, ok := memberOf(c.Node("n1").State(), joiner); ok {
 		t.Fatal("the locked leader registered the node")

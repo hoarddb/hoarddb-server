@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"math/rand"
+	"reflect"
 	"runtime"
 	"testing"
 
@@ -106,7 +107,7 @@ func TestU50TheReplyRoundTripsTheRankingAndTheOwner(t *testing.T) {
 	for slot := range uint16(8192) {
 		want, wantOK := reply.Table.Owner(slot, 2)
 		have, haveOK := got.Table.Owner(slot, 2)
-		if want != have || wantOK != haveOK {
+		if !reflect.DeepEqual(want, have) || wantOK != haveOK {
 			t.Fatalf("slot %d: owner %v/%v, decoded %v/%v", slot, want, wantOK, have, haveOK)
 		}
 		if ranking := got.Table.Ranking(slot); len(ranking) != 3 {

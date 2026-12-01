@@ -554,7 +554,7 @@ func TestDroppedFieldValuesAreDeletedInTheBackground(t *testing.T) {
 			}
 		}
 	}
-	dbID, _ := node.database(u30iDB)
+	dbID, _ := node.database(context.Background(), u30iDB)
 	ref, err := node.bucket(ctx, u30iDB, "User")
 	if err != nil {
 		t.Fatal(err)
@@ -680,7 +680,7 @@ func TestARestartResumesTheRetiredFieldSweep(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	dbID, _ := node.database(u30iDB)
+	dbID, _ := node.database(context.Background(), u30iDB)
 	ref, err := node.bucket(ctx, u30iDB, "User")
 	if err != nil {
 		t.Fatal(err)

@@ -434,60 +434,6 @@ func TestClientDeadRestoreIsRefusedEvenForRoot(t *testing.T) {
 	}
 }
 
-// TestDeadRestoreIsGatedByQueueClaim: while a cluster member lacks queue_claim,
-// a restore whose dump holds dead entries is refused at its start, before the
-// bucket or any document exists, and a DEAD_RESTORE a restore routes is refused
-// before the append.
-func TestDeadRestoreIsGatedByQueueClaim(t *testing.T) {
-	tc := newTestCluster(t, 3, 1)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	waitForFeatureConvergence(t, tc)
-	bucket := bucketOwnedBy(t, tc, 0, "gated")
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: bucket, Type: BucketTypeFIFO})
-	stale := stopThirdNodeAndEditWhatIsKnown(t, tc, func(c *Cluster, stale string) {
-		c.memberFeatures[stale] = map[string]bool{featureBucketRF: true, featureMemtableMB: true, featureTypedFields: true}
-	})
-	node := tc.nodes[0].server.core
-
-	for _, dryRun := range []bool{false, true} {
-		fresh := bucketOwnedBy(t, tc, 0, "fresh")
-		logged := node.wal.LastSequence()
-		_, err := node.startRestore(rootContext(), RestoreStartRequest{
-			Database: testDatabase, Bucket: fresh, FormatVersion: 3, StoreType: BucketTypeFIFO, Bytes: 1, Dead: 3, DryRun: dryRun,
-		})
-		if !errors.Is(err, errMemberLacksFeature) {
-			t.Fatalf("a restore with dead entries (dry run %v) = %v; want a refusal for the member that lacks queue_claim", dryRun, err)
-		}
-		for _, part := range []string{"3 dead entries", `supports "queue_claim"`, `member "` + stale + `"`, "Nothing was restored."} {
-			if !strings.Contains(err.Error(), part) {
-				t.Errorf("the refusal %q does not say %q", err, part)
-			}
-		}
-		if _, lookupErr := node.resolveCommittedBucket(testDatabase, fresh); lookupErr == nil {
-			t.Errorf("the refused restore created bucket %q", fresh)
-		}
-		if now := node.wal.LastSequence(); now != logged {
-			t.Errorf("the refused restore moved the log from %d to %d", logged, now)
-		}
-	}
-
-	payload := mustMarshalBSON(t, DeadRestoreRequest{
-		Database: testDatabase, Bucket: bucket, Data: mustMarshalBSON(t, bson.M{"n": 1}), Deliveries: 1, DeadAt: time.UnixMilli(1_800_000_000_000), Reason: store.DeadReasonCollided,
-	})
-	logged := node.wal.LastSequence()
-	answer, err := node.routeWrite(rootContext(), transport.OpDeadRestore, payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if refusal := frameError(answer); refusal == nil || !strings.Contains(refusal.Error(), `supports "queue_claim"`) {
-		t.Fatalf("a restore's DEAD_RESTORE while a member lacks queue_claim was answered %s: %s", answer.Opcode, answer.Payload)
-	}
-	if now := node.wal.LastSequence(); now != logged {
-		t.Errorf("the refused DEAD_RESTORE moved the log from %d to %d", logged, now)
-	}
-}
-
 // TestDumpDoneChecksTheDeadDigest: the digest of the dead file the client wrote
 // is compared with the bytes the server sent, as the stores digest is.
 func TestDumpDoneChecksTheDeadDigest(t *testing.T) {

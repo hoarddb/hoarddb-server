@@ -243,6 +243,34 @@ func StorePrefixLen(key []byte) int {
 	return end + 2
 }
 
+// DocumentIdentity is the one definition of which document a key belongs to (read-cache spec
+// §3): for a header or scalar key (NSDocuments) or a store-field key (NSFieldStore) inside a
+// slot, the xxHash64 of the 18-byte scope and the encoded _id_ that follows the namespace
+// byte, which is skipped so the two namespaces of one document hash alike; Store is set for
+// the store-field namespace. Every other key (node records, a bucket's delivery or dedupe
+// keys, an index) has no document identity and returns false. The header key of a document,
+// which is its bare document prefix, is a document key.
+func DocumentIdentity(key []byte) (CommitKey, bool) {
+	if end := ruleComponentEnd(key, NSDocuments); end != 0 {
+		return CommitKey{Hash: identityHash(key, end)}, true
+	}
+	// StorePrefixLen also requires the field id; a key without one names no store field.
+	if end := StorePrefixLen(key); end != 0 {
+		return CommitKey{Hash: identityHash(key, end-2), Store: true}, true
+	}
+	return CommitKey{}, false
+}
+
+// identityHash hashes the scope and the component that ends at end, without the namespace byte.
+// The bytes are joined in a stack buffer, so a commit with an observer pays no allocation for
+// an _id_ of usual length.
+func identityHash(key []byte, end int) uint64 {
+	var joined [128]byte
+	identity := append(joined[:0], key[:ScopeNamespaceLen-1]...)
+	identity = append(identity, key[ScopeNamespaceLen:end]...)
+	return xxhash.Sum64(identity)
+}
+
 // ruleComponentEnd is the offset after the first component of key's body when key lies in a
 // slot, in namespace ns, and that component decodes; 0 otherwise. Node records (slot 0xFFFF)
 // and Badger's own keys (first bytes above every slot) get 0.

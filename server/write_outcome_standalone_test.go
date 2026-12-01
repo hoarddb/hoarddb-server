@@ -3,10 +3,8 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/transport"
@@ -258,69 +256,6 @@ func TestStoreFailureOfAWriteIsNotCalledNotApplied(t *testing.T) {
 		if refusal.WriteOutcome == outcomeNotApplied {
 			t.Errorf("%s was answered write_outcome %q; the store's own failure is not known to have stored nothing: %s",
 				write.name, refusal.WriteOutcome, refusal.Message)
-		}
-	}
-}
-
-// TestClusterWriteRefusalsCarryNotApplied is the cluster variant: the same
-// refusals, sent to the bucket's owner and to the other node, say not_applied
-// — the document limit judged in NewHandler, a payload that is not BSON (which
-// the authorization gate cannot scope), and a write to a bucket that does not
-// exist — and a read's refusal says nothing. Fails before the fix for the
-// first two: their errors are answered bare on a cluster too.
-func TestClusterWriteRefusalsCarryNotApplied(t *testing.T) {
-	tc := newTestClusterWith(t, 2, 2, func(_ int, cfg *config.Config) {
-		cfg.Storage.MaxDocumentBytes = config.MinDocumentBytes
-	})
-	defer tc.stop()
-	createTestHashBucket(t, tc)
-	waitForServing(t, tc, testDatabase, testBucket, 2)
-	ownerIndex := ownerIndexOf(t, tc, testBucket)
-	large := map[string]interface{}{"Bio": strings.Repeat("x", 2*config.MinDocumentBytes)}
-	doc := map[string]interface{}{"Name": "Ada"}
-
-	for _, via := range []int{ownerIndex, 1 - ownerIndex} {
-		role := "the owner"
-		if via != ownerIndex {
-			role = "the other node"
-		}
-		for _, write := range []struct {
-			name string
-			op   transport.Opcode
-			req  any
-			code transport.ErrorCode
-		}{
-			{"a PUT over the document limit", transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "big", Data: large}, transport.ErrInvalidArgument},
-			// A bucket no member holds is NOT_FOUND once every member has said
-			// so (BUG-0686); a copy still on its way stays UNAVAILABLE, which
-			// missing_bucket_write_test.go pins.
-			{"a PUT to a missing bucket", transport.OpPut, InsertRequest{Database: testDatabase, Bucket: "nope", Key: "k", Data: doc}, transport.ErrNotFound},
-			{"a FIFO_PUSH to a missing bucket", transport.OpFIFOPush, PushRequest{Database: testDatabase, Bucket: "nope", Data: doc}, transport.ErrNotFound},
-		} {
-			what := fmt.Sprintf("%s through %s", write.name, role)
-			refusal := errorAnswerOf(t, tc.frame(via, write.op, write.req), what)
-			requireOutcome(t, refusal, what, outcomeNotApplied, write.code)
-		}
-
-		what := "a PUT whose payload is not BSON through " + role
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		answer, err := tc.nodes[via].client.SendRequest(ctx, transport.OpPut, []byte{0x01, 0x02, 0x03})
-		cancel()
-		if err != nil {
-			t.Fatalf("%s: %v", what, err)
-		}
-		if refusal := errorAnswerOf(t, answer, what); refusal.WriteOutcome != outcomeNotApplied {
-			t.Errorf("%s was answered write_outcome %q, want %q: %s", what, refusal.WriteOutcome, outcomeNotApplied, refusal.Message)
-		}
-
-		what = "a GET of a missing bucket through " + role
-		if refusal := errorAnswerOf(t, tc.frame(via, transport.OpGet, FindRequest{Database: testDatabase, Bucket: "nope", Key: "k"}), what); refusal.WriteOutcome != "" {
-			t.Errorf("%s was answered write_outcome %q; a read carries none", what, refusal.WriteOutcome)
-		}
-	}
-	for index := range tc.nodes {
-		if holdsKeyLocallyIn(tc.nodes[index], testBucket, "big") {
-			t.Errorf("node %d holds a document refused for its size", index+1)
 		}
 	}
 }

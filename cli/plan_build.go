@@ -28,6 +28,9 @@ type PlanCost struct {
 	StoreElements int64    `json:"store_elements"`
 	KeysPerDoc    string   `json:"keys_per_document"`
 	Scans         []string `json:"scans_today,omitempty"`
+	// CountsUnknown is true for SQL input given no --counts: a schema holds no
+	// rows, so the document and element columns print unknown, not 0.
+	CountsUnknown bool `json:"counts_unknown,omitempty"`
 }
 
 // PlanStatement is one complete create bucket statement under its own heading;
@@ -49,7 +52,13 @@ type Plan struct {
 	Cost        []PlanCost      `json:"cost"`
 	Locality    []string        `json:"locality,omitempty"`
 	HQL         []PlanStatement `json:"hql"`
+	Load        []string        `json:"load"`
 	OpenChoices int             `json:"open_choices"`
+	// Exports is how each bucket's table is loaded; SQL input only.
+	Exports []PlanExport `json:"exports,omitempty"`
+	// Workload and SourceMap exist for SQL input planned with a query log.
+	Workload  *PlanWorkload  `json:"workload,omitempty"`
+	SourceMap *PlanSourceMap `json:"source_map,omitempty"`
 }
 
 // planReductionShapes are the shape names of spec section 15's join table, by
@@ -92,11 +101,21 @@ func buildPlan(model *PlanModel, signals []PlanSignal, kinds []PlanKind, card Pl
 	plan := Plan{Scorecard: card, Kinds: kinds}
 	plan.Inputs = planInputs(model)
 	plan.Reductions, plan.WontPort = planReductions(model, signals, kinds, th)
+	if model.Source == "sql" && model.Log != nil {
+		plan.Workload = planWorkloadShare(model, plan, th)
+		planApplyUnserved(&plan, plan.Workload, th)
+		plan.Scorecard.Limits = planLogLimits(plan.Scorecard.Limits, model.Log)
+		plan.SourceMap = planSourceMap(model, kinds)
+	}
 	plan.Cost = planCosts(model, signals, kinds, th)
 	plan.Locality = planLocality(model, kinds, th)
 	plan.HQL = planStatements(model, signals, kinds)
+	plan.Load = planLoadLines(model, kinds)
 	for _, kind := range kinds {
 		plan.OpenChoices += len(kind.Open)
+	}
+	if model.Source == "sql" {
+		plan.Exports = planSQLExports(model, kinds)
 	}
 	return plan
 }
@@ -104,10 +123,35 @@ func buildPlan(model *PlanModel, signals []PlanSignal, kinds []PlanKind, card Pl
 func planInputs(model *PlanModel) []string {
 	inputs := []string{fmt.Sprintf("source: %s; thresholds version %s", model.Source, PlanThresholdsVersion)}
 	for _, kind := range planKindsByName(model) {
+		if model.Source == "database" && !model.Counted {
+			inputs = append(inputs, fmt.Sprintf("%s: documents not counted (read from the declaration)", kind.Name))
+			continue
+		}
+		if model.Source == "sql" {
+			inputs = append(inputs, planSQLKindInput(kind))
+			continue
+		}
 		inputs = append(inputs, fmt.Sprintf("%s: %s documents (%s sampled)", kind.Name, planCount(kind.Documents), planCount(kind.Sampled)))
+	}
+	if model.Source == "database" && !model.Counted {
+		inputs = append(inputs, "counts: --from reads declarations only unless you add --count, so the document and element columns of the cost table are 0, not measured")
+	}
+	if model.Source == "sql" {
+		inputs = append(inputs, "presence: a schema cannot measure it, so every field counts as present in every row and the sparse-field detector never fires")
+	}
+	for _, note := range model.Notes {
+		inputs = append(inputs, "note: "+note)
 	}
 	inputs = append(inputs, fmt.Sprintf("trace: %d lines", len(model.Trace)))
 	return inputs
+}
+
+// planSQLKindInput says what is known of a table's size: nothing, unless --counts gave an estimate.
+func planSQLKindInput(kind ModelKind) string {
+	if kind.Documents == 0 {
+		return fmt.Sprintf("%s: documents not counted (a schema holds no rows; pass --counts for estimates)", kind.Name)
+	}
+	return fmt.Sprintf("%s: about %s documents (estimate from --counts)", kind.Name, planCount(kind.Documents))
 }
 
 // planStoreFor finds the store field a kind became, and the bucket that holds it.
@@ -211,7 +255,7 @@ func planLineReductions(line TraceLine, source string, signals []PlanSignal, kin
 				continue
 			}
 			rows = append(rows, PlanReduction{"read across owners", source,
-				fmt.Sprintf("db.%s.list({filter: {%s: ...}})", bucket.Name, planTitle(signal.Field)), "scan", "indexes (not available yet)", lines})
+				fmt.Sprintf("db.%s.list({filter: {%s: ...}})", bucket.Name, planSafeName(signal.Field)), "scan", "indexes (not available yet)", lines})
 		}
 	}
 	return rows
@@ -288,6 +332,7 @@ func planCosts(model *PlanModel, signals []PlanSignal, kinds []PlanKind, th Plan
 				cost.Documents += byName[source].Documents
 			}
 		}
+		cost.CountsUnknown = model.Source == "sql" && cost.Documents == 0
 		cost.KeysPerDoc = strings.Join(keys, ", ")
 		cost.DeclBytes = int64(cost.Buckets*th.BucketDeclBytes + cost.StoreFields*th.StoreFieldBytes + cost.RetiredFields*th.RetiredFieldBytes)
 		cost.Scans = planScans(model, signals, kinds, conflicts, design.promote != nil)
@@ -416,7 +461,7 @@ func planStatements(model *PlanModel, signals []PlanSignal, kinds []PlanKind) []
 				alternative := PlanKind{Name: planBucketName(store.Source), Sources: []string{store.Source}}
 				for _, field := range source.Fields {
 					if field.Name != "_id" {
-						alternative.Fields = append(alternative.Fields, PlanField{Name: planTitle(field.Name), Type: planColumnType(field.Type), Source: field.Name})
+						alternative.Fields = append(alternative.Fields, PlanField{Name: planSafeName(field.Name), Type: planColumnType(field.Type), Source: field.Name})
 					}
 				}
 				statement := planStatement(planStatementRequest{Heading: fmt.Sprintf("%s (alternative: %s as its own bucket)", alternative.Name, store.Name), Bucket: alternative.Name, Kind: alternative, Signals: signals, Alternative: true})
@@ -445,6 +490,9 @@ func planStatement(req planStatementRequest) PlanStatement {
 	var parts, marks []string
 	for _, field := range kind.Fields {
 		parts = append(parts, planSafeName(field.Name)+" "+field.Type)
+		if field.Source != "" && field.Source != field.Name {
+			marks = append(marks, fmt.Sprintf("-- field %q is declared as %s because a field name is letters, digits and underscores; rename it in the file before 'hoarddb ingest', which refuses a field the bucket does not declare", field.Source, field.Name))
+		}
 		if field.Planned != "" {
 			marks = append(marks, fmt.Sprintf("-- not available yet: %s %s (a unique field cannot be declared at create)", field.Planned, planSafeName(field.Name)))
 		}
@@ -466,7 +514,7 @@ func planStatement(req planStatementRequest) PlanStatement {
 	}
 	for _, signal := range signals {
 		if signal.Detector == "T6" && slices.Contains(kind.Sources, signal.Kind) && signal.Field != "" {
-			marks = append(marks, fmt.Sprintf("-- not available yet: index %s.%s (list filters scan)", planSafeName(bucket), planSafeName(planTitle(signal.Field))))
+			marks = append(marks, fmt.Sprintf("-- not available yet: index %s.%s (list filters scan)", planSafeName(bucket), planSafeName(signal.Field)))
 		}
 	}
 	slices.Sort(marks)
@@ -480,4 +528,49 @@ func planKindsByName(model *PlanModel) []ModelKind {
 	sorted := slices.Clone(model.Kinds)
 	slices.SortFunc(sorted, func(a, b ModelKind) int { return strings.Compare(a.Name, b.Name) })
 	return sorted
+}
+
+// planLoadLines says how to load each source file into the bucket the plan
+// suggests for it, as commands that run as printed once the statements have
+// been run. The bucket keeps the source field names, so ingest finds every field
+// declared. A kind folded into a store field has no ingest target (ingest loads
+// documents into buckets, not elements into a store), and the line says so.
+func planLoadLines(model *PlanModel, kinds []PlanKind) []string {
+	files := map[string][]string{}
+	for _, kind := range model.Kinds {
+		files[kind.Name] = kind.Files
+	}
+	var lines []string
+	for _, kind := range kinds {
+		for _, source := range kind.Sources {
+			for _, file := range planFilesOf(source, files) {
+				lines = append(lines, fmt.Sprintf("`hoarddb ingest %s --into app.%s`", planShellWord(file), kind.Name))
+			}
+		}
+		for _, store := range kind.StoreFields {
+			if _, whole := files[store.Source]; !whole {
+				continue
+			}
+			lines = append(lines, fmt.Sprintf("%s (%s) has no ingest target: it becomes the %s field of %s, and ingest loads documents into buckets, not elements into a store field. Add its elements from your application, or choose the design that makes it its own bucket and load it into that bucket",
+				store.Source, strings.Join(planFilesOf(store.Source, files), ", "), store.Name, kind.Name))
+		}
+	}
+	return lines
+}
+
+// planFilesOf is the files a source kind was read from, or one placeholder when
+// the model does not say (a model file written by hand).
+func planFilesOf(source string, files map[string][]string) []string {
+	if len(files[source]) > 0 {
+		return files[source]
+	}
+	return []string{"<" + source + "-file>"}
+}
+
+// planShellWord quotes a path that a shell would split.
+func planShellWord(word string) string {
+	if strings.ContainsAny(word, " \t'\"$`\\") && !strings.HasPrefix(word, "<") {
+		return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+	}
+	return word
 }

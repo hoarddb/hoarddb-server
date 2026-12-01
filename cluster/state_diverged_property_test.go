@@ -22,7 +22,7 @@ func joinNonvoter(t *testing.T, leader *Raft, id string) (*Raft, RaftConfig) {
 	cfg.DataAddr = cfg.Listener.Addr().String()
 	node := openOrFail(t, cfg)
 	if _, err := leader.Join(JoinRequest{
-		Member:     Member{ID: id, Incarnation: 1, DataAddr: cfg.DataAddr},
+		Member:     Member{ID: id, PublicKey: trustPublic(id), Incarnation: 1, DataAddr: cfg.DataAddr},
 		RaftAddr:   cfg.DataAddr,
 		PlacingSet: make([]byte, 1024),
 	}); err != nil {

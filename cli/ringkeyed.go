@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -396,7 +395,7 @@ func (s *RingSession) ringGuardSeen(document bson.Raw, field string) string {
 	if !has {
 		return "unset"
 	}
-	text, err := json.Marshal(printableValue(current))
+	text, err := plainJSON(printableValue(current))
 	if err != nil {
 		return fmt.Sprintf("%q", fmt.Sprintf("%v", current))
 	}

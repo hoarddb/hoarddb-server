@@ -235,11 +235,12 @@ func TestConcurrentCreatesOfOneNameOnTwoNodesCommitOne(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
+	created := make([]ringclient.UserResult, 2)
 	for i, client := range []*ringclient.Client{rootA, rootB} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, errs[i] = client.CreateUser(ctx, "ada", []string{"ada-password-aa", "ada-password-bb"}[i], nil, list.DropSeq)
+			created[i], errs[i] = client.CreateUser(ctx, "ada", []string{"ada-password-aa", "ada-password-bb"}[i], nil, list.DropSeq)
 		}()
 	}
 	wg.Wait()
@@ -254,7 +255,10 @@ func TestConcurrentCreatesOfOneNameOnTwoNodesCommitOne(t *testing.T) {
 	if !errors.As(errs[1-winner], &refused) || refused.Code != cluster.CodeUserExists {
 		t.Fatalf("the losing create answered %v, want a USER_EXISTS", errs[1-winner])
 	}
-	tr.installedEverywhere(tr.qs("node-a").ringNode.Users().StateSeq, threeNodeIDs...)
+	// The watermark is the winner's own answer. A create answers once the node that served it has
+	// installed the row; node-a, when it is a follower, may not have applied it yet, so its
+	// state_seq is no proof that the create reached anyone.
+	tr.installedEverywhere(created[winner].Revision, threeNodeIDs...)
 	for _, id := range threeNodeIDs {
 		if n := len(tr.qs(id).ringNode.Users().Users); n != 2 {
 			t.Fatalf("%s holds %d users, want root and one ada", id, n)

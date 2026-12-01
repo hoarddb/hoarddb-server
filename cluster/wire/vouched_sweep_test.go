@@ -99,7 +99,7 @@ func newSweepFixture(t *testing.T) *sweepFixture {
 	if _, err := node.CreateDatabase(ctx, u30iDB); err != nil {
 		t.Fatal(err)
 	}
-	db, err := node.database(u30iDB)
+	db, err := node.database(context.Background(), u30iDB)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,780 @@
+{
+  "inputs": [
+    "source: sql; thresholds version 1",
+    "account_grants: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "accounts: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "activities: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "contacts: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "deal_lines: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "deals: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "group_members: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "groups: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "users: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "presence: a schema cannot measure it, so every field counts as present in every row and the sparse-field detector never fires",
+    "note: deal_lines has the composite key (deal_id, line_no): the bucket needs one text key; join them in the export",
+    "note: group_members has the composite key (group_id, user_id): the bucket needs one text key; join them in the export",
+    "note: 8 references are declared by a foreign key",
+    "note: columns named like a reference that name no table, so no reference is read: accounts.owner_user_id",
+    "note: group_members is a link table of groups and users",
+    "note: 1 view is read but not planned as kinds: visible_accounts",
+    "note: statements not read: expression index x1",
+    "note: 6 statement shapes on contacts vary in which columns they filter on, so the extra filters are optional and their sort: read as one list; a log cannot tell a sort the client chooses from one the application stores, so change sort_from to setting in the saved model if the sort is a stored setting",
+    "note: accounts is read through the grant table account_grants (principal group_id, permission column perm, per-object grant with no container pinned)",
+    "note: query log (pg_stat_statements export): 110,152 statements read, 150 not understood (0.1 %), 24,700 housekeeping statements set aside",
+    "note: no sessions: rule 5 not decided",
+    "trace: 9 lines"
+  ],
+  "scorecard": {
+    "rules": [
+      {
+        "number": 1,
+        "name": "dynamic filters",
+        "cell": "F",
+        "counts": "2 primary read or write: lists compose optional filters at run time; a store reads by the key it was built for; and a substring match with no delegated search",
+        "evidence": [
+          3
+        ]
+      },
+      {
+        "number": 2,
+        "name": "client sorting",
+        "cell": "F",
+        "counts": "1 primary read or write: the client chooses the sort field; a store keeps one order",
+        "evidence": [
+          3
+        ]
+      },
+      {
+        "number": 3,
+        "name": "non-reducible joins",
+        "cell": "P",
+        "counts": "none found"
+      },
+      {
+        "number": 4,
+        "name": "permissions in the query",
+        "cell": "F",
+        "counts": "2 primary read or write: visibility predicates that a read starting at the principal cannot serve; containers per principal p95 is unknown for trace line 8, 9 (add a fans entry): the cell assumes it fits",
+        "evidence": [
+          8,
+          8,
+          9,
+          9
+        ]
+      },
+      {
+        "number": 5,
+        "name": "atomic multi-entity writes",
+        "cell": "P",
+        "counts": "none found"
+      }
+    ],
+    "verdict": "only with redesign of dynamic filters, client sorting, permissions in the query",
+    "reason": "2 primary read or write: lists compose optional filters at run time; a store reads by the key it was built for; and a substring match with no delegated search",
+    "decided_by": "Decided by: rule 1 (dynamic filters, F) from trace line 3; rule 2 (client sorting, F) from trace line 3; rule 4 (permissions in the query, F) from trace line 8, 9.",
+    "limits": [
+      "This verdict is built on what the inputs claim: the schema, and the statements in the log with how often each ran. It does not see which statements are on the admin surface (every shape counts as primary; mark an admin line in the saved model), the fans you supplied, or any query the log did not capture. A line left out can only make the verdict kinder.",
+      "To change a verdict, change the design the trace describes and then update the trace. Editing a line to move a cell changes the claim, not the application.",
+      "Containers per principal p95 is unknown for trace line 8, 9: rule 4 assumes it fits. Add a fans entry to the model to test that.",
+      "The log has no timestamps, so the window it covers is not known: a report that runs monthly may be missing from it."
+    ]
+  },
+  "workload": {
+    "understood_executions": 110002,
+    "seek_or_keyed_batch": 79002,
+    "merge_or_scatter": 0,
+    "scan": 0,
+    "will_not_port": 22000,
+    "writes_set_aside": 9000,
+    "not_understood": 150,
+    "text": "Workload: of 101,002 understood statement executions in the log, 78.2 % are seeks or keyed batches, 0 % are merges or scatters, 0 % are scans and 21.7 % will not port (9,000 writes are set aside: they have no read to serve); 0.1 % of all executions were not understood."
+  },
+  "reductions": [
+    {
+      "shape": "child rows by parent key, ordered",
+      "source": "list activities by contact_id sort happened_at:desc",
+      "replacement": "db.Contact[\"<id>\"].Activities.list()  (lifoStore)",
+      "cost_class": "seek",
+      "lines": [
+        2
+      ]
+    },
+    {
+      "shape": "key read",
+      "source": "get contacts by email, last_name, _id",
+      "replacement": "db.Contact[\"<id>\"].get()",
+      "cost_class": "seek",
+      "lines": [
+        4
+      ]
+    },
+    {
+      "shape": "key read",
+      "source": "get contacts by _id",
+      "replacement": "db.Contact[\"<id>\"].get()",
+      "cost_class": "seek",
+      "lines": [
+        5
+      ]
+    },
+    {
+      "shape": "child rows by parent key, ordered",
+      "source": "list deal_lines by deal_id sort line_no:asc",
+      "replacement": "db.Deal[\"<id>\"].DealLines.list()  (fifoStore)",
+      "cost_class": "seek",
+      "lines": [
+        6
+      ]
+    },
+    {
+      "shape": "key read",
+      "source": "get deals by _id",
+      "replacement": "db.Deal[\"<id>\"].get()",
+      "cost_class": "seek",
+      "lines": [
+        7
+      ]
+    },
+    {
+      "shape": "read across owners",
+      "source": "list accounts",
+      "replacement": "db.Account.list({filter: {F: ...}})",
+      "cost_class": "scan",
+      "needs": "indexes (not available yet)",
+      "lines": [
+        8
+      ]
+    }
+  ],
+  "suggestions": [
+    {
+      "name": "AccountGrant",
+      "sources": [
+        "account_grants"
+      ],
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "uuid",
+          "source": "account_id"
+        },
+        {
+          "name": "group_id",
+          "type": "int",
+          "source": "group_id"
+        },
+        {
+          "name": "perm",
+          "type": "string",
+          "source": "perm"
+        }
+      ],
+      "grade": "shape",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "account_grants",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "account_grants has a single-column key in the schema: the key"
+        },
+        {
+          "detector": "S5",
+          "kind": "account_grants",
+          "field": "account_id",
+          "pattern": "P9",
+          "other": "accounts",
+          "note": "account_grants.account_id refers to accounts (declared by a foreign key)"
+        },
+        {
+          "detector": "S5",
+          "kind": "account_grants",
+          "field": "group_id",
+          "pattern": "P9",
+          "other": "groups",
+          "note": "account_grants.group_id refers to groups (declared by a foreign key)"
+        }
+      ]
+    },
+    {
+      "name": "Account",
+      "sources": [
+        "accounts"
+      ],
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "source": "name"
+        },
+        {
+          "name": "owner_user_id",
+          "type": "int",
+          "source": "owner_user_id"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "source": "created_at"
+        }
+      ],
+      "grade": "trace",
+      "evidence": [
+        {
+          "detector": "T6",
+          "kind": "accounts",
+          "pattern": "P8",
+          "lines": [
+            8
+          ],
+          "note": "trace line 8 reads accounts with no selector: a read across owners, so a bucket"
+        },
+        {
+          "detector": "S1",
+          "kind": "accounts",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "accounts has a single-column key in the schema: the key"
+        },
+        {
+          "detector": "R-permission",
+          "kind": "accounts",
+          "field": "object_global",
+          "lines": [
+            8
+          ],
+          "note": "trace line 8: object_global predicate: Principal.Readable as a two-sided store, or a scan; containers per principal p95 unknown: add a fans entry"
+        },
+        {
+          "detector": "R-permission",
+          "kind": "accounts",
+          "field": "object_global",
+          "lines": [
+            9
+          ],
+          "note": "trace line 9: object_global predicate: Principal.Readable as a two-sided store, or a scan; containers per principal p95 unknown: add a fans entry"
+        }
+      ]
+    },
+    {
+      "name": "Contact",
+      "sources": [
+        "contacts"
+      ],
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "uuid",
+          "source": "account_id"
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "source": "first_name"
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "source": "last_name"
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "source": "email"
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "source": "phone"
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "source": "city"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "source": "created_at"
+        }
+      ],
+      "store_fields": [
+        {
+          "name": "Activities",
+          "store": "lifoStore",
+          "source": "activities",
+          "grade": "trace",
+          "evidence": [
+            {
+              "detector": "S1",
+              "kind": "activities",
+              "field": "_id",
+              "pattern": "P1",
+              "note": "activities has a single-column key in the schema: the key"
+            },
+            {
+              "detector": "S5",
+              "kind": "activities",
+              "field": "contact_id",
+              "pattern": "P9",
+              "other": "contacts",
+              "note": "activities.contact_id refers to contacts (declared by a foreign key)"
+            },
+            {
+              "detector": "S6",
+              "kind": "activities",
+              "field": "contact_id",
+              "pattern": "P2/P3/P4/P5",
+              "other": "contacts",
+              "note": "activities refers only to contacts through contact_id (declared by a foreign key) and nothing refers to activities: a candidate owned collection of contacts"
+            },
+            {
+              "detector": "T2",
+              "kind": "activities",
+              "field": "contact_id",
+              "pattern": "P3",
+              "other": "contacts",
+              "lines": [
+                2
+              ],
+              "note": "trace line 2 lists activities within one document of contacts sorted happened_at:desc"
+            }
+          ]
+        }
+      ],
+      "grade": "trace",
+      "evidence": [
+        {
+          "detector": "R-client-sort",
+          "kind": "contacts",
+          "lines": [
+            3
+          ],
+          "note": "trace line 3 sorts by a field the client chooses; 5 distinct sort orders are traced for contacts"
+        },
+        {
+          "detector": "R-optional-filters",
+          "kind": "contacts",
+          "lines": [
+            3
+          ],
+          "note": "trace line 3 composes 5 optional filters at run time"
+        },
+        {
+          "detector": "S1",
+          "kind": "contacts",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "contacts has a single-column key in the schema: the key"
+        },
+        {
+          "detector": "T1",
+          "kind": "contacts",
+          "field": "_id",
+          "pattern": "P1",
+          "lines": [
+            4
+          ],
+          "note": "trace line 4 reads contacts by _id"
+        },
+        {
+          "detector": "T1",
+          "kind": "contacts",
+          "field": "_id",
+          "pattern": "P1",
+          "lines": [
+            5
+          ],
+          "note": "trace line 5 reads contacts by _id"
+        },
+        {
+          "detector": "S5",
+          "kind": "contacts",
+          "field": "account_id",
+          "pattern": "P9",
+          "other": "accounts",
+          "note": "contacts.account_id refers to accounts (declared by a foreign key)"
+        },
+        {
+          "detector": "T6",
+          "kind": "contacts",
+          "field": "account_id",
+          "pattern": "P8",
+          "lines": [
+            3
+          ],
+          "note": "trace line 3 reads contacts by account_id: a read across owners, so a bucket"
+        }
+      ]
+    },
+    {
+      "name": "Deal",
+      "sources": [
+        "deals"
+      ],
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "uuid",
+          "source": "account_id"
+        },
+        {
+          "name": "stage",
+          "type": "string",
+          "source": "stage"
+        },
+        {
+          "name": "value",
+          "type": "decimal",
+          "source": "value"
+        }
+      ],
+      "store_fields": [
+        {
+          "name": "DealLines",
+          "store": "fifoStore",
+          "source": "deal_lines",
+          "grade": "trace",
+          "evidence": [
+            {
+              "detector": "S5",
+              "kind": "deal_lines",
+              "field": "deal_id",
+              "pattern": "P9",
+              "other": "deals",
+              "note": "deal_lines.deal_id refers to deals (declared by a foreign key)"
+            },
+            {
+              "detector": "S6",
+              "kind": "deal_lines",
+              "field": "deal_id",
+              "pattern": "P2/P3/P4/P5",
+              "other": "deals",
+              "note": "deal_lines refers only to deals through deal_id (declared by a foreign key) and nothing refers to deal_lines: a candidate owned collection of deals"
+            },
+            {
+              "detector": "T2",
+              "kind": "deal_lines",
+              "field": "deal_id",
+              "pattern": "P2",
+              "other": "deals",
+              "lines": [
+                6
+              ],
+              "note": "trace line 6 lists deal_lines within one document of deals sorted line_no:asc"
+            }
+          ]
+        }
+      ],
+      "grade": "trace",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "deals",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "deals has a single-column key in the schema: the key"
+        },
+        {
+          "detector": "T1",
+          "kind": "deals",
+          "field": "_id",
+          "pattern": "P1",
+          "lines": [
+            7
+          ],
+          "note": "trace line 7 reads deals by _id"
+        },
+        {
+          "detector": "S5",
+          "kind": "deals",
+          "field": "account_id",
+          "pattern": "P9",
+          "other": "accounts",
+          "note": "deals.account_id refers to accounts (declared by a foreign key)"
+        }
+      ]
+    },
+    {
+      "name": "GroupMember",
+      "sources": [
+        "group_members"
+      ],
+      "fields": [
+        {
+          "name": "group_id",
+          "type": "int",
+          "source": "group_id"
+        },
+        {
+          "name": "user_id",
+          "type": "int",
+          "source": "user_id"
+        }
+      ],
+      "grade": "shape",
+      "evidence": [
+        {
+          "detector": "S5",
+          "kind": "group_members",
+          "field": "group_id",
+          "pattern": "P9",
+          "other": "groups",
+          "note": "group_members.group_id refers to groups (declared by a foreign key)"
+        },
+        {
+          "detector": "S5",
+          "kind": "group_members",
+          "field": "user_id",
+          "pattern": "P9",
+          "other": "users",
+          "note": "group_members.user_id refers to users (declared by a foreign key)"
+        }
+      ]
+    },
+    {
+      "name": "Group",
+      "sources": [
+        "groups"
+      ],
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "source": "name"
+        }
+      ],
+      "grade": "shape",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "groups",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "groups has a single-column key in the schema: the key"
+        }
+      ]
+    },
+    {
+      "name": "User",
+      "sources": [
+        "users"
+      ],
+      "fields": [
+        {
+          "name": "login",
+          "type": "string",
+          "planned": "unique",
+          "source": "login"
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "source": "display_name"
+        }
+      ],
+      "grade": "shape",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "users",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "users has a single-column key in the schema: the key"
+        },
+        {
+          "detector": "S1",
+          "kind": "users",
+          "field": "login",
+          "pattern": "P8",
+          "note": "users.login has a UNIQUE key in the schema: unique"
+        }
+      ]
+    }
+  ],
+  "source_map": {
+    "buckets": [
+      {
+        "bucket": "AccountGrant",
+        "tables": [
+          "public.account_grants"
+        ],
+        "entries": [
+          {
+            "decision": "key (_id)",
+            "from": "public.account_grants.id"
+          }
+        ]
+      },
+      {
+        "bucket": "Account",
+        "tables": [
+          "public.accounts"
+        ],
+        "entries": [
+          {
+            "decision": "key (_id)",
+            "from": "public.accounts.id"
+          },
+          {
+            "decision": "reads across owners",
+            "statement": "select a.id, a.name from accounts a join account_grants g on g.account_id = a.id where g.group_id in (select group_id from group_members where user_id = ?)",
+            "executions": 8000
+          }
+        ]
+      },
+      {
+        "bucket": "Contact",
+        "tables": [
+          "public.contacts"
+        ],
+        "entries": [
+          {
+            "decision": "key (_id)",
+            "from": "public.contacts.id"
+          },
+          {
+            "decision": "Activities (store field)",
+            "from": "public.activities (contact_id → contacts)",
+            "statement": "select * from activities where contact_id = ? order by happened_at desc limit ?",
+            "executions": 50000
+          },
+          {
+            "decision": "key reads",
+            "statement": "select * from contacts where id = ?",
+            "executions": 22000
+          },
+          {
+            "decision": "key reads",
+            "statement": "select * from contacts where email = ? and last_name = ? and id = ?",
+            "executions": 2
+          },
+          {
+            "decision": "reads across owners",
+            "statement": "select * from contacts where account_id = ? order by last_name (and 5 similar statements)",
+            "executions": 14000
+          }
+        ]
+      },
+      {
+        "bucket": "Deal",
+        "tables": [
+          "public.deals"
+        ],
+        "entries": [
+          {
+            "decision": "key (_id)",
+            "from": "public.deals.id"
+          },
+          {
+            "decision": "DealLines (store field)",
+            "from": "public.deal_lines (deal_id → deals)",
+            "statement": "select * from deal_lines where deal_id = ? order by line_no",
+            "executions": 3000
+          },
+          {
+            "decision": "key reads",
+            "statement": "select * from deals where id = ?",
+            "executions": 4000
+          }
+        ]
+      },
+      {
+        "bucket": "GroupMember",
+        "tables": [
+          "public.group_members"
+        ],
+        "entries": null
+      },
+      {
+        "bucket": "Group",
+        "tables": [
+          "public.groups"
+        ],
+        "entries": [
+          {
+            "decision": "key (_id)",
+            "from": "public.groups.id"
+          }
+        ]
+      },
+      {
+        "bucket": "User",
+        "tables": [
+          "public.users"
+        ],
+        "entries": [
+          {
+            "decision": "key (_id)",
+            "from": "public.users.id"
+          }
+        ]
+      }
+    ]
+  },
+  "wont_port": [
+    "list contacts by account_id sort city:asc, created_at:desc, email:asc, first_name:asc, last_name:asc (trace line 3): text search; use a search engine for it",
+    "join accounts to account_grants on _id (join to apply a visibility predicate, trace line 9): no reduction; serve it in the application or an external engine"
+  ],
+  "cost": [
+    {
+      "design": "Design A (as suggested)",
+      "buckets": 7,
+      "store_fields": 2,
+      "retired_fields": 0,
+      "declaration_bytes": 3104,
+      "documents": 0,
+      "approximate": false,
+      "store_elements": 0,
+      "keys_per_document": "AccountGrant 1+3+0, Account 1+3+0, Contact 1+7+0, Deal 1+3+0, GroupMember 1+2+0, Group 1+1+0, User 1+2+0",
+      "scans_today": [
+        "scan: list accounts (weight 8000)",
+        "scan: list contacts by account_id sort city:asc, created_at:desc, email:asc, first_name:asc, last_name:asc (weight 14000)"
+      ],
+      "counts_unknown": true
+    }
+  ],
+  "hql": [
+    {
+      "heading": "AccountGrant",
+      "text": "create bucket AccountGrant { account_id uuid, group_id int, perm string }",
+      "alternative": false
+    },
+    {
+      "heading": "Account",
+      "text": "create bucket Account { name string, owner_user_id int, created_at datetime }",
+      "alternative": false
+    },
+    {
+      "heading": "Contact",
+      "text": "create bucket Contact { account_id uuid, first_name string, last_name string, email string, phone string, city string, created_at datetime, Activities lifoStore }",
+      "marks": [
+        "-- not available yet: index Contact.account_id (list filters scan)"
+      ],
+      "alternative": false
+    },
+    {
+      "heading": "Deal",
+      "text": "create bucket Deal { account_id uuid, stage string, value decimal, DealLines fifoStore }",
+      "alternative": false
+    },
+    {
+      "heading": "GroupMember",
+      "text": "create bucket GroupMember { group_id int, user_id int }",
+      "alternative": false
+    },
+    {
+      "heading": "Group",
+      "text": "create bucket Group { name string }",
+      "alternative": false
+    },
+    {
+      "heading": "User",
+      "text": "create bucket User { login string, display_name string }",
+      "marks": [
+        "-- not available yet: unique login (a unique field cannot be declared at create)"
+      ],
+      "alternative": false
+    }
+  ]
+}

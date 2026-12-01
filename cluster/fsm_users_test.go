@@ -736,7 +736,7 @@ func TestTheDryRunAndApplyAgreeOnEveryUserRefusal(t *testing.T) {
 	fx := &userFixture{t: t, next: 1, st: r.State()}
 	refusalSteps(fx, func(kind byte, body []byte) {
 		t.Helper()
-		if _, err := r.Propose(Command{Version: CommandVersion, Kind: kind, BaseSeq: uint64(r.State().StateSeq), Body: body}); err != nil {
+		if _, err := r.Propose(Command{Version: CommandVersion, Kind: kind, BaseSeq: uint64(r.State().StateSeq), Body: trustSigned(r.State(), kind, body)}); err != nil {
 			t.Fatalf("kind 0x%02x: %v", kind, err)
 		}
 		fx.st = r.State()

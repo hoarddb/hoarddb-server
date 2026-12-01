@@ -581,19 +581,19 @@ func TestTheKeptRangeOfAForgottenPairIsDeletedOnlyOnceASourceAcceptsThePull(t *t
 		t.Helper()
 		puller.Queue(f.slot, reconDB)
 		var detail string
-		runPuller(t, puller, "the pull to say why it waits", func() bool {
+		// The puller writes the reason first and appends the kept sentence a moment later
+		// (seedpull.go: attempt, note then noteKept), so a read between the two sees the
+		// reason alone; wait for both instead of asserting on that first read.
+		runPuller(t, puller, "the pull to say why it waits and that the slot's data is kept meanwhile", func() bool {
 			status, _ := puller.Status(f.slot, reconDB)
 			detail = status.Detail
-			return strings.Contains(detail, want)
+			return strings.Contains(detail, want) && strings.Contains(detail, "kept")
 		})
 		if held := rangeKeys(t, f.kv, f.slot); held != forgottenKeys {
 			t.Errorf("the range holds %d of the %d keys forget kept, and no source has accepted the pull (status: %s)", held, forgottenKeys, detail)
 		}
 		if rec, ok := diskRecord(t, f.kv, f.slot); !ok || rec.State != machine.SeedSeeding || rec.Phase != machine.PhaseReset {
 			t.Errorf("the record on disk is %+v (present %v), want the seeding attempt that still owes its range reset", rec, ok)
-		}
-		if !strings.Contains(detail, "kept") {
-			t.Errorf("the status row does not say the slot's data is kept meanwhile: %q", detail)
 		}
 	}
 

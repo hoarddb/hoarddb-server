@@ -7,13 +7,13 @@ package cluster
 // goldens under testdata/. Level 0 is a build from before this check. The numbering restarted at 1
 // in the first release (1.1): the development levels before it are not supported, and a release's
 // level is recorded in stateVersions and testdata/state-releases.txt.
-const StateLevel uint8 = 1
+const StateLevel uint8 = 6
 
 // StateRange is the levels one build can act at: Min is the lowest it applies and writes, Max
-// the highest it can apply, Writes what it emits now. Before the first release every build
-// declares Min == Max == Writes == StateLevel, so two builds overlap only when they are the same
-// level; from the second release on Min is the previous release's level (MinStateLevel), with no
-// change to the handshake bytes or the check.
+// the highest it can apply, Writes what it emits now. v1.2 declares Min == Max == Writes ==
+// StateLevel (6), so two builds overlap only when they are the same level; from the first release
+// that raises the level on, Min is the previous release's level (MinStateLevel), with no change to
+// the handshake bytes or the check.
 type StateRange struct {
 	Min, Max, Writes uint8
 }

@@ -273,6 +273,26 @@ func (f *Fetcher) readName(ctx context.Context, dbID, bucketID uint64) (string, 
 	return name, found, nil
 }
 
+// readNameAt is readName asked of one named member instead of the slot's owner: a raw keyed read
+// of that member's own store, which answers whether or not the member owns the slot now.
+func (f *Fetcher) readNameAt(ctx context.Context, member cluster.Member, dbID, bucketID uint64) (string, bool, error) {
+	var raw [8]byte
+	binary.BigEndian.PutUint64(raw[:], bucketID)
+	encID, err := store.EncodeComponent(raw[:])
+	if err != nil {
+		return "", false, fmt.Errorf("encoding bucket id %d: %w", bucketID, err)
+	}
+	read, err := f.placement(dbID, encID)
+	if err != nil {
+		return "", false, err
+	}
+	name, found, err := f.cfg.Reader.ReadBucketName(ctx, member, read)
+	if err != nil {
+		return "", false, fmt.Errorf("%w: reading the name of bucket id %d from %s: %w", ErrDeclUnavailable, bucketID, member.ID, err)
+	}
+	return name, found, nil
+}
+
 // reverseStateReader is a DeclarationReader that can also read a reverse-index document's state.
 type reverseStateReader interface {
 	ReadReverseState(ctx context.Context, owner cluster.Member, read DeclarationRead) (string, bool, error)

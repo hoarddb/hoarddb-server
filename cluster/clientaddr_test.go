@@ -157,12 +157,12 @@ func TestC16RegisterMemberCommitsTheClientAddr(t *testing.T) {
 	if row, _ = fsmMember(st, "n9"); row.ClientAddr != "n9:7434" || row.State != MemberJoining {
 		t.Fatalf("a new member has client %q in state %v", row.ClientAddr, row.State)
 	}
-	built := RegisterMemberBody(Member{ID: "n8", Incarnation: 1, DataAddr: "n8:1", ClientAddr: "n8:7434"}, fsmBitsAt(1), BuildStateRange())
+	built := RegisterMemberBody(Member{ID: "n8", Incarnation: 1, DataAddr: "n8:1", ClientAddr: "n8:7434"}, fsmBitsAt(1), BuildStateRange(), nil)
 	fsmApply(t, &st, CommandRegisterMember, built)
 	if row, _ = fsmMember(st, "n8"); row.ClientAddr != "n8:7434" {
 		t.Fatalf("RegisterMemberBody dropped the client address: %q", row.ClientAddr)
 	}
-	if bytes.Contains(RegisterMemberBody(Member{ID: "n7", Incarnation: 1, DataAddr: "n7:1"}, fsmBitsAt(1), BuildStateRange()), []byte("client_addr")) {
+	if bytes.Contains(RegisterMemberBody(Member{ID: "n7", Incarnation: 1, DataAddr: "n7:1"}, fsmBitsAt(1), BuildStateRange(), nil), []byte("client_addr")) {
 		t.Error("a member with no client address wrote the field")
 	}
 }
@@ -187,11 +187,11 @@ func TestC16ADeadIdentityReturnsWithItsNewClientAddr(t *testing.T) {
 func TestC16BootstrapCommitsTheClientAddr(t *testing.T) {
 	var st ClusterState
 	self := Member{ID: "n1", Incarnation: 1, DataAddr: "n1:1", ClientAddr: "n1:7434"}
-	fsmApply(t, &st, CommandBootstrap, BootstrapBody(stateClusterID(), self, StateLevel))
+	fsmApply(t, &st, CommandBootstrap, BootstrapBody(stateClusterID(), self, StateLevel, nil, nil))
 	if row, _ := fsmMember(st, "n1"); row.ClientAddr != "n1:7434" {
 		t.Fatalf("the bootstrap member has client %q", row.ClientAddr)
 	}
-	if bytes.Contains(BootstrapBody(stateClusterID(), Member{ID: "n1", Incarnation: 1, DataAddr: "n1:1"}, StateLevel), []byte("client_addr")) {
+	if bytes.Contains(BootstrapBody(stateClusterID(), Member{ID: "n1", Incarnation: 1, DataAddr: "n1:1"}, StateLevel, nil, nil), []byte("client_addr")) {
 		t.Error("a bootstrap with no client address wrote the field")
 	}
 }

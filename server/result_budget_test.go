@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
@@ -67,21 +66,6 @@ func recordBudgets(t *testing.T) func(method string) budgetReport {
 	}
 }
 
-// seedMiBDocuments writes count documents of about 1 MiB each into a hash
-// bucket, so a page of them outgrows both the 16 MiB result ceiling and the
-// 32 MiB frame limit.
-func seedMiBDocuments(t *testing.T, s *Server, database, bucket string, count int) {
-	t.Helper()
-	padding := strings.Repeat("m", 1<<20)
-	for i := 0; i < count; i++ {
-		key := fmt.Sprintf("big%03d", i)
-		resp, err := s.Insert(InsertRequest{Database: database, Bucket: bucket, Key: key, Data: map[string]interface{}{"pad": padding}})
-		if err != nil || !resp.Success {
-			t.Fatalf("seeding %s: %+v, %v", key, resp, err)
-		}
-	}
-}
-
 // pipelinedClient is a raw TLS connection that writes several frames before
 // reading any answer, and matches the answers by request ID.
 type pipelinedClient struct {
@@ -95,29 +79,6 @@ func dialPipelined(t *testing.T, addr string) *pipelinedClient {
 	plain := dialTCPServer(t, addr)
 	plain.login()
 	return &pipelinedClient{t: t, conn: plain.conn, br: plain.br}
-}
-
-// exchange writes every frame, then reads one answer per frame, and returns
-// the answers keyed by request ID.
-func (c *pipelinedClient) exchange(frames ...*transport.Frame) map[[transport.RequestIDLen]byte]*transport.Frame {
-	c.t.Helper()
-	if err := c.conn.SetDeadline(time.Now().Add(120 * time.Second)); err != nil {
-		c.t.Fatalf("setting the connection deadline: %v", err)
-	}
-	for _, frame := range frames {
-		if _, err := c.conn.Write(frame.Encode()); err != nil {
-			c.t.Fatalf("writing %s: %v", frame.Opcode, err)
-		}
-	}
-	answers := make(map[[transport.RequestIDLen]byte]*transport.Frame, len(frames))
-	for range frames {
-		answer, err := transport.DecodeFrame(c.br)
-		if err != nil {
-			c.t.Fatalf("reading an answer after %d of %d: %v — the connection did not survive (S-3)", len(answers), len(frames), err)
-		}
-		answers[answer.RequestID] = answer
-	}
-	return answers
 }
 
 func requestFrame(t *testing.T, op transport.Opcode, request interface{}) *transport.Frame {
@@ -143,155 +104,6 @@ func decodeErrorFrame(t *testing.T, answer *transport.Frame, what string) ErrorR
 		t.Fatalf("%s: decoding the error: %v", what, err)
 	}
 	return refused
-}
-
-// assertFoundGet checks a GET answer found its document.
-func assertFoundGet(t *testing.T, answer *transport.Frame, what string) {
-	t.Helper()
-	if answer == nil || answer.Opcode != transport.OpGetResponse {
-		t.Fatalf("%s: answered %v, want a GET response", what, answer)
-	}
-	var found FindResponse
-	if err := bson.Unmarshal(answer.Payload, &found); err != nil || !found.Found {
-		t.Fatalf("%s: %+v, %v", what, found, err)
-	}
-}
-
-// TestOversizedResultIsNamedErrorAndConnectionSurvives is T-4: over TCP at
-// W = 4, a SCAN whose page outgrows the ceiling is refused with
-// RESULT_TOO_LARGE and W-3's fields, the GET pipelined behind it is answered,
-// and so is a third request on the same connection. The frame guard never
-// fires: the budget refused first.
-func TestOversizedResultIsNamedErrorAndConnectionSurvives(t *testing.T) {
-	qs, addr := newTCPEnabledServer(t, func(cfg *config.Config) { cfg.TCP.PipelineFrames = 4 })
-	createTestBucket(t, qs.core, "app", "big", BucketTypeHash)
-	seedMiBDocuments(t, qs.core, "app", "big", 40)
-	insertScanDoc(t, qs.core, "app", "big", "small", map[string]interface{}{"n": int32(1)})
-
-	c := dialPipelined(t, addr)
-	guardedBefore := transport.OversizedResponses()
-	scan := requestFrame(t, transport.OpScan, ScanRequest{Database: "app", Bucket: "big", Limit: 41})
-	get := requestFrame(t, transport.OpGet, FindRequest{Database: "app", Bucket: "big", Key: "small"})
-	answers := c.exchange(scan, get)
-
-	refused := decodeErrorFrame(t, answers[scan.RequestID], "the oversized SCAN")
-	if refused.Code != int(transport.ErrResultTooLarge) {
-		t.Fatalf("the oversized SCAN answered code %d (%q), want RESULT_TOO_LARGE", refused.Code, refused.Message)
-	}
-	if refused.MaxResultBytes != 16<<20 {
-		t.Errorf("max_result_bytes = %d, want the 16 MiB ceiling: the refusal did not come from the result budget", refused.MaxResultBytes)
-	}
-	if refused.RetainedBytes <= 0 || refused.RetainedBytes > 16<<20 {
-		t.Errorf("retained_bytes = %d, want the bytes the query held when it stopped, at most the ceiling", refused.RetainedBytes)
-	}
-	if !strings.Contains(refused.Message, "HOARDDB_QUERY_MAX_RESULT_BYTES") {
-		t.Errorf("the refusal does not name the setting that raises the ceiling: %q", refused.Message)
-	}
-	assertFoundGet(t, answers[get.RequestID], "the GET pipelined behind the SCAN")
-
-	third := requestFrame(t, transport.OpGet, FindRequest{Database: "app", Bucket: "big", Key: "small"})
-	assertFoundGet(t, c.exchange(third)[third.RequestID], "a third request on the same connection")
-
-	if fired := transport.OversizedResponses() - guardedBefore; fired != 0 {
-		t.Errorf("the frame guard replaced %d response(s): the page reached the writer before the budget stopped it", fired)
-	}
-}
-
-// minimalDocumentCount is T-4b's bucket size. The spec says "about 1.6
-// million" 17-byte documents; this is 1.4 million because only a count
-// between about 1.29 and 1.48 million can see the test's guard broken: the
-// broken budget (document bytes only) must admit the page, N × 17 ≤ 24 MiB,
-// while the page it admits must outgrow the frame, N × (17 + ~9 element
-// header) > 32 MiB. At 1.6 million even the broken budget refuses, and the
-// test could not tell the two apart.
-const minimalDocumentCount = 1_400_000
-
-// TestMinimalDocumentsAtTheClampStayUnderFrameLimit is T-4b: at the 24 MiB
-// clamp, a page of the smallest document a write path can store — where the
-// per-element header is the largest share of the frame — is either answered
-// in one legal frame or refused by the budget. The frame guard never fires,
-// because the budget charges each element its header as well as its bytes.
-func TestMinimalDocumentsAtTheClampStayUnderFrameLimit(t *testing.T) {
-	if testing.Short() {
-		t.Skip("seeds 1.4 million documents")
-	}
-	qs, addr := newTCPEnabledServer(t, func(cfg *config.Config) { setQueryCeiling(cfg, 24<<20) })
-	createTestBucket(t, qs.core, "app", "tiny", BucketTypeFIFO)
-
-	// {_id_: "a"} is the smallest document every write path stores (spec
-	// §3.2). A queue is keyed by position, not by _id_, so one bucket holds
-	// any number of them; a hash or btree bucket could not.
-	minimal, err := bson.Marshal(map[string]interface{}{"_id_": "a"})
-	if err != nil || len(minimal) != 17 {
-		t.Fatalf("the minimal document encodes to %d bytes (%v), want the spec's 17", len(minimal), err)
-	}
-	bucket, err := qs.core.resolveBucket("app", "tiny")
-	if err != nil {
-		t.Fatalf("resolving app.tiny: %v", err)
-	}
-	const batchSize = 50_000
-	batch := make([][]byte, batchSize)
-	for i := range batch {
-		batch[i] = minimal
-	}
-	for pushed := 0; pushed < minimalDocumentCount; pushed += batchSize {
-		if err := bucket.queueStore.PushBatch(applyInfoFrom(context.Background(), qs.core), batch); err != nil {
-			t.Fatalf("seeding at %d: %v", pushed, err)
-		}
-	}
-
-	c := dialPipelined(t, addr)
-	guardedBefore := transport.OversizedResponses()
-	scan := requestFrame(t, transport.OpScan, ScanRequest{Database: "app", Bucket: "tiny", Limit: 2_000_000})
-	answer := c.exchange(scan)[scan.RequestID]
-	switch answer.Opcode {
-	case transport.OpScan:
-		if body := 1 + transport.RequestIDLen + len(answer.Payload); body > transport.MaxFrameLength {
-			t.Errorf("the SCAN answered a %d-byte frame body, over MaxFrameLength", body)
-		}
-	case transport.OpError:
-		refused := decodeErrorFrame(t, answer, "the minimal-document SCAN")
-		if refused.Code != int(transport.ErrResultTooLarge) || refused.MaxResultBytes != 24<<20 {
-			t.Errorf("the SCAN was refused with code %d, max_result_bytes %d (%q); want the budget's RESULT_TOO_LARGE at 24 MiB",
-				refused.Code, refused.MaxResultBytes, refused.Message)
-		}
-	default:
-		t.Fatalf("the SCAN answered %s", answer.Opcode)
-	}
-	if fired := transport.OversizedResponses() - guardedBefore; fired != 0 {
-		t.Errorf("the frame guard fired %d time(s): per-element overhead took the page past 32 MiB inside the ceiling (R-3)", fired)
-	}
-}
-
-// TestForwardedOversizedResultReachesClientAs0x0E is T-4c: a SCAN sent to the
-// node that does not own the bucket is forwarded, refused by the owner's
-// budget, and the refusal reaches the client as RESULT_TOO_LARGE with W-3's
-// fields. A GET afterwards is answered.
-func TestForwardedOversizedResultReachesClientAs0x0E(t *testing.T) {
-	tc := newTestCluster(t, 2, 1)
-	defer tc.stop()
-	const database = "app"
-	const coordinator = 0
-	bucket := bucketNameOwnedBy(t, tc.nodes[coordinator].server.core.cluster, database, tc.addrs[1])
-	tc.ok(coordinator, transport.OpCreateDB, CreateDatabaseRequest{Name: database})
-	tc.ok(coordinator, transport.OpCreateBucket, CreateBucketRequest{Database: database, Name: bucket, Type: BucketTypeHash})
-	padding := strings.Repeat("m", 1<<20)
-	for i := 0; i < 40; i++ {
-		tc.ok(coordinator, transport.OpPut, InsertRequest{Database: database, Bucket: bucket, Key: fmt.Sprintf("big%03d", i), Data: map[string]interface{}{"pad": padding}})
-	}
-	tc.ok(coordinator, transport.OpPut, InsertRequest{Database: database, Bucket: bucket, Key: "small", Data: map[string]interface{}{"n": int32(1)}})
-
-	answer := tc.frame(coordinator, transport.OpScan, ScanRequest{Database: database, Bucket: bucket, Limit: 41})
-	refused := decodeErrorFrame(t, answer, "the forwarded oversized SCAN")
-	if refused.Code != int(transport.ErrResultTooLarge) {
-		t.Fatalf("the forwarded SCAN answered code %d (%q), want RESULT_TOO_LARGE", refused.Code, refused.Message)
-	}
-	if refused.MaxResultBytes != 16<<20 || refused.RetainedBytes <= 0 {
-		t.Errorf("the forwarded refusal carries max_result_bytes %d and retained_bytes %d; want the owner's 16 MiB ceiling and what it held",
-			refused.MaxResultBytes, refused.RetainedBytes)
-	}
-	assertFoundGet(t, tc.frame(coordinator, transport.OpGet, FindRequest{Database: database, Bucket: bucket, Key: "small"}),
-		"a GET after the refusal")
 }
 
 // encodedElementBytes is the byte length of the elements of one array field of

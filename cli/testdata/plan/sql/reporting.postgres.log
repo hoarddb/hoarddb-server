@@ -1,0 +1,2430 @@
+2026-11-23 12:00:01.001 UTC [5001] LOG:  duration: 10.000 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:00:02.002 UTC [5002] LOG:  duration: 11.001 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:00:03.003 UTC [5003] LOG:  duration: 12.002 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:00:04.004 UTC [5004] LOG:  duration: 13.003 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:00:05.005 UTC [5001] LOG:  duration: 14.004 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:00:06.006 UTC [5002] LOG:  duration: 15.005 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:00:07.007 UTC [5003] LOG:  duration: 16.006 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:00:08.008 UTC [5004] LOG:  duration: 17.007 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:00:09.009 UTC [5001] LOG:  duration: 18.008 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:00:10.010 UTC [5002] LOG:  duration: 19.009 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:00:11.011 UTC [5003] LOG:  duration: 20.010 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:00:12.012 UTC [5004] LOG:  duration: 21.011 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:00:13.013 UTC [5001] LOG:  duration: 22.012 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:00:14.014 UTC [5002] LOG:  duration: 23.013 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:00:15.015 UTC [5003] LOG:  duration: 24.014 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:00:16.016 UTC [5004] LOG:  duration: 25.015 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:00:17.017 UTC [5001] LOG:  duration: 26.016 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:00:18.018 UTC [5002] LOG:  duration: 27.017 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:00:19.019 UTC [5003] LOG:  duration: 28.018 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:00:20.020 UTC [5004] LOG:  duration: 29.019 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:00:21.021 UTC [5001] LOG:  duration: 30.020 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:00:22.022 UTC [5002] LOG:  duration: 31.021 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:00:23.023 UTC [5003] LOG:  duration: 32.022 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:00:24.024 UTC [5004] LOG:  duration: 33.023 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:00:25.025 UTC [5001] LOG:  duration: 34.024 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:00:26.026 UTC [5002] LOG:  duration: 35.025 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:00:27.027 UTC [5003] LOG:  duration: 36.026 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:00:28.028 UTC [5004] LOG:  duration: 37.027 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:00:29.029 UTC [5001] LOG:  duration: 38.028 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:00:30.030 UTC [5002] LOG:  duration: 39.029 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:00:31.031 UTC [5003] LOG:  duration: 40.030 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:00:32.032 UTC [5004] LOG:  duration: 41.031 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:00:33.033 UTC [5001] LOG:  duration: 42.032 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:00:34.034 UTC [5002] LOG:  duration: 43.033 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:00:35.035 UTC [5003] LOG:  duration: 44.034 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:00:36.036 UTC [5004] LOG:  duration: 45.035 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:00:37.037 UTC [5001] LOG:  duration: 46.036 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:00:38.038 UTC [5002] LOG:  duration: 47.037 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:00:39.039 UTC [5003] LOG:  duration: 48.038 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:00:40.040 UTC [5004] LOG:  duration: 49.039 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:00:41.041 UTC [5001] LOG:  duration: 50.040 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:00:42.042 UTC [5002] LOG:  duration: 51.041 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:00:43.043 UTC [5003] LOG:  duration: 52.042 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:00:44.044 UTC [5004] LOG:  duration: 53.043 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:00:45.045 UTC [5001] LOG:  duration: 54.044 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:00:46.046 UTC [5002] LOG:  duration: 55.045 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:00:47.047 UTC [5003] LOG:  duration: 56.046 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:00:48.048 UTC [5004] LOG:  duration: 57.047 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:00:49.049 UTC [5001] LOG:  duration: 58.048 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:00:50.050 UTC [5002] LOG:  duration: 59.049 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:00:51.051 UTC [5003] LOG:  duration: 60.050 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:00:52.052 UTC [5004] LOG:  duration: 61.051 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:00:53.053 UTC [5001] LOG:  duration: 62.052 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:00:54.054 UTC [5002] LOG:  duration: 63.053 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:00:55.055 UTC [5003] LOG:  duration: 64.054 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:00:56.056 UTC [5004] LOG:  duration: 65.055 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:00:57.057 UTC [5001] LOG:  duration: 66.056 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:00:58.058 UTC [5002] LOG:  duration: 67.057 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:00:59.059 UTC [5003] LOG:  duration: 68.058 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:01:00.060 UTC [5004] LOG:  duration: 69.059 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:01:01.061 UTC [5001] LOG:  duration: 70.060 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:01:02.062 UTC [5002] LOG:  duration: 71.061 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:01:03.063 UTC [5003] LOG:  duration: 72.062 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:01:04.064 UTC [5004] LOG:  duration: 73.063 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:01:05.065 UTC [5001] LOG:  duration: 74.064 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:01:06.066 UTC [5002] LOG:  duration: 75.065 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:01:07.067 UTC [5003] LOG:  duration: 76.066 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:01:08.068 UTC [5004] LOG:  duration: 77.067 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:01:09.069 UTC [5001] LOG:  duration: 78.068 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:01:10.070 UTC [5002] LOG:  duration: 79.069 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:01:11.071 UTC [5003] LOG:  duration: 80.070 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:01:12.072 UTC [5004] LOG:  duration: 81.071 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:01:13.073 UTC [5001] LOG:  duration: 82.072 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:01:14.074 UTC [5002] LOG:  duration: 83.073 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:01:15.075 UTC [5003] LOG:  duration: 84.074 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:01:16.076 UTC [5004] LOG:  duration: 85.075 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:01:17.077 UTC [5001] LOG:  duration: 86.076 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:01:18.078 UTC [5002] LOG:  duration: 87.077 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:01:19.079 UTC [5003] LOG:  duration: 88.078 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:01:20.080 UTC [5004] LOG:  duration: 89.079 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:01:21.081 UTC [5001] LOG:  duration: 90.080 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:01:22.082 UTC [5002] LOG:  duration: 91.081 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:01:23.083 UTC [5003] LOG:  duration: 92.082 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:01:24.084 UTC [5004] LOG:  duration: 93.083 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:01:25.085 UTC [5001] LOG:  duration: 94.084 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:01:26.086 UTC [5002] LOG:  duration: 95.085 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:01:27.087 UTC [5003] LOG:  duration: 96.086 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:01:28.088 UTC [5004] LOG:  duration: 97.087 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:01:29.089 UTC [5001] LOG:  duration: 98.088 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:01:30.090 UTC [5002] LOG:  duration: 99.089 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:01:31.091 UTC [5003] LOG:  duration: 10.090 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:01:32.092 UTC [5004] LOG:  duration: 11.091 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:01:33.093 UTC [5001] LOG:  duration: 12.092 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:01:34.094 UTC [5002] LOG:  duration: 13.093 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:01:35.095 UTC [5003] LOG:  duration: 14.094 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:01:36.096 UTC [5004] LOG:  duration: 15.095 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:01:37.097 UTC [5001] LOG:  duration: 16.096 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:01:38.098 UTC [5002] LOG:  duration: 17.097 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:01:39.099 UTC [5003] LOG:  duration: 18.098 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:01:40.100 UTC [5004] LOG:  duration: 19.099 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:01:41.101 UTC [5001] LOG:  duration: 20.100 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:01:42.102 UTC [5002] LOG:  duration: 21.101 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:01:43.103 UTC [5003] LOG:  duration: 22.102 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:01:44.104 UTC [5004] LOG:  duration: 23.103 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:01:45.105 UTC [5001] LOG:  duration: 24.104 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:01:46.106 UTC [5002] LOG:  duration: 25.105 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:01:47.107 UTC [5003] LOG:  duration: 26.106 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:01:48.108 UTC [5004] LOG:  duration: 27.107 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:01:49.109 UTC [5001] LOG:  duration: 28.108 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:01:50.110 UTC [5002] LOG:  duration: 29.109 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:01:51.111 UTC [5003] LOG:  duration: 30.110 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:01:52.112 UTC [5004] LOG:  duration: 31.111 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:01:53.113 UTC [5001] LOG:  duration: 32.112 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:01:54.114 UTC [5002] LOG:  duration: 33.113 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:01:55.115 UTC [5003] LOG:  duration: 34.114 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:01:56.116 UTC [5004] LOG:  duration: 35.115 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:01:57.117 UTC [5001] LOG:  duration: 36.116 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:01:58.118 UTC [5002] LOG:  duration: 37.117 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:01:59.119 UTC [5003] LOG:  duration: 38.118 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:02:00.120 UTC [5004] LOG:  duration: 39.119 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:02:01.121 UTC [5001] LOG:  duration: 40.120 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:02:02.122 UTC [5002] LOG:  duration: 41.121 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:02:03.123 UTC [5003] LOG:  duration: 42.122 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:02:04.124 UTC [5004] LOG:  duration: 43.123 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:02:05.125 UTC [5001] LOG:  duration: 44.124 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:02:06.126 UTC [5002] LOG:  duration: 45.125 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:02:07.127 UTC [5003] LOG:  duration: 46.126 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:02:08.128 UTC [5004] LOG:  duration: 47.127 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:02:09.129 UTC [5001] LOG:  duration: 48.128 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:02:10.130 UTC [5002] LOG:  duration: 49.129 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:02:11.131 UTC [5003] LOG:  duration: 50.130 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:02:12.132 UTC [5004] LOG:  duration: 51.131 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:02:13.133 UTC [5001] LOG:  duration: 52.132 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:02:14.134 UTC [5002] LOG:  duration: 53.133 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:02:15.135 UTC [5003] LOG:  duration: 54.134 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:02:16.136 UTC [5004] LOG:  duration: 55.135 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:02:17.137 UTC [5001] LOG:  duration: 56.136 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:02:18.138 UTC [5002] LOG:  duration: 57.137 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:02:19.139 UTC [5003] LOG:  duration: 58.138 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:02:20.140 UTC [5004] LOG:  duration: 59.139 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:02:21.141 UTC [5001] LOG:  duration: 60.140 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:02:22.142 UTC [5002] LOG:  duration: 61.141 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:02:23.143 UTC [5003] LOG:  duration: 62.142 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:02:24.144 UTC [5004] LOG:  duration: 63.143 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:02:25.145 UTC [5001] LOG:  duration: 64.144 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:02:26.146 UTC [5002] LOG:  duration: 65.145 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:02:27.147 UTC [5003] LOG:  duration: 66.146 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:02:28.148 UTC [5004] LOG:  duration: 67.147 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:02:29.149 UTC [5001] LOG:  duration: 68.148 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:02:30.150 UTC [5002] LOG:  duration: 69.149 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:02:31.151 UTC [5003] LOG:  duration: 70.150 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:02:32.152 UTC [5004] LOG:  duration: 71.151 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:02:33.153 UTC [5001] LOG:  duration: 72.152 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:02:34.154 UTC [5002] LOG:  duration: 73.153 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:02:35.155 UTC [5003] LOG:  duration: 74.154 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:02:36.156 UTC [5004] LOG:  duration: 75.155 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:02:37.157 UTC [5001] LOG:  duration: 76.156 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:02:38.158 UTC [5002] LOG:  duration: 77.157 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:02:39.159 UTC [5003] LOG:  duration: 78.158 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:02:40.160 UTC [5004] LOG:  duration: 79.159 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:02:41.161 UTC [5001] LOG:  duration: 80.160 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:02:42.162 UTC [5002] LOG:  duration: 81.161 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:02:43.163 UTC [5003] LOG:  duration: 82.162 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:02:44.164 UTC [5004] LOG:  duration: 83.163 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:02:45.165 UTC [5001] LOG:  duration: 84.164 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:02:46.166 UTC [5002] LOG:  duration: 85.165 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:02:47.167 UTC [5003] LOG:  duration: 86.166 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:02:48.168 UTC [5004] LOG:  duration: 87.167 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:02:49.169 UTC [5001] LOG:  duration: 88.168 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:02:50.170 UTC [5002] LOG:  duration: 89.169 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:02:51.171 UTC [5003] LOG:  duration: 90.170 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:02:52.172 UTC [5004] LOG:  duration: 91.171 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:02:53.173 UTC [5001] LOG:  duration: 92.172 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:02:54.174 UTC [5002] LOG:  duration: 93.173 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:02:55.175 UTC [5003] LOG:  duration: 94.174 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:02:56.176 UTC [5004] LOG:  duration: 95.175 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:02:57.177 UTC [5001] LOG:  duration: 96.176 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:02:58.178 UTC [5002] LOG:  duration: 97.177 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:02:59.179 UTC [5003] LOG:  duration: 98.178 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:03:00.180 UTC [5004] LOG:  duration: 99.179 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:03:01.181 UTC [5001] LOG:  duration: 10.180 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:03:02.182 UTC [5002] LOG:  duration: 11.181 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:03:03.183 UTC [5003] LOG:  duration: 12.182 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:03:04.184 UTC [5004] LOG:  duration: 13.183 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:03:05.185 UTC [5001] LOG:  duration: 14.184 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:03:06.186 UTC [5002] LOG:  duration: 15.185 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:03:07.187 UTC [5003] LOG:  duration: 16.186 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:03:08.188 UTC [5004] LOG:  duration: 17.187 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:03:09.189 UTC [5001] LOG:  duration: 18.188 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:03:10.190 UTC [5002] LOG:  duration: 19.189 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:03:11.191 UTC [5003] LOG:  duration: 20.190 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:03:12.192 UTC [5004] LOG:  duration: 21.191 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:03:13.193 UTC [5001] LOG:  duration: 22.192 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:03:14.194 UTC [5002] LOG:  duration: 23.193 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:03:15.195 UTC [5003] LOG:  duration: 24.194 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:03:16.196 UTC [5004] LOG:  duration: 25.195 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:03:17.197 UTC [5001] LOG:  duration: 26.196 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:03:18.198 UTC [5002] LOG:  duration: 27.197 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:03:19.199 UTC [5003] LOG:  duration: 28.198 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:03:20.200 UTC [5004] LOG:  duration: 29.199 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:03:21.201 UTC [5001] LOG:  duration: 30.200 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:03:22.202 UTC [5002] LOG:  duration: 31.201 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:03:23.203 UTC [5003] LOG:  duration: 32.202 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:03:24.204 UTC [5004] LOG:  duration: 33.203 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:03:25.205 UTC [5001] LOG:  duration: 34.204 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:03:26.206 UTC [5002] LOG:  duration: 35.205 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:03:27.207 UTC [5003] LOG:  duration: 36.206 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:03:28.208 UTC [5004] LOG:  duration: 37.207 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:03:29.209 UTC [5001] LOG:  duration: 38.208 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:03:30.210 UTC [5002] LOG:  duration: 39.209 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:03:31.211 UTC [5003] LOG:  duration: 40.210 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:03:32.212 UTC [5004] LOG:  duration: 41.211 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:03:33.213 UTC [5001] LOG:  duration: 42.212 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:03:34.214 UTC [5002] LOG:  duration: 43.213 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:03:35.215 UTC [5003] LOG:  duration: 44.214 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:03:36.216 UTC [5004] LOG:  duration: 45.215 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:03:37.217 UTC [5001] LOG:  duration: 46.216 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:03:38.218 UTC [5002] LOG:  duration: 47.217 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:03:39.219 UTC [5003] LOG:  duration: 48.218 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:03:40.220 UTC [5004] LOG:  duration: 49.219 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:03:41.221 UTC [5001] LOG:  duration: 50.220 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:03:42.222 UTC [5002] LOG:  duration: 51.221 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:03:43.223 UTC [5003] LOG:  duration: 52.222 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:03:44.224 UTC [5004] LOG:  duration: 53.223 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:03:45.225 UTC [5001] LOG:  duration: 54.224 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:03:46.226 UTC [5002] LOG:  duration: 55.225 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:03:47.227 UTC [5003] LOG:  duration: 56.226 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:03:48.228 UTC [5004] LOG:  duration: 57.227 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:03:49.229 UTC [5001] LOG:  duration: 58.228 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:03:50.230 UTC [5002] LOG:  duration: 59.229 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:03:51.231 UTC [5003] LOG:  duration: 60.230 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:03:52.232 UTC [5004] LOG:  duration: 61.231 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:03:53.233 UTC [5001] LOG:  duration: 62.232 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:03:54.234 UTC [5002] LOG:  duration: 63.233 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:03:55.235 UTC [5003] LOG:  duration: 64.234 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:03:56.236 UTC [5004] LOG:  duration: 65.235 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:03:57.237 UTC [5001] LOG:  duration: 66.236 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:03:58.238 UTC [5002] LOG:  duration: 67.237 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:03:59.239 UTC [5003] LOG:  duration: 68.238 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:04:00.240 UTC [5004] LOG:  duration: 69.239 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:04:01.241 UTC [5001] LOG:  duration: 70.240 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:04:02.242 UTC [5002] LOG:  duration: 71.241 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:04:03.243 UTC [5003] LOG:  duration: 72.242 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:04:04.244 UTC [5004] LOG:  duration: 73.243 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:04:05.245 UTC [5001] LOG:  duration: 74.244 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:04:06.246 UTC [5002] LOG:  duration: 75.245 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:04:07.247 UTC [5003] LOG:  duration: 76.246 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:04:08.248 UTC [5004] LOG:  duration: 77.247 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:04:09.249 UTC [5001] LOG:  duration: 78.248 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:04:10.250 UTC [5002] LOG:  duration: 79.249 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:04:11.251 UTC [5003] LOG:  duration: 80.250 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:04:12.252 UTC [5004] LOG:  duration: 81.251 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:04:13.253 UTC [5001] LOG:  duration: 82.252 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:04:14.254 UTC [5002] LOG:  duration: 83.253 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:04:15.255 UTC [5003] LOG:  duration: 84.254 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:04:16.256 UTC [5004] LOG:  duration: 85.255 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:04:17.257 UTC [5001] LOG:  duration: 86.256 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:04:18.258 UTC [5002] LOG:  duration: 87.257 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:04:19.259 UTC [5003] LOG:  duration: 88.258 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:04:20.260 UTC [5004] LOG:  duration: 89.259 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:04:21.261 UTC [5001] LOG:  duration: 90.260 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:04:22.262 UTC [5002] LOG:  duration: 91.261 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:04:23.263 UTC [5003] LOG:  duration: 92.262 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:04:24.264 UTC [5004] LOG:  duration: 93.263 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:04:25.265 UTC [5001] LOG:  duration: 94.264 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:04:26.266 UTC [5002] LOG:  duration: 95.265 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:04:27.267 UTC [5003] LOG:  duration: 96.266 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:04:28.268 UTC [5004] LOG:  duration: 97.267 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:04:29.269 UTC [5001] LOG:  duration: 98.268 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-05-01'
+	GROUP BY p.name
+2026-11-23 12:04:30.270 UTC [5002] LOG:  duration: 99.269 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-06-01'
+	GROUP BY c.name
+2026-11-23 12:04:31.271 UTC [5003] LOG:  duration: 10.270 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-07-01'
+	GROUP BY r.name
+2026-11-23 12:04:32.272 UTC [5004] LOG:  duration: 11.271 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-08-01'
+	GROUP BY p.name
+2026-11-23 12:04:33.273 UTC [5001] LOG:  duration: 12.272 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-09-01'
+	GROUP BY c.name
+2026-11-23 12:04:34.274 UTC [5002] LOG:  duration: 13.273 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-10-01'
+	GROUP BY r.name
+2026-11-23 12:04:35.275 UTC [5003] LOG:  duration: 14.274 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-11-01'
+	GROUP BY p.name
+2026-11-23 12:04:36.276 UTC [5004] LOG:  duration: 15.275 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-12-01'
+	GROUP BY c.name
+2026-11-23 12:04:37.277 UTC [5001] LOG:  duration: 16.276 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-01-01'
+	GROUP BY r.name
+2026-11-23 12:04:38.278 UTC [5002] LOG:  duration: 17.277 ms  statement: SELECT p.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-02-01'
+	GROUP BY p.name
+2026-11-23 12:04:39.279 UTC [5003] LOG:  duration: 18.278 ms  statement: SELECT c.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-03-01'
+	GROUP BY c.name
+2026-11-23 12:04:40.280 UTC [5004] LOG:  duration: 19.279 ms  statement: SELECT r.name, SUM(l.quantity * l.price)
+	FROM order_lines l
+	JOIN orders o ON o.id = l.order_id
+	JOIN customers c ON c.id = o.customer_id
+	JOIN regions r ON r.id = c.region_id
+	JOIN products p ON p.id = l.product_id
+	WHERE o.placed_at >= '2026-04-01'
+	GROUP BY r.name
+2026-11-23 12:04:41.281 UTC [6001] LOG:  statement: BEGIN
+2026-11-23 12:04:42.282 UTC [6001] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900000, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:04:43.283 UTC [6001] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800000, 900000, 4, 2, 9.99)
+2026-11-23 12:04:44.284 UTC [6001] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:04:45.285 UTC [6001] LOG:  statement: COMMIT
+2026-11-23 12:04:46.286 UTC [6002] LOG:  statement: BEGIN
+2026-11-23 12:04:47.287 UTC [6002] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900001, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:04:48.288 UTC [6002] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800001, 900001, 4, 2, 9.99)
+2026-11-23 12:04:49.289 UTC [6002] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:04:50.290 UTC [6002] LOG:  statement: COMMIT
+2026-11-23 12:04:51.291 UTC [6003] LOG:  statement: BEGIN
+2026-11-23 12:04:52.292 UTC [6003] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900002, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:04:53.293 UTC [6003] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800002, 900002, 4, 2, 9.99)
+2026-11-23 12:04:54.294 UTC [6003] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:04:55.295 UTC [6003] LOG:  statement: COMMIT
+2026-11-23 12:04:56.296 UTC [6004] LOG:  statement: BEGIN
+2026-11-23 12:04:57.297 UTC [6004] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900003, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:04:58.298 UTC [6004] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800003, 900003, 4, 2, 9.99)
+2026-11-23 12:04:59.299 UTC [6004] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:05:00.300 UTC [6004] LOG:  statement: COMMIT
+2026-11-23 12:05:01.301 UTC [6005] LOG:  statement: BEGIN
+2026-11-23 12:05:02.302 UTC [6005] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900004, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:05:03.303 UTC [6005] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800004, 900004, 4, 2, 9.99)
+2026-11-23 12:05:04.304 UTC [6005] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:05:05.305 UTC [6005] LOG:  statement: COMMIT
+2026-11-23 12:05:06.306 UTC [6001] LOG:  statement: BEGIN
+2026-11-23 12:05:07.307 UTC [6001] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900005, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:05:08.308 UTC [6001] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800005, 900005, 4, 2, 9.99)
+2026-11-23 12:05:09.309 UTC [6001] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:05:10.310 UTC [6001] LOG:  statement: COMMIT
+2026-11-23 12:05:11.311 UTC [6002] LOG:  statement: BEGIN
+2026-11-23 12:05:12.312 UTC [6002] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900006, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:05:13.313 UTC [6002] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800006, 900006, 4, 2, 9.99)
+2026-11-23 12:05:14.314 UTC [6002] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:05:15.315 UTC [6002] LOG:  statement: COMMIT
+2026-11-23 12:05:16.316 UTC [6003] LOG:  statement: BEGIN
+2026-11-23 12:05:17.317 UTC [6003] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900007, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:05:18.318 UTC [6003] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800007, 900007, 4, 2, 9.99)
+2026-11-23 12:05:19.319 UTC [6003] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:05:20.320 UTC [6003] LOG:  statement: COMMIT
+2026-11-23 12:05:21.321 UTC [6004] LOG:  statement: BEGIN
+2026-11-23 12:05:22.322 UTC [6004] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900008, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:05:23.323 UTC [6004] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800008, 900008, 4, 2, 9.99)
+2026-11-23 12:05:24.324 UTC [6004] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:05:25.325 UTC [6004] LOG:  statement: COMMIT
+2026-11-23 12:05:26.326 UTC [6005] LOG:  statement: BEGIN
+2026-11-23 12:05:27.327 UTC [6005] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900009, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:05:28.328 UTC [6005] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800009, 900009, 4, 2, 9.99)
+2026-11-23 12:05:29.329 UTC [6005] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:05:30.330 UTC [6005] LOG:  statement: COMMIT
+2026-11-23 12:05:31.331 UTC [6001] LOG:  statement: BEGIN
+2026-11-23 12:05:32.332 UTC [6001] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900010, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:05:33.333 UTC [6001] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800010, 900010, 4, 2, 9.99)
+2026-11-23 12:05:34.334 UTC [6001] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:05:35.335 UTC [6001] LOG:  statement: COMMIT
+2026-11-23 12:05:36.336 UTC [6002] LOG:  statement: BEGIN
+2026-11-23 12:05:37.337 UTC [6002] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900011, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:05:38.338 UTC [6002] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800011, 900011, 4, 2, 9.99)
+2026-11-23 12:05:39.339 UTC [6002] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:05:40.340 UTC [6002] LOG:  statement: COMMIT
+2026-11-23 12:05:41.341 UTC [6003] LOG:  statement: BEGIN
+2026-11-23 12:05:42.342 UTC [6003] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900012, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:05:43.343 UTC [6003] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800012, 900012, 4, 2, 9.99)
+2026-11-23 12:05:44.344 UTC [6003] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:05:45.345 UTC [6003] LOG:  statement: COMMIT
+2026-11-23 12:05:46.346 UTC [6004] LOG:  statement: BEGIN
+2026-11-23 12:05:47.347 UTC [6004] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900013, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:05:48.348 UTC [6004] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800013, 900013, 4, 2, 9.99)
+2026-11-23 12:05:49.349 UTC [6004] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:05:50.350 UTC [6004] LOG:  statement: COMMIT
+2026-11-23 12:05:51.351 UTC [6005] LOG:  statement: BEGIN
+2026-11-23 12:05:52.352 UTC [6005] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900014, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:05:53.353 UTC [6005] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800014, 900014, 4, 2, 9.99)
+2026-11-23 12:05:54.354 UTC [6005] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:05:55.355 UTC [6005] LOG:  statement: COMMIT
+2026-11-23 12:05:56.356 UTC [6001] LOG:  statement: BEGIN
+2026-11-23 12:05:57.357 UTC [6001] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900015, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:05:58.358 UTC [6001] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800015, 900015, 4, 2, 9.99)
+2026-11-23 12:05:59.359 UTC [6001] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:06:00.360 UTC [6001] LOG:  statement: COMMIT
+2026-11-23 12:06:01.361 UTC [6002] LOG:  statement: BEGIN
+2026-11-23 12:06:02.362 UTC [6002] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900016, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:06:03.363 UTC [6002] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800016, 900016, 4, 2, 9.99)
+2026-11-23 12:06:04.364 UTC [6002] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:06:05.365 UTC [6002] LOG:  statement: COMMIT
+2026-11-23 12:06:06.366 UTC [6003] LOG:  statement: BEGIN
+2026-11-23 12:06:07.367 UTC [6003] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900017, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:06:08.368 UTC [6003] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800017, 900017, 4, 2, 9.99)
+2026-11-23 12:06:09.369 UTC [6003] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:06:10.370 UTC [6003] LOG:  statement: COMMIT
+2026-11-23 12:06:11.371 UTC [6004] LOG:  statement: BEGIN
+2026-11-23 12:06:12.372 UTC [6004] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900018, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:06:13.373 UTC [6004] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800018, 900018, 4, 2, 9.99)
+2026-11-23 12:06:14.374 UTC [6004] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:06:15.375 UTC [6004] LOG:  statement: COMMIT
+2026-11-23 12:06:16.376 UTC [6005] LOG:  statement: BEGIN
+2026-11-23 12:06:17.377 UTC [6005] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900019, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:06:18.378 UTC [6005] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800019, 900019, 4, 2, 9.99)
+2026-11-23 12:06:19.379 UTC [6005] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:06:20.380 UTC [6005] LOG:  statement: COMMIT
+2026-11-23 12:06:21.381 UTC [6001] LOG:  statement: BEGIN
+2026-11-23 12:06:22.382 UTC [6001] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900020, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:06:23.383 UTC [6001] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800020, 900020, 4, 2, 9.99)
+2026-11-23 12:06:24.384 UTC [6001] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:06:25.385 UTC [6001] LOG:  statement: COMMIT
+2026-11-23 12:06:26.386 UTC [6002] LOG:  statement: BEGIN
+2026-11-23 12:06:27.387 UTC [6002] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900021, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:06:28.388 UTC [6002] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800021, 900021, 4, 2, 9.99)
+2026-11-23 12:06:29.389 UTC [6002] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:06:30.390 UTC [6002] LOG:  statement: COMMIT
+2026-11-23 12:06:31.391 UTC [6003] LOG:  statement: BEGIN
+2026-11-23 12:06:32.392 UTC [6003] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900022, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:06:33.393 UTC [6003] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800022, 900022, 4, 2, 9.99)
+2026-11-23 12:06:34.394 UTC [6003] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:06:35.395 UTC [6003] LOG:  statement: COMMIT
+2026-11-23 12:06:36.396 UTC [6004] LOG:  statement: BEGIN
+2026-11-23 12:06:37.397 UTC [6004] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900023, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:06:38.398 UTC [6004] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800023, 900023, 4, 2, 9.99)
+2026-11-23 12:06:39.399 UTC [6004] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:06:40.400 UTC [6004] LOG:  statement: COMMIT
+2026-11-23 12:06:41.401 UTC [6005] LOG:  statement: BEGIN
+2026-11-23 12:06:42.402 UTC [6005] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900024, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:06:43.403 UTC [6005] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800024, 900024, 4, 2, 9.99)
+2026-11-23 12:06:44.404 UTC [6005] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:06:45.405 UTC [6005] LOG:  statement: COMMIT
+2026-11-23 12:06:46.406 UTC [6001] LOG:  statement: BEGIN
+2026-11-23 12:06:47.407 UTC [6001] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900025, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:06:48.408 UTC [6001] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800025, 900025, 4, 2, 9.99)
+2026-11-23 12:06:49.409 UTC [6001] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:06:50.410 UTC [6001] LOG:  statement: COMMIT
+2026-11-23 12:06:51.411 UTC [6002] LOG:  statement: BEGIN
+2026-11-23 12:06:52.412 UTC [6002] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900026, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:06:53.413 UTC [6002] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800026, 900026, 4, 2, 9.99)
+2026-11-23 12:06:54.414 UTC [6002] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:06:55.415 UTC [6002] LOG:  statement: COMMIT
+2026-11-23 12:06:56.416 UTC [6003] LOG:  statement: BEGIN
+2026-11-23 12:06:57.417 UTC [6003] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900027, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:06:58.418 UTC [6003] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800027, 900027, 4, 2, 9.99)
+2026-11-23 12:06:59.419 UTC [6003] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:07:00.420 UTC [6003] LOG:  statement: COMMIT
+2026-11-23 12:07:01.421 UTC [6004] LOG:  statement: BEGIN
+2026-11-23 12:07:02.422 UTC [6004] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900028, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:07:03.423 UTC [6004] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800028, 900028, 4, 2, 9.99)
+2026-11-23 12:07:04.424 UTC [6004] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:07:05.425 UTC [6004] LOG:  statement: COMMIT
+2026-11-23 12:07:06.426 UTC [6005] LOG:  statement: BEGIN
+2026-11-23 12:07:07.427 UTC [6005] LOG:  statement: INSERT INTO orders (id, customer_id, placed_at, total) VALUES (900029, 12, now(), 99.50 /* Canary 7731 */)
+2026-11-23 12:07:08.428 UTC [6005] LOG:  statement: INSERT INTO order_lines (id, order_id, product_id, quantity, price) VALUES (800029, 900029, 4, 2, 9.99)
+2026-11-23 12:07:09.429 UTC [6005] LOG:  statement: UPDATE stock SET quantity = quantity - 2 WHERE product_id = 4
+2026-11-23 12:07:10.430 UTC [6005] LOG:  statement: COMMIT
+2026-11-23 12:07:11.431 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = 'Canary Neil canary.mail.7731@example.test 4412'
+2026-11-23 12:07:12.432 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = 'Canary Neil canary.mail.7731@example.test 4412'
+2026-11-23 12:07:13.433 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = 'Canary Neil canary.mail.7731@example.test 4412'
+2026-11-23 12:07:14.434 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = 'Canary Neil canary.mail.7731@example.test 4412'
+2026-11-23 12:07:15.435 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = 'Canary Neil canary.mail.7731@example.test 4412'
+2026-11-23 12:07:16.436 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = 'Canary Neil canary.mail.7731@example.test 4412'
+2026-11-23 12:07:17.437 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = 'Canary Neil canary.mail.7731@example.test 4412'
+2026-11-23 12:07:18.438 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = 'Canary Neil canary.mail.7731@example.test 4412'
+2026-11-23 12:07:19.439 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = 'Canary Neil canary.mail.7731@example.test 4412'
+2026-11-23 12:07:20.440 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = 'Canary Neil canary.mail.7731@example.test 4412'
+2026-11-23 12:07:21.441 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = '900010'
+2026-11-23 12:07:22.442 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = '900011'
+2026-11-23 12:07:23.443 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = '900012'
+2026-11-23 12:07:24.444 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = '900013'
+2026-11-23 12:07:25.445 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = '900014'
+2026-11-23 12:07:26.446 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = '900015'
+2026-11-23 12:07:27.447 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = '900016'
+2026-11-23 12:07:28.448 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = '900017'
+2026-11-23 12:07:29.449 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = '900018'
+2026-11-23 12:07:30.450 UTC [7001] LOG:  execute <unnamed>: SELECT * FROM orders WHERE id = $1
+2026-11-23 12:30:00.000 UTC [7001] DETAIL:  parameters: $1 = '900019'

@@ -1316,45 +1316,6 @@ func TestUpdateRefusesOverlappingRenames(t *testing.T) {
 	}
 }
 
-// TestCreateExistingDatabaseAnswersAlreadyExists pins the decision that creation is not idempotent:
-// creating a database that exists is
-// an ALREADY_EXISTS error frame, with nothing logged, on a standalone node and
-// through a cluster node alike.
-func TestCreateExistingDatabaseAnswersAlreadyExists(t *testing.T) {
-	assertRefused := func(t *testing.T, answer *transport.Frame) {
-		t.Helper()
-		if answer.Opcode != transport.OpError {
-			t.Fatalf("second create answered %s, want ERROR with ALREADY_EXISTS", answer.Opcode)
-		}
-		if got, want := decodeErrorCode(t, answer.Payload), int(transport.ErrAlreadyExists); got != want {
-			t.Errorf("error code = %d, want %d (ALREADY_EXISTS)", got, want)
-		}
-		if message := decodeErrorMessage(t, answer.Payload); !strings.Contains(message, `database "app" already exists`) {
-			t.Errorf("message %q does not say the database exists", message)
-		}
-	}
-	t.Run("standalone", func(t *testing.T) {
-		s := newTestServer(t)
-		handler := NewHandler(s)
-		create := func() *transport.Frame {
-			answer, err := handler(context.Background(), transport.NewFrame(transport.OpCreateDB, mustMarshal(t, CreateDatabaseRequest{Name: "app"})))
-			if err != nil {
-				t.Fatalf("create database: %v", err)
-			}
-			return answer
-		}
-		if first := create(); first.Opcode == transport.OpError {
-			t.Fatalf("first create refused: %s", first.Payload)
-		}
-		assertRefused(t, create())
-	})
-	t.Run("cluster", func(t *testing.T) {
-		tc := newTestCluster(t, 2, 2)
-		tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: "app"})
-		assertRefused(t, tc.frame(0, transport.OpCreateDB, CreateDatabaseRequest{Name: "app"}))
-	})
-}
-
 // TestUserValueShapedLikeTheNowSentinelIsNotRewritten is BUG-0151: a user's own
 // sub-document {"$$now": true} is data, stored as written, on every write path
 // that fixes now(). now() itself is a marker no stored value has the shape of

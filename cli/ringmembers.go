@@ -453,6 +453,20 @@ func (s ringFanoutSource) ListDocuments(ctx context.Context, database, bucket st
 	return s.members.ListDocuments(ctx, database, bucket, page)
 }
 
+// DescribeServers asks every member which member it is and what release it runs, in member id
+// order: the source record names each server the file was read from.
+func (s ringFanoutSource) DescribeServers(ctx context.Context) ([]dumpServer, error) {
+	servers := make([]dumpServer, 0, len(s.members.members))
+	for _, member := range s.members.members {
+		node, err := member.client.DescribeNode(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("asking member %s which release it runs: %w", member.id, err)
+		}
+		servers = append(servers, dumpServer{ID: node.NodeID, Version: node.Version})
+	}
+	return servers, nil
+}
+
 // checkCopies refuses, before anything is created, a database of the dump the target cannot hold
 // at its number of copies; the create would be refused RF_UNSUPPORTED after the databases before
 // it in the file were already made.

@@ -17,7 +17,7 @@ have different consequences when they change.
 | --- | --- | --- |
 | **Wire protocol** | `hoarddb-server -v` and `hoarddb -v` print `protocol=N`; the TLS handshake negotiates `hoarddb/N` | major `1` |
 | **Data directory** | Checked by the server at start | storage layout version `2` (the shared store); ring directory format `9` |
-| **Dump format** | `format_version` in a dump's `manifest.json` and each bucket's `metadata.json` | `3` (format `2` still restores) |
+| **Dump format** | The header record of a `.hoarddump` file; `restore --verify` names a version it does not read | `2` (format `1`, written by 1.1.0 and 1.1.1, still restores) |
 | **Cluster version** | `status` prints `Cluster version`; `hoarddb-server -v` prints the build's `state_level` and `state_range` | `1` |
 
 The release (or `devel` for an untagged build) is printed by `-v` too:
@@ -79,11 +79,12 @@ understand, instead of guessing:
   [Security](security.md#encryption-at-rest).
 - **The memtable size** a store chose at its first start is saved with the store
   and kept on every restart (`store/memtable-choice.json`).
-- **Dumps.** `restore` accepts the dump format it writes (`format_version` 3)
-  and format `2`, and refuses
-  any other with the version on both sides in the message. There is no format 1
-  to restore. A format 3 dump may carry a `<bucket>.dead.bson` file for a
-  queue's or heap's dead entries; a restore keeps them dead.
+- **Dumps.** `restore` reads dump format 2, which this release writes, and format 1,
+  which 1.1.0 and 1.1.1 wrote. A file of a newer format is refused with both versions in
+  the message (`This dump is format version 3 and this version of hoarddb reads version 2.`),
+  and the `restore` of 1.1.0 and 1.1.1 answers a format 2 file the same way. A format's
+  records never change; a newer format adds records, so a newer `restore` always reads an
+  older file. See [Backup and restore](backup-restore.md#dump-format-2).
 
 A member that disagrees with the cluster about its state does not stay up: it exits with status 70 and a named line that says what to do ([A node that stops itself](cluster-add-a-node.md#a-node-that-stops-itself-exit-code-70)). Start a member that stops this way on the build the proposing member runs and keep its data directory. If it still stops, replace it: move its `ring` directory aside and run `replace-node` ([If a member lost its data](cluster-add-a-node.md#if-a-member-lost-its-data)); its slots are pulled from the other copies. There is no per-node rollback: the way back from an upgrade is the copy of the data directory taken before it, restored on every node.
 
@@ -137,8 +138,8 @@ is not available. The stop-all rule above is the only supported procedure.
 
 **The cluster carries a committed cluster version.** Each build declares the
 cluster versions it can run: `hoarddb-server -v` prints `state_level` (the
-newest) and `state_range` (from the oldest to the newest). In this release both
-are `1`. The cluster records the version it runs, set when it is bootstrapped,
+newest) and `state_range` (from the oldest to the newest). In this release the
+level is `6` and the range is `6-6`. The cluster records the version it runs, set when it is bootstrapped,
 and every member keeps it with the cluster state; `status` prints it as
 `Cluster version: 1 (1.1)`. Every node checks it:
 

@@ -310,6 +310,10 @@ type HealthResponse struct {
 	// held, fetching, none_yet or witness. Empty on a node that is not a cluster member and from
 	// an older server.
 	PasswordKey string `bson:"password_key,omitempty" json:"password_key,omitempty"`
+	// MembershipFacts is the cluster's membership as the operator needs it: voter
+	// count and liveness, and the declared and actual copy sets. Empty on a
+	// standalone server and from an older one.
+	MembershipFacts string `bson:"membership_facts,omitempty" json:"membership_facts,omitempty"`
 	// Host is the machine this node runs on: CPUs, memory and load. It is read
 	// per node and costs the same at any bucket count. It is served to an
 	// authenticated HEALTH_CHECK caller only; the HTTP probes never carry it.

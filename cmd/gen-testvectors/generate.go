@@ -9,7 +9,6 @@ import (
 	"log"
 	"log/slog"
 	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/server"
+	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // generateOptions configures one generation.
@@ -43,15 +43,34 @@ var profiles = map[string]profile{
 	// ratelimit refuses an address after one failure.
 	"ratelimit": {name: "ratelimit", env: map[string]string{"HOARDDB_TCP_AUTH_MAX_FAILS": "1"},
 		apply: func(cfg *config.Config) { cfg.TCP.AuthMaxFails = 1 }},
-	// limits shrinks the document and blob limits so a refusal fits in the file.
-	"limits": {name: "limits", env: map[string]string{"HOARDDB_MAX_DOCUMENT_BYTES": "4096", "HOARDDB_MAX_BLOB_BYTES": "1024"},
-		apply: func(cfg *config.Config) { cfg.Storage.MaxDocumentBytes = 4096; cfg.Storage.MaxBlobBytes = 1024 }},
 	// overload allows one connection per address.
 	"overload": {name: "overload", env: map[string]string{"HOARDDB_TCP_MAX_CONNS_PER_IP": "1"},
 		apply: func(cfg *config.Config) { cfg.TCP.MaxConnsPerIP = 1 }},
-	// results shrinks the query result ceiling to its minimum.
-	"results": {name: "results", env: map[string]string{"HOARDDB_QUERY_MAX_RESULT_BYTES": "1048576"},
-		apply: func(cfg *config.Config) { cfg.Query.MaxResultBytes = 1 << 20 }},
+}
+
+// legacyOpcodeRefusal is the refusal of an opcode the generator may not send:
+// a ring node serves AUTH, PING and the ring opcodes, and answers every opcode
+// of the earlier single-engine protocol with an error (server.ErrLegacyOpcodeOnRingNode).
+func legacyOpcodeRefusal(op transport.Opcode) error {
+	if op == transport.OpAuth || op == transport.OpPing || op == transport.OpClusterProbe {
+		return nil
+	}
+	if _, ring := ringDecoders[op]; ring {
+		return nil
+	}
+	return fmt.Errorf("opcode %s belongs to the retired single-engine protocol, which a ring node does not serve: "+
+		"use the ring opcodes (RING_ADMIN, RING_KEYED, RING_BATCH, RING_LIST, RING_COUNT, RING_GET_MANY, RING_TOPOLOGY)", op)
+}
+
+// refuseLegacyCase refuses a live capture whose request or setup is a legacy
+// opcode, before any server is asked.
+func refuseLegacyCase(c exchangeCase) error {
+	for _, step := range append([]call{c.request}, c.setup...) {
+		if err := legacyOpcodeRefusal(step.op); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // generation is one run: its servers, its work directory and its ports.
@@ -112,6 +131,9 @@ func generateFile(ctx context.Context, opts generateOptions) ([]byte, error) {
 		if exchange.retired {
 			continue
 		}
+		if err := refuseLegacyCase(exchange); err != nil {
+			return nil, fmt.Errorf("case %d %q: %w", number, exchange.name, err)
+		}
 		progress.Printf("capturing %03d %s", number, exchange.name)
 		captured, err := g.capture(ctx, number, db, exchange)
 		if err != nil {
@@ -127,11 +149,7 @@ func generateFile(ctx context.Context, opts generateOptions) ([]byte, error) {
 	if len(failures) > 0 {
 		return nil, errors.Join(failures...)
 	}
-	firstElement, err := g.captureFirstElementRefusal(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("capturing the first-element refusal: %w", err)
-	}
-	decoded, err := decodeVectors(firstElement)
+	decoded, err := decodeVectors()
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +176,7 @@ func generateFile(ctx context.Context, opts generateOptions) ([]byte, error) {
 	return encodeVectorFile(vectorFile{
 		Format:        formatName,
 		License:       "Apache-2.0",
-		ServerCommit:  serverCommit(ctx),
+		ServerCommit:  vectorsServerCommit,
 		ServerVersion: server.Version,
 		ServerEnv:     map[string]string{"HOARDDB_ROOT_USER": rootUser, "HOARDDB_ROOT_PASSWORD": rootPassword},
 		Normalisations: []string{
@@ -212,16 +230,6 @@ func (g *generation) target(ctx context.Context, c exchangeCase) (endpoint, func
 	return started.endpoint, func() {}, nil
 }
 
-// service is a running in-process profile's server, for the steps a capture
-// takes through the server's own API rather than the wire.
-func (g *generation) service(name string) (*server.Service, error) {
-	running, ok := g.servers[name]
-	if !ok {
-		return nil, fmt.Errorf("the %s server is not running", name)
-	}
-	return running.service, nil
-}
-
 func (g *generation) topologyOf(string) string { return "single" }
 
 func (g *generation) serverEnvOf(serverName string) map[string]string {
@@ -253,15 +261,10 @@ func (g *generation) close() {
 	}
 }
 
-// serverCommit is the commit the server source was at, or "unknown" outside
-// a git checkout.
-func serverCommit(ctx context.Context) string {
-	out, err := exec.CommandContext(ctx, "git", "rev-parse", "HEAD").Output()
-	if err != nil {
-		return "unknown"
-	}
-	return strings.TrimSpace(string(out))
-}
+// vectorsServerCommit is what the driver corpus writes as server_commit, always. The file is public
+// (the bson library carries it) and the server's git history is private, so the corpus never names a
+// commit (owner ruling 2026-11-21); the BSON and trust corpora write it too.
+const vectorsServerCommit = "unknown"
 
 // uniqueNames refuses two vectors with one name.
 func uniqueNames(vectors []vector) error {
@@ -478,36 +481,4 @@ func mergedKeys(left, right map[string]json.RawMessage) map[string]bool {
 
 func joinLines(lines []string) string {
 	return strings.Join(lines, "\n  ")
-}
-
-// requestsOn sends requests to a running in-process profile, each required
-// to succeed: preparation that is not part of a vector.
-func (g *generation) requestsOn(ctx context.Context, profileName string, requests []call) error {
-	target, release, err := g.target(ctx, exchangeCase{server: profileName})
-	if err != nil {
-		return err
-	}
-	defer release()
-	conn, err := dial(ctx, target)
-	if err != nil {
-		return err
-	}
-	defer conn.close()
-	if err := conn.authenticate(); err != nil {
-		return err
-	}
-	for position, request := range requests {
-		payload, err := request.encode()
-		if err != nil {
-			return err
-		}
-		answer, err := conn.roundTrip(request.op, fixedRequestID(0), payload)
-		if err != nil {
-			return fmt.Errorf("preparation request %d (%s): %w", position+1, request.op, err)
-		}
-		if err := requireSetupSuccess(request.op, answer); err != nil {
-			return fmt.Errorf("preparation request %d: %w", position+1, err)
-		}
-	}
-	return nil
 }

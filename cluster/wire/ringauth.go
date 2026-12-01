@@ -56,6 +56,9 @@ const (
 	RingClassSeedingRetry RingClass = 0x9D
 	// RingClassSeedingForget is a seeding_forget command.
 	RingClassSeedingForget RingClass = 0x9E
+	// RingClassAlterDatabase is an alter_database command. It is 0x9F, the next number after 0x9E, and
+	// like the seeding classes it is cluster-manager and unscoped: a raise spends every member's disk.
+	RingClassAlterDatabase RingClass = 0x9F
 )
 
 // RingClassTopology is a RING_TOPOLOGY. It is never on the wire either. Any authenticated
@@ -82,7 +85,7 @@ func RingClasses() []RingClass {
 		RingClassGet, RingClassGetFields, RingClassPeek, RingClassStoreList, RingClassStoreCount, RingClassLeaseGet, RingClassStoreGet, RingClassNearest, RingClassAggregate, RingClassList, RingClassCount,
 		RingClassCreateDatabase, RingClassCreateBucket, RingClassDescribeBucket, RingClassShowBuckets,
 		RingClassShowDatabases, RingClassDescribeDatabase, RingClassTopology, RingClassDescribeNode, RingClassAlterBucket, RingClassDropBucket,
-		RingClassSeedingStatus, RingClassSeedingRetry, RingClassSeedingForget,
+		RingClassSeedingStatus, RingClassSeedingRetry, RingClassSeedingForget, RingClassAlterDatabase,
 	}
 	classes = append(classes, membershipClasses()...)
 	return append(classes, userClasses()...)

@@ -53,14 +53,10 @@ func TestTrustCorpusIsDeterministic(t *testing.T) {
 }
 
 // TestTrustCorpusMatchesCommitted fails when the committed file is not what
-// the known_servers code produces today; server_commit may differ.
+// the known_servers code produces today, server_commit included: it is always vectorsServerCommit.
 func TestTrustCorpusMatchesCommitted(t *testing.T) {
 	committed := committedTrustCorpus(t)
-	corpus, err := decodeTrustCorpus(committed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(committed, freshTrustCorpus(t, corpus.ServerCommit)) {
+	if !bytes.Equal(committed, freshTrustCorpus(t, vectorsServerCommit)) {
 		t.Fatalf("%s does not match the known_servers code at this commit; regenerate with 'make trust-vectors' and review the diff: a vector that changes is a change to every driver", committedTrustCorpusPath)
 	}
 }

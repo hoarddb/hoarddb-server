@@ -40,6 +40,7 @@ type TraceLine struct {
 	Dynamic    bool              `json:"dynamic,omitempty" doc:"the dimension or segment is chosen at run time"`
 	Substring  bool              `json:"substring,omitempty" doc:"a substring, regex or full-text match; fails rule 1 unless a search line delegates it"`
 	Visibility string            `json:"visibility,omitempty" doc:"owner, membership, container, object_scoped or object_global"`
+	Statement  string            `json:"statement,omitempty" doc:"the normalised statement this line came from, with no literal values"`
 }
 
 // TraceFilter is one filter field of a list; Optional means composed at run time.

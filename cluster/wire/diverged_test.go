@@ -13,6 +13,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
+	"github.com/hoarddb/hoarddb-server/cluster/trusttest"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -24,7 +25,7 @@ func divergedRaftConfig(t *testing.T, dir string) cluster.RaftConfig {
 		t.Fatal(err)
 	}
 	return cluster.RaftConfig{
-		NodeID: "n1", Dir: dir, Listener: listener, DataAddr: "n1:1", Incarnation: 1,
+		NodeID: "n1", Dir: dir, Listener: listener, DataAddr: "n1:1", Incarnation: 1, NodeKey: trusttest.Key("n1"),
 		Bootstrap: true, Logger: hclog.NewNullLogger(),
 		HeartbeatTimeout: 50 * time.Millisecond, ElectionTimeout: 50 * time.Millisecond, LeaderLease: 50 * time.Millisecond,
 	}

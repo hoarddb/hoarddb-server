@@ -19,8 +19,10 @@ func bodyDoc(elems ...[]byte) []byte {
 }
 
 // BootstrapBody is the body of BOOTSTRAP: the minted cluster id, the cluster version the cluster
-// starts at (the bootstrapping build's highest level) and the bootstrapping node's own Member row.
-func BootstrapBody(clusterID [16]byte, self Member, clusterVersion uint8) []byte {
+// starts at (the bootstrapping build's highest level), the bootstrapping node's own Member row, and
+// the genesis record with the anchor's signature over it. The founder's key travels in the record
+// and nowhere else.
+func BootstrapBody(clusterID [16]byte, self Member, clusterVersion uint8, genesis, genesisSig []byte) []byte {
 	member := []byte{}
 	member = append(member, bsoncore.AppendStringElement(nil, "id", self.ID)...)
 	member = append(member, bsoncore.AppendInt64Element(nil, "incarnation", self.Incarnation)...)
@@ -35,13 +37,16 @@ func BootstrapBody(clusterID [16]byte, self Member, clusterVersion uint8) []byte
 		bsoncore.AppendBinaryElement(nil, "cluster_id", bsontype.BinaryGeneric, clusterID[:]),
 		bsoncore.AppendInt32Element(nil, "cluster_version", int32(clusterVersion)),
 		bsoncore.AppendDocumentElement(nil, "self", bodyDoc(member)),
+		bsoncore.AppendBinaryElement(nil, "genesis", bsontype.BinaryGeneric, genesis),
+		bsoncore.AppendBinaryElement(nil, "genesis_sig", bsontype.BinaryGeneric, genesisSig),
 	)
 }
 
 // RegisterMemberBody is the body of REGISTER_MEMBER. placingSet is the
 // 1024-byte bitmap of the slots the joiner will pull; levels is the range the joiner declared
-// (Min and Max are carried), which the registration is judged against.
-func RegisterMemberBody(m Member, placingSet []byte, levels StateRange) []byte {
+// (Min and Max are carried), which the registration is judged against; sigs are the voters'
+// signatures over m's trust row as the next ledger entry (Raft.SignEntry).
+func RegisterMemberBody(m Member, placingSet []byte, levels StateRange, sigs []LedgerSignature) []byte {
 	elems := [][]byte{
 		bsoncore.AppendStringElement(nil, "id", m.ID),
 		bsoncore.AppendInt64Element(nil, "incarnation", m.Incarnation),
@@ -55,6 +60,8 @@ func RegisterMemberBody(m Member, placingSet []byte, levels StateRange) []byte {
 		bsoncore.AppendBinaryElement(nil, "placing_set", bsontype.BinaryGeneric, placingSet),
 		bsoncore.AppendInt32Element(nil, "min_level", int32(levels.Min)),
 		bsoncore.AppendInt32Element(nil, "max_level", int32(levels.Max)),
+		bsoncore.AppendBinaryElement(nil, "public_key", bsontype.BinaryGeneric, m.PublicKey),
+		LedgerSigsElement(sigs),
 	)...)
 }
 
@@ -77,21 +84,37 @@ func SetClusterVersionBody(from, to uint8, members []Member) []byte {
 	)
 }
 
-// SetVotersBody is the body of SET_VOTERS.
-func SetVotersBody(id string, voting bool) []byte {
+// SetVotersBody is the body of SET_VOTERS; sigs are the voters' signatures over the change as the
+// next ledger entry.
+func SetVotersBody(id string, voting bool, sigs []LedgerSignature) []byte {
 	return bodyDoc(
 		bsoncore.AppendStringElement(nil, "id", id),
 		bsoncore.AppendBooleanElement(nil, "voting", voting),
+		LedgerSigsElement(sigs),
 	)
+}
+
+// RemoveMemberBody is the body of REMOVE_MEMBER; sigs are the voters' signatures over the removal
+// as the next ledger entry.
+func RemoveMemberBody(id string, sigs []LedgerSignature) []byte {
+	return bodyDoc(bsoncore.AppendStringElement(nil, "id", id), LedgerSigsElement(sigs))
 }
 
 // SeedBitmapBody is the body of SEEDED and RETIRE: the (node, database) row of
 // ClusterState.seed_bitmaps the command writes and the 1,024-byte bitmap of slots it
 // names. SEEDED sets every named bit and RETIRE clears every named bit, so either
 // command applied twice leaves the same row and a replayed report converges.
-func SeedBitmapBody(node string, dbID int64, bits []byte) []byte {
+//
+// incarnation is the one the sender read on the node's committed row when it built the
+// report, and the state machine refuses a report whose incarnation is not the row's now. The
+// relay stamps BaseSeq again when the state moved and never reads the body, so the sequence
+// cannot tell a report built before a replace or a return from a current one; the
+// incarnation names the life the bits describe, and a clear that ends that life ends the
+// report with it.
+func SeedBitmapBody(node string, incarnation, dbID int64, bits []byte) []byte {
 	return bodyDoc(
 		bsoncore.AppendStringElement(nil, "node", node),
+		bsoncore.AppendInt64Element(nil, "incarnation", incarnation),
 		bsoncore.AppendInt64Element(nil, "db_id", dbID),
 		bsoncore.AppendBinaryElement(nil, "bits", bsontype.BinaryGeneric, bits),
 	)

@@ -42,12 +42,12 @@ type RingAPI interface {
 	// record although this node may hold the only copy of the slot's data.
 	SeedingForget(ctx context.Context, database string, slot int, anyway bool) error
 	// Join registers a running node as a member; the answer is the server's line.
-	Join(ctx context.Context, id, addr string, witness bool) (ringclient.MembershipResult, error)
+	Join(ctx context.Context, id, addr, keyID string, witness bool) (ringclient.MembershipResult, error)
 	// Promote makes a member a voter.
 	Promote(ctx context.Context, id string) (ringclient.MembershipResult, error)
 	// ReplaceNode brings back a down or dead member that lost its data, at its own address;
 	// acceptLoss accepts losing the pairs only it held.
-	ReplaceNode(ctx context.Context, id, addr string, acceptLoss bool) (ringclient.MembershipResult, error)
+	ReplaceNode(ctx context.Context, id, addr, keyID string, acceptLoss bool) (ringclient.MembershipResult, error)
 	// ClusterView reads the members and the epoch the node holds, for nodes and status.
 	ClusterView(ctx context.Context) (*ringclient.Topology, error)
 	// Bucket returns the handle the keyed statements run on.

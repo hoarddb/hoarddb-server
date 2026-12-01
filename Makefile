@@ -90,11 +90,12 @@ docs-links:
 	@bash $(SCRIPTS)/docs-link-check.sh
 
 ifneq ($(PRIVATE_TREE),)
-.PHONY: perf-gate docs-fast docs-check docs-sync docs-selftest docs-audience docs-defaults docs-env docs-names docs-store-layout binary-names docs-all hygiene docker-smoke-selftest publish-tree-check export-tool-selftest encryption-acceptance-selftest ring-encryption-acceptance-selftest durability-drill durability-drill-selftest test-shards test-shards-selftest check check-selftest vectors vectors-check bson-vectors bson-vectors-check trust-vectors trust-vectors-check
+.PHONY: perf-gate docs-fast docs-check docs-sync docs-selftest docs-audience docs-defaults docs-env docs-names docs-store-layout binary-names docs-all hygiene docker-smoke-selftest publish-tree-check export-tool-selftest encryption-acceptance-selftest ring-encryption-acceptance-selftest durability-drill durability-drill-selftest test-shards test-shards-selftest check check-selftest vectors vectors-check bson-vectors bson-vectors-check trust-vectors trust-vectors-check routing-vectors routing-vectors-check
 
 # The driver wire vectors (clients/handbook/testing.md section 1): regenerate
-# clients/testdata/driver-vectors/v1.json by driving a server in this process
-# and a three-node cluster of processes built from this tree (about a minute).
+# clients/testdata/driver-vectors/v1.json: the ring vectors are built from the
+# server's encoders, and a ring-mode server in this process answers the AUTH and
+# PING exchanges and the connection refusals (about a minute).
 # Review the diff before committing it: a payload change is a change to every
 # driver. vectors-check compares without writing; go test ./cmd/gen-testvectors
 # (part of `make test`) runs the same comparison. Private tree only: clients/
@@ -125,6 +126,18 @@ trust-vectors:
 
 trust-vectors-check:
 	go run ./cmd/gen-testvectors -trust-check ../clients/testdata/trust-vectors/v1.json
+
+# The ring routing vectors (client-side-routing-v13 build document, step V1): the
+# placements and frame plans of clients/testdata/driver-vectors/ring-routing.json,
+# every number produced by hoardDB/storage, hoardDB/store and hoardDB/cluster and
+# every plan by rules 1 to 6 of that document. Needs no server, and it never
+# touches v1.json. go test ./cmd/gen-testvectors runs the same comparison as
+# routing-vectors-check.
+routing-vectors:
+	go run ./cmd/gen-testvectors -routing-out ../clients/testdata/driver-vectors
+
+routing-vectors-check:
+	go run ./cmd/gen-testvectors -routing-check ../clients/testdata/driver-vectors/ring-routing.json
 
 # --- Private tree only: the gate list and the internal doc gates ---
 
@@ -220,10 +233,17 @@ else
 	@if [ -f $(SCRIPTS)/private-ref-check.sh ]; then bash $(SCRIPTS)/private-ref-check.sh; fi
 	@if [ -f $(SCRIPTS)/citation-check.sh ]; then bash $(SCRIPTS)/citation-check.sh; fi
 	@if [ -f $(SCRIPTS)/bench/bench-scripts-selftest.sh ]; then out=$$(bash $(SCRIPTS)/bench/bench-scripts-selftest.sh 2>&1) || { printf '%s\n' "$$out" | grep -E '^(FAIL|bench-scripts-selftest)' >&2; exit 1; }; fi
+	@if [ -f $(SCRIPTS)/cluster-sleep-lint.sh ]; then $(MAKE) --no-print-directory cluster-sleep-lint; fi
 	@if [ -f $(SCRIPTS)/perf-gate-selftest.sh ]; then bash $(SCRIPTS)/perf-gate-selftest.sh >/dev/null || { bash $(SCRIPTS)/perf-gate-selftest.sh | grep -v '^PASS'; exit 1; }; fi
 endif
 
-# The performance gate (ci.sh gate 15): one loopback node on a real disk, a seed
+# No NEW bare time.Sleep in hoardDB/cluster/harness (scripts/cluster-sleep-lint.sh;
+# the baseline is scripts/cluster-sleep-baseline.tsv). Seconds; also part of hygiene.
+cluster-sleep-lint:
+	@bash $(SCRIPTS)/cluster-sleep-lint-selftest.sh >/dev/null || { bash $(SCRIPTS)/cluster-sleep-lint-selftest.sh | grep -v '^PASS'; exit 1; }
+	@bash $(SCRIPTS)/cluster-sleep-lint.sh
+
+# The performance gate (ci.sh gate 16): one loopback node on a real disk, a seed
 # and a 20 s leg, several minutes. Not part of docs-all or lint.
 perf-gate:
 	@bash $(SCRIPTS)/perf-gate.sh

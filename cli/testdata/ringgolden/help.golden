@@ -66,9 +66,9 @@ User Management:
   user describe <name>                          One user's roles and status.
 
 Cluster Management:
-  join <node>@<host:port>                       Register a running node.
+  join <node>@<host:port> [--key-id <key id>]   Register a running node.
   promote <node>                                Make a member a voter.
-  replace-node <node> --with <node>@<host:port> [--accept-loss]
+  replace-node <node> --with <node>@<addr> [--key-id <key id>] [--accept-loss]
                                                 Reseed a node that lost data.
   nodes                                         List the members.
   status seeding [<db> [<slot>]]                Slot pulls in progress.

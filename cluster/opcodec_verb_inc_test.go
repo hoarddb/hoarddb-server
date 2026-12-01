@@ -17,8 +17,8 @@ func TestOpcodecAcceptsVerbFive(t *testing.T) {
 	if got.Fields[0].Verb != VerbInc {
 		t.Fatalf("verb after round trip = %d, want %d", got.Fields[0].Verb, VerbInc)
 	}
-	past := opcodecHeader(Op{Class: OpStoreVerb, Fields: []FieldOp{{FieldID: 4, Verb: VerbInc + 1, Value: []byte("arg")}}})
+	past := opcodecHeader(Op{Class: OpStoreVerb, Fields: []FieldOp{{FieldID: 4, Verb: VerbPutMany + 1, Value: []byte("arg")}}})
 	if _, err := EncodeOp(past); err == nil {
-		t.Fatal("verb 6 is past the table and was encoded")
+		t.Fatal("verb 8 is past the table and was encoded")
 	}
 }

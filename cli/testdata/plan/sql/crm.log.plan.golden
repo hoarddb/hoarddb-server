@@ -1,0 +1,293 @@
+<!-- hoarddb-plan v1 -->
+# hoardDB plan
+
+A suggestion, not a change: nothing here was created, and you pick every structure.
+
+## 1. Inputs
+
+- source: sql; thresholds version 1
+- account_grants: documents not counted (a schema holds no rows; pass --counts for estimates)
+- accounts: documents not counted (a schema holds no rows; pass --counts for estimates)
+- activities: documents not counted (a schema holds no rows; pass --counts for estimates)
+- contacts: documents not counted (a schema holds no rows; pass --counts for estimates)
+- deal_lines: documents not counted (a schema holds no rows; pass --counts for estimates)
+- deals: documents not counted (a schema holds no rows; pass --counts for estimates)
+- group_members: documents not counted (a schema holds no rows; pass --counts for estimates)
+- groups: documents not counted (a schema holds no rows; pass --counts for estimates)
+- users: documents not counted (a schema holds no rows; pass --counts for estimates)
+- presence: a schema cannot measure it, so every field counts as present in every row and the sparse-field detector never fires
+- note: deal_lines has the composite key (deal_id, line_no): the bucket needs one text key; join them in the export
+- note: group_members has the composite key (group_id, user_id): the bucket needs one text key; join them in the export
+- note: 8 references are declared by a foreign key
+- note: columns named like a reference that name no table, so no reference is read: accounts.owner_user_id
+- note: group_members is a link table of groups and users
+- note: 1 view is read but not planned as kinds: visible_accounts
+- note: statements not read: expression index x1
+- note: 6 statement shapes on contacts vary in which columns they filter on, so the extra filters are optional and their sort: read as one list; a log cannot tell a sort the client chooses from one the application stores, so change sort_from to setting in the saved model if the sort is a stored setting
+- note: accounts is read through the grant table account_grants (principal group_id, permission column perm, per-object grant with no container pinned)
+- note: query log (pg_stat_statements export): 110,152 statements read, 150 not understood (0.1 %), 24,700 housekeeping statements set aside
+- note: no sessions: rule 5 not decided
+- trace: 9 lines
+
+## 2. Scorecard
+
+| # | Rule | Cell | Finding |
+| --- | --- | --- | --- |
+| 1 | dynamic filters | F | 2 primary read or write: lists compose optional filters at run time; a store reads by the key it was built for; and a substring match with no delegated search |
+| 2 | client sorting | F | 1 primary read or write: the client chooses the sort field; a store keeps one order |
+| 3 | non-reducible joins | P | none found |
+| 4 | permissions in the query | F | 2 primary read or write: visibility predicates that a read starting at the principal cannot serve; containers per principal p95 is unknown for trace line 8, 9 (add a fans entry): the cell assumes it fits |
+| 5 | atomic multi-entity writes | P | none found |
+
+P is a pass, p is partial (admin surface only, or a sort that comes from a setting), F is a fail.
+
+Workload: of 101,002 understood statement executions in the log, 78.2 % are seeks or keyed batches, 0 % are merges or scatters, 0 % are scans and 21.7 % will not port (9,000 writes are set aside: they have no read to serve); 0.1 % of all executions were not understood.
+
+### Verdict: only with redesign of dynamic filters, client sorting, permissions in the query
+
+2 primary read or write: lists compose optional filters at run time; a store reads by the key it was built for; and a substring match with no delegated search
+
+#### Confidence and limits
+
+Decided by: rule 1 (dynamic filters, F) from trace line 3; rule 2 (client sorting, F) from trace line 3; rule 4 (permissions in the query, F) from trace line 8, 9.
+This verdict is built on what the inputs claim: the schema, and the statements in the log with how often each ran. It does not see which statements are on the admin surface (every shape counts as primary; mark an admin line in the saved model), the fans you supplied, or any query the log did not capture. A line left out can only make the verdict kinder.
+To change a verdict, change the design the trace describes and then update the trace. Editing a line to move a cell changes the claim, not the application.
+Containers per principal p95 is unknown for trace line 8, 9: rule 4 assumes it fits. Add a fans entry to the model to test that.
+The log has no timestamps, so the window it covers is not known: a report that runs monthly may be missing from it.
+
+## 3. Query reductions
+
+- child rows by parent key, ordered (trace line 2)
+  - source: `list activities by contact_id sort happened_at:desc`
+  - hoardDB: `db.Contact["<id>"].Activities.list()  (lifoStore)`
+  - cost: seek
+- key read (trace line 4)
+  - source: `get contacts by email, last_name, _id`
+  - hoardDB: `db.Contact["<id>"].get()`
+  - cost: seek
+- key read (trace line 5)
+  - source: `get contacts by _id`
+  - hoardDB: `db.Contact["<id>"].get()`
+  - cost: seek
+- child rows by parent key, ordered (trace line 6)
+  - source: `list deal_lines by deal_id sort line_no:asc`
+  - hoardDB: `db.Deal["<id>"].DealLines.list()  (fifoStore)`
+  - cost: seek
+- key read (trace line 7)
+  - source: `get deals by _id`
+  - hoardDB: `db.Deal["<id>"].get()`
+  - cost: seek
+- read across owners (trace line 8)
+  - source: `list accounts`
+  - hoardDB: `db.Account.list({filter: {F: ...}})`
+  - cost: scan  needs indexes (not available yet)
+
+## 4. Kinds and suggestions
+
+### AccountGrant (from account_grants; grade: shape)
+
+- [S1] account_grants has a single-column key in the schema: the key
+
+### Account (from accounts; grade: trace)
+
+- [T6] trace line 8 reads accounts with no selector: a read across owners, so a bucket
+- [S1] accounts has a single-column key in the schema: the key
+
+### Contact (from contacts; grade: trace)
+
+- Activities is a store field (lifoStore; grade: trace), from activities
+  - [S1] activities has a single-column key in the schema: the key
+  - [S5] activities.contact_id refers to contacts (declared by a foreign key)
+  - [S6] activities refers only to contacts through contact_id (declared by a foreign key) and nothing refers to activities: a candidate owned collection of contacts
+  - [T2] trace line 2 lists activities within one document of contacts sorted happened_at:desc
+- [S1] contacts has a single-column key in the schema: the key
+- [T1] trace line 4 reads contacts by _id
+- [T1] trace line 5 reads contacts by _id
+- [T6] trace line 3 reads contacts by account_id: a read across owners, so a bucket
+
+### Deal (from deals; grade: trace)
+
+- DealLines is a store field (fifoStore; grade: trace), from deal_lines
+  - [S5] deal_lines.deal_id refers to deals (declared by a foreign key)
+  - [S6] deal_lines refers only to deals through deal_id (declared by a foreign key) and nothing refers to deal_lines: a candidate owned collection of deals
+  - [T2] trace line 6 lists deal_lines within one document of deals sorted line_no:asc
+- [S1] deals has a single-column key in the schema: the key
+- [T1] trace line 7 reads deals by _id
+
+### GroupMember (from group_members; grade: shape)
+
+
+### Group (from groups; grade: shape)
+
+- [S1] groups has a single-column key in the schema: the key
+
+### User (from users; grade: shape)
+
+- [S1] users has a single-column key in the schema: the key
+- [S1] users.login has a UNIQUE key in the schema: unique
+
+## 4b. Source map
+
+Where each bucket and store field came from, and the statement shapes behind each decision, cut at 160 bytes.
+
+### AccountGrant (tables: public.account_grants)
+
+- key (_id) ← public.account_grants.id
+
+### Account (tables: public.accounts)
+
+- key (_id) ← public.accounts.id
+- reads across owners: `select a.id, a.name from accounts a join account_grants g on g.account_id = a.id where g.group_id in (select group_id from group_members where user_id = ?)` 8,000 executions
+
+### Contact (tables: public.contacts)
+
+- key (_id) ← public.contacts.id
+- Activities (store field) ← public.activities (contact_id → contacts): `select * from activities where contact_id = ? order by happened_at desc limit ?` 50,000 executions
+- key reads: `select * from contacts where id = ?` 22,000 executions
+- key reads: `select * from contacts where email = ? and last_name = ? and id = ?` 2 executions
+- reads across owners: `select * from contacts where account_id = ? order by last_name (and 5 similar statements)` 14,000 executions
+
+### Deal (tables: public.deals)
+
+- key (_id) ← public.deals.id
+- DealLines (store field) ← public.deal_lines (deal_id → deals): `select * from deal_lines where deal_id = ? order by line_no` 3,000 executions
+- key reads: `select * from deals where id = ?` 4,000 executions
+
+### GroupMember (tables: public.group_members)
+
+- no statement in the log reads these tables
+
+### Group (tables: public.groups)
+
+- key (_id) ← public.groups.id
+
+### User (tables: public.users)
+
+- key (_id) ← public.users.id
+
+## 5. Will not port
+
+- list contacts by account_id sort city:asc, created_at:desc, email:asc, first_name:asc, last_name:asc (trace line 3): text search; use a search engine for it
+- join accounts to account_grants on _id (join to apply a visibility predicate, trace line 9): no reduction; serve it in the application or an external engine
+
+## 6. Cost
+
+Computed from the formats, not measured. A bucket costs no file, descriptor, mapping or goroutine.
+
+| Design | Buckets | Store fields | Declaration bytes | Documents | Store elements | Keys per document |
+| --- | --- | --- | --- | --- | --- | --- |
+| Design A (as suggested) | 7 | 2 | 3104 | unknown | unknown | AccountGrant 1+3+0, Account 1+3+0, Contact 1+7+0, Deal 1+3+0, GroupMember 1+2+0, Group 1+1+0, User 1+2+0 |
+
+Design A (as suggested): reads that scan today or cannot be served: scan: list accounts (weight 8000); scan: list contacts by account_id sort city:asc, created_at:desc, email:asc, first_name:asc, last_name:asc (weight 14000)
+
+## 7. HQL
+
+### AccountGrant
+
+```text
+create bucket AccountGrant { account_id uuid, group_id int, perm string }
+```
+
+### Account
+
+```text
+create bucket Account { name string, owner_user_id int, created_at datetime }
+```
+
+### Contact
+
+```text
+create bucket Contact { account_id uuid, first_name string, last_name string, email string, phone string, city string, created_at datetime, Activities lifoStore }
+-- not available yet: index Contact.account_id (list filters scan)
+```
+
+### Deal
+
+```text
+create bucket Deal { account_id uuid, stage string, value decimal, DealLines fifoStore }
+```
+
+### GroupMember
+
+```text
+create bucket GroupMember { group_id int, user_id int }
+```
+
+### Group
+
+```text
+create bucket Group { name string }
+```
+
+### User
+
+```text
+create bucket User { login string, display_name string }
+-- not available yet: unique login (a unique field cannot be declared at create)
+```
+
+## Next
+
+1. In a hoardDB shell, pick a database: `create database app`, then `use app`.
+2. Run the statement you picked for each bucket.
+3. Loading is not one command for SQL data. `hoarddb ingest` reads BSON and JSON Lines and refuses a document with no `_id` or with a field the bucket did not declare, so export each table with its key as `_id` and its columns under the declared field names. Every value is exported as JSON text, so check the types against the statement.
+
+### AccountGrant
+
+```sh
+PGTZ=UTC PGCLIENTENCODING=UTF8 psql -At -c "SELECT row_to_json(x) FROM (SELECT \"id\" AS \"_id\", CASE WHEN \"account_id\" IS NULL THEN NULL ELSE json_build_object('\$uuid', \"account_id\"::text) END AS \"account_id\", \"group_id\" AS \"group_id\", \"perm\" AS \"perm\" FROM \"public\".\"account_grants\") x" <db> > account_grants.jsonl
+```
+
+### Account
+
+```sh
+PGTZ=UTC PGCLIENTENCODING=UTF8 psql -At -c "SELECT row_to_json(x) FROM (SELECT \"id\" AS \"_id\", \"name\" AS \"name\", \"owner_user_id\" AS \"owner_user_id\", CASE WHEN \"created_at\" IS NULL OR NOT isfinite(\"created_at\"::timestamptz) THEN NULL ELSE json_build_object('\$date', to_char(\"created_at\"::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')) END AS \"created_at\" FROM \"public\".\"accounts\") x" <db> > accounts.jsonl
+```
+
+Account: dates of infinity are exported as null, since ingest cannot read them
+
+### Contact
+
+```sh
+PGTZ=UTC PGCLIENTENCODING=UTF8 psql -At -c "SELECT row_to_json(x) FROM (SELECT \"id\" AS \"_id\", CASE WHEN \"account_id\" IS NULL THEN NULL ELSE json_build_object('\$uuid', \"account_id\"::text) END AS \"account_id\", \"first_name\" AS \"first_name\", \"last_name\" AS \"last_name\", \"email\" AS \"email\", \"phone\" AS \"phone\", \"city\" AS \"city\", CASE WHEN \"created_at\" IS NULL OR NOT isfinite(\"created_at\"::timestamptz) THEN NULL ELSE json_build_object('\$date', to_char(\"created_at\"::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')) END AS \"created_at\" FROM \"public\".\"contacts\") x" <db> > contacts.jsonl
+```
+
+Contact: dates of infinity are exported as null, since ingest cannot read them
+
+### Deal
+
+```sh
+PGTZ=UTC PGCLIENTENCODING=UTF8 psql -At -c "SELECT row_to_json(x) FROM (SELECT \"id\" AS \"_id\", CASE WHEN \"account_id\" IS NULL THEN NULL ELSE json_build_object('\$uuid', \"account_id\"::text) END AS \"account_id\", \"stage\" AS \"stage\", CASE WHEN \"value\" IS NULL THEN NULL ELSE json_build_object('\$numberDecimal', \"value\"::numeric::text) END AS \"value\" FROM \"public\".\"deals\") x" <db> > deals.jsonl
+```
+
+### GroupMember
+
+```sh
+PGTZ=UTC PGCLIENTENCODING=UTF8 psql -At -c "SELECT row_to_json(x) FROM (SELECT concat_ws(':', \"group_id\", \"user_id\") AS \"_id\", \"group_id\" AS \"group_id\", \"user_id\" AS \"user_id\" FROM \"public\".\"group_members\") x" <db> > group_members.jsonl
+```
+
+GroupMember has a composite key, so _id is its columns (group_id, user_id) joined with ":": check that none of them can hold that character
+
+### Group
+
+```sh
+PGTZ=UTC PGCLIENTENCODING=UTF8 psql -At -c "SELECT row_to_json(x) FROM (SELECT \"id\" AS \"_id\", \"name\" AS \"name\" FROM \"public\".\"groups\") x" <db> > groups.jsonl
+```
+
+### User
+
+```sh
+PGTZ=UTC PGCLIENTENCODING=UTF8 psql -At -c "SELECT row_to_json(x) FROM (SELECT \"id\" AS \"_id\", \"login\" AS \"login\", \"display_name\" AS \"display_name\" FROM \"public\".\"users\") x" <db> > users.jsonl
+```
+
+Then load the files, one command each, with your connection flags added:
+
+- `hoarddb ingest account_grants.jsonl --into app.AccountGrant`
+- `hoarddb ingest accounts.jsonl --into app.Account`
+- `hoarddb ingest contacts.jsonl --into app.Contact`
+- activities (activities.jsonl) has no ingest target: it becomes the Activities field of Contact, and ingest loads documents into buckets, not elements into a store field. Add its elements from your application, or choose the design that makes it its own bucket and load it into that bucket
+- `hoarddb ingest deals.jsonl --into app.Deal`
+- deal_lines (deal_lines.jsonl) has no ingest target: it becomes the DealLines field of Deal, and ingest loads documents into buckets, not elements into a store field. Add its elements from your application, or choose the design that makes it its own bucket and load it into that bucket
+- `hoarddb ingest group_members.jsonl --into app.GroupMember`
+- `hoarddb ingest groups.jsonl --into app.Group`
+- `hoarddb ingest users.jsonl --into app.User`

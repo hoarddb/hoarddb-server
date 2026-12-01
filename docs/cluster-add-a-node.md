@@ -1,109 +1,145 @@
 # Add a node to a cluster
 
 This page is the procedure for putting one more node into a running cluster, and
-the table of what each refusal means. Every node trusts only the keys it was told
-about, so adding a node means telling **every** member about it. The steps below
+the table of what each refusal means. You start the new node and run one `join`
+on any member: the existing members are not reconfigured or restarted, because each
+learns the new node's key from the committed member row. The steps below
 use three existing nodes (`node-a`, `node-b`, `node-c`) and a new one (`node-d`);
 the addresses are documentation addresses, so use your own.
 
-**Before you start: this release can only add a node while the cluster holds no
-database.** `join` is refused once any database exists, with `cannot join
-<node>@<addr>: this cluster holds database "<db>" and this build does not seed a
-joining node's slots`. Form the whole cluster first, then `create database`. A
-member that lost its data can be brought back while the cluster holds data, under
-its own id and at its own address (see [If a member lost its data](#if-a-member-lost-its-data)).
-The statements `leave` and `remove-node` are not available in this build, so a
-node cannot be taken out yet (see [Removing a node](#removing-a-node)).
+**What this release can add a node to.** A cluster that holds no database takes a node at any
+size. A cluster that holds data takes one only when every database was created with
+`replication_factor: 2` or more, which needs at least 3 voters and as many data nodes as copies.
+`create database` without the option gives one copy (and is refused while a joining node already holds pairs: wait for the join, or create the database at two copies or more), and `alter database` is not available, so a
+database cannot be raised afterwards. The result: **a cluster of 3 or more nodes whose databases
+were created at replication factor 2 or more can take a node while it holds data; a cluster of 1
+or 2 nodes that holds data cannot, and neither can any cluster with a one-copy database** (`join`
+refuses and names the database, see the table at the end of this page). To grow a cluster that will
+hold data, start it with at least 3 nodes and create the databases with `{ replication_factor: 2 }`.
 
-## 1. Find a node's fingerprint
+The new node is `joining` until it has copied the pairs it will own (a pair is one slot of one
+database) from the members that hold them; then the leader makes it `active` by itself and the old
+holders delete what they no longer own. Clients keep reading and writing during the copy. **There
+is no cancel:** once `join` has answered, the node stays `joining` until it has copied its pairs,
+and a node you abandon stays `joining` (`leave` and `remove-node` are not available in this build,
+see [Removing a node](#removing-a-node)). Start only a node you mean to keep. A member that lost
+its data is brought back under its own id and at its own address (see
+[If a member lost its data](#if-a-member-lost-its-data)).
 
-A node's fingerprint is the SHA-256 of its public key, and it prints it on every
-start, on the `entry-ring node open` line, in the `fingerprint` field:
+## 1. Start the new node
+
+Start it with the nodes that already exist in its seed list, and, recommended, with
+the cluster's identity. A member prints the identity on its start-up line, in the
+`cluster_identity` field. Give it to the new node with `--cluster-identity`
+(or `HOARDDB_CLUSTER_IDENTITY`, or `cluster.identity`; the flag wins over the
+setting). With it, the new node refuses any other cluster from the start.
+
+```bash
+HOARDDB_NODE_ID=node-d \
+HOARDDB_CLUSTER_ENABLED=true \
+HOARDDB_CLUSTER_LISTEN=192.0.2.4:4433 \
+HOARDDB_SEED_NODES=node-a@192.0.2.1:4433,node-b@192.0.2.2:4433,node-c@192.0.2.3:4433 \
+hoarddb-server --cluster-identity SHA256:<64 hex>
+```
+
+The node waits to be joined. It logs `this node holds no cluster state, so it
+serves its peers only once a member admits it`, which is the expected state here.
+Until a member joins it, it takes only the leader's connection on the identity
+channel, and only with a trust ledger that names the leader's key. If the listen address is `0.0.0.0` or `[::]`, also set
+`HOARDDB_CLUSTER_ADVERTISE=192.0.2.4:4433`: the node refuses to start without it.
+
+Without `--cluster-identity`, a node that holds no cluster state accepts the first
+cluster that admits it, logs `this node joined cluster SHA256:... and is bound to it:
+it refuses any other cluster from now on`, and records the identity in the file
+`cluster.identity` in its ring directory (`<data dir>/ring/`). From then on it refuses
+any other cluster.
+
+**Without `--cluster-identity`, whoever reaches the new node's internode port first binds it.** Any process that can connect to that port and presents a self-consistent ledger of its own (one it minted itself) is accepted as the node's cluster, and the node then refuses your real cluster. On any network you do not fully control, start a joining node with `--cluster-identity`.
+
+A node is no longer started with its peers' keys: `hash_ring.seed_fingerprints` and
+`HOARDDB_SEED_FINGERPRINTS` are removed, and a start that sets either is refused.
+
+## 2. Read the new node's key id
+
+The node prints its key id on every start, on the `entry-ring node open` line, in
+the `key_id` field, together with the cluster's identity (`cluster_identity`):
 
 ```bash
 hoarddb-server 2>&1 | grep 'entry-ring node open'
 ```
 
 ```
-{"level":"INFO","msg":"entry-ring node open","id":"node-d","data_addr":"192.0.2.4:4433","mode":"join","fingerprint":"SHA256:9f2c…","dir":"data/ring"}
+{"level":"INFO","msg":"entry-ring node open","id":"node-d","key_id":"SHA256:9f2c4e71b0a83d56c2f19e8a7d3b6c05e4f1a2b9c8d7e6f5a4b3c2d1e0f9a8b7","cluster_identity":"SHA256:41ab…","data_addr":"192.0.2.4:4433","mode":"join","dir":"data/ring"}
 ```
 
-Copy the whole `SHA256:<64 hex>` value. The key is created on the node's first
-start and lives in `<data dir>/keys`; it does not change on a restart.
+Copy the whole `SHA256:<64 hex>` value of `key_id`. A node that no cluster has
+joined yet prints `none yet (waiting to be joined: run 'join <node>@<host:port> --key-id <key id>' on a member, with this node's key_id)`
+in `cluster_identity`. The key is created on the node's first start and lives in
+`<data dir>/keys`; it does not change on a restart.
 
-## 2. Add the Nth node
+## 3. Join
 
-1. **Start the new node pinning every node that exists.** List every existing node
-   in `HOARDDB_SEED_NODES` as `<node-id>@<address>`, and pin every one of them in
-   `HOARDDB_SEED_FINGERPRINTS` as `<node-id>=SHA256:<64 hex>`. Do not list the new
-   node itself.
+On any member, with the address the new node advertises
+(`HOARDDB_CLUSTER_ADVERTISE`, else `HOARDDB_CLUSTER_LISTEN`) and the key id of step 2:
 
-   ```bash
-   HOARDDB_NODE_ID=node-d \
-   HOARDDB_CLUSTER_ENABLED=true \
-   HOARDDB_CLUSTER_LISTEN=192.0.2.4:4433 \
-   HOARDDB_SEED_NODES=node-a@192.0.2.1:4433,node-b@192.0.2.2:4433,node-c@192.0.2.3:4433 \
-   HOARDDB_SEED_FINGERPRINTS=node-a=SHA256:<a's hex>,node-b=SHA256:<b's hex>,node-c=SHA256:<c's hex> \
-   hoarddb-server
-   ```
+```
+[h]oardDB> join node-d@192.0.2.4:4433 --key-id SHA256:9f2c4e71b0a83d56c2f19e8a7d3b6c05e4f1a2b9c8d7e6f5a4b3c2d1e0f9a8b7
+```
 
-   The node waits to be joined. It logs `this node holds no cluster state, so it
-   serves its peers only once a member admits it`, which is the expected state here,
-   and prints its own fingerprint (step 1). The `join` of step 3 is what admits it;
-   until then it refuses every member's connection except the identity request. If the listen address is `0.0.0.0` or `[::]`, also set
-   `HOARDDB_CLUSTER_ADVERTISE=192.0.2.4:4433`: the node refuses to start without it.
+```
+Added node-d@192.0.2.4:4433 as a member: joining (not a voter: the cluster already has its 3 voters) (epoch 4)
+```
 
-   Why every existing node, not just one: the cluster's Raft leader dials the new
-   node during the join, and the leader can be any member. A node accepts a
-   connection only from a key it has pinned, so a new node that pinned only
-   `node-a` refuses the leader when the leader is `node-b`, and the join cannot
-   complete.
+The statement is forwarded to the leader. The leader dials the new node, pushes it
+the cluster's trust ledger (the anchor-signed founding record and every admission
+since), the new node verifies it, and the leader commits the node only if it
+answered with that key. It then activates the node once it holds its slots. No
+member needs a change or a restart. A cluster has
+`cluster.voters` voters (3 by default, witnesses included). Whether a new data node
+votes depends on the count it would make. When it fills a free voter slot and the count
+becomes odd (2 to 3 voters, 4 to 5 with `cluster.voters: 5`), it votes at once. When the
+count would become even (1 to 2, or 3 to 4 with `cluster.voters: 5`), it waits until it is
+`active`, that is until it holds its pairs, and the leader then gives it its vote without
+a command: until then a node that is still copying cannot hold up the old members' majority, and the line
+says `joining, and it votes once it is active`. A witness votes at once, and so does a node that
+replaces a lost voter with `replace-node`. Here all three slots are taken, so `node-d` is a
+member that does not vote for now. The count decides only at admission: after that, a member
+that is active and has no vote is given one by the leader whenever a voter slot is free
+under `cluster.voters` and the member answers, whatever the count has become. `promote node-d`
+does the same by hand, and freeing a slot needs `leave` or `remove-node`, which this build does
+not have. If you raise `cluster.voters` from 3 to 5 and restart, one member without a vote is
+given one for each slot that is now free. Running `join` again is safe: it commits nothing, and answers the same first sentence (on a
+cluster that holds data its ready count is the current one).
 
-2. **Pin the new node on every existing member, one at a time.** Add
-   `node-d=SHA256:<d's hex>` to `HOARDDB_SEED_FINGERPRINTS` (or `hash_ring.seed_fingerprints`)
-   on `node-a`, then restart it. A node reads its pinned keys only when it starts;
-   there is no reload. Do not touch `HOARDDB_SEED_NODES` on the members. Restart
-   them **one at a time**: connect to the restarted member, run `nodes`, and
-   continue only when it is listed again. Restarting two members of a three-voter
-   cluster at once loses the majority until one is back.
+On a cluster that holds data the line goes on to say how many pairs the new node will hold (one database at replication factor 2 and a fourth node: about half of its 8,192 slots, so 4,096 here):
 
-3. **Join.** On any member, with the address the new node advertises
-   (`HOARDDB_CLUSTER_ADVERTISE`, else `HOARDDB_CLUSTER_LISTEN`):
+```
+Added node-d@192.0.2.4:4433 as a member: joining (not a voter: the cluster already has its 3 voters) (epoch 4). It will hold 4096 pairs (0 ready now) and is active when it holds them all. Run 'status seeding' on node-d to follow it; this version has no cancel
+```
 
-   ```
-   [h]oardDB> join node-d@192.0.2.4:4433
-   ```
-
-   ```
-   Added node-d@192.0.2.4:4433 as a member: joining (not a voter: the cluster already has its 3 voters) (epoch 4)
-   ```
-
-   The statement is forwarded to the leader, which asks the new node who it is,
-   adds it, and activates it once it holds its slots. A cluster has
-   `cluster.voters` voters (3 by default, witnesses included). A node that joins
-   while a slot is free votes at once; here all three are taken, so `node-d` is a
-   member that does not vote. `promote node-d` gives it a vote only after a slot is
-   free, and freeing one needs `leave` or `remove-node`, which this build does not
-   have. Running `join` again answers the same line, so it is safe to repeat.
-   `nodes` lists the members.
+**Following it.** `status seeding` on `node-d` lists each pair it still pulls and why it waits. On any
+member, the health answer's `membership_facts` says `node-d is joining: ... (N of M pairs ready)`,
+read from what the members have reported; the count moves as pairs finish. When every pair is ready
+the leader activates `node-d` and `nodes` lists it `active`; the old holders then drop their copies of
+the pairs that moved, which `status seeding` shows as `retired` and then gone. If a member that is copying pairs stops, the
+members it copied from keep its place for `replication.seed_resume_hold_seconds` (300 by default) so
+it can resume, and while its places fill them (`replication.incoming_seeds_max`, 4 by default) a
+source answers the new node `SEED_BUSY` and the new node asks again every second: the join waits, it
+does not fail, and `status seeding` on `node-d` shows the reason and the longest wait (the time left of the oldest place's hold, up to 300 s by default; a place frees sooner when its holder finishes or comes back). `nodes` shows whether a member is down. **One join at a time while data moves:** a second `join` while another node is still copying its pairs
+is refused (`cannot join node-e@...: node-d is still seeding, with 120 of its 4096 pairs ready, and one join runs at a
+time while data moves`), and nothing is changed. Follow the first with `status seeding` on it, and run the second
+`join` when it is active. Running the same `join` again for the node already joining is safe. `nodes` lists the members that serve.
 
 ## If a member's key changes
 
-Each node's key is its identity, and the others hold its fingerprint in their
-configuration. A node started on a **fresh data directory** (or with
-`keys/server.key` moved away) generates a new key, and the other members refuse
-it: they are pinned to the old one. Two ways out:
-
-- **Restore the old key.** Put `keys/server.key` and `keys/server.crt` back from a
-  backup of that node's data directory and restart it. Nothing else changes.
-  Back these two files up when you create a node.
-- **Accept the new key.** Replace (do not add) the `<node-id>=SHA256:` entry with
-  the new fingerprint on every other member, one restart at a time, and wait until
-  `nodes` lists each one again before the next: with one voter of three already
-  down, a second restarted voter pauses writes and DDL until it is back. Two entries
-  for one id stop the start with `pins <id> to two keys`. A node that lost its whole
-  data directory has also lost its data: once the members trust its new key, bring
-  it back as [If a member lost its data](#if-a-member-lost-its-data) says.
+Each node's key is its identity, and the cluster records it in the node's member
+row. A node started on a **fresh data directory** (or with `keys/server.key` moved
+away) generates a new key, and the other members refuse it: the cluster recorded the
+old one. Put `keys/server.key` and `keys/server.crt` back from a backup of that
+node's data directory and restart it. Nothing else changes. Back these two files up
+when you create a node. A node that lost its whole data directory has also lost its
+data; [If a member lost its data](#if-a-member-lost-its-data) says how to bring it
+back.
 
 ## If a member lost its data
 
@@ -114,7 +150,7 @@ steps use `node-c` at `192.0.2.3:4433`.
 
 1. **Stop the node and move its ring directory aside.** Keep the directory you
    moved: it may hold the only copy of some data. Keep `<data dir>/keys`: its key is
-   what the other members trust, so no pin changes on any member.
+   what the cluster recorded for it, so nothing changes on any member.
 
    ```bash
    mv <data dir>/ring <data dir>/ring.lost
@@ -135,10 +171,11 @@ steps use `node-c` at `192.0.2.3:4433`.
 3. **Wait until `nodes` shows it down** (or dead) on any other member. Until then
    the cluster still counts it as active, and the statement is refused.
 
-4. **Run `replace-node` on any member**, with the node's own id and address:
+4. **Run `replace-node` on any member**, with the node's own id and address and the
+   key id it printed on its start-up line (`key_id`); without `--key-id` the statement is refused:
 
    ```
-   [h]oardDB> replace-node node-c --with node-c@192.0.2.3:4433
+   [h]oardDB> replace-node node-c --with node-c@192.0.2.3:4433 --key-id SHA256:c3d14e71b0a83d56c2f19e8a7d3b6c05e4f1a2b9c8d7e6f5a4b3c2d1e0f9a8b7
    ```
 
    ```
@@ -171,12 +208,18 @@ replace-node node-c would leave 2731 pairs of database "cache" (replication fact
 
 Putting the moved directory back and restarting the node keeps that data. If it is
 gone, add `--accept-loss`: the node is brought back with those pairs empty, and the
-documents that were only on it are lost. The line it answers ends with how many
-pairs it gave up (`It accepted the loss of <n> pairs in <k> database(s), which only
-node-c held.`), and the leader logs the same.
+documents that were only on it are lost. A bucket's index entry (the document that
+maps its id to its name) is derived from the bucket's declaration, so the cluster
+rebuilds one lost with the node. A bucket whose declaration was on the replaced node
+is not recovered: `show buckets` does not list it, and its slot's pairs stay held. To
+recover that case, dump what is readable with `hoarddb dump --out app.hoarddump`,
+create the database again at the replication factor you want, and restore with
+`hoarddb restore app.hoarddump`. The line it answers ends with how many pairs it gave
+up (`It accepted the loss of <n> pairs in <k> database(s), which only node-c held.`),
+and the leader logs the same.
 
 ```
-[h]oardDB> replace-node node-c --with node-c@192.0.2.3:4433 --accept-loss
+[h]oardDB> replace-node node-c --with node-c@192.0.2.3:4433 --key-id SHA256:c3d14e71b0a83d56c2f19e8a7d3b6c05e4f1a2b9c8d7e6f5a4b3c2d1e0f9a8b7 --accept-loss
 ```
 
 `replace-node` needs a leader, so a majority of the voters must be up. In a cluster
@@ -252,22 +295,23 @@ not removed from the membership. Plan the cluster's size before you create data.
 
 | You see | It means | Fix |
 | --- | --- | --- |
-| `no fingerprint is pinned for seed "node-b", so the peer listener cannot tell its key from a stranger's` (at start) | The node lists a seed with no pin | Add `node-b=SHA256:<hex>` to `HOARDDB_SEED_FINGERPRINTS` on this node and on `node-b`, restart both |
 | `seed "..." names no node id` (at start) | A seed written as `host:port` | Write it `<node-id>@host:port` on every node |
 | `cluster.advertise is not set, and the peer listener binds "0.0.0.0:4433", a wildcard address` (at start), or `this node's cluster address is "...", a wildcard that peers cannot dial` | Peers cannot dial a wildcard | Set `HOARDDB_CLUSTER_ADVERTISE=<this node's address>:<port>` and restart |
-| `hash_ring.seed_fingerprints pins node-b to two keys` or `pins SHA256:... to both ... and ...` (at start) | Two keys for one id, or one key for two ids | Keep the entry that node prints on its `entry-ring node open` line |
 | `hash_ring.seed_nodes lists this node (...) at ..., but this node's address is ...` (at start) | The seed list gives this node another address | Write the seed with the address in `cluster.advertise`, else `cluster.listen` |
-| `cannot join node-d@...: no fingerprint is pinned for node-d` | The member you ran `join` on (or the leader) has no pin for the new node | Step 2 on that member, restart it, retry |
-| `cannot join node-d@...: ... did not answer the identity request (...)` | The new node is down, unreachable, or refused this member's key because it did not pin it. This is the symptom of a new node that pinned only some members | Check it is running with `cluster.enabled: true`; make sure it pins **every** existing node (step 1); restart it with the full lists, retry |
-| `cannot join node-d@...: node-d advertises <addr> (cluster.advertise, else cluster.listen)` | You typed another address than the node advertises | Run `join node-d@<addr>` with the address named, or set `cluster.advertise` on it |
+| `cannot join node-d@...: ... did not answer the identity request (...)` | The new node is down, unreachable, or refused the leader's connection | Check it is running with `cluster.enabled: true` and that the address is the one it advertises; retry |
+| `cannot join node-d@...: node-d advertises <addr> (cluster.advertise, else cluster.listen)` | You typed another address than the node advertises | Run `join node-d@<addr> --key-id <key id>` with the address named, or set `cluster.advertise` on it |
 | `cannot join ...: <addr> is a loopback or link-local address` | The new node listens on `127.0.0.1` while another member is on another machine | Set `HOARDDB_LISTEN` and, for a wildcard, `HOARDDB_CLUSTER_ADVERTISE` to its real address, restart, retry |
-| `cannot join ...: it has bootstrapped a cluster of its own` | The new node started with no seeds and made its own cluster | Stop it, start it on a fresh data directory with `HOARDDB_SEED_NODES` naming this cluster |
-| `cannot join ...: the node at <addr> presented the key pinned under node-d but says it is <other>` | One id pinned to another node's key | Correct `node-d=SHA256:<hex>` to the key node-d itself prints, on this node and on node-d, restart, retry |
+| `cannot join ...: it has bootstrapped a cluster of its own` | The new node started with no seeds and made its own cluster, or another node reached it before the join and left it a Raft term | Stop it, start it on a fresh data directory with `HOARDDB_SEED_NODES` naming this cluster |
+| `cannot join <node>@<addr>: it holds Raft state of this cluster but has no row in it` | The node is not a member, yet its data directory already holds Raft state this cluster does not vouch for: it may be left from a join that did not finish, or sent by a removed member. Nothing was changed | Stop it, move its data directory (`HOARDDB_DATA_DIR`) aside, start it on an empty one, then run `join <node>@<addr> --key-id <key id>` with the `key_id` on its new start-up line |
 | `cannot join node-d@...: node node-d runs build <build>, which supports cluster versions <a> to <b>, and this cluster runs version <V>` | The new node's build is not the cluster's: older, newer, or one from before the version check (`which sends no state version`) | Run `hoarddb-server -v` on a cluster member and on `node-d`, start `node-d` on the member's build (or the release the text names), then `join node-d@<addr>` again. Nothing was added |
-| `cannot join ...: this cluster holds database "..."` | `join` is refused while a database exists | Form the cluster before `create database` |
-| `... is not in this node's pinned fingerprints; add it to seed_fingerprints` (a node refusing a connection) | A node presented a key this node has not pinned | Pin it here (step 2) and restart |
+| `cannot join <node>@<addr>: <other> is still seeding, with <k> of its <n> pairs ready, and one join runs at a time while data moves` | Another node is still copying its pairs | Run `status seeding` on `<other>`, and when it is active run the `join` again |
+| `cannot join <node>@<addr>: database "<db>" keeps one copy of each document (replication factor 1) ...` | A database with one copy cannot hand its only copy of a slot to a joining node, so every slot that moved would stop answering. Nothing was changed | In this build a database's copies cannot be raised (`alter database` is not available, and the message says so). Form the cluster with at least 3 nodes and create its databases with `{ replication_factor: 2 }`, or wait for a later build |
+| `join <node>@<addr> needs --key-id: the key id <node> printed on its start-up line ...` | The statement has no `--key-id`. Nothing was changed | Run `join <node>@<addr> --key-id <key id>` with the `key_id` the new node printed (step 2) |
+| `cannot join <node>@<addr>: the node that answered there holds key <answered>, and the join names --key-id <keyid>` | The key id you typed is not the key the node at that address answered with. Nothing was changed | If `<answered>` is the `key_id` the node printed, run `join <node>@<addr> --key-id <answered>`; if it is not, another node answers at that address |
+| `hash_ring.seed_fingerprints (HOARDDB_SEED_FINGERPRINTS) is set, and a node is no longer started with its peers' keys` (at start) | The old setting is still in the configuration file or the environment | Remove `seed_fingerprints` from the configuration file, unset `HOARDDB_SEED_FINGERPRINTS`, restart the node, then join it as steps 1 to 3 say |
+| `refused <member>: it asked node <node> to join cluster SHA256:..., and <node> is bound to cluster SHA256:... by ...` (the node refusing another cluster's join) | The node is bound to the cluster it first joined, or to the identity it was started with, and a member of another cluster tried to join it | Stop the node, move its data directory aside (keep it) and start it again on an empty one |
+| `node <node> was started with --cluster-identity SHA256:..., and ... binds it to cluster SHA256:...` (at start) | `--cluster-identity` (or `HOARDDB_CLUSTER_IDENTITY`, `cluster.identity`) differs from the identity the node is bound to or from its own log | Start it with the identity the message names as its own, or on an empty data directory to join the cluster you meant |
 | `... presented SHA256:..., but member "node-b" is pinned to SHA256:...: another member's key at this address is refused` | A member's key changed, or the address now belongs to another node | [If a member's key changes](#if-a-members-key-changes) |
-| `no fingerprint is pinned for member "node-b", so a dial to ... cannot be verified` | A member joined whose pin this node never got | Add `node-b=SHA256:<hex>` and restart this node |
 | `... is not available yet` (`leave`, `remove-node`) | Not available yet | See [Removing a node](#removing-a-node) |
 | `node node-c is active at epoch <e>, and replace-node gives the identity of a node that is down or dead to a new process` | The cluster has not seen the node down yet, or it is still running | Stop it if it runs, wait until `nodes` shows it down, run `replace-node` again |
 | `cannot replace node-c at <typed>: this release replaces a node at its own address, <addr>` | You typed another address than the member's | Start the node at `<addr>` and run `replace-node node-c --with node-c@<addr>` |
@@ -275,11 +319,11 @@ not removed from the membership. Plan the cluster's size before you create data.
 | `cannot replace node-c: the node at <addr> holds cluster state, so it did not lose its data` | The node restarted on its own `ring` directory | Nothing to replace: it rejoins by itself; `nodes` shows it active again |
 | `cannot replace node-c: <addr> did not answer the identity request` | The node is not running, or not at that address | Start it as [If a member lost its data](#if-a-member-lost-its-data) step 2 says, retry |
 | `replace-node node-c: node-c is committed joining, and ... did not finish` | The statement was cut short after its first change | Run the same `replace-node` again: it finishes it |
-| `this node holds no cluster state, so it serves its peers only once a member admits it` (at start), or `refused <peer> on the raft channel: this node holds no cluster state and no member has admitted it` (in its log) | The node started with no cluster state and no member has joined it yet | A new node: run `join <node>@<addr>` on any member (step 3). A member that lost its data: [If a member lost its data](#if-a-member-lost-its-data) |
+| `this node holds no cluster state, so it serves its peers only once a member admits it` (at start), or `refused <peer> on the raft channel: this node holds no cluster state and no member has admitted it` (in its log) | The node started with no cluster state and no member has joined it yet | A new node: run `join <node>@<addr> --key-id <key id>` on any member (step 3). A member that lost its data: [If a member lost its data](#if-a-member-lost-its-data) |
 
 ## A node on another build is refused
 
-Every node declares the cluster versions its build can run: `hoarddb-server -v` prints `state_level=<n> state_range=<min>-<max>`, and `status` prints the version the cluster runs as `Cluster version`. In this release every build prints `state_level=1 state_range=1-1`, so two nodes work together only when they print the same range. A node whose build cannot act at the cluster's version is refused:
+Every node declares the cluster versions its build can run: `hoarddb-server -v` prints `state_level=<n> state_range=<min>-<max>`, and `status` prints the version the cluster runs as `Cluster version`. In this release every build prints `state_level=6 state_range=6-6`, so two nodes work together only when they print the same range. A node whose build cannot act at the cluster's version is refused:
 
 - **When you add it.** `join` stops before anything is registered, with `cannot join <node>@<addr>: node <node> runs build ..., and this cluster runs version <V> ...`. Start the new node on the build the cluster runs, or upgrade it to the release the line names, and run `join` again. Nothing was changed. A node on a **newer** build is refused too: a newer build cannot join an older cluster until the cluster is upgraded, so use the build the cluster runs or upgrade every member first.
 - **When a member comes back on another build.** Every member refuses its connections and logs `refused <channel> connection from node "<node>": it speaks state versions ...` once a minute. `status` lists it under `Refused peers`. Start the node on the cluster's build. A member whose own build is the older one logs `refused <channel> connection from node "<node>": it writes cluster version <w>, above the highest this build runs (<max>)` instead: the line says how to tell which side to fix. If `status` against `<node>` prints `Cluster version: <w>`, upgrade the refusing member; if the cluster still runs the refusing member's version, start `<node>` on a build whose `state_range` includes it. When a node closes the connection right after the handshake and says nothing, the members log `peer <node> closed the connection right after the handshake: it may run another build`.
@@ -328,9 +372,10 @@ The `status` command says which: `Serving: replaying its log` while the log is a
 
 ## Why it works this way
 
-Every member checks every connection against the fingerprints it has pinned before
+Every member checks every connection against the keys the cluster recorded before
 a byte is read: a connection from a key it does not know is refused during the TLS
-handshake, and a dial to a member must find exactly the key pinned under that
+handshake, and a dial to a member must find exactly the key recorded under that
 member's id. There is no trust on first use, so a stranger who reaches a peer port
-learns nothing and can join nothing. The cost is the one you just paid: adding a
-node touches the configuration of every member.
+learns nothing and can join nothing. A node joins on the key id you name in `join`,
+and the members learn its key from the committed member row, so adding a node
+touches no member's configuration.

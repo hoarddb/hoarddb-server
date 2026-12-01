@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/ed25519"
 	entropy "crypto/rand"
 	"encoding/binary"
 	"errors"
@@ -26,6 +27,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/namepolicy"
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/store"
+	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // NodeConfig opens one node. Only Dir is required.
@@ -34,6 +36,15 @@ type NodeConfig struct {
 	Dir string
 	// NodeID is the node's name in the ring; empty takes "n1".
 	NodeID string
+	// NodeKey is the node's own ed25519 key, the one its serving certificate carries. The cluster
+	// commits its public half as this node's key, and the node signs with it when it leads. A
+	// server always sets it. Nil mints a key that lives as long as the process: enough for a node
+	// that never has a peer (a test), and refused for a networked node, whose peers verify its
+	// connections against the key it committed.
+	NodeKey ed25519.PrivateKey
+	// Anchor keeps the cluster's anchor key when this node founds a cluster. A server always sets
+	// it; nil keeps the key nowhere, so a cluster founded that way can never be force-recovered.
+	Anchor cluster.AnchorStore
 	// DedupeWindow is replication.dedupe_window in applied records; 0 takes 8192.
 	DedupeWindow uint64
 	// GuardObserved, when set, is called once per guarded update or delete the node orders,
@@ -43,6 +54,10 @@ type NodeConfig struct {
 	// pending list to drain, with how long it waited; the server counts them. It names no document
 	// or bucket and must not block.
 	DrainObserved func(waited time.Duration)
+	// StoreManyObserved, when set, is called once per push many or put many this node applies as
+	// owner, with the verb and its element count; the server counts them (GAP-47 §11). A deduped
+	// retry and a refusal are not counted. It names no document or bucket and must not block.
+	StoreManyObserved func(verb byte, elements int)
 	// ReplWindow is replication.repl_window: the frames a copy may hold unacknowledged
 	// before the owner stops shipping to it; 0 takes 64.
 	ReplWindow int
@@ -52,6 +67,10 @@ type NodeConfig struct {
 	// (storage.badger_block_cache_mb, storage.badger_index_cache_mb); 0 takes the store's
 	// defaults of 128 and 64.
 	BlockCacheMB, IndexCacheMB int
+	// DocumentCacheMB is storage.document_cache_mb: the budget of the decoded document read
+	// cache in megabytes. 0 builds no cache, no observer and no per-read work; the server
+	// refuses 1 to 7 (config.validate), the node takes any positive number.
+	DocumentCacheMB int
 	// TableSync is how Badger makes a new table file durable: storage.TableSyncMsync or
 	// storage.TableSyncStepwise (storage.badger_table_sync). Empty takes msync, the safe
 	// default; a benchmark sets it explicitly and records it.
@@ -99,6 +118,26 @@ type NodeConfig struct {
 	NearestMaxElements int
 }
 
+// DocumentCacheStats is a reading of a node's document read cache: node-wide counters since the
+// node opened, and the entries, charged bytes and budget it holds now. It names no bucket.
+type DocumentCacheStats struct {
+	Hits, Misses, FillsRefused, Invalidations, Downgrades, Evictions uint64
+	Bytes, Entries, Budget                                           int64
+}
+
+// DocumentCacheStats reads the document cache's counters, and reports false when the node was
+// opened with no budget and so has none.
+func (n *Node) DocumentCacheStats() (DocumentCacheStats, bool) {
+	if n.docCache == nil {
+		return DocumentCacheStats{}, false
+	}
+	stats := n.docCache.stats()
+	return DocumentCacheStats{
+		Hits: stats.hits, Misses: stats.misses, FillsRefused: stats.fillsRefused, Invalidations: stats.invalidations,
+		Downgrades: stats.downgrades, Evictions: stats.evictions, Bytes: stats.bytes, Entries: stats.entries, Budget: stats.budget,
+	}, true
+}
+
 // Field declares one field of a bucket: a name and a type word (string, int, fifoStore, ...).
 type Field struct {
 	Name string
@@ -127,6 +166,7 @@ type Node struct {
 	cfg         NodeConfig
 	raft        *cluster.Raft
 	kv          *storage.BadgerKV
+	docCache    *docCache // nil when DocumentCacheMB is 0; the observer of kv when set
 	wal         *storage.WAL
 	pairs       *cluster.PairSet
 	bumps       *cluster.BumpApplier
@@ -142,6 +182,7 @@ type Node struct {
 	dropper     *DropBucket
 	coord       *Coordinator
 	own         *PairOwnership
+	progress    joinerProgressCache // pairs-ready counts per state_seq (membership_facts.go)
 	// restarted is true when a previous process of this node had joined a cluster (BUG-0743).
 	restarted bool
 	tail      *TailScanner
@@ -153,6 +194,11 @@ type Node struct {
 	lease ServeChecker
 	// cl holds what a networked node has beyond a one-voter one; nil for a one-voter node.
 	cl *clusterParts
+	// reverseSeen rate-limits ensureReverseForCatchUp (BUG-0938).
+	reverseSeen reverseSeen
+	// peerLookups rate-limits fillFromPeerStores; reverseReport rate-limits the repair's reports.
+	peerLookups   reverseSeen
+	reverseReport reverseReports
 	// incarnation is this process's incarnation, committed with its membership.
 	incarnation int64
 	// writes forwards a write this node may not order; nil for a one-voter node.
@@ -235,6 +281,16 @@ func OpenNode(ctx context.Context, cfg NodeConfig) (*Node, error) {
 		var refusal *RingFormatRefusal
 		if errors.As(err, &refusal) {
 			refusal.Member = cfg.Cluster != nil
+			// A format above this build's was written by a later release. When the directory's
+			// cluster version is above this build's too, a later release finalized it (its finalize
+			// raises CLUSTER_VERSION, then FORMAT): the cluster version's text names the build to
+			// start, where the format text would advise an empty directory (rolling-upgrades
+			// contract G4). An older format keeps the format text, which decides everything else.
+			if refusal.newerThanThisBuild() {
+				if versionErr := cluster.CheckDataDirClusterVersion(cfg.Dir, declaredRange(cfg.Cluster)); versionErr != nil {
+					return nil, fmt.Errorf("refusing the data directory: %w", versionErr)
+				}
+			}
 		}
 		return nil, fmt.Errorf("refusing the ring directory: %w", err)
 	}
@@ -284,6 +340,21 @@ func HoldAppliesForTest(gate func(node string, kind byte)) {
 
 func (n *Node) open(ctx context.Context) error {
 	var err error
+	// The peer network comes first: the caller bound the internode listener before OpenNode, and a
+	// peer that dials it while the store opens is answered "still opening; retry shortly" by the
+	// handlers' own guard, where it used to wait with no answer (BUG-0912). Raft listens on the
+	// network's channel, so it must exist before openRaft.
+	if n.cfg.Cluster != nil {
+		if err := n.peerNet(); err != nil {
+			return err
+		}
+		// Until Raft opens the TLS layer knows no key but this node's, so it takes any key: the
+		// leader of a join, or of a restarted member, must reach the identity channel to be told
+		// "still opening" (openingAnswer). Every channel's admission drops what it cannot verify.
+		if bind := n.cl.opts.BindTrust; bind != nil {
+			bind(func(string) (string, bool) { return "", false }, func(string) bool { return false }, func() bool { return true })
+		}
+	}
 	if beforeStoreOpen != nil {
 		beforeStoreOpen(n.cfg.Dir)
 	}
@@ -301,6 +372,12 @@ func (n *Node) open(ctx context.Context) error {
 	// The store's runtime refusals (a damaged read, a write stalled behind a damaged table) end in
 	// this node's advice, not the legacy store's (review R2 F-4).
 	n.kv.SetRepairAdvice(n.ringAdvice())
+	// The cache and its observer are built in one place and before any other use of the store:
+	// a cache the store does not tell of its commits serves stale documents (read-cache spec §3).
+	if n.cfg.DocumentCacheMB > 0 {
+		n.docCache = newDocCache(int64(n.cfg.DocumentCacheMB) << 20)
+		n.kv.SetCommitObserver(n.docCache)
+	}
 	if n.wal == nil { // the first-start check may have opened it already
 		if err := n.openLog(); err != nil {
 			return err
@@ -308,11 +385,6 @@ func (n *Node) open(ctx context.Context) error {
 	}
 	// Before wire: wire builds the advancers, and one built with no tracker would register nothing.
 	n.floor = newLogFloor(n.wal)
-	if n.cfg.Cluster != nil {
-		if err := n.peerNet(); err != nil {
-			return err
-		}
-	}
 	if err := n.openRaft(); err != nil {
 		return err
 	}
@@ -631,8 +703,18 @@ func (n *Node) waitBootReplay(ctx context.Context, pace time.Duration, seq int64
 const bootReplayPoll = 25 * time.Millisecond
 
 func (n *Node) openRaft() error {
+	nodeKey := n.cfg.NodeKey
+	if nodeKey == nil {
+		if n.cl != nil && !n.cl.opts.InsecureTestOnly {
+			return errors.New("a networked node needs NodeConfig.NodeKey, its own ed25519 key: the cluster commits its public half, and every peer verifies this node's connections against it. Pass the key of the node's serving certificate")
+		}
+		var err error
+		if _, nodeKey, err = ed25519.GenerateKey(entropy.Reader); err != nil {
+			return fmt.Errorf("minting a key for a node opened without one: %w", err)
+		}
+	}
 	raftConfig := cluster.RaftConfig{
-		NodeID: n.cfg.NodeID, Dir: n.cfg.Dir, Incarnation: n.incarnation, Bootstrap: true,
+		NodeID: n.cfg.NodeID, Dir: n.cfg.Dir, Incarnation: n.incarnation, Bootstrap: true, NodeKey: nodeKey, Anchor: n.cfg.Anchor,
 		HeartbeatTimeout: 200 * time.Millisecond, ElectionTimeout: 200 * time.Millisecond, LeaderLease: 100 * time.Millisecond,
 		Schema: schemaPublisher{bumps: n.bumps, pairs: n.pairs, retire: n.retire},
 	}
@@ -657,7 +739,10 @@ func (n *Node) openRaft() error {
 			id := n.cfg.NodeID
 			raftConfig.ApplyGate = func(kind byte) { held(id, kind) }
 		}
-		raftConfig.PeerFingerprint = n.cl.opts.Fingerprints
+		raftConfig.VerifyKeys = !n.cl.opts.InsecureTestOnly
+		raftConfig.ClusterIdentity, raftConfig.OnBound = n.cl.opts.ClusterIdentity, n.cl.opts.OnBound
+		raftConfig.AskVoteSignature = n.askVoteSignature
+		raftConfig.BeforeRegisterMember = n.cl.opts.BeforeJoinerRegistration
 		raftConfig.StateRange = n.cl.opts.StateRange
 		raftConfig.Limits = n.cl.opts.Limits.raft()
 		raftConfig.Logger = n.cl.opts.RaftLogger
@@ -677,6 +762,9 @@ func (n *Node) openRaft() error {
 	n.raft = raft
 	if n.cl != nil && err == nil {
 		n.cl.rf.Store(raft)
+		if bind := n.cl.opts.BindTrust; bind != nil {
+			bind(raft.KeyOf, raft.KnownKey, raft.Receptive)
+		}
 	}
 	if err != nil {
 		return errors.Join(fmt.Errorf("opening the cluster state in %s: %w", n.cfg.Dir, err), listener.Close())
@@ -690,7 +778,10 @@ func (n *Node) wire() error {
 	window := machine.WindowConfig{Window: n.cfg.DedupeWindow, MaxResult: maxResultBytes}
 	n.dedupe = NewDedupeSweeper(n.kv, n.pairs, window)
 	n.dedupe.advice = n.ringAdvice()
-	n.pairs.OnDrop(n.dedupe.Forget)
+	n.pairs.OnDrop(func(slot uint16, db uint64) {
+		n.dedupe.Forget(slot, db)
+		n.own.Forget(slot, db) // n.own is set below; a pair is dropped only by a reconcile pass, after wire (BUG-0974)
+	})
 	n.expiry = NewExpirySweeper(n.kv, n, nil).WithPairLock(heldPairLock(n.pairs)).WithExpiryTable(n.expiryTable)
 	applier := NewDocumentApplier(n.kv, nil).WithFieldEngines(declaredEngines{node: n}).WithResultCap(maxResultBytes)
 	if n.cl != nil {
@@ -723,16 +814,16 @@ func (n *Node) wire() error {
 		Topology: topology, Pairs: n.pairs, Log: n.logFor(), KV: n.kv, Applier: applier, Clock: bootclock.New(),
 		Lease: lease, Dedupe: NewKVDedupeReader(n.kv), Schema: schema, Replication: peers.replication,
 		WCTimeout: n.wcTimeout(), DedupeWindow: window, NotReady: peers.notReady, Advancer: peers.advancer, Settled: n.handoffApplied,
-		GuardObserved: n.cfg.GuardObserved, DrainObserved: n.cfg.DrainObserved, Floor: n.floor,
+		GuardObserved: n.cfg.GuardObserved, DrainObserved: n.cfg.DrainObserved, StoreManyObserved: n.cfg.StoreManyObserved, Floor: n.floor,
 	})
 	gate := NewReadGate(ReadGateConfig{
 		Topology: topology, Pairs: n.pairs, Clock: bootclock.New(), Lease: lease, Schema: schema, Slots: peers.slots, Settled: n.handoffApplied,
-		Undecided: n.undecidedCause,
+		Undecided: n.undecidedCause, Demand: n.handoff.Demand,
 	})
 	n.reader = NewReader(ReaderConfig{
 		Gate: gate, KV: n.kv, Holder: n.handoff, PeerReachable: peers.reachable,
 		Forward: peers.reads, Self: n.cfg.NodeID, NearestMaxElements: n.cfg.NearestMaxElements,
-		StaleReads: n.topology.StaleReads, CorruptKeyAdvice: n.ringAdvice(),
+		StaleReads: n.topology.StaleReads, CorruptKeyAdvice: n.ringAdvice(), DocCache: n.docCache,
 	})
 	n.scanner = NewSlotScanner(SlotScannerConfig{KV: n.kv, Topology: topology, Schema: schema, Gate: gate, CorruptKeyAdvice: n.ringAdvice()})
 	n.own = NewRestartedPairOwnership(n.pairs, PairOwnershipConfig{Restarted: n.restarted, Hold: n.holdRestarted, Settled: n.handoffSettled})
@@ -765,7 +856,7 @@ func (n *Node) newDropper() *DropBucket {
 // one bump, a sweep of every held pair, then the declaration and the reverse-index document.
 // It is safe to repeat; a repeat of an interrupted drop finishes it.
 func (n *Node) DropBucket(ctx context.Context, db, name string) error {
-	dbID, err := n.database(db)
+	dbID, err := n.database(ctx, db)
 	if err != nil {
 		return err
 	}
@@ -785,7 +876,7 @@ func (n *Node) StartDropBucket(ctx context.Context, db, name string) (uint64, er
 // StartDropBucketExpecting is StartDropBucket for a caller that knows the id of the bucket it
 // means; a bucket with another id is refused and left alone. Zero means any.
 func (n *Node) StartDropBucketExpecting(ctx context.Context, db, name string, expect uint64) (uint64, error) {
-	dbID, err := n.database(db)
+	dbID, err := n.database(ctx, db)
 	if err != nil {
 		return 0, err
 	}
@@ -842,6 +933,12 @@ type nodeSender struct{ node *Node }
 
 // Write implements Sender.
 func (s nodeSender) Write(ctx context.Context, req WriteRequest) (WriteAnswer, error) {
+	// Every write of the node passes here, before a slot is held or a position taken, so one
+	// bound covers insert, upsert, update, verbs and batches: an operation over the peer message
+	// bound can be neither forwarded nor replicated (BUG-0946).
+	if size := opPayloadBytes(req.Op); size > maxDocumentBytes {
+		return WriteAnswer{}, writeTooLarge(size)
+	}
 	n := s.node
 	n.own.Acquire(req.Slot, req.DBID)
 	answer, err := n.writer.Write(ctx, req)
@@ -874,8 +971,13 @@ func (s nodeSender) Write(ctx context.Context, req WriteRequest) (WriteAnswer, e
 		if answer.HoldCause == "" && n.pairs.Snapshot(req.Slot, req.DBID).Flags&flagBootReplay != 0 {
 			answer.HoldCause = bootReplayHoldCause
 		}
-		if answer.HoldCause == "" && n.pairs.Snapshot(req.Slot, req.DBID).Flags&flagReplayed == 0 {
-			answer.HoldCause = n.undecidedCause()
+		if answer.HoldCause == "" {
+			if pair := n.pairs.Snapshot(req.Slot, req.DBID); pair.Flags&flagReplayed == 0 {
+				answer.HoldCause = n.undecidedCause()
+				if answer.HoldCause == "" {
+					noteNotReplayed(req.Slot, req.DBID, pair)
+				}
+			}
 		}
 	}
 	if answer.ApplyFailure != nil {
@@ -1140,14 +1242,92 @@ func (n *Node) CreateDatabase(ctx context.Context, name string) (uint64, error) 
 	return uint64(id), nil
 }
 
-// database resolves a database name or says how to create it.
-func (n *Node) database(name string) (uint64, error) {
+// database resolves a database name or says how to create it. A create database is answered
+// when the leader has committed it and the member it ran on has applied it, so another member
+// can still be a commit behind (BUG-0964). When the name is missing on a member that is not
+// the leader, the member asks the leader how far it has applied and waits, up to the catch-up
+// cap, to get that far before it answers. A name nobody created finds the member already level
+// with the leader and is refused NOT_FOUND at once, after one control round trip. A member
+// that is still behind when the cap ends does not know whether the name exists, so it answers
+// UNAVAILABLE and says to run the statement again, never a NOT_FOUND that could contradict a
+// create that succeeded.
+func (n *Node) database(ctx context.Context, name string) (uint64, error) {
 	id, ok := n.topology.DatabaseID(name)
-	if !ok {
-		return 0, &cluster.Error{Code: cluster.CodeNotFound, Message: fmt.Sprintf(
-			"database %q not found. Run 'show databases' to list what exists, or 'create database %s' to create it", name, name)}
+	if ok {
+		return id, nil
 	}
-	return id, nil
+	behind := n.catchUpToLeader(ctx)
+	if id, ok = n.topology.DatabaseID(name); ok {
+		return id, nil
+	}
+	if behind {
+		return 0, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+			"database %q is not known on %s yet: this node is still applying commits the leader has made, so it cannot say whether the database exists. Nothing was written. Run the statement again in a moment; run 'nodes' if it keeps happening",
+			name, n.cfg.NodeID)}
+	}
+	return 0, &cluster.Error{Code: cluster.CodeNotFound, Message: fmt.Sprintf(
+		"database %q not found. Run 'show databases' to list what exists, or 'create database %s' to create it", name, name)}
+}
+
+// probeAskWait is the longest this member waits for one other member's answer to "how far have
+// you applied": a member silent for a second is not going to help within the cap.
+const probeAskWait = time.Second
+
+// catchUpToLeader waits for this member to apply what the cluster had applied when it was asked,
+// and reports true when it is still behind at the end. The whole of it, the questions and the
+// wait, shares ONE deadline, the catch-up cap (forwardCatchUpWait), so a black-holed leader and
+// slow peers cannot stretch a refusal past it. It reports false for a node that is the leader,
+// has no control channel (a single node), got no answer from anyone, or is level.
+func (n *Node) catchUpToLeader(ctx context.Context) (behind bool) {
+	if n.cl == nil || n.cl.ctrl == nil || n.raft.IsLeader() {
+		return false
+	}
+	catchUpCap := forwardCatchUpWait
+	if n.cl.forwardCatchUpCap > 0 {
+		catchUpCap = n.cl.forwardCatchUpCap
+	}
+	ctx, cancel := context.WithTimeout(ctx, catchUpCap)
+	defer cancel()
+	target := n.appliedElsewhere(ctx)
+	if uint64(n.raft.StateSeq()) >= target {
+		return false
+	}
+	return n.awaitSenderState(ctx, transport.Envelope{StateSeq: target})
+}
+
+// appliedElsewhere is the highest state_seq another member reports applied, within ctx's
+// deadline: the leader's when this node knows one, which is the committed state. A follower
+// whose leader frames are late (a lagging member) can have lost sight of the leader, and that
+// is exactly the member that needs the answer, so with no leader known, or none that answers,
+// it asks every other member in turn and takes the highest: a member that applied the create
+// proves it exists. Each question gets the time left, at most probeAskWait. Zero when nobody
+// answered.
+func (n *Node) appliedElsewhere(ctx context.Context) uint64 {
+	ask := func(member string) uint64 {
+		askCtx, cancel := context.WithTimeout(ctx, probeAskWait)
+		defer cancel()
+		seq, err := n.cl.ctrl.AppliedStateSeq(askCtx, member)
+		if err != nil {
+			return 0
+		}
+		return seq
+	}
+	leader := n.raft.Leader()
+	if leader != "" && leader != n.cfg.NodeID {
+		if seq := ask(leader); seq > 0 {
+			return seq
+		}
+	}
+	var highest uint64
+	for _, member := range n.raft.MemberIDs() {
+		if ctx.Err() != nil {
+			break
+		}
+		if member != n.cfg.NodeID && member != leader {
+			highest = max(highest, ask(member))
+		}
+	}
+	return highest
 }
 
 // CreateBucket declares bucket name in database db with the given fields and returns its
@@ -1171,7 +1351,7 @@ func (n *Node) CreateBucketWithAggregates(ctx context.Context, db, name string, 
 // CreateBucketDeclared is CreateBucket for a bucket that may declare expiry (spec), 'of'
 // references (on its fields) and maintained aggregates together.
 func (n *Node) CreateBucketDeclared(ctx context.Context, db, name string, spec ExpireSpec, fields []Field, aggregates []AggregateDecl) (uint64, error) {
-	dbID, err := n.database(db)
+	dbID, err := n.database(ctx, db)
 	if err != nil {
 		return 0, err
 	}
@@ -1195,7 +1375,7 @@ func (n *Node) CreateBucketDeclared(ctx context.Context, db, name string, spec E
 // BUMP_SCHEMA publishes it. It is safe to repeat; a repeat after an interrupted alter
 // finishes it. Adding a field rewrites no document.
 func (n *Node) AlterBucket(ctx context.Context, db, name string, change AlterChange) (machine.FieldTable, error) {
-	dbID, err := n.database(db)
+	dbID, err := n.database(ctx, db)
 	if err != nil {
 		return machine.FieldTable{}, err
 	}
@@ -1222,13 +1402,13 @@ type bucketRef struct {
 }
 
 func (n *Node) bucket(ctx context.Context, db, name string) (bucketRef, error) {
-	dbID, err := n.database(db)
+	dbID, err := n.database(ctx, db)
 	if err != nil {
 		return bucketRef{}, err
 	}
 	entry, err := n.fetcher.Lookup(ctx, dbID, name, n.topology.Published(dbID))
 	if err != nil {
-		return bucketRef{}, fmt.Errorf("looking up bucket %q in database %q: %w", name, db, err)
+		return bucketRef{}, codedLookup(fmt.Errorf("looking up bucket %q in database %q: %w", name, db, err))
 	}
 	table, version := machine.EffectiveTable(entry.Decl, n.topology.Published(dbID))
 	return bucketRef{dbID: dbID, db: db, name: name, entry: entry, table: table, version: version}, nil

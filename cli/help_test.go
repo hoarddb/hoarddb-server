@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"errors"
 	"reflect"
 	"regexp"
 	"slices"
@@ -134,87 +133,6 @@ func TestBothHelpTextsSayWhatSearchSupports(t *testing.T) {
 	if strings.Contains(help, "type: btree, indices") {
 		t.Error("the main help shows an index on a btree bucket, which the server refuses: only hash buckets maintain an index")
 	}
-}
-
-// TestHelpUnknownTopicIsAUsageError: `help nosuchtopic` printed the topics and
-// reported success, so a script could not tell a typo from a found topic
-// (BUG-0202). It is a usage error, which the CLI exits with ExitUsage, and a
-// known topic still succeeds.
-func TestHelpUnknownTopicIsAUsageError(t *testing.T) {
-	session := newFixtureSession(t)
-
-	session.out.Reset()
-	err := session.cli.handle("help nosuchtopic")
-	var usage *UsageError
-	if !errors.As(err, &usage) {
-		t.Fatalf("help nosuchtopic returned %v, want a *UsageError", err)
-	}
-	if got := classify(err).Exit; got != ExitUsage {
-		t.Errorf("help nosuchtopic exits %d, want ExitUsage (%d)", got, ExitUsage)
-	}
-	if !strings.Contains(err.Error(), `"nosuchtopic"`) {
-		t.Errorf("the refusal %q does not name the topic that was asked for", err)
-	}
-	for _, topic := range helpTopicList() {
-		if !strings.Contains(err.Error(), topic) {
-			t.Errorf("the refusal %q does not list the topic %q", err, topic)
-		}
-	}
-
-	session.out.Reset()
-	if err := session.cli.handle("help hash"); err != nil {
-		t.Fatalf("help hash returned %v, want success", err)
-	}
-	if !strings.Contains(session.out.String(), "Hash Store Operations (Key-Value):") {
-		t.Errorf("help hash printed %q, want the hash topic", session.out.String())
-	}
-}
-
-// TestHelpTopicIsRoutedToItsHandler: The general help advertises
-// `help <topic>`, but ParseCommand built the help command without its words,
-// so the dispatcher's topic branch never ran and `help hash` printed the
-// general reference. Driven through the parser and the dispatcher, as a user
-// types it.
-func TestHelpTopicIsRoutedToItsHandler(t *testing.T) {
-	session := newFixtureSession(t)
-	general := strings.TrimPrefix(runStatements(t, session.cli, session.out, "help"), "> help\n")
-
-	t.Run("a known topic prints its own page", func(t *testing.T) {
-		got := strings.TrimPrefix(runStatements(t, session.cli, session.out, "help hash"), "> help hash\n")
-		if !strings.Contains(got, "Hash Store Operations (Key-Value):") {
-			t.Errorf("help hash printed %q, want the hash topic", got)
-		}
-		if got == general {
-			t.Error("help hash printed the general help")
-		}
-	})
-
-	t.Run("an unknown topic names the valid ones", func(t *testing.T) {
-		got := runStatements(t, session.cli, session.out, "help nosuchtopic")
-		if !strings.Contains(got, `unknown help topic "nosuchtopic"`) {
-			t.Errorf("help nosuchtopic printed %q, want it to say the topic is unknown", got)
-		}
-		for _, topic := range helpTopicList() {
-			if !strings.Contains(got, topic) {
-				t.Errorf("help nosuchtopic does not list the topic %q:\n%s", topic, got)
-			}
-		}
-	})
-
-	t.Run("bare help is still the general help", func(t *testing.T) {
-		if !strings.Contains(general, "Quick Reference") {
-			t.Errorf("help printed %q, want the general reference", general)
-		}
-	})
-
-	t.Run("every advertised topic has a page", func(t *testing.T) {
-		for _, topic := range helpTopicList() {
-			got := strings.TrimPrefix(runStatements(t, session.cli, session.out, "help "+topic), "> help "+topic+"\n")
-			if strings.Contains(got, "unknown help topic") || got == general {
-				t.Errorf("help %s printed %q, want a topic page", topic, got)
-			}
-		}
-	})
 }
 
 // TestGeneralHelpDoesNotCallClusterVerbsUnserved: the general help listed

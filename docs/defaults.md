@@ -77,12 +77,13 @@ Where data lives, and the limits on what one write may hold.
 |----------------------|---------|--------------|
 | `HOARDDB_DATA_DIR` | `./data` | The directory for the node's data, keys and users. (`storage.data_dir`) |
 | `HOARDDB_BLOB_DIR` | (empty): `<data dir>/blobs` | Where large blob payloads are kept. (`storage.blob_dir`) |
-| `HOARDDB_MAX_BLOB_BYTES` | `16777216` (16 MiB) | The largest blob accepted. (`storage.max_blob_bytes`) |
-| `HOARDDB_MAX_DOCUMENT_BYTES` | `25165824` (24 MiB) | The largest document accepted. (`storage.max_document_bytes`) |
+| `HOARDDB_MAX_BLOB_BYTES` | `16777216` (16 MiB) | No effect on a node this build starts: a ring node does not read this key, and a blob store cannot be written yet ([Limitations](limitations.md)). The ceiling on what one write may carry is fixed at 16,711,680 bytes (about 15.9 MiB), see [Limits](limits.md). (`storage.max_blob_bytes`) |
+| `HOARDDB_MAX_DOCUMENT_BYTES` | `25165824` (24 MiB) | No effect on a node this build starts: a ring node does not read this key, so setting it changes nothing. The ceiling is fixed at 16,711,680 bytes (about 15.9 MiB) per write, see [Limits](limits.md). (`storage.max_document_bytes`) |
 | `HOARDDB_MEMTABLE_MB` | (empty): chosen at the first start from the node's memory | The store's write buffer, in MiB. The choice is saved and kept on every restart. (`storage.memtable_mb`) |
 | `HOARDDB_BADGER_BLOCK_CACHE_MB` | `128` | Block cache of the store, in MiB (the default applies when the setting is `0`). (`storage.badger_block_cache_mb`) |
 | `HOARDDB_BADGER_INDEX_CACHE_MB` | `64` | Index cache of the store, in MiB (the default applies when the setting is `0`). (`storage.badger_index_cache_mb`) |
 | `HOARDDB_BADGER_NUM_COMPACTORS` | `4` | Background compaction workers of the store (the default applies when the setting is `0`). (`storage.badger_num_compactors`) |
+| `HOARDDB_DOCUMENT_CACHE_MB` | `0` (off) | Budget of the document cache, in MiB, for the whole node. `0` turns it off; the smallest budget is `8`, and a document over 32 KiB is never cached. Resident memory is about twice the budget once it is full. (`storage.document_cache_mb`) |
 | `HOARDDB_BADGER_TABLE_SYNC` | `msync` | How the store makes new table files durable: `msync` or `stepwise`. (`storage.badger_table_sync`) |
 | `HOARDDB_WAL_PREALLOCATE` | `auto` | Whether write-ahead log segments are filled with zeros before use: `auto` (on for ext2, ext3 and ext4), `on` or `off`. (`storage.wal_preallocate`) |
 | `HOARDDB_UNSAFE_ACK_BEFORE_SYNC` | `false` | When `true`, a write is answered before it is synced to disk. For benchmarks only: it can lose a write the server has acknowledged. (`storage.unsafe_ack_before_sync`) |
@@ -145,7 +146,8 @@ A node is a one-node cluster until you set `HOARDDB_CLUSTER_ENABLED`. [Configura
 | `HOARDDB_CLUSTER_ALLOW_MEMBERSHIP` | (empty): `true` in cluster mode | Lock for `join`, `promote`, `leave`, `remove-node` and `replace-node`. (`cluster.allow_membership`) |
 | `HOARDDB_CLUSTER_VOTERS` | `3` | Voting members, witnesses included: `3` or `5`. (`cluster.voters`) |
 | `HOARDDB_SEED_NODES` | (none) | The nodes this node knows about, as `node-id@host:port`. A node with none starts a new cluster. (`hash_ring.seed_nodes`) |
-| `HOARDDB_SEED_FINGERPRINTS` | (none) | The keys to trust for those nodes, as `node-id=SHA256:<hex>`. Required whenever there are seed nodes. (`hash_ring.seed_fingerprints`) |
+| `HOARDDB_CLUSTER_IDENTITY` | (none) | The identity of the cluster this node may join, `SHA256:<64 hex>`, as a member prints it on its start-up line. With it the node refuses any other cluster from the start; without it, the node is bound to the first cluster that admits it. (`cluster.identity`, flag `--cluster-identity`) |
+| `HOARDDB_SEED_FINGERPRINTS` | (none) | Removed: a start that sets it, or `hash_ring.seed_fingerprints`, is refused. Use `HOARDDB_CLUSTER_IDENTITY` on the new node and `join <node>@<host:port> --key-id <key id>` on a member instead. (`hash_ring.seed_fingerprints`) |
 
 ## Cluster timing and limits
 
@@ -170,7 +172,7 @@ Tuning. The Raft and connection limits below can be set. The lease and failure-d
 
 ## Replication, retention and seeding
 
-Copying data between nodes is not usable end to end yet ([Limitations](limitations.md#cluster)). These are its settings, and their defaults.
+Copying data between nodes is not a promise end to end yet ([Limitations](limitations.md#cluster)). These are its settings, and their defaults.
 
 | Environment variable | Default | What it sets |
 |----------------------|---------|--------------|

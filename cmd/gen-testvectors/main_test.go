@@ -3,11 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -115,11 +118,12 @@ func TestGenerationIsDeterministic(t *testing.T) {
 	}
 }
 
-// TestEveryClientOpcodeHasAVector: every opcode the server names is either a
-// client request with at least one exchange vector, or excluded by name with
-// a reason (a response opcode, node-to-node traffic, or outside the v1
-// driver API).
-func TestEveryClientOpcodeHasAVector(t *testing.T) {
+// TestEveryServedClientOpcodeHasAVector: the opcodes a ring node serves to a
+// driver (the handshake, the ring opcodes and the control probe) each have at
+// least one exchange vector. Every other opcode the server names is the
+// retired single-engine protocol, which has no vector (the generator refuses
+// it: legacyOpcodeRefusal).
+func TestEveryServedClientOpcodeHasAVector(t *testing.T) {
 	file, err := decodeVectorFile(committedVectors(t))
 	if err != nil {
 		t.Fatal(err)
@@ -133,13 +137,7 @@ func TestEveryClientOpcodeHasAVector(t *testing.T) {
 	var missing []string
 	for code := 0; code < 256; code++ {
 		op := transport.Opcode(code)
-		if op.String() == "UNKNOWN" {
-			continue
-		}
-		if reason, excluded := nonClientOpcodes[op]; excluded {
-			if reason == "" {
-				t.Errorf("opcode %s is excluded with no reason", op)
-			}
+		if op.String() == "UNKNOWN" || legacyOpcodeRefusal(op) != nil {
 			continue
 		}
 		if !exchanged[uint8(op)] {
@@ -147,13 +145,7 @@ func TestEveryClientOpcodeHasAVector(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Errorf("client opcodes with no exchange vector: %s; add a case to cases.go, or exclude the opcode in nonClientOpcodes with its reason",
-			strings.Join(missing, ", "))
-	}
-	for op := range nonClientOpcodes {
-		if op.String() == "UNKNOWN" {
-			t.Errorf("nonClientOpcodes excludes 0x%02X, which the server does not name", uint8(op))
-		}
+		t.Errorf("served client opcodes with no exchange vector: %s; add a case to the ring cases or the handshake cases", strings.Join(missing, ", "))
 	}
 }
 
@@ -252,131 +244,6 @@ func TestNormaliseSortsAndFixesDocumentsInsideItems(t *testing.T) {
 	}
 	if !bytes.Equal(left.payload, right.payload) {
 		t.Fatalf("items[] documents were not normalised: %v != %v", bsoncore.Document(left.payload), bsoncore.Document(right.payload))
-	}
-}
-
-// dataMutationOpcodes are the client opcodes that change stored data. The
-// handbook (operations.md, write concern) says a write concern applies to
-// each, and the server reads "writeconcern" from every non-read-only
-// payload (server/write_path.go:frameMeta), so each one's vectors must allow it.
-var dataMutationOpcodes = []transport.Opcode{
-	transport.OpPut, transport.OpBTreeInsert, transport.OpBatchPut,
-	transport.OpFIFOPush, transport.OpLIFOPush, transport.OpHeapPush,
-	transport.OpFIFOPop, transport.OpLIFOPop, transport.OpHeapPop,
-	transport.OpDelete, transport.OpUpdate, transport.OpBlobWrite,
-	transport.OpFieldPush, transport.OpFieldPop, transport.OpFieldPut, transport.OpFieldDelete,
-	transport.OpQueueClaim, transport.OpQueueAck, transport.OpQueueRelease, transport.OpQueueExtend,
-	transport.OpDeadRequeue, transport.OpDeadDiscard,
-}
-
-// TestEveryDataMutationAllowsAWriteConcern checks that every data mutation vector allows a write concern.
-func TestEveryDataMutationAllowsAWriteConcern(t *testing.T) {
-	file, err := decodeVectorFile(committedVectors(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, op := range dataMutationOpcodes {
-		allowed, known := allowedFieldsFor(op)
-		if !known || !slices.Contains(allowed, "writeconcern") {
-			t.Errorf("%s: allowedFieldsFor = %v, want it to include writeconcern", op, allowed)
-		}
-	}
-	mutations := map[uint8]bool{}
-	for _, op := range dataMutationOpcodes {
-		mutations[uint8(op)] = true
-	}
-	checked := 0
-	for _, v := range file.Vectors {
-		if v.Kind != "exchange" || v.Request == nil || !mutations[v.Request.Opcode] {
-			continue
-		}
-		checked++
-		if !slices.Contains(v.Request.AllowedFields, "writeconcern") {
-			t.Errorf("vector %q (%s): allowed_fields %v lacks writeconcern", v.Name, v.Request.OpcodeName, v.Request.AllowedFields)
-		}
-	}
-	if checked == 0 {
-		t.Fatal("no data-mutation vectors were checked")
-	}
-}
-
-// TestPopAllowsALimitAndNotACeiling: the bucket pops take a limit, and
-// result_ceiling, which the bucket's owner stamps and a driver never sends,
-// is in no pop vector's allowed_fields.
-func TestPopAllowsALimitAndNotACeiling(t *testing.T) {
-	file, err := decodeVectorFile(committedVectors(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	popOpcodes := []uint8{uint8(transport.OpFIFOPop), uint8(transport.OpLIFOPop), uint8(transport.OpHeapPop)}
-	checked := 0
-	for _, v := range file.Vectors {
-		if v.Kind != "exchange" || v.Request == nil || !slices.Contains(popOpcodes, v.Request.Opcode) {
-			continue
-		}
-		checked++
-		if !slices.Contains(v.Request.AllowedFields, "limit") || slices.Contains(v.Request.AllowedFields, "result_ceiling") {
-			t.Errorf("vector %q: allowed_fields %v; want limit and not result_ceiling", v.Name, v.Request.AllowedFields)
-		}
-	}
-	if checked == 0 {
-		t.Fatal("no bucket pop vector was checked")
-	}
-	for _, op := range popOpcodes {
-		allowed, known := allowedFieldsFor(transport.Opcode(op))
-		if !known || !slices.Contains(allowed, "limit") || slices.Contains(allowed, "result_ceiling") {
-			t.Errorf("allowedFieldsFor(%s) = %v; want limit and not result_ceiling", transport.Opcode(op), allowed)
-		}
-	}
-}
-
-// TestFieldPopAllowsALimit: FIELD_POP's request type is server.FieldPopRequest,
-// which carries limit; result_ceiling, which the owner stamps, is not allowed.
-func TestFieldPopAllowsALimit(t *testing.T) {
-	allowed, known := allowedFieldsFor(transport.OpFieldPop)
-	if !known || !slices.Contains(allowed, "limit") || slices.Contains(allowed, "result_ceiling") {
-		t.Errorf("allowedFieldsFor(FIELD_POP) = %v, want limit and not result_ceiling", allowed)
-	}
-	file, err := decodeVectorFile(committedVectors(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	checked := 0
-	for _, v := range file.Vectors {
-		if v.Kind == "exchange" && v.Request != nil && v.Request.Opcode == uint8(transport.OpFieldPop) {
-			checked++
-			if !slices.Contains(v.Request.AllowedFields, "limit") || slices.Contains(v.Request.AllowedFields, "result_ceiling") {
-				t.Errorf("vector %q: allowed_fields %v; want limit and not result_ceiling", v.Name, v.Request.AllowedFields)
-			}
-		}
-	}
-	if checked == 0 {
-		t.Fatal("no FIELD_POP vector was checked")
-	}
-}
-
-// TestFieldPeekAllowsALimit checks that FIELD_PEEK's
-// request type is server.FieldPeekRequest, which carries limit.
-func TestFieldPeekAllowsALimit(t *testing.T) {
-	allowed, known := allowedFieldsFor(transport.OpFieldPeek)
-	if !known || !slices.Contains(allowed, "limit") {
-		t.Errorf("allowedFieldsFor(FIELD_PEEK) = %v, want it to include limit", allowed)
-	}
-	file, err := decodeVectorFile(committedVectors(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	checked := 0
-	for _, v := range file.Vectors {
-		if v.Kind == "exchange" && v.Request != nil && v.Request.Opcode == uint8(transport.OpFieldPeek) {
-			checked++
-			if !slices.Contains(v.Request.AllowedFields, "limit") {
-				t.Errorf("vector %q: allowed_fields %v lacks limit", v.Name, v.Request.AllowedFields)
-			}
-		}
-	}
-	if checked == 0 {
-		t.Fatal("no FIELD_PEEK vector was checked")
 	}
 }
 
@@ -482,11 +349,182 @@ func TestTheOwnershipMovedVectorCarriesTheServersMessage(t *testing.T) {
 	t.Fatalf("no %q vector in the decode vectors", vectorName)
 }
 
-// TestNonClientOpcodesAreTheOpcodesNoDriverSends: ALTER_BUCKET (0x8E) is a
-// request a driver sends, so it has exchange vectors and is not excused by
-// name (bucket-replication-rev8-spec §11.4).
-func TestNonClientOpcodesAreTheOpcodesNoDriverSends(t *testing.T) {
-	if reason, listed := nonClientOpcodes[transport.OpAlterBucket]; listed {
-		t.Errorf("ALTER_BUCKET is listed as an opcode no driver sends (%q), but a driver sends it and it needs an exchange vector", reason)
+// TestCommittedVectorsCarryNoServerCommit: the corpus is public (it ships in the bson library) and the
+// server's git history is private, so server_commit is the word "unknown" (owner ruling 2026-11-21).
+func TestCommittedVectorsCarryNoServerCommit(t *testing.T) {
+	file, err := decodeVectorFile(committedVectors(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.ServerCommit != vectorsServerCommit {
+		t.Fatalf("server_commit is %q; the committed corpus carries %q, never a private commit hash: regenerate with 'make vectors'", file.ServerCommit, vectorsServerCommit)
+	}
+}
+
+// TestGeneratedVectorsCarryNoServerCommit: a generation inside a git checkout writes "unknown" too.
+func TestGeneratedVectorsCarryNoServerCommit(t *testing.T) {
+	file, err := decodeVectorFile(generatedOnce(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.ServerCommit != vectorsServerCommit {
+		t.Fatalf("a generation wrote server_commit %q; it writes %q", file.ServerCommit, vectorsServerCommit)
+	}
+}
+
+// rowIdentity is what a driver that pins a published row sees of its bytes: the request id, the response id (a refusal
+// row has only one of them) and the sha256 of the frame, each a dash when the row has none.
+func rowIdentity(row vector) [3]string {
+	identity := [3]string{"-", "-", "-"}
+	if row.Request != nil {
+		identity[0] = row.Request.RequestIDHex
+	}
+	if row.Response != nil {
+		identity[1] = row.Response.RequestIDHex
+	}
+	if row.FrameHex != "" {
+		sum := sha256.Sum256([]byte(row.FrameHex))
+		identity[2] = hex.EncodeToString(sum[:])
+	}
+	return identity
+}
+
+// retiredRows are the published single-engine rows retired on 2026-11-28 (testdata/retired-single-engine-rows.txt):
+// the only published rows allowed to be gone.
+func retiredRows(t *testing.T) map[string]bool {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/retired-single-engine-rows.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	retired := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if line != "" && !strings.HasPrefix(line, "#") {
+			retired[line] = true
+		}
+	}
+	return retired
+}
+
+// movedRows lists the rows of before that are gone from after (and not retired) or whose identity changed.
+func movedRows(before []vector, after map[string]vector, retired map[string]bool) []string {
+	var moved []string
+	for _, row := range before {
+		current, kept := after[row.Name]
+		if !kept {
+			if !retired[row.Name] {
+				moved = append(moved, fmt.Sprintf("%q is gone", row.Name))
+			}
+			continue
+		}
+		if was, now := rowIdentity(row), rowIdentity(current); was != now {
+			moved = append(moved, fmt.Sprintf("%q: request id, response id and frame sha were %v and are now %v", row.Name, was, now))
+		}
+	}
+	return moved
+}
+
+func committedRowsByName(t *testing.T) map[string]vector {
+	t.Helper()
+	file, err := decodeVectorFile(committedVectors(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := make(map[string]vector, len(file.Vectors))
+	for _, row := range file.Vectors {
+		byName[row.Name] = row
+	}
+	return byName
+}
+
+// TestPublishedRowsKeepTheirIdentity: the 477 rows the bson library published at v0.8.1 keep their request id,
+// response id and frame, as testdata/published-v0.8.1-ids.tsv pins them (no git needed, so it runs on a VM too).
+// New rows go after every existing one in ringVectors.
+func TestPublishedRowsKeepTheirIdentity(t *testing.T) {
+	raw, err := os.ReadFile("testdata/published-v0.8.1-ids.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := committedRowsByName(t)
+	retired := retiredRows(t)
+	pinned := 0
+	var moved []string
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Split(line, "\t")
+		if len(fields) != 4 {
+			t.Fatalf("pinned line %q has %d fields, want 4", line, len(fields))
+		}
+		pinned++
+		row, kept := current[fields[0]]
+		if !kept {
+			if !retired[fields[0]] {
+				moved = append(moved, fmt.Sprintf("%q is gone", fields[0]))
+			}
+		} else if got := rowIdentity(row); got != [3]string{fields[1], fields[2], fields[3]} {
+			moved = append(moved, fmt.Sprintf("%q: pinned %v, now %v", fields[0], fields[1:], got))
+		}
+	}
+	if pinned != 477 {
+		t.Fatalf("the pin holds %d rows, want the 477 of v0.8.1", pinned)
+	}
+	if len(moved) > 0 {
+		t.Fatalf("%d published rows changed (put new vector builders after every existing one in ringVectors):\n  %s", len(moved), joinLines(moved))
+	}
+}
+
+// TestRowsOnNextKeepTheirIdentity is the same guard against whatever next holds now, when git and the next branch
+// are there (they are not on a VM, which ships no .git).
+func TestRowsOnNextKeepTheirIdentity(t *testing.T) {
+	published, err := exec.Command("git", "show", "next:clients/testdata/driver-vectors/v1.json").Output()
+	if err != nil {
+		t.Skipf("no next branch to compare with (published tree, a VM without .git, or a clone without it): %v", err)
+	}
+	before, err := decodeVectorFile(published)
+	if err != nil {
+		t.Fatalf("next's corpus: %v", err)
+	}
+	if moved := movedRows(before.Vectors, committedRowsByName(t), retiredRows(t)); len(moved) > 0 {
+		t.Fatalf("%d rows that exist on next changed (put new vector builders after every existing one in ringVectors):\n  %s", len(moved), joinLines(moved))
+	}
+}
+
+// TestGeneratorModesWriteNoServerCommit: the BSON and trust modes of the command write "unknown" whatever commit the
+// checkout is at (a private hash in these two public files would be published by sync-bson-library.sh), and the
+// committed files' own server_commit is not copied into the freshness comparisons: TestBSONCorpusMatchesCommitted and
+// TestTrustCorpusMatchesCommitted pass vectorsServerCommit, and the test below checks the committed files directly.
+func TestGeneratorModesWriteNoServerCommit(t *testing.T) {
+	for _, mode := range []struct{ flag, dir, name string }{{"-bson-out", "bson-vectors", "bson"}, {"-trust-out", "trust-vectors", "trust"}} {
+		out := filepath.Join(t.TempDir(), mode.dir)
+		var stdout, stderr bytes.Buffer
+		if err := run([]string{mode.flag, out}, &stdout, &stderr); err != nil {
+			t.Fatalf("%s: %v\n%s", mode.flag, err, stderr.String())
+		}
+		raw, err := os.ReadFile(filepath.Join(out, "v1.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(raw, []byte(`"server_commit": "`+vectorsServerCommit+`"`)) {
+			t.Errorf("the %s mode wrote a server_commit other than %q", mode.name, vectorsServerCommit)
+		}
+	}
+}
+
+// TestEveryCommittedCorpusCarriesNoServerCommit: the BSON and trust corpora are public too (sync-bson-library.sh copies
+// the BSON one into the bson library), so all committed corpora say "unknown" (owner rulings 2026-11-21 and 2026-11-26).
+func TestEveryCommittedCorpusCarriesNoServerCommit(t *testing.T) {
+	bsonCorpus, err := decodeBSONCorpus(committedBSONCorpus(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust, err := decodeTrustCorpus(committedTrustCorpus(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bsonCorpus.ServerCommit != vectorsServerCommit || trust.ServerCommit != vectorsServerCommit {
+		t.Fatalf("server_commit is %q in the BSON corpus and %q in the trust corpus; both carry %q: regenerate with 'make bson-vectors trust-vectors'",
+			bsonCorpus.ServerCommit, trust.ServerCommit, vectorsServerCommit)
 	}
 }

@@ -1132,7 +1132,7 @@ func printFactorBlocks(w io.Writer, summary *restoreSummary) {
 			return fmt.Sprintf("%s.%s (%d)", note.database, note.bucket, note.dumped)
 		},
 		"This server cannot place that many copies (it is standalone, or has fewer members than the factor), so they use the node default. "+
-			"Add members ('join' on each new node, then 'nodes' to count them), then run this restore again with --drop.")
+			"Add members ('join <node>@<host:port> --key-id <key id>' on each new node, then 'nodes' to count them), then run this restore again with --drop.")
 	printFactorBlock(w, wording.verb, wording.kept, summary.factorKept,
 		func(note factorNote) string {
 			return fmt.Sprintf("%s.%s (%s %d; the dump records %d)", note.database, note.bucket, wording.keptAt, note.bucketed, note.dumped)

@@ -1683,7 +1683,7 @@ func (c *Cluster) verifyPeer(n ring.Node) {
 		woken := c.gossipWakeSignal()
 		if err := p.gossip(c.ctx); err != nil {
 			if alert, downFor := p.recordUnreachable(time.Now()); alert {
-				c.logger.Warn("peer has been unreachable for a while — this is informational only, hoardDB never removes a node automatically; run 'remove-node' against another member if it is not coming back",
+				c.logger.Warn("peer has been unreachable for a while — this is informational only, hoardDB never removes a node automatically; run 'remove-node <node>' against another member if it is not coming back",
 					"node_id", n.ID, "addr", n.Addr, "unreachable_for", downFor.Round(time.Second), "error", err)
 			} else {
 				c.logger.Debug("peer not reachable yet", "node_id", n.ID, "addr", n.Addr, "error", err)

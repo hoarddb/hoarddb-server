@@ -86,8 +86,10 @@ type PendingWrite struct {
 	Pos    Position
 	Cursor uint64
 	// DocKey is the hash of the document the write changes and DedupeKey the hash of its
-	// dedupe key; a later append that shares either waits for the list to drain. A zero DocKey
-	// means "not one document" and conflicts with everything. A hash collision only costs a drain.
+	// dedupe key. A later append that shares the dedupe key waits for the list to drain; one
+	// that shares only the document is decided on the pending state (Pipeline.Overlap). A zero
+	// DocKey means "not one document" and makes every later append drain. A document hash
+	// collision costs a decision on the pending state, a dedupe hash collision a drain.
 	DocKey, DedupeKey uint64
 	// Work is the writer's own apply state; the cluster package never looks inside it.
 	Work any

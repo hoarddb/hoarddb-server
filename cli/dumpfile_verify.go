@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+
+	"github.com/hoarddb/hoarddb-bson/bson"
 )
 
 // dumpFIFOStoreWord and dumpLIFOStoreWord are the two store words whose claimed and
@@ -47,6 +49,11 @@ type dumpVerification struct {
 	// SHA256 is the checksum the footer carried and the file matched, so a later read of the
 	// same path can prove it is the file that was verified.
 	SHA256 [32]byte
+	// Source and Totals are the source and totals records of a version 2 file, nil for a
+	// version 1 file, which holds neither: a restore repeats the totals' left-out list before
+	// it contacts any server and again at its end (spec section 7).
+	Source *dumpSource
+	Totals *dumpTotals
 }
 
 // dumpTally counts the records a verification has read. It holds counters and nothing
@@ -134,7 +141,7 @@ type newerVersionError struct {
 //nolint:staticcheck // ST1005: the user-facing text is fixed by section 3.1 of the build spec
 func (e newerVersionError) Error() string {
 	if e.versionUnknown {
-		return fmt.Sprintf("This dump is format version %d and this version of hoarddb reads version %d. Use the hoarddb that wrote it, or take a new dump with this version.", e.version, dumpFormatVersion)
+		return fmt.Sprintf("This dump is format version %d and this version of hoarddb reads version %d. Use the hoarddb that wrote it, or take a new dump with this version.", e.version, dumpReadableFormatVersion)
 	}
 	if e.consistency != "" {
 		return fmt.Sprintf("This dump says its consistency is %q, which this version of hoarddb does not know. A newer hoarddb wrote it; use that version to read it.", e.consistency)
@@ -204,6 +211,12 @@ func verifyDumpStream(source io.Reader) (dumpVerification, error) {
 		unknownVersion     int32
 		versionUnknown     bool
 		hasQueueField      bool
+		// headerVersion is the version the header states: a kind a later version added is
+		// damage in a file whose header says an earlier one.
+		headerVersion int32
+		placement     dumpPlacement
+		sourceRecord  *dumpSource
+		totals        *dumpTotals
 	)
 
 	// damage is the damaged text with the range the checksum covers: the footer's
@@ -253,6 +266,14 @@ func verifyDumpStream(source io.Reader) (dumpVerification, error) {
 		recordsRead++
 		if recordsRead == 1 && kind != dumpKindHeader {
 			formatDamage = true
+		}
+		if recordsRead == 1 && kind == dumpKindHeader {
+			// The version is decided before anything else (spec 3.1, F-3): a newer writer may
+			// have added members this build calls damage, and the operator's fix is the
+			// version sentence, never "the file was changed".
+			if version, stated := dumpHeaderVersion(raw); stated && version > dumpReadableFormatVersion {
+				return dumpVerification{}, newerVersionError{version: version, versionUnknown: true}
+			}
 		}
 		beforeSummary := !summarySeen
 		if kind == dumpKindSummary {
@@ -313,6 +334,12 @@ func verifyDumpStream(source io.Reader) (dumpVerification, error) {
 			}
 			continue
 		}
+		if headerVersion != 0 && dumpKindSince(kind) > headerVersion {
+			formatDamage = true
+		}
+		if headerVersion >= 2 && !placement.admits(kind, recordsRead) {
+			formatDamage = true
+		}
 
 		if counter, counted := dumpRecordCounters[kind]; counted {
 			counter(&tally, record)
@@ -320,6 +347,11 @@ func verifyDumpStream(source io.Reader) (dumpVerification, error) {
 		switch record := record.(type) {
 		case *dumpHeader:
 			consistency = record.Consistency
+			headerVersion = record.V
+		case *dumpSource:
+			sourceRecord = record
+		case *dumpTotals:
+			totals = record
 		case *dumpSummaryRecord:
 			summary = record
 		case *dumpFooter:
@@ -332,6 +364,9 @@ func verifyDumpStream(source io.Reader) (dumpVerification, error) {
 		}
 	}
 
+	if headerVersion >= 2 && !placement.complete() {
+		formatDamage = true
+	}
 	if formatDamage || strictDamage || summary == nil {
 		// summary == nil is a summary record that did not decode, which is damage in
 		// its own right and leaves no counters to compare.
@@ -361,7 +396,56 @@ func verifyDumpStream(source io.Reader) (dumpVerification, error) {
 		Elements:      tally.elements,
 		HasQueueField: hasQueueField,
 		SHA256:        coveredSum,
+		Source:        sourceRecord,
+		Totals:        totals,
 	}, nil
+}
+
+// dumpPlacement checks where the records of a version 2 file stand (spec 3.2): source is the
+// second record, the accounts follow it before the first database, totals is the last record
+// before the summary and appears once, and only the digest may follow it. A file that breaks
+// the order was not written by any hoarddb, so it is damage.
+type dumpPlacement struct {
+	sourceSeen, contentSeen, totalsSeen, digestSeen bool
+}
+
+// admits reports whether a record of kind may stand at position (1 is the header).
+func (p *dumpPlacement) admits(kind string, position int64) bool {
+	if position == 2 && kind != dumpKindSource {
+		return false
+	}
+	switch kind {
+	case dumpKindSource:
+		p.sourceSeen = true
+		return position == 2
+	case dumpKindUser:
+		return !p.contentSeen && !p.totalsSeen
+	case dumpKindTotals:
+		admitted := !p.totalsSeen
+		p.totalsSeen = true
+		return admitted
+	case dumpKindDigest:
+		admitted := p.totalsSeen && !p.digestSeen
+		p.digestSeen = true
+		return admitted
+	case dumpKindSummary, dumpKindFooter, dumpKindHeader:
+		return true
+	}
+	p.contentSeen = true
+	return !p.totalsSeen
+}
+
+// complete reports whether the file held its source and its totals.
+func (p *dumpPlacement) complete() bool { return p.sourceSeen && p.totalsSeen }
+
+// dumpHeaderVersion reads the v member of a header record without decoding the rest of it,
+// so a header with members this build does not know still says its version.
+func dumpHeaderVersion(raw bson.Raw) (int32, bool) {
+	value, err := raw.LookupErr("v")
+	if err != nil {
+		return 0, false
+	}
+	return value.Int32OK()
 }
 
 // checkDumpCounts compares the summary's five counters with what the read counted, in

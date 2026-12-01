@@ -66,10 +66,10 @@ drop — delete a bucket or a user
   answering at once and the statement returns; its documents are deleted in
   the background, 'show buckets' lists it as dropping until they are gone,
   and the name is free to create again then (the new bucket is empty). There
-  is no prompt and no undo: run 'describe bucket' first if you are not sure
-  which bucket this is. Repeating a drop of a dropping bucket is safe, but a
-  drop repeated after it finished and the name was created again drops the
-  new bucket.
+  is no prompt and no undo: run 'describe bucket <bucket> in <db>' first if
+  you are not sure which bucket this is. Repeating a drop of a dropping
+  bucket is safe, but a drop repeated after it finished and the name was
+  created again drops the new bucket.
   Like SQL DROP TABLE.
 
 Also: help drop database, help drop user.
@@ -332,11 +332,14 @@ Look at one user:
 join — register a running node
 ==============================
 
-  join <node>@<host:port>
+  join <node>@<host:port> [--key-id <key id>]
 
-  join node-b@127.0.0.1:4443
+  join node-b@127.0.0.1:4443 --key-id SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a
 
   Register a running node as a member; it seeds, then becomes active.
+  --key-id is the key id the node printed on its start-up line: the join
+  commits the node only if the node at the address holds that key, and a
+  join without it is refused.
 
 ##### help promote
 promote — make a member a voter
@@ -352,18 +355,19 @@ promote — make a member a voter
 replace-node — reseed a node that lost data
 ===========================================
 
-  replace-node <node> --with <node>@<host:port> [--accept-loss]
+  replace-node <node> --with <node>@<addr> [--key-id <key id>] [--accept-loss]
 
-  replace-node node-b --with node-b@127.0.0.1:4443
-  replace-node node-b --with node-b@127.0.0.1:4443 --accept-loss
+  replace-node node-b --with node-b@127.0.0.1:4443 --key-id SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a
+  replace-node node-b --with node-b@127.0.0.1:4443 --key-id SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a --accept-loss
 
   Bring back a member that lost its data: start it again with its node id,
   keys and address and an empty ring directory, wait until 'nodes' shows it
-  down, then run this on any member. It pulls every pair it owns from the
-  other copies and becomes active when it holds them. The node and its
-  address are its own: --with names the same node. Refused when the node
-  held the only copy of some pairs; --accept-loss replaces it anyway, and
-  those documents are lost.
+  down, then run this on any member, with --key-id set to the key id the
+  node printed on its start-up line; without it the statement is refused. It
+  pulls every pair it owns from the other copies and becomes active when it
+  holds them. The node and its address are its own: --with names the same
+  node. Refused when the node held the only copy of some pairs;
+  --accept-loss replaces it anyway, and those documents are lost.
 
 ##### help nodes
 nodes — list the members
@@ -770,9 +774,9 @@ User Management:
   user describe <name>                          One user's roles and status.
 
 Cluster Management:
-  join <node>@<host:port>                       Register a running node.
+  join <node>@<host:port> [--key-id <key id>]   Register a running node.
   promote <node>                                Make a member a voter.
-  replace-node <node> --with <node>@<host:port> [--accept-loss]
+  replace-node <node> --with <node>@<addr> [--key-id <key id>] [--accept-loss]
                                                 Reseed a node that lost data.
   nodes                                         List the members.
   status seeding [<db> [<slot>]]                Slot pulls in progress.
@@ -873,10 +877,10 @@ drop bucket — drop a bucket
   answering at once and the statement returns; its documents are deleted in
   the background, 'show buckets' lists it as dropping until they are gone,
   and the name is free to create again then (the new bucket is empty). There
-  is no prompt and no undo: run 'describe bucket' first if you are not sure
-  which bucket this is. Repeating a drop of a dropping bucket is safe, but a
-  drop repeated after it finished and the name was created again drops the
-  new bucket.
+  is no prompt and no undo: run 'describe bucket <bucket> in <db>' first if
+  you are not sure which bucket this is. Repeating a drop of a dropping
+  bucket is safe, but a drop repeated after it finished and the name was
+  created again drops the new bucket.
   Like SQL DROP TABLE.
 
 Next: show buckets, to watch it leave the list
@@ -1174,11 +1178,14 @@ user describe — one user's roles and status
 join — register a running node
 ==============================
 
-  join <node>@<host:port>
+  join <node>@<host:port> [--key-id <key id>]
 
-  join node-b@127.0.0.1:4443
+  join node-b@127.0.0.1:4443 --key-id SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a
 
   Register a running node as a member; it seeds, then becomes active.
+  --key-id is the key id the node printed on its start-up line: the join
+  commits the node only if the node at the address holds that key, and a
+  join without it is refused.
 
 ##### help promote
 promote — make a member a voter
@@ -1210,18 +1217,19 @@ remove-node — remove a dead member
 replace-node — reseed a node that lost data
 ===========================================
 
-  replace-node <node> --with <node>@<host:port> [--accept-loss]
+  replace-node <node> --with <node>@<addr> [--key-id <key id>] [--accept-loss]
 
-  replace-node node-b --with node-b@127.0.0.1:4443
-  replace-node node-b --with node-b@127.0.0.1:4443 --accept-loss
+  replace-node node-b --with node-b@127.0.0.1:4443 --key-id SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a
+  replace-node node-b --with node-b@127.0.0.1:4443 --key-id SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a --accept-loss
 
   Bring back a member that lost its data: start it again with its node id,
   keys and address and an empty ring directory, wait until 'nodes' shows it
-  down, then run this on any member. It pulls every pair it owns from the
-  other copies and becomes active when it holds them. The node and its
-  address are its own: --with names the same node. Refused when the node
-  held the only copy of some pairs; --accept-loss replaces it anyway, and
-  those documents are lost.
+  down, then run this on any member, with --key-id set to the key id the
+  node printed on its start-up line; without it the statement is refused. It
+  pulls every pair it owns from the other copies and becomes active when it
+  holds them. The node and its address are its own: --with names the same
+  node. Refused when the node held the only copy of some pairs;
+  --accept-loss replaces it anyway, and those documents are lost.
 
 ##### help nodes
 nodes — list the members

@@ -21,16 +21,17 @@ func TestANetworkedNodeWithoutItsListenerIsRefusedNotPanicked(t *testing.T) {
 	}
 }
 
-// TestANetworkedNodeWithoutPinnedTLSIsRefused: without TLS and the id=fingerprint map the
-// port would trust any caller, so the node refuses to open unless a test says so.
+// TestANetworkedNodeWithoutPinnedTLSIsRefused: without mutual TLS held to the committed keys
+// (ClusterOptions.TLS, and TLSAny for the dials that commit a key) the port would trust any
+// caller, so the node refuses to open unless a test says so.
 func TestANetworkedNodeWithoutPinnedTLSIsRefused(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = OpenNode(context.Background(), NodeConfig{Dir: t.TempDir(), Cluster: &ClusterOptions{Listener: ln}})
-	if err == nil || !strings.Contains(err.Error(), "Fingerprints") {
-		t.Fatalf("OpenNode with no TLS and no fingerprints: %v, want a refusal naming them", err)
+	if err == nil || !strings.Contains(err.Error(), "ClusterOptions.TLS ") || !strings.Contains(err.Error(), "ClusterOptions.TLSAny") {
+		t.Fatalf("OpenNode with no TLS: %v, want a refusal naming ClusterOptions.TLS and ClusterOptions.TLSAny", err)
 	}
 }
 

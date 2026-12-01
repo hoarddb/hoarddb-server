@@ -39,7 +39,7 @@ func TestAFailedAddNonvoterLeavesNothing(t *testing.T) {
 	follower, _ := joinSecond(t, leader)
 	cfg := openJoinerAt(t, "n3")
 	_, err := follower.Join(JoinRequest{
-		Member: Member{ID: "n3", Incarnation: 1, DataAddr: cfg.Listener.Addr().String()}, RaftAddr: cfg.Listener.Addr().String(), PlacingSet: make([]byte, 1024),
+		Member: Member{ID: "n3", PublicKey: trustPublic("n3"), Incarnation: 1, DataAddr: cfg.Listener.Addr().String()}, RaftAddr: cfg.Listener.Addr().String(), PlacingSet: make([]byte, 1024),
 	})
 	var notLeader *NotLeaderError
 	if !errors.As(err, &notLeader) {
@@ -60,7 +60,7 @@ func TestARefusedRegistrationRollsBackTheNonvoter(t *testing.T) {
 	leader := openOrFail(t, quickRaft(t, t.TempDir(), "n1"))
 	cfg := openJoinerAt(t, "n2")
 	_, err := leader.Join(JoinRequest{
-		Member: Member{ID: "n2", Incarnation: 1, DataAddr: "n1:1"}, RaftAddr: cfg.Listener.Addr().String(), PlacingSet: make([]byte, 1024),
+		Member: Member{ID: "n2", PublicKey: trustPublic("n2"), Incarnation: 1, DataAddr: "n1:1"}, RaftAddr: cfg.Listener.Addr().String(), PlacingSet: make([]byte, 1024),
 	})
 	if err == nil {
 		t.Fatal("a registration at an address another member holds was accepted")
@@ -133,7 +133,7 @@ func TestLeaderLossBetweenAddNonvoterAndRegisterLeavesNoPhantom(t *testing.T) {
 	if _, kept := configuredServers(t, restarted)["n2"]; kept {
 		t.Fatal("the new leader left the phantom nonvoter configured")
 	}
-	if _, err := restarted.Join(JoinRequest{Member: Member{ID: "n2", Incarnation: 1, DataAddr: addr}, RaftAddr: addr, PlacingSet: make([]byte, 1024)}); err != nil {
+	if _, err := restarted.Join(JoinRequest{Member: Member{ID: "n2", PublicKey: trustPublic("n2"), Incarnation: 1, DataAddr: addr}, RaftAddr: addr, PlacingSet: make([]byte, 1024)}); err != nil {
 		t.Fatalf("the operator's retry of the join: %v", err)
 	}
 }
@@ -215,10 +215,10 @@ func TestVoterCapCountsWitnesses(t *testing.T) {
 	leader := capCluster(t, "n2", "n3")
 	witness := openJoinerAt(t, "w")
 	addr := witness.Listener.Addr().String()
-	if _, err := leader.Join(JoinRequest{Member: Member{ID: "w", Incarnation: 1, DataAddr: addr, Witness: true}, RaftAddr: addr, PlacingSet: make([]byte, 1024)}); err != nil {
+	if _, err := leader.Join(JoinRequest{Member: Member{ID: "w", PublicKey: trustPublic("w"), Incarnation: 1, DataAddr: addr, Witness: true}, RaftAddr: addr, PlacingSet: make([]byte, 1024)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := leader.propose(CommandSetVoters, SetVotersBody("w", true)); err != nil {
+	if _, err := leader.proposeVoter("w", true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := leader.PromoteWithin("n2", 3); err != nil {
@@ -274,7 +274,7 @@ func TestTheSweepRemovesAnOrphanWhileHoldingTheJoinsLock(t *testing.T) {
 		t.Fatal("the sweep ran its check and RemoveServer without holding the joins lock, so a join could mark in between")
 	}
 	// The join that waited for the removal adds the server again and registers it.
-	if _, err := leader.Join(JoinRequest{Member: Member{ID: "n2", Incarnation: 1, DataAddr: addr}, RaftAddr: addr, PlacingSet: make([]byte, 1024)}); err != nil {
+	if _, err := leader.Join(JoinRequest{Member: Member{ID: "n2", PublicKey: trustPublic("n2"), Incarnation: 1, DataAddr: addr}, RaftAddr: addr, PlacingSet: make([]byte, 1024)}); err != nil {
 		t.Fatalf("the join after the sweep: %v", err)
 	}
 	if got := configuredServers(t, leader)["n2"]; got != hraft.Nonvoter {
@@ -289,7 +289,7 @@ func TestTheSweepRemovesAnOrphanWhileHoldingTheJoinsLock(t *testing.T) {
 func TestTheSweepDoesNotRemoveAJoinerThatRegisteredAfterItReadItsState(t *testing.T) {
 	leader, addr := orphanLeader(t)
 	leader.beforeOrphanCheck = func(id string) {
-		if _, err := leader.Join(JoinRequest{Member: Member{ID: id, Incarnation: 1, DataAddr: addr}, RaftAddr: addr, PlacingSet: make([]byte, 1024)}); err != nil {
+		if _, err := leader.Join(JoinRequest{Member: Member{ID: id, PublicKey: trustPublic(id), Incarnation: 1, DataAddr: addr}, RaftAddr: addr, PlacingSet: make([]byte, 1024)}); err != nil {
 			t.Errorf("the interleaved join: %v", err)
 		}
 	}
@@ -314,7 +314,7 @@ func TestVoterCapCountsAWitnessWhoseVoteIsCommittedButNotApplied(t *testing.T) {
 	leader := capCluster(t, "n2", "n3")
 	witness := openJoinerAt(t, "w")
 	addr := witness.Listener.Addr().String()
-	if _, err := leader.Join(JoinRequest{Member: Member{ID: "w", Incarnation: 1, DataAddr: addr, Witness: true}, RaftAddr: addr, PlacingSet: make([]byte, 1024)}); err != nil {
+	if _, err := leader.Join(JoinRequest{Member: Member{ID: "w", PublicKey: trustPublic("w"), Incarnation: 1, DataAddr: addr, Witness: true}, RaftAddr: addr, PlacingSet: make([]byte, 1024)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := leader.PromoteWithin("n2", 3); err != nil {
@@ -330,7 +330,7 @@ func TestVoterCapCountsAWitnessWhoseVoteIsCommittedButNotApplied(t *testing.T) {
 	leader.fsm.applyGate.Store(&gate)
 	proposed := make(chan error, 1)
 	go func() {
-		_, err := leader.propose(CommandSetVoters, SetVotersBody("w", true))
+		_, err := leader.proposeVoter("w", true)
 		proposed <- err
 	}()
 	<-reached
@@ -373,7 +373,7 @@ func TestTheSweepWaitsForTheLogBeforeJudgingAServer(t *testing.T) {
 	leader.fsm.applyGate.Store(&gate)
 	registered := make(chan error, 1)
 	go func() {
-		_, err := leader.propose(CommandRegisterMember, RegisterMemberBody(Member{ID: "n2", Incarnation: 1, DataAddr: addr}, make([]byte, 1024), BuildStateRange()))
+		_, err := proposeCompleted(leader, CommandRegisterMember, RegisterMemberBody(Member{ID: "n2", Incarnation: 1, DataAddr: addr}, make([]byte, 1024), BuildStateRange(), nil))
 		registered <- err
 	}()
 	<-reached
@@ -416,7 +416,7 @@ func holdTheFSM(t *testing.T, leader *Raft, kind byte) (release func()) {
 		}
 	}
 	leader.fsm.applyGate.Store(&gate)
-	go func() { _, _ = leader.propose(kind, SetVotersBody("n9", false)) }()
+	go func() { _, _ = leader.proposeVoter("n9", false) }()
 	<-reached
 	return func() { close(hold) }
 }
@@ -431,7 +431,7 @@ func TestTheSweepDoesNotWaitForTheLogForAnOrphanItAlreadyReported(t *testing.T) 
 	if _, err := leader.Promote("n2"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := leader.propose(CommandRemoveMember, fsmDoc(fsmStr("id", "n2"))); err != nil {
+	if _, err := proposeRemoval(leader, "n2"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := leader.ReconcileVoters(); err == nil {

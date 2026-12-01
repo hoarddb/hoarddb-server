@@ -84,7 +84,7 @@ func TestC5ABootstrapChecksTheClientAddrToo(t *testing.T) {
 		var st ClusterState
 		self := fsmDoc(fsmStr("id", "n1"), fsmI64("incarnation", 1), fsmStr("data_addr", "n1:1"), fsmStr("client_addr", client))
 		_, err := st.ApplyCommand(Command{Version: CommandVersion, Kind: CommandBootstrap,
-			Body: fsmDoc(fsmBin("cluster_id", id16[:]), fsmVersion(), vendorbsoncore.AppendDocumentElement(nil, "self", self))})
+			Body: trustSigned(st, CommandBootstrap, fsmDoc(fsmBin("cluster_id", id16[:]), fsmVersion(), vendorbsoncore.AppendDocumentElement(nil, "self", self)))})
 		return err
 	}
 	if err := bootstrap("n1:7434"); err != nil {

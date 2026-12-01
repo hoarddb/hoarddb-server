@@ -71,13 +71,6 @@ func startDumpCluster(t *testing.T, options dumpClusterOptions) []*ringJoinNode 
 			cfg.TCP.Advertise = node.driver
 		}
 		cfg.Cluster.Enabled = true
-		// Every member pins every other member's key, as an operator forming a cluster does:
-		// members replicate to and read declarations from each other, not only from node-a.
-		for _, other := range nodes {
-			if other.id != node.id {
-				cfg.HashRing.SeedFingerprints = append(cfg.HashRing.SeedFingerprints, other.id+"="+other.fingerprint)
-			}
-		}
 		if node.id != "node-a" {
 			cfg.HashRing.SeedNodes = []string{"node-a@" + nodes[0].listen}
 			if _, _, err := (server.CredentialKeys{}).InitClusterToken(cfg.Storage.DataDir); err != nil {
@@ -107,7 +100,7 @@ func startDumpCluster(t *testing.T, options dumpClusterOptions) []*ringJoinNode 
 	defer cancel()
 	rootA := ringUsersDial(t, nodes[0].driver, "root", dumpClusterPassword, 30*time.Second)
 	for _, node := range nodes[1:] {
-		if _, err := rootA.Join(ctx, node.id, node.listen, false); err != nil {
+		if _, err := rootA.Join(ctx, node.id, node.listen, node.fingerprint, false); err != nil {
 			t.Fatalf("join %s: %v", node.id, err)
 		}
 	}
@@ -232,36 +225,12 @@ func seedDumpCluster(t *testing.T, nodes []*ringJoinNode) dumpClusterExpect {
 			t.Fatalf("pushing to %s: %v", queue.id, err)
 		}
 	}
-	waitDumpClusterServing(t, clients, expect)
 	return expect
-}
-
-// waitDumpClusterServing reads one document of every bucket through every member, retrying
-// the refusals a member answers while it has no valid lease, so the first dump does not meet
-// a member that is still renewing. The owners of the buckets are all asked: a read through a
-// member is answered by the bucket's owner.
-func waitDumpClusterServing(t *testing.T, clients []*ringclient.Client, expect dumpClusterExpect) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	for bucketPath := range expect.buckets {
-		database, bucket, _ := strings.Cut(bucketPath, "/")
-		for _, client := range clients {
-			if err := retrySeedWrite(func() error {
-				_, err := client.Bucket(database, bucket).Get(ctx, "d000")
-				return err
-			}); err != nil {
-				t.Fatalf("reading %s through a member before the dump: %v", bucketPath, err)
-			}
-		}
-	}
 }
 
 // retrySeedWrite retries an idempotent seeding step the cluster could not complete yet: right
 // after a join a member can answer NO_QUORUM, DECL_UNAVAILABLE or UNAVAILABLE (a peer link in
-// backoff) for a few seconds. A bucket created through one member can also answer NOT_FOUND
-// ("database not found") through another that has not yet read the database's declaration.
-// It backs off, because a retry at once meets the same backoff.
+// backoff) for a few seconds. It backs off, because a retry at once meets the same backoff.
 func retrySeedWrite(write func() error) error {
 	deadline := time.Now().Add(2 * time.Minute)
 	wait := 100 * time.Millisecond
@@ -272,7 +241,7 @@ func retrySeedWrite(write func() error) error {
 		}
 		var refusal *ringclient.Error
 		transient := errors.As(err, &refusal) && (refusal.Code == cluster.CodeNoQuorum || refusal.Code == cluster.CodeDeclUnavailable ||
-			refusal.Code == cluster.CodeLeaseLapsed || refusal.Code == cluster.CodeUnavailable || refusal.Code == cluster.CodeNotFound)
+			refusal.Code == cluster.CodeLeaseLapsed || refusal.Code == cluster.CodeUnavailable)
 		if !transient || time.Now().After(deadline) {
 			return err
 		}

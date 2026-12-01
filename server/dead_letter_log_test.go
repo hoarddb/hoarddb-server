@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/store"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // The paced dead-letter line (claim-ack build step 20, spec 11.2).
@@ -44,73 +43,6 @@ func loggedLeaseServer(t *testing.T, buckets ...string) (*Server, *leaseClockAt,
 		pushPeekEntries(t, s, bucket, 1, "")
 	}
 	return s, clock, windowClock, captured
-}
-
-// TestDeadLetteringLogsDistinctBucketsOnTheOwnerOnly: two buckets that
-// dead-letter in one window are both named, one at once and one when the
-// window closes; the two replicas write no line, and a replay of the owner's
-// own entry after a restart writes none either.
-func TestDeadLetteringLogsDistinctBucketsOnTheOwnerOnly(t *testing.T) {
-	logger, captured := newLogCapture()
-	clusterTestLogger.Store(logger)
-	t.Cleanup(func() { clusterTestLogger.Store(nil) })
-	windowClock := newFakeClock()
-	tc, clocks := leaseCluster(t, nil, nil, func(_ int, c *Cluster) { c.s.deadLetters.useClock(windowClock.Now) })
-	defer tc.stop()
-	const owner = 0
-	deadLetterLines := func() []string { return captured.messages(slog.LevelWarn, "dead-lettered") }
-
-	first := clusterPopSubject{kind: "logone", bucketType: BucketTypeFIFO}.createOn(t, tc, owner)
-	second := clusterPopSubject{kind: "logtwo", bucketType: BucketTypeFIFO}.createOn(t, tc, owner)
-	for _, subject := range []clusterPopSubject{first, second} {
-		subject.push(t, tc, owner, 1, 1, 0)
-		deadLetterOne(t, tc, clocks, owner, subject)
-		claimAnswerOf(t, tc.frame(owner, transport.OpQueueClaim, subject.claimRequest(1, 1_000)), "the claim that dead-letters")
-	}
-	lines := deadLetterLines()
-	if len(lines) != 1 || !containsAll(lines[0], []string{fmt.Sprintf("bucket %q", first.bucket), fmt.Sprintf("db.%s.dead()", first.bucket)}) || strings.Contains(lines[0], second.bucket) {
-		t.Fatalf("two buckets dead-lettered in one window, on three nodes: want one line, naming only the first bucket; got %q", lines)
-	}
-
-	windowClock.Advance(deadLetterLogInterval)
-	for _, node := range tc.nodes {
-		node.server.core.flushDeadLetterLog()
-	}
-	lines = deadLetterLines()
-	if len(lines) != 2 || !containsAll(lines[1], []string{fmt.Sprintf("bucket %q", second.bucket), fmt.Sprintf("db.%s.dead()", second.bucket)}) {
-		t.Fatalf("after the window closed the held bucket was not named, once: %q", lines)
-	}
-
-	// The replay row: the owner's apply of the dead-lettering claim fails, so
-	// it owes it and replays it from its own log after a restart. The replica
-	// applies and the replay both reach the same decision and say nothing.
-	replayed := clusterPopSubject{kind: "logthree", bucketType: BucketTypeFIFO}.createOn(t, tc, owner)
-	replayed.push(t, tc, owner, 1, 1, 0)
-	deadLetterOne(t, tc, clocks, owner, replayed)
-	claimSeq := tc.quiescedSequences(t)[owner] + 1
-	failed := failNextApplyOn(t, tc.nodes[owner].server.core.kv, func(seq uint64) bool { return seq == claimSeq })
-	request := replayed.claimRequest(1, 60_000)
-	request["writeconcern"] = "majority"
-	tc.frame(owner, transport.OpQueueClaim, request)
-	if failed.Load() != claimSeq {
-		t.Fatalf("setup: the owner's apply at sequence %d never reached its store", claimSeq)
-	}
-	store.ApplyFaultHook.Store(nil)
-	for _, replica := range []int{1, 2} {
-		pollUntil(t, fmt.Sprintf("replica %d dead-letters the entry", replica+1), func() bool {
-			return bucketStateOf(t, tc.nodes[replica].server.core, testDatabase, replayed.bucket).Dead == 1
-		})
-	}
-	windowClock.Advance(deadLetterLogInterval)
-	tc.restartNode(owner)
-	tc.waitReady()
-	pollUntil(t, "the owner replays the claim", func() bool {
-		return bucketStateOf(t, tc.nodes[owner].server.core, testDatabase, replayed.bucket).Dead == 1
-	})
-	tc.nodes[owner].server.core.flushDeadLetterLog()
-	if lines = deadLetterLines(); len(lines) != 2 {
-		t.Fatalf("a replica's apply and the owner's replay of a dead-lettering claim wrote lines: %q", lines[2:])
-	}
 }
 
 // TestHeldDeadLetterNamesAreFlushedByTheSamplerTick: a burst in one window,

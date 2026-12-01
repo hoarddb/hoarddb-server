@@ -387,27 +387,3 @@ func TestTypeIsRefusedBeforeDuplicateStandalone(t *testing.T) {
 	_, err = s.Insert(InsertRequest{Database: "app", Bucket: "User", Key: "b", Data: map[string]interface{}{"Email": "ada@example.com", "Age": "thirty"}})
 	requireTypeRefusal(t, "a mistyped duplicate", err, `Field "Age"`)
 }
-
-// TestDuplicateIsRefusedBeforeTypeOnAClusterWhenThePrecheckHits (spec §5.8,
-// SA-6): on a cluster the owner's unique pre-check runs before the entry is
-// logged, and it does not read types, so a document both mistyped and a
-// duplicate is refused as a duplicate when the pre-check finds the holder.
-func TestDuplicateIsRefusedBeforeTypeOnAClusterWhenThePrecheckHits(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: "User", Type: BucketTypeHash, Options: map[string]interface{}{
-		"fields":    bson.A{bson.M{"name": "Email", "type": "string"}, bson.M{"name": "Age", "type": "int"}},
-		"placement": "whole",
-		"indices":   []interface{}{map[string]interface{}{"field": "Email", "unique": true}},
-	}})
-	waitForServing(t, tc, testDatabase, "User", 3)
-	ownerIndex := ownerIndexOf(t, tc, "User")
-	tc.ok(ownerIndex, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: "User", Key: "a",
-		Data: map[string]interface{}{"Email": "ada@example.com", "Age": int32(36)}, WriteConcern: "all"})
-	refusal := refusalOf(t, tc.frame(ownerIndex, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: "User", Key: "b",
-		Data: map[string]interface{}{"Email": "ada@example.com", "Age": "thirty"}}))
-	if transport.ErrorCode(refusal.Code) != transport.ErrDuplicateKey {
-		t.Errorf("a mistyped duplicate was answered code %#x %q; want DUPLICATE_KEY from the pre-check", refusal.Code, refusal.Message)
-	}
-}

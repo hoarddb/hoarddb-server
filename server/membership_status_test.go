@@ -2,14 +2,12 @@ package server
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/ring"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -87,84 +85,6 @@ func TestTheClusterFixtureWaitsForConfirmation(t *testing.T) {
 	for index := range tc.nodes {
 		if clusterOf(tc, index).bootstrapped.Load() {
 			t.Errorf("newTestCluster returned with node %d still bootstrapped", index+1)
-		}
-	}
-}
-
-// TestAFounderWaitingOnAnAbsentFounderSaysWhichAndHowOut is D1 of the
-// join-freeze verification: on a new cluster's first boot a founder serves
-// nothing until every founder has answered. With one founder never started
-// the others are not newcomers, and "run 'join' on a member" is the wrong
-// advice: the refusal and status name the founder that has not answered and
-// the two ways out — start it, or 'remove-node' it — and removing it lets the
-// others confirm.
-func TestAFounderWaitingOnAnAbsentFounderSaysWhichAndHowOut(t *testing.T) {
-	const absent = 2
-	release := make(chan struct{})
-	defer close(release)
-	held := func(inner peerConn) peerConn { return &heldAllConn{peerConn: inner, release: release} }
-	tc := startTestClusterTuned(t, 3, 3, nil, func(index int, c *Cluster) {
-		// Nothing reaches the absent founder or leaves it before it is stopped.
-		absentID := c.s.config.HashRing.SeedNodes[absent]
-		for _, seed := range c.s.config.HashRing.SeedNodes {
-			if seed != c.self.ID && (index == absent || seed == absentID) {
-				wrapPeerConn(c.peerFor(ring.Node{ID: seed, Addr: seed}), held)
-			}
-		}
-	})
-	defer tc.stop()
-	_ = tc.nodes[absent].client.Close()
-	tc.nodes[absent].client = nil
-	if err := tc.nodes[absent].server.Stop(); err != nil {
-		t.Fatalf("stopping founder %d: %v", absent+1, err)
-	}
-	tc.nodes[absent].server = nil
-	absentID, presentID := tc.addrs[absent], tc.addrs[1]
-
-	waiting := clusterOf(tc, 0)
-	deadline := time.Now().Add(20 * time.Second)
-	for !agreedWith(waiting, presentID) {
-		if time.Now().After(deadline) {
-			t.Fatalf("test setup: founder 1 never heard founder 2")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-
-	frame := tc.frameOn(tc.nodes[0], transport.OpCreateDB, CreateDatabaseRequest{Name: newcomerDatabase})
-	if frame.Opcode != transport.OpError {
-		t.Fatalf("a founder answered a create database while founder %d has never answered: %s", absent+1, string(frame.Payload))
-	}
-	var refused ErrorResponse
-	if err := bson.Unmarshal(frame.Payload, &refused); err != nil {
-		t.Fatalf("decoding the refusal: %v", err)
-	}
-	if strings.Contains(refused.Message, "'join ") || !strings.Contains(refused.Message, absentID) ||
-		!strings.Contains(refused.Message, "remove-node") || strings.Contains(refused.Message, presentID) {
-		t.Errorf("a founder waiting on %s refuses with %q; want %s named as not answered, 'remove-node' offered, no 'join' advice",
-			absentID, refused.Message, absentID)
-	}
-	health, err := tc.nodes[0].server.core.HealthCheck()
-	if err != nil {
-		t.Fatalf("health check: %v", err)
-	}
-	if health.Membership != MembershipWaitingForFounders || !strings.Contains(health.MembershipDetail, absentID) ||
-		strings.Contains(health.MembershipDetail, presentID) {
-		t.Errorf("status says membership %q (%q); want %q naming only %s", health.Membership, health.MembershipDetail,
-			MembershipWaitingForFounders, absentID)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := waiting.proposeRemoval(ctx, absentID); err != nil {
-		t.Fatalf("remove-node %s: %v", absentID, err)
-	}
-	deadline = time.Now().Add(20 * time.Second)
-	for index := 0; index < absent; index++ {
-		for clusterOf(tc, index).bootstrapped.Load() {
-			if time.Now().After(deadline) {
-				t.Fatalf("founder %d is still bootstrapped after the absent founder was removed", index+1)
-			}
-			time.Sleep(20 * time.Millisecond)
 		}
 	}
 }

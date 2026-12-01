@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -46,9 +47,9 @@ type membershipOps struct{ n *Node }
 // has none to change and keeps NoMembership.
 func NewMembership(node *Node) MembershipOps { return membershipOps{n: node} }
 
-// Join registers node id at addr (plan section 3.1).
-func (m membershipOps) Join(ctx context.Context, id, addr string, witness bool) (MembershipOutcome, error) {
-	return m.n.runMembership(ctx, transport.MembershipRelay{Cmd: transport.MembershipJoin, NodeID: id, DataAddr: addr, Witness: witness})
+// Join registers node id at addr (plan section 3.1), which must answer with the key keyID names.
+func (m membershipOps) Join(ctx context.Context, id, addr, keyID string, witness bool) (MembershipOutcome, error) {
+	return m.n.runMembership(ctx, transport.MembershipRelay{Cmd: transport.MembershipJoin, NodeID: id, DataAddr: addr, Witness: witness, KeyID: keyID})
 }
 
 // Promote makes member id a voter while a slot is free (plan section 3.1, step 10).
@@ -74,8 +75,8 @@ func (m membershipOps) RemoveNode(context.Context, string) (MembershipOutcome, e
 
 // ReplaceNode gives the identity of a down or dead member to the process at its own address that
 // lost its data (BUG-0870, replace.go).
-func (m membershipOps) ReplaceNode(ctx context.Context, id, addr string, acceptLoss bool) (MembershipOutcome, error) {
-	return m.n.runMembership(ctx, transport.MembershipRelay{Cmd: transport.MembershipReplaceNode, NodeID: id, DataAddr: addr, AcceptLoss: acceptLoss})
+func (m membershipOps) ReplaceNode(ctx context.Context, id, addr, keyID string, acceptLoss bool) (MembershipOutcome, error) {
+	return m.n.runMembership(ctx, transport.MembershipRelay{Cmd: transport.MembershipReplaceNode, NodeID: id, DataAddr: addr, AcceptLoss: acceptLoss, KeyID: keyID})
 }
 
 func notBuiltYet(statement string) error {
@@ -146,11 +147,11 @@ func (n *Node) membershipOnLeader(ctx context.Context, ask transport.MembershipR
 	defer n.cl.membershipDone()
 	switch cmd {
 	case transport.MembershipJoin:
-		return n.joinOnLeader(ctx, id, addr, ask.Witness)
+		return n.joinOnLeader(ctx, id, addr, ask.KeyID, ask.Witness)
 	case transport.MembershipPromote:
 		return n.promoteOnLeader(ctx, id)
 	case transport.MembershipReplaceNode:
-		return n.replaceOnLeader(ctx, id, addr, ask.AcceptLoss)
+		return n.replaceOnLeader(ctx, id, addr, ask.KeyID, ask.AcceptLoss)
 	case transport.MembershipActivate:
 		return n.activateOnLeader(ctx, id)
 	}
@@ -170,18 +171,55 @@ func (c *clusterParts) membershipTurn(ctx context.Context) error {
 
 func (c *clusterParts) membershipDone() { <-c.membershipSlot }
 
-// joinOnLeader is plan section 3.1 steps 2 to 12. A known id is answered before J1 is asked: a
-// join that completed stays answerable after a database exists, and only an unfinished one is held
-// back by J1.
-func (n *Node) joinOnLeader(ctx context.Context, id, addr string, witness bool) (MembershipOutcome, error) {
-	return n.runJoin(ctx, id, addr, witness, false)
+// joinOnLeader is plan section 3.1 steps 2 to 12. A known id is answered from its committed row
+// (a completed join stays answerable) and an unfinished one is finished from the row.
+//
+// keyID is the statement's --key-id: the key id the newcomer printed on its start-up line. The join
+// dials the newcomer under no key, so this is the operator's one check that the node answering at
+// the address is the one meant; a join without it is refused.
+func (n *Node) joinOnLeader(ctx context.Context, id, addr, keyID string, witness bool) (MembershipOutcome, error) {
+	if keyID == "" {
+		return MembershipOutcome{}, joinNeedsKeyID(id, addr)
+	}
+	return n.runJoin(ctx, id, addr, keyID, witness, false)
+}
+
+// joinNeedsKeyID is the refusal of a join statement without --key-id.
+func joinNeedsKeyID(id, addr string) error {
+	return filled(cluster.CodeInvalidArgument,
+		"join <node>@<addr> needs --key-id: the key id <node> printed on its start-up line (the 'key id' after its node id). Nothing was changed. "+
+			"Run 'join <node>@<addr> --key-id <key id>' with that key id",
+		"<node>", id, "<addr>", addr)
+}
+
+// joinerKeyRefusal is the refusal of a joiner that answered with another key than the statement's
+// --key-id, or nil when they are the same.
+func joinerKeyRefusal(id, addr, keyID, answered string) error {
+	if keyID == answered {
+		return nil
+	}
+	return keyIDRefusal("join", id, addr, keyID, answered)
+}
+
+// keyIDRefusal is the refusal of a join or a replace-node whose node answered with another key than
+// the statement's --key-id. The dial is held to that key (peer.Network.AskExpecting), so the node
+// was sent nothing.
+func keyIDRefusal(statement, id, addr, keyID, answered string) error {
+	verb, retry := "join <node>@<addr>", "join <node>@<addr> --key-id <answered>"
+	if statement == "replace-node" {
+		verb, retry = "replace <node> with <node>@<addr>", "replace-node <node> --with <node>@<addr> --key-id <answered>"
+	}
+	return filled(cluster.CodeInvalidArgument,
+		"cannot "+verb+": the node that answered there holds key <answered>, and the statement names --key-id <keyid>. Nothing was changed, and that node was sent nothing. "+
+			"If <answered> is the key id <node> printed on its start-up line, run '"+retry+"'; if it is not, another node answers at <addr>",
+		"<node>", id, "<addr>", addr, "<answered>", answered, "<keyid>", keyID)
 }
 
 // JoinRegisterOnly registers the node at id and addr through the gates of join (the identity dial
 // and its checks, J2, J3, the address rule) and stops there: the member is left joining and not a
-// voter, for a caller that promotes and activates it itself. J1 is the one gate it does not apply,
-// because the seeding tests join a node into a cluster that holds data, which is what J1 holds back
-// from the statement until slice C. It is the leader's call and never forwards. It exists for the
+// voter, for a caller that promotes and activates it itself. The RF 1 refusal is the one gate it
+// does not apply, because the seeding tests join a node into clusters that hold data at any copy
+// count. It is the leader's call and never forwards. It exists for the
 // harness; the join statement is membershipOps.Join.
 func (n *Node) JoinRegisterOnly(ctx context.Context, id, addr string) error {
 	if n.cl == nil {
@@ -191,16 +229,22 @@ func (n *Node) JoinRegisterOnly(ctx context.Context, id, addr string) error {
 		return err
 	}
 	defer n.cl.membershipDone()
-	_, err := n.runJoin(ctx, id, addr, false, true)
+	_, err := n.runJoin(ctx, id, addr, "", false, true)
 	return err
 }
 
-// runJoin is joinOnLeader; registerOnly stops it after the registration.
-func (n *Node) runJoin(ctx context.Context, id, addr string, witness, registerOnly bool) (MembershipOutcome, error) {
+// runJoin is joinOnLeader; registerOnly stops it after the registration. An empty keyID checks no
+// key (JoinRegisterOnly, the harness's own call).
+func (n *Node) runJoin(ctx context.Context, id, addr, keyID string, witness, registerOnly bool) (MembershipOutcome, error) {
 	state := n.raft.State()
 	if row, known := reconcileMember(state, id); known {
 		if row.DataAddr != addr {
 			return MembershipOutcome{}, idTaken(id, row.DataAddr, addr)
+		}
+		if keyID != "" {
+			if err := joinerKeyRefusal(id, addr, keyID, cluster.KeyID(row.PublicKey)); err != nil {
+				return MembershipOutcome{}, err
+			}
 		}
 		if witness && !row.Witness {
 			return MembershipOutcome{}, witnessRowDisagrees(id, addr)
@@ -208,8 +252,10 @@ func (n *Node) runJoin(ctx context.Context, id, addr string, witness, registerOn
 		if row.State != cluster.MemberJoining {
 			return joinOutcome(state, row, addr, n.cfg.Voters), nil
 		}
-		if len(state.Databases) > 0 && !registerOnly {
-			return MembershipOutcome{}, joinRefusedWhileData(id, addr, state.Databases[0].Name)
+		if !registerOnly && !witness && !row.Witness {
+			if err := joinRefusedAtRF1(id, addr, state.Databases); err != nil {
+				return MembershipOutcome{}, err
+			}
 		}
 		// A join retried after a lost reply, or one a leader change cut short: a node that holds
 		// a joining row is not serving yet, so it is asked who it is and judged by its range
@@ -219,20 +265,41 @@ func (n *Node) runJoin(ctx context.Context, id, addr string, witness, registerOn
 		}
 		return n.finishJoin(ctx, id, addr, registerOnly)
 	}
-	if len(state.Databases) > 0 && !registerOnly {
-		return MembershipOutcome{}, joinRefusedWhileData(id, addr, state.Databases[0].Name)
+	// A witness moves no slots. The flag is checked against what the node says it is (J2) before
+	// anything is committed, so a data node cannot pass this check by asking as a witness.
+	if !registerOnly && !witness {
+		if err := joinRefusedAtRF1(id, addr, state.Databases); err != nil {
+			return MembershipOutcome{}, err
+		}
+	}
+	if !registerOnly && !witness {
+		if err := joinRefusedWhileAnotherSeeds(id, addr, state); err != nil {
+			return MembershipOutcome{}, err
+		}
 	}
 	if err := checkJoinAddress(id, addr, state); err != nil {
 		return MembershipOutcome{}, err
 	}
-	identity, err := n.askIdentity(ctx, id, addr, false, true)
+	ask := identityAsk{admit: true, unverified: true, keyID: keyID, statement: "join"}
+	if err := n.vouchForCutJoin(id, &ask); err != nil {
+		return MembershipOutcome{}, err
+	}
+	identity, err := n.askIdentity(ctx, id, addr, ask)
 	if err != nil {
 		return MembershipOutcome{}, err
 	}
 	if witness && !identity.Witness {
 		return MembershipOutcome{}, witnessFlagDisagrees(id, addr, witness)
 	}
-	member := cluster.Member{ID: id, Incarnation: identity.Incarnation, DataAddr: addr, ClientAddr: identity.ClientAddr, Witness: identity.Witness}
+	if keyID != "" {
+		if err := joinerKeyRefusal(id, addr, keyID, cluster.KeyID(identity.PublicKey)); err != nil {
+			return MembershipOutcome{}, err
+		}
+	}
+	member := cluster.Member{ID: id, Incarnation: identity.Incarnation, DataAddr: addr, ClientAddr: identity.ClientAddr, Witness: identity.Witness, PublicKey: identity.PublicKey}
+	// The leader's first connections to the node, before its row commits, are held to the key
+	// it just answered with.
+	n.raft.ExpectJoinerKey(id, identity.PublicKey)
 	if err := n.raft.AddJoiner(id, addr); err != nil {
 		return MembershipOutcome{}, fmt.Errorf("joining %s: %w", id, err)
 	}
@@ -246,6 +313,35 @@ func (n *Node) runJoin(ctx context.Context, id, addr string, witness, registerOn
 	}
 	n.topology.Refresh()
 	return n.finishJoin(ctx, id, addr, registerOnly)
+}
+
+// vouchForCutJoin marks ask as one for a node this cluster sent its own Raft state: this leader added
+// it a moment ago and the registration was refused or cut (BUG-0971), or the library's latest Raft
+// configuration, which this node reads and which may not be committed yet, still names it. Such a
+// node holds state, has no row and is probably not a stranger, so the repeated join resumes at the
+// registration. What the vouch relaxes is only the "holds state, no row" refusal; the identity reply
+// is still judged for the cluster it names, its address, its range and the nonce. A cut join is held
+// to the key the first attempt saw, so another machine on that address is not vouched for, and an
+// entry with no key never vouches. The memory is this process's: after a leader change or restart
+// the new leader's orphan sweep removes the cut nonvoter and the repeat is refused as before, which
+// is a known limit. A node in neither book is judged as before and refused when it holds state.
+func (n *Node) vouchForCutJoin(id string, ask *identityAsk) error {
+	if cutKey, cut := n.raft.CutJoin(id); cut && cutKey != "" {
+		if ask.keyID != "" && ask.keyID != cutKey {
+			return nil
+		}
+		ask.vouched = true
+		if ask.keyID == "" {
+			ask.keyID = cutKey
+		}
+		return nil
+	}
+	configured, err := n.raft.Configured(id)
+	if err != nil {
+		return fmt.Errorf("joining %s: reading the raft configuration: %w", id, err)
+	}
+	ask.vouched = configured
+	return nil
 }
 
 // checkJoinerRange asks the node at id and addr who it is and refuses it when its range does not
@@ -262,7 +358,7 @@ func (n *Node) checkJoinerRange(ctx context.Context, id, addr string) error {
 		return fmt.Errorf("joining %s: reading the raft configuration: %w", id, err)
 	}
 	voter := configured || slices.Contains(n.raft.State().Voters, id)
-	identity, err := n.askIdentity(ctx, id, addr, true, !voter)
+	identity, err := n.askIdentity(ctx, id, addr, identityAsk{registered: true, admit: !voter})
 	if err != nil {
 		return err
 	}
@@ -272,8 +368,8 @@ func (n *Node) checkJoinerRange(ctx context.Context, id, addr string) error {
 	return nil
 }
 
-// fullPlacingSet is the placing set of a join on a cluster with no database: every slot, which is
-// the whole of nothing. The FSM validates its size and stores no copy.
+// fullPlacingSet is the placing set a registration carries: every slot. On a cluster that holds
+// data the joiner's pairs come from the seeding gates, not from this field. The FSM validates its size and stores no copy.
 func fullPlacingSet() []byte {
 	set := make([]byte, 1024)
 	for i := range set {
@@ -299,16 +395,26 @@ func joinStepsFor(row cluster.Member) joinSteps {
 // and the activation of a data joiner whose placing set is empty. Each is idempotent, so a retry
 // that finds a half-finished join completes it. It answers from the committed row.
 func (n *Node) finishJoin(ctx context.Context, id, addr string, registerOnly bool) (MembershipOutcome, error) {
-	state, row, err := n.completeJoin(ctx, id, registerOnly)
+	state, row, err := n.completeJoin(ctx, id, joinMode{registerOnly: registerOnly})
 	if err != nil {
 		return MembershipOutcome{}, err
 	}
 	return joinOutcome(state, row, addr, n.cfg.Voters), nil
 }
 
+// joinMode says which statement a completeJoin serves. registerOnly stops after the registration;
+// replace marks replace-node, whose promotion is never deferred (admission D-4: replacing a dead voter
+// must not dip the voter count for the length of a seed).
+type joinMode struct{ registerOnly, replace bool }
+
 // completeJoin is finishJoin's work; it returns the committed state and row it read last, for the
 // statement's own line (join's, or replace-node's).
-func (n *Node) completeJoin(ctx context.Context, id string, registerOnly bool) (cluster.ClusterState, cluster.Member, error) {
+//
+// The vote rule (owner ruling 4, 2026-11-23): a data joiner that fills an empty voter seat votes on
+// admission when that makes the voter count odd (2 to 3, 4 to 5), and only once it is active when it
+// would make it even (1 to 2, 3 to 4 with five seats). Until then the node holds no data and its vote
+// would put a member that cannot answer into the majority. A witness holds none and is never deferred.
+func (n *Node) completeJoin(ctx context.Context, id string, mode joinMode) (cluster.ClusterState, cluster.Member, error) {
 	gone := func() (cluster.ClusterState, cluster.Member, error) {
 		return cluster.ClusterState{}, cluster.Member{}, fmt.Errorf("joining %s: its member row is gone, so the join did not complete; run 'nodes' and retry the join", id)
 	}
@@ -319,10 +425,17 @@ func (n *Node) completeJoin(ctx context.Context, id string, registerOnly bool) (
 		return gone()
 	}
 	steps := joinStepsFor(row)
-	if registerOnly {
+	if mode.registerOnly {
 		steps = joinSteps{}
 	}
+	deferred := false
 	if steps.promote {
+		var err error
+		if deferred, err = n.voteWaitsForActivation(id, row, mode); err != nil {
+			return cluster.ClusterState{}, cluster.Member{}, fmt.Errorf("joining %s: %w", id, err)
+		}
+	}
+	if steps.promote && !deferred {
 		if _, err := n.raft.PromoteWithin(id, n.cfg.Voters); err != nil {
 			var full *cluster.VoterCapError
 			if !errors.As(err, &full) {
@@ -340,6 +453,10 @@ func (n *Node) completeJoin(ctx context.Context, id string, registerOnly bool) (
 			return cluster.ClusterState{}, cluster.Member{}, err
 		}
 	}
+	if deferred {
+		// Nothing was left to pull, so the joiner is already active: its vote is due now.
+		n.promoteActiveJoiner(ctx, id)
+	}
 	n.topology.Refresh()
 	state := n.raft.State()
 	row, registered = reconcileMember(state, id)
@@ -347,6 +464,169 @@ func (n *Node) completeJoin(ctx context.Context, id string, registerOnly bool) (
 		return gone()
 	}
 	return state, row, nil
+}
+
+// voteWaitsForActivation is the parity test of the vote rule: true when promoting the data joiner id
+// now would fill an empty voter seat and make the voter count even. A full set of seats is not a
+// wait: the promotion is attempted and refused, and the joiner stays a data member with no vote. A
+// joiner that already votes, a witness and a replaced node never wait.
+func (n *Node) voteWaitsForActivation(id string, row cluster.Member, mode joinMode) (bool, error) {
+	if mode.replace || row.Witness {
+		return false, nil
+	}
+	count, voter, err := n.raft.VoterCount(id)
+	if err != nil {
+		return false, fmt.Errorf("counting the voters: %w", err)
+	}
+	if voter {
+		return false, nil
+	}
+	return voteIsDeferred(count, n.cfg.Voters), nil
+}
+
+// voteIsDeferred is the parity test of the vote rule, on the count of voters before the promotion: a
+// vote waits for the activation when one more voter fits under limit (0 is no limit) and would make
+// the count even, which is when the count now is odd. Parity decides at admission only (owner ruling
+// after the second review of J-3): once a member is active and holds no vote it is given one whenever
+// a seat is free (seatIsFree), whatever the count has become since, because a witness or another
+// joiner admitted meanwhile changes the parity and would otherwise strand it. A member left without a
+// vote because the seats were full is therefore given one when a seat frees, and an operator who
+// raises cluster.voters gives one non-voting member its vote.
+func voteIsDeferred(count, limit int) bool {
+	return count%2 == 1 && seatIsFree(count, limit)
+}
+
+// seatIsFree is whether one more voter fits under limit (0 is no limit).
+func seatIsFree(count, limit int) bool {
+	return limit == 0 || count < limit
+}
+
+// promotionBackoff is how long the retry leaves a member that did not answer alone: the ask costs
+// the leader up to joinerLivenessTimeout and holds the membership slot while it waits.
+const promotionBackoff = 5 * time.Second
+
+// joinerLivenessTimeout bounds the ask that proves a member answers before the leader votes it in.
+const joinerLivenessTimeout = 3 * time.Second
+
+// joinerAnswers reports whether the member at addr answers the leader now. The library counts a new
+// voter for quorum from the moment its configuration entry is appended, so a promotion of a member
+// that is down would put a voter that cannot answer into the majority, one more for every founder
+// that then fails. It is an ask of the member itself: the failure detector is off in some
+// deployments and never probes a member it has not been told to.
+func (n *Node) joinerAnswers(ctx context.Context, id, addr string) bool {
+	askCtx, cancel := context.WithTimeout(ctx, joinerLivenessTimeout)
+	defer cancel()
+	_, err := n.askIdentity(askCtx, id, addr, identityAsk{registered: true})
+	return err == nil
+}
+
+// promoteActiveJoiner gives an active data member its vote when one is due (promoteIfDue): the second
+// half of the vote rule, for a joiner whose vote waited for its activation. A failure is reported and
+// left to the leader's retry (retryJoinerPromotions), because PromoteWithin can be refused on an
+// ordinary disk. It returns false when the member did not answer.
+func (n *Node) promoteActiveJoiner(ctx context.Context, id string) (answered bool) {
+	answered, err := n.promoteIfDue(ctx, id)
+	if err != nil {
+		n.cl.report(err)
+	}
+	return answered
+}
+
+// promoteIfDue promotes id when it is an active data member with no vote, a seat is free under
+// cluster.voters (seatIsFree, from the Raft configuration), and the member answers. Anything else is
+// not due, and is not an error. The member is asked first: a member that does not answer costs no Raft
+// entry, where the barrier that counts the voters is an fsynced, replicated one. answered is false only
+// when the ask failed.
+func (n *Node) promoteIfDue(ctx context.Context, id string) (answered bool, err error) {
+	state := n.raft.State()
+	row, member := reconcileMember(state, id)
+	if !member || row.Witness || row.State != cluster.MemberActive || slices.Contains(state.Voters, id) {
+		return true, nil
+	}
+	if !n.joinerAnswers(ctx, id, row.DataAddr) {
+		return false, nil
+	}
+	count, voter, err := n.raft.VoterCount(id)
+	if err != nil {
+		return true, fmt.Errorf("counting the voters before promoting %s: %w", id, err)
+	}
+	if voter || !seatIsFree(count, n.cfg.Voters) {
+		return true, nil
+	}
+	if hook := n.cl.opts.BeforeJoinerPromotion; hook != nil {
+		if err := hook(id); err != nil {
+			return true, fmt.Errorf("promoting %s after its activation: %w", id, err)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return true, nil // the node is closing: leave the configuration alone
+	}
+	if _, err := n.raft.PromoteWithin(id, n.cfg.Voters); err != nil {
+		var full *cluster.VoterCapError
+		if errors.As(err, &full) {
+			return true, nil
+		}
+		return true, fmt.Errorf("promoting %s after its activation: %w", id, err)
+	}
+	n.topology.Refresh()
+	return true, nil
+}
+
+// retryJoinerPromotions is the leader's own retry of a promotion that failed after the activation, and
+// the way a free seat reaches an active member that holds no vote. It looks at the committed state and
+// the configuration first and appends nothing while nothing is due: no active member without a vote,
+// or no free seat, which is the usual case. Only then does it take the membership slot (without
+// waiting, so it never fights a statement) and promote through promoteIfDue, which asks the member
+// and then counts again with a barrier. A member that does not answer is left alone for
+// promotionBackoff. It stops between candidates when ctx ends.
+func (n *Node) retryJoinerPromotions(ctx context.Context) {
+	if ctx.Err() != nil || !n.raft.IsLeader() || n.cfg.Voters == 0 || n.cl.opts.HoldPromotionRetry {
+		return
+	}
+	candidates := n.unvotedActiveMembers()
+	if len(candidates) == 0 {
+		return
+	}
+	count, _, err := n.raft.VoterCountNow(candidates[0])
+	if err != nil {
+		n.cl.report(fmt.Errorf("counting the voters to retry a promotion: %w", err))
+		return
+	}
+	if !seatIsFree(count, n.cfg.Voters) {
+		return
+	}
+	select {
+	case n.cl.membershipSlot <- struct{}{}:
+		defer n.cl.membershipDone()
+	default:
+		return
+	}
+	for _, id := range candidates {
+		if ctx.Err() != nil {
+			return
+		}
+		if n.cl.promotionSilent[id].After(time.Now()) {
+			continue
+		}
+		if !n.promoteActiveJoiner(ctx, id) {
+			if n.cl.promotionSilent == nil {
+				n.cl.promotionSilent = map[string]time.Time{}
+			}
+			n.cl.promotionSilent[id] = time.Now().Add(promotionBackoff)
+		}
+	}
+}
+
+// unvotedActiveMembers lists the active data members the committed voters do not include.
+func (n *Node) unvotedActiveMembers() []string {
+	state := n.raft.State()
+	var ids []string
+	for _, member := range state.Members {
+		if member.State == cluster.MemberActive && !member.Witness && !slices.Contains(state.Voters, member.ID) {
+			ids = append(ids, member.ID)
+		}
+	}
+	return ids
 }
 
 // joinOutcome answers a join from the committed row: its registration position, never the current one.
@@ -379,6 +659,23 @@ func retryableActivation(err error) bool {
 // joinLine is the one line a join answers with (plan section 5, queries section 8). A joiner
 // that holds a vote says nothing of voting; one without says why.
 func joinLine(state cluster.ClusterState, row cluster.Member, addr string, voters int) string {
+	line := joinLineBase(state, row, addr, voters)
+	if row.State != cluster.MemberJoining || row.Witness {
+		return line
+	}
+	// A joiner on a cluster holding data has pairs to pull; replace-node says the same (replaceOutcome).
+	if gap := activationGap(state, row.ID); gap.Total > 0 {
+		active := ""
+		if !strings.Contains(line, "then active") {
+			active = " and is active when it holds them all"
+		}
+		line += fmt.Sprintf(". It will hold %d pairs (%d ready now)%s. Run 'status seeding' on %s to follow it; this version has no cancel", gap.Total, gap.Total-gap.Missing, active, row.ID)
+	}
+	return line
+}
+
+// joinLineBase is joinLine without the progress sentence.
+func joinLineBase(state cluster.ClusterState, row cluster.Member, addr string, voters int) string {
 	voter := slices.Contains(state.Voters, row.ID)
 	subject := fmt.Sprintf("%s@%s", row.ID, addr)
 	switch {
@@ -394,6 +691,14 @@ func joinLine(state cluster.ClusterState, row cluster.Member, addr string, voter
 		return fmt.Sprintf("Added %s as a witness: it holds no documents (not a voter: the cluster already has its %d voters) (epoch %d)", subject, voters, state.Epoch)
 	case voter:
 		return fmt.Sprintf("Added %s as a member: joining, then active when it holds the slots it will own (epoch %d)", subject, state.Epoch)
+	}
+	if voters == 0 || len(state.Voters) < voters {
+		// A seat is free and the vote waits (the vote rule, ruling 4): for the activation while the row
+		// is joining, for the leader's retry once it is active.
+		if row.State == cluster.MemberActive {
+			return fmt.Sprintf("Added %s as a member: active, and the leader gives it its vote as soon as it can (epoch %d)", subject, state.Epoch)
+		}
+		return fmt.Sprintf("Added %s as a member: joining, and it votes once it is active (epoch %d)", subject, state.Epoch)
 	}
 	return fmt.Sprintf("Added %s as a member: joining (not a voter: the cluster already has its %d voters) (epoch %d)", subject, voters, state.Epoch)
 }
@@ -433,6 +738,10 @@ func (n *Node) activateOnLeader(ctx context.Context, id string) (MembershipOutco
 	}
 	if err := n.activateAfterRegistrationStrict(ctx, id); err != nil {
 		return MembershipOutcome{}, err
+	}
+	if row.State == cluster.MemberJoining {
+		// A joiner whose vote waited for this activation votes now; a failure is the leader's retry's.
+		n.promoteActiveJoiner(ctx, id)
 	}
 	n.topology.Refresh()
 	state := n.raft.State()
@@ -508,11 +817,122 @@ func addressZone(addr string) string {
 	return ""
 }
 
-func joinRefusedWhileData(id, addr, database string) error {
+// alterDatabaseNotYet is the one sentence of the RF 1 refusal that says this build cannot run the
+// fix it names. The build that makes alter database available deletes it and its use.
+const alterDatabaseNotYet = " The alter database statement is not available in this build yet; until it is, a later build that moves those slots is the way."
+
+// joinRefusedWhileAnotherSeeds refuses a join of a new data node while a different member is still
+// pulling its pairs (owner ruling 2026-11-25): two joiners seeding at once can leave a retired copy
+// waiting for a confirmation that does not come (the two-joiner bug), so one join runs at
+// a time while data moves. A joiner with nothing left to pull is about to activate and does not
+// count. The repeat of the same node never reaches this check: a known row is answered first.
+func joinRefusedWhileAnotherSeeds(id, addr string, state cluster.ClusterState) error {
+	for _, member := range state.Members {
+		if member.ID == id || member.State != cluster.MemberJoining || member.Witness {
+			continue
+		}
+		gap := activationGap(state, member.ID)
+		if gap.Missing == 0 {
+			continue
+		}
+		return filled(cluster.CodeInvalidArgument,
+			"cannot join <node>@<addr>: <other> is still seeding, with <ready> of its <total> pairs ready, and one join runs at a time while data moves. Nothing was changed. "+
+				"Run 'status seeding' on <other> to follow it, and when <other> is active run 'join <node>@<host:port> --key-id <key id>' again",
+			"<node>", id, "<addr>", addr, "<other>", member.ID, "<ready>", strconv.Itoa(gap.Total-gap.Missing), "<total>", strconv.Itoa(gap.Total))
+	}
+	return nil
+}
+
+// joinRefusedAtRF1 refuses a data-member join while any database keeps one copy (owner ruling 2026-11-23):
+// at replication factor 1 every slot that moves to the joiner is an ownership change whose old
+// owner is the only old copy, and its retired answer never counts toward the handoff's quorum
+// (Handoff.Target), so the slot never opens on the joiner. It stays until that handoff is fixed. It returns nil when no database is at replication factor 1.
+func joinRefusedAtRF1(id, addr string, databases []cluster.Database) error {
+	single := rf1Databases(databases)
+	if len(single) == 0 {
+		return nil
+	}
+	if memory := memoryDatabases(databases); len(memory) > 0 {
+		return filled(cluster.CodeInvalidArgument,
+			"cannot join <node>@<addr>: memory database <memory> keeps one copy and cannot take a second one (a memory database is refused any factor above 1), and this build cannot hand the only copy of a slot over to a joining node. Nothing was changed. "+
+				"drop database is not available yet, so a cluster with a memory database cannot add a data node in this release: dump the databases you keep with hoarddb dump, start the cluster you want with the nodes it needs, and restore them there with hoarddb restore, leaving the memory database out",
+			"<node>", id, "<addr>", addr, "<memory>", memory[0])
+	}
 	return filled(cluster.CodeInvalidArgument,
-		"cannot join <node>@<addr>: this cluster holds database \"<db>\" and this build does not seed a joining node's slots, so joining would make <node> an owner of documents it does not hold. "+
-			"Form the cluster before creating data: start the members on fresh data directories, join them, then 'create database <db>'",
-		"<node>", id, "<addr>", addr, "<db>", database)
+		"cannot join <node>@<addr>: <subject> one copy of each document (replication factor 1), and this build cannot hand the only copy of a slot over to a joining node: every slot that moved to <node> would stop answering. Nothing was changed. "+
+			"Give <them> a second copy first with 'alter database <db> { replication_factor: <n> }', then run the join again, or wait for a later build that moves the slots of a database at replication factor 1."+alterDatabaseNotYet,
+		"<node>", id, "<addr>", addr, "<subject>", rf1Subject(single), "<them>", rf1Them(single), "<db>", single[0], "<n>", "2")
+}
+
+// activationRefusedAtRF1 is joinRefusedAtRF1 at the activation gate (BUG-0933): the activation is
+// what ranks a member and moves slots to it, and a member can be joining when a database at
+// replication factor 1 is created (a join cut short after its registration on an empty cluster),
+// so the join statement's refusal alone does not cover it. It returns nil for a member whose
+// activation moves no slot of such a database away from its only copy: a witness holds none, a
+// member that is not joining is not activated by this gate, and a member that was ranked before
+// (JoinedEpoch is stamped at the first ranking and never cleared) is a replace-node under its own
+// id, whose activation at replication factor 1 is the --accept-loss path (BUG-0870 R4) and not
+// this refusal's. One pass over the committed databases, O(databases).
+func activationRefusedAtRF1(member cluster.Member, databases []cluster.Database) error {
+	if member.State != cluster.MemberJoining || member.Witness || member.JoinedEpoch != 0 {
+		return nil
+	}
+	single := rf1Databases(databases)
+	if len(single) == 0 {
+		return nil
+	}
+	if memory := memoryDatabases(databases); len(memory) > 0 {
+		return filled(cluster.CodeInvalidArgument,
+			"cannot activate <node>: memory database <memory> keeps one copy and cannot take a second one (a memory database is refused any factor above 1), and this build cannot hand the only copy of a slot over to a joining node. Nothing was changed: <node> stays joining and holds no slot, and every document stays where it is. "+
+				"drop database is not available yet, so this cluster cannot activate a data node in this release: dump the databases you keep with hoarddb dump, start the cluster you want with the nodes it needs, and restore them there with hoarddb restore, leaving the memory database out",
+			"<node>", member.ID, "<memory>", memory[0])
+	}
+	return filled(cluster.CodeInvalidArgument,
+		"cannot activate <node>: <subject> one copy of each document (replication factor 1), and this build cannot hand the only copy of a slot over to a joining node: every slot that moved to <node> would stop answering. Nothing was changed: <node> stays joining and holds no slot, and every document stays where it is. "+
+			"Give <them> a second copy with 'alter database <db> { replication_factor: <n> }'; <node> is then activated once it holds its pairs, with no other step. Or wait for a later build that moves the slots of a database at replication factor 1."+alterDatabaseNotYet,
+		"<node>", member.ID, "<subject>", rf1Subject(single), "<them>", rf1Them(single), "<db>", single[0], "<n>", "2")
+}
+
+// memoryDatabases names the memory databases: they keep one copy by definition and refuse any factor above 1.
+func memoryDatabases(databases []cluster.Database) []string {
+	var memory []string
+	for _, database := range databases {
+		if database.Storage == cluster.StorageMemory {
+			memory = append(memory, database.Name)
+		}
+	}
+	return memory
+}
+
+// rf1Databases names every database that keeps one copy, in committed order.
+func rf1Databases(databases []cluster.Database) []string {
+	var single []string
+	for _, database := range databases {
+		if database.RF == 1 {
+			single = append(single, database.Name)
+		}
+	}
+	return single
+}
+
+// rf1Them is the object of "Give ... a second copy": "it" for one database, "each of them" for several.
+func rf1Them(single []string) string {
+	if len(single) == 1 {
+		return "it"
+	}
+	return "each of them"
+}
+
+// rf1Subject is the RF 1 refusals' subject: `database "app" keeps` or `databases "app", "logs" keep`.
+func rf1Subject(single []string) string {
+	if len(single) == 1 {
+		return fmt.Sprintf("database %q keeps", single[0])
+	}
+	quoted := make([]string, len(single))
+	for i, name := range single {
+		quoted[i] = strconv.Quote(name)
+	}
+	return "databases " + strings.Join(quoted, ", ") + " keep"
 }
 
 func witnessFlagDisagrees(id, addr string, asked bool) error {
@@ -642,10 +1062,11 @@ type ledgerAsk struct {
 	acceptLoss bool
 	node       string
 	addr       string
+	keyID      string
 }
 
 func askOf(req transport.MembershipRelay) ledgerAsk {
-	return ledgerAsk{cmd: req.Cmd, witness: req.Witness, acceptLoss: req.AcceptLoss, node: req.NodeID, addr: req.DataAddr}
+	return ledgerAsk{cmd: req.Cmd, witness: req.Witness, acceptLoss: req.AcceptLoss, node: req.NodeID, addr: req.DataAddr, keyID: req.KeyID}
 }
 
 type ledgerAnswer struct {
@@ -719,7 +1140,7 @@ func (n *Node) serveMembershipRelay(ctx context.Context, from transport.Handshak
 		return transport.MembershipRelayReply{Status: transport.MembershipNotLeader, Leader: n.raft.Leader()}
 	}
 	sender, member := reconcileMember(n.raft.State(), from.NodeID)
-	if !member || sender.State == cluster.MemberDead {
+	if !member || sender.State == cluster.MemberDead || sender.State == cluster.MemberRemoved {
 		return membershipRelayRefusal(cluster.CodePermissionDenied, "%s is not a live member of this cluster, so it may not hand the leader a membership command. Run the statement on a member", from.NodeID)
 	}
 	if req.Cmd == transport.MembershipActivate && req.NodeID != from.NodeID {
@@ -790,6 +1211,16 @@ func (n *Node) askActivation(ctx context.Context) {
 	if last := c.lastActivationAsk.Load(); now-last < int64(activationAskEvery) || !c.lastActivationAsk.CompareAndSwap(last, now) {
 		return
 	}
+	// The leader's gate would refuse the ask on the same committed rows, and keeps refusing until a
+	// replication factor changes, so a held joiner does not ask, and says why once per hold rather
+	// than every activationAskEvery (BUG-0933).
+	if refusal := activationRefusedAtRF1(self, state.Databases); refusal != nil {
+		if !c.activationHeld.Swap(true) {
+			c.report(refusal)
+		}
+		return
+	}
+	c.activationHeld.Store(false)
 	if !n.selfPairsReady(state) {
 		return
 	}
@@ -813,7 +1244,20 @@ func (n *Node) askActivation(ctx context.Context) {
 	switch {
 	case err != nil:
 		c.report(fmt.Errorf("asking %s to activate %s: %w", leader, n.cfg.NodeID, err))
-	case reply.Status == transport.MembershipRefused && reply.Code != uint16(cluster.CodeUnavailable):
+	case reply.Status == transport.MembershipRefused && reply.Code == uint16(cluster.CodeUnavailable):
+		// Unavailable may mean the leader's committed rows lack bits this node holds ready (the bits
+		// it reported may never have committed), but it also covers another membership change still
+		// running and a reply with no quorum. Deriving again is harmless in those cases: an unchanged
+		// derive sends nothing, and the next ask is activationAskEvery away, so this is at most one
+		// derive per ask.
+		c.reporter.Rescan()
+	case reply.Status == transport.MembershipRefused:
+		// The ask went out before this node applied the database that holds it (a registration applied
+		// ahead of the create database finds nothing to pull). The leader's refusal is the hold: record
+		// it so the supervisor neither asks again nor reports the same hold a second time (BUG-0933).
+		if reply.Code == uint16(cluster.CodeInvalidArgument) && c.activationHeld.Swap(true) {
+			return
+		}
 		c.report(fmt.Errorf("%s refused to activate %s: %s", leader, n.cfg.NodeID, reply.Message))
 	}
 }
@@ -838,6 +1282,7 @@ func (n *Node) activateSelfAsLeader(ctx context.Context) {
 	switch {
 	case err == nil, errors.As(err, &notLeader):
 	case errors.As(err, &refusal) && refusal.Code == cluster.CodeUnavailable:
+		c.reporter.Rescan() // as in askActivation: a refusal for missing bits is a reason to report again
 	default:
 		c.report(fmt.Errorf("activating %s on itself as the leader: %w", n.cfg.NodeID, err))
 	}

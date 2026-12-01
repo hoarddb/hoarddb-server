@@ -107,10 +107,12 @@ func decodeVector(name, notes string, frame *transport.Frame, expect frameExpect
 func intPointer(value int) *int { return &value }
 
 // decodeVectors are the answers a test cannot provoke on demand, built with
-// the server's own response types and encoder. firstElement is the live frame
-// captureFirstElementRefusal took; it is placed here, at its row's place in
-// the table, rather than with the other live captures.
-func decodeVectors(firstElement *transport.Frame) ([]vector, error) {
+// the server's own response types and encoder. The "retained_bytes absent"
+// row was captured once from the retired single-engine SCAN; its frame is
+// rebuilt here from the server's response type and the captured message, byte
+// for byte (a scan over one 1.5 MB document under a 1 MiB ceiling), because the
+// published row is frozen and no ring opcode refuses the same way.
+func decodeVectors() ([]vector, error) {
 	encode := func(value any) ([]byte, error) {
 		encoded, err := bson.Marshal(value)
 		if err != nil {
@@ -118,6 +120,17 @@ func decodeVectors(firstElement *transport.Frame) ([]vector, error) {
 		}
 		return encoded, nil
 	}
+	firstElementRefusal, err := encode(server.ErrorResponse{
+		Code: int(transport.ErrResultTooLarge),
+		Message: "find() on v900.big would return more than 1 MiB (stopped at 0.0 MiB after 0 documents, limit 100). " +
+			"Ask for fewer documents per request \u2014 {limit: 1000} and page with skip \u2014 or add a projection to return fewer fields. " +
+			"The ceiling is HOARDDB_QUERY_MAX_RESULT_BYTES (1 MiB).",
+		MaxResultBytes: 1 << 20,
+	})
+	if err != nil {
+		return nil, err
+	}
+	firstElement := transport.NewFrameWithID(transport.OpError, fixedRequestID(9002), firstElementRefusal)
 	codeZero, err := encode(server.ErrorResponse{Code: 0, Message: "an error frame whose code was never set"})
 	if err != nil {
 		return nil, err
@@ -318,82 +331,6 @@ func (g *generation) liveDecodeVectors(ctx context.Context) ([]vector, error) {
 	oversize.FrameExpect.MessageContains = []string{"over the 32 MiB frame limit"}
 	vectors = append(vectors, oversize)
 	return vectors, nil
-}
-
-// resultTooLargeDatabase holds the document whose size alone is over the
-// results profile's ceiling. It is a database of its own so no exchange's
-// bucket counts towards the find.
-const resultTooLargeDatabase = "v900"
-
-// captureFirstElementRefusal runs a find whose first result alone is over the
-// result ceiling and returns the ERROR frame it answered with. The document is
-// 1.5 MB, over the 1 MiB of the results profile on its own, so the query
-// retained nothing and the answer carries max_result_bytes and no
-// retained_bytes. The connection is checked to survive the refusal.
-func (g *generation) captureFirstElementRefusal(ctx context.Context) (*transport.Frame, error) {
-	const bucket = "big"
-	prepared := append(bucketSetup(resultTooLargeDatabase, bucket, server.BucketTypeHash),
-		put(resultTooLargeDatabase, bucket, "one", map[string]any{"Text": strings.Repeat("a", 1_500_000)}))
-	if err := g.requestsOn(ctx, "results", prepared); err != nil {
-		return nil, fmt.Errorf("writing the document over the ceiling: %w", err)
-	}
-	target, release, err := g.target(ctx, exchangeCase{server: "results"})
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	conn, err := dial(ctx, target)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.close()
-	if err := conn.authenticate(); err != nil {
-		return nil, fmt.Errorf("authenticating: %w", err)
-	}
-
-	request := call{op: transport.OpScan, payload: server.ScanRequest{Database: resultTooLargeDatabase, Bucket: bucket}}
-	payload, err := request.encode()
-	if err != nil {
-		return nil, err
-	}
-	requestID := fixedRequestID(9002)
-	answer, err := conn.roundTrip(request.op, requestID, payload)
-	if err != nil {
-		return nil, fmt.Errorf("sending the find: %w", err)
-	}
-	if answer.Opcode != transport.OpError {
-		return nil, fmt.Errorf("the find answered %s, not RESULT_TOO_LARGE: %s", answer.Opcode, describePayload(answer.Payload))
-	}
-	var refused server.ErrorResponse
-	if err := bson.Unmarshal(answer.Payload, &refused); err != nil {
-		return nil, fmt.Errorf("reading the refusal: %w", err)
-	}
-	if transport.ErrorCode(refused.Code) != transport.ErrResultTooLarge {
-		return nil, fmt.Errorf("the find was refused with code %d (%s): %s", refused.Code, transport.ErrorCode(refused.Code), refused.Message)
-	}
-	if refused.MaxResultBytes != 1<<20 {
-		return nil, fmt.Errorf("max_result_bytes is %d, not the results profile's 1 MiB: %s", refused.MaxResultBytes, refused.Message)
-	}
-	if fieldPresent(answer.Payload, "retained_bytes") {
-		return nil, fmt.Errorf("the answer carries retained_bytes %d, but a first document over the ceiling retains nothing", refused.RetainedBytes)
-	}
-	if answer.RequestID != requestID {
-		return nil, fmt.Errorf("the answer carries request ID %x, not the find's %x", answer.RequestID, requestID)
-	}
-	pong, err := conn.roundTrip(transport.OpPing, fixedRequestID(9003), nil)
-	if err != nil {
-		return nil, fmt.Errorf("the connection did not survive the refusal: %w", err)
-	}
-	if pong.Opcode != transport.OpPong {
-		return nil, fmt.Errorf("the connection did not survive the refusal: PING answered %s", pong.Opcode)
-	}
-
-	norm, err := normaliseAnswer(answer.Payload, normaliseRules{replacer: g.replacer()})
-	if err != nil {
-		return nil, err
-	}
-	answer.Payload = norm.payload
-	return answer, nil
 }
 
 // liveDecodeAnswer makes a decode vector of a captured answer to a request.

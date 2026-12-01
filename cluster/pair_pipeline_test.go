@@ -309,30 +309,43 @@ func TestWaitTurnHoldsTheCap(t *testing.T) {
 	}
 }
 
-// TestPipelineConflicts: the conflict rule of the first section.
-func TestPipelineConflicts(t *testing.T) {
+// TestPipelineOverlap: the overlap rule of the first section. A pending write of the same document alone
+// lets the new write be decided on the pending state; a zero document key on either side or an equal dedupe
+// key makes it drain, whatever else is pending.
+func TestPipelineOverlap(t *testing.T) {
 	set := &PairSet{}
 	set.WithPipeline(1, 1, func(p *Pair, pl *Pipeline) bool {
-		if pl.Conflicts(5, 6) {
-			t.Error("an empty list conflicts with nothing")
+		if got := pl.Overlap(5, 6); got != OverlapNone {
+			t.Errorf("an empty list overlaps a write: %d", got)
 		}
 		pl.Push(PendingWrite{Pos: Position{Epoch: 1, Seq: 1}, Cursor: 1, DocKey: 5, DedupeKey: 6})
+		pl.Push(PendingWrite{Pos: Position{Epoch: 1, Seq: 2}, Cursor: 2, DocKey: 7, DedupeKey: 8})
 		for _, tc := range []struct {
 			doc, dedupe uint64
-			want        bool
+			want        PendingOverlap
 			name        string
 		}{
-			{5, 99, true, "same document"},
-			{99, 6, true, "same dedupe key"},
-			{99, 98, false, "unrelated"},
-			{0, 98, true, "a write that is not one document"},
+			{5, 99, OverlapDocument, "same document as the first"},
+			{7, 99, OverlapDocument, "same document as the second"},
+			{99, 6, OverlapAll, "same dedupe key"},
+			{5, 8, OverlapAll, "same document as one and the dedupe key of the other"},
+			{7, 6, OverlapAll, "the dedupe key of an earlier entry and the document of a later one"},
+			{99, 98, OverlapNone, "unrelated"},
+			{0, 98, OverlapAll, "a write that is not one document"},
 		} {
-			if got := pl.Conflicts(tc.doc, tc.dedupe); got != tc.want {
-				t.Errorf("%s: Conflicts = %v, want %v", tc.name, got, tc.want)
+			if got := pl.Overlap(tc.doc, tc.dedupe); got != tc.want {
+				t.Errorf("%s: Overlap = %d, want %d", tc.name, got, tc.want)
 			}
+		}
+		if pl.At(0).Pos.Seq != 1 || pl.At(1).Pos.Seq != 2 {
+			t.Errorf("At = %d, %d, want the entries oldest first", pl.At(0).Pos.Seq, pl.At(1).Pos.Seq)
 		}
 		if pl.Epoch() != 1 {
 			t.Errorf("Epoch = %d, want 1", pl.Epoch())
+		}
+		pl.Push(PendingWrite{Pos: Position{Epoch: 1, Seq: 3}, Cursor: 3, DedupeKey: 9})
+		if got := pl.Overlap(5, 99); got != OverlapAll {
+			t.Errorf("a pending write that is not one document: Overlap = %d, want OverlapAll", got)
 		}
 		return true
 	})

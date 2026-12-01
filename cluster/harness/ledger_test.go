@@ -531,11 +531,21 @@ func TestTheLedgerRecordsTheConcernOfAWrite(t *testing.T) {
 	ids := proofIDsOwnedBy(t, c, owner, copyNode, "rc", 2)
 	l := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket, ProbeID: ids[0]})
 	ctx := proofCtx(t)
-	if _, err := l.Write(ctx, c, owner, "ada", "rc-warm"); err != nil {
+	// Neither write is about a refusal: a round that runs late on a slow disk, or the election
+	// when the copy that is killed led the Raft group, refuses a write for a moment and passes
+	// by itself. The ledger records each refused try, and the ack this test reads is the last.
+	if err := proofRetryTransient(c, func() error {
+		_, writeErr := l.Write(ctx, c, owner, "ada", "rc-warm")
+		return writeErr
+	}); err != nil {
 		t.Fatal(err)
 	}
 	c.Kill(copyNode)
-	if _, err := l.Write(ctx, c, owner, "ada", ids[0], wire.WithConcern(machine.ConcernOne)); err != nil {
+	c.AwaitLeases(30 * time.Second)
+	if err := proofRetryTransient(c, func() error {
+		_, writeErr := l.Write(ctx, c, owner, "ada", ids[0], wire.WithConcern(machine.ConcernOne))
+		return writeErr
+	}); err != nil {
 		t.Fatal(err)
 	}
 	acks := l.Acks()

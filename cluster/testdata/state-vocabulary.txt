@@ -1,4 +1,4 @@
-level 1
+level 6
 command_version 1
 snapshot_version 1
 kind 0x01
@@ -22,6 +22,8 @@ kind 0x15
 kind 0x16
 kind 0x01 field cluster_id binary
 kind 0x01 field cluster_version 32-bit integer
+kind 0x01 field genesis binary
+kind 0x01 field genesis_sig binary
 kind 0x01 field self embedded document
 kind 0x01 field self.client_addr string
 kind 0x01 field self.data_addr string
@@ -31,6 +33,10 @@ kind 0x02 field clear_bits boolean
 kind 0x02 field expect_state string
 kind 0x02 field id string
 kind 0x02 field incarnation 64-bit integer
+kind 0x02 field public_key binary
+kind 0x02 field sigs array
+kind 0x02 field sigs[].sig binary
+kind 0x02 field sigs[].signer string
 kind 0x02 field state string
 kind 0x03 field client_addr string
 kind 0x03 field data_addr string
@@ -39,8 +45,15 @@ kind 0x03 field incarnation 64-bit integer
 kind 0x03 field max_level 32-bit integer
 kind 0x03 field min_level 32-bit integer
 kind 0x03 field placing_set binary
+kind 0x03 field public_key binary
+kind 0x03 field sigs array
+kind 0x03 field sigs[].sig binary
+kind 0x03 field sigs[].signer string
 kind 0x03 field witness boolean
 kind 0x04 field id string
+kind 0x04 field sigs array
+kind 0x04 field sigs[].sig binary
+kind 0x04 field sigs[].signer string
 kind 0x05 field id 64-bit integer
 kind 0x05 field name string
 kind 0x05 field rf 32-bit integer
@@ -57,9 +70,11 @@ kind 0x0b field value 64-bit integer
 kind 0x0b field value boolean
 kind 0x0c field bits binary
 kind 0x0c field db_id 64-bit integer
+kind 0x0c field incarnation 64-bit integer
 kind 0x0c field node string
 kind 0x0d field bits binary
 kind 0x0d field db_id 64-bit integer
+kind 0x0d field incarnation 64-bit integer
 kind 0x0d field node string
 kind 0x0e field bucket_id 64-bit integer
 kind 0x0e field db_id 64-bit integer
@@ -69,6 +84,9 @@ kind 0x0e field from 64-bit integer
 kind 0x0e field retired binary
 kind 0x0e field to 64-bit integer
 kind 0x0f field id string
+kind 0x0f field sigs array
+kind 0x0f field sigs[].sig binary
+kind 0x0f field sigs[].signer string
 kind 0x0f field voting boolean
 kind 0x10 field from 32-bit integer
 kind 0x10 field members array
@@ -149,8 +167,9 @@ domain member state byte 2 -> active
 domain member state byte 3 -> down
 domain member state byte 4 -> leaving
 domain member state byte 5 -> dead
-domain member state byte: use 1 joining, 2 active, 3 down, 4 leaving or 5 dead
-domain member state word: member state "\x00probe" is not a state: use joining, active, down, leaving or dead
+domain member state byte 6 -> removed
+domain member state byte: use 1 joining, 2 active, 3 down, 4 leaving, 5 dead or 6 removed
+domain member state word: member state "\x00probe" is not a state: use joining, active, down, leaving, dead or removed
 domain setting keys: stale_reads, heartbeat_ms, step_down_ms, failover_ms, dead_ms, probe_interval_ms, probe_timeout_ms or probe_failures
 domain role names: root reader writer db-manager user-manager cluster-manager backup-operator restore-operator
 domain role root includes: root reader writer db-manager user-manager cluster-manager backup-operator restore-operator
@@ -167,6 +186,11 @@ domain user request list: 256
 domain user ceiling: 10000
 domain reserved user name: __node__
 domain credential algorithm: argon2id
+domain ledger entry kind 1
+domain ledger entry kind 2
+domain ledger entry kind 3
+domain genesis version 1 rule 1
+domain ledger signatures needed at 1, 3 and 5 voters: 1 1 1, at most 5
 snapshot.v 32-bit integer
 snapshot.cluster_version 32-bit integer
 snapshot.cluster_id binary
@@ -184,6 +208,7 @@ snapshot.members[].suffrage string
 snapshot.members[].witness boolean
 snapshot.members[].joined_epoch 64-bit integer
 snapshot.members[].joined_state_seq 64-bit integer
+snapshot.members[].public_key binary
 snapshot.databases array
 snapshot.databases[].name string
 snapshot.databases[].id 64-bit integer
@@ -227,3 +252,14 @@ snapshot.user_drop_seq 64-bit integer
 snapshot.user_requests array
 snapshot.user_requests[].request binary
 snapshot.user_requests[].state_seq 64-bit integer
+snapshot.genesis binary
+snapshot.genesis_sig binary
+snapshot.ledger array
+snapshot.ledger[].kind 32-bit integer
+snapshot.ledger[].id string
+snapshot.ledger[].public_key binary
+snapshot.ledger[].incarnation 64-bit integer
+snapshot.ledger[].data_addr string
+snapshot.ledger[].sigs array
+snapshot.ledger[].sigs[].signer string
+snapshot.ledger[].sigs[].sig binary

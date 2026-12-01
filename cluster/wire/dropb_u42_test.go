@@ -72,7 +72,7 @@ func newU42Rig(t *testing.T) *u42Rig {
 	node, dir := u30iFresh(t)
 	ctx := context.Background()
 	rig := &u42Rig{t: t, node: node, dir: dir}
-	rig.dbID, _ = node.database(u30iDB)
+	rig.dbID, _ = node.database(context.Background(), u30iDB)
 	for i := range 12 {
 		id := fmt.Sprintf("user%02d", i)
 		rig.userDocs = append(rig.userDocs, id)

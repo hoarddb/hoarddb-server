@@ -868,8 +868,18 @@ func TestRefusedLegacyStartWritesNothing(t *testing.T) {
 
 func TestVersionLineNamesTheStateLevelAndRange(t *testing.T) {
 	line := versionLine("hoarddb-server")
-	want := fmt.Sprintf("state_level=%d state_range=%d-%d", cluster.StateLevel, cluster.StateLevel, cluster.StateLevel)
+	built := cluster.BuildStateRange()
+	want := fmt.Sprintf("state_level=%d state_range=%d-%d", cluster.StateLevel, built.Min, built.Max)
 	if !strings.Contains(line, want) {
 		t.Fatalf("-v prints %q, want it to contain %q so an operator can compare two builds", line, want)
+	}
+}
+
+// TestVersionLinePrintsTheRangeThisBuildOpens: a v1.2 build opens no v1.1 directory, so -v must
+// not print a range that starts at level 1.
+func TestVersionLinePrintsTheRangeThisBuildOpens(t *testing.T) {
+	line := versionLine("hoarddb-server")
+	if want := "state_range=6-6"; !strings.Contains(line, want) {
+		t.Fatalf("-v prints %q, want it to contain %q", line, want)
 	}
 }

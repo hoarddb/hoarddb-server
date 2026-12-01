@@ -1,0 +1,176 @@
+<!-- hoarddb-plan v1 -->
+# hoardDB plan
+
+A suggestion, not a change: nothing here was created, and you pick every structure.
+
+## 1. Inputs
+
+- source: sql; thresholds version 1
+- job_events: documents not counted (a schema holds no rows; pass --counts for estimates)
+- jobs: documents not counted (a schema holds no rows; pass --counts for estimates)
+- queues: documents not counted (a schema holds no rows; pass --counts for estimates)
+- workers: documents not counted (a schema holds no rows; pass --counts for estimates)
+- presence: a schema cannot measure it, so every field counts as present in every row and the sparse-field detector never fires
+- note: 2 references are declared by a foreign key
+- note: query log (MySQL slow log): 211 statements read, 0 not understood (0.0 %), 523 housekeeping statements set aside
+- note: capture window: 2026-11-23 11:00:01 to 2026-11-23 11:06:07
+- trace: 7 lines
+
+## 2. Scorecard
+
+| # | Rule | Cell | Finding |
+| --- | --- | --- | --- |
+| 1 | dynamic filters | P | none found |
+| 2 | client sorting | P | none found |
+| 3 | non-reducible joins | P | none found |
+| 4 | permissions in the query | P | none found |
+| 5 | atomic multi-entity writes | P | none found |
+
+P is a pass, p is partial (admin surface only, or a sort that comes from a setting), F is a fail.
+
+Workload: of 55 understood statement executions in the log, 72.7 % are seeks or keyed batches, 0 % are merges or scatters, 27.2 % are scans and 0 % will not port (156 writes are set aside: they have no read to serve).
+
+### Verdict: yes
+
+#### Confidence and limits
+
+No rule found a trace line to count against.
+This verdict is built on what the inputs claim: the schema, and the statements in the log with how often each ran. It does not see which statements are on the admin surface (every shape counts as primary; mark an admin line in the saved model), the fans you supplied, or any query the log did not capture. A line left out can only make the verdict kinder.
+To change a verdict, change the design the trace describes and then update the trace. Editing a line to move a cell changes the claim, not the application.
+The log covers 2026-11-23 11:00:01 to 2026-11-23 11:06:07: a report that runs monthly, or a screen nobody opened in that window, is not in it, so its reads are missing and the verdict can only be kinder.
+
+## 3. Query reductions
+
+- read across owners (trace line 3)
+  - source: `get queues by name`
+  - hoardDB: `db.Queue.list({filter: {name: ...}})`
+  - cost: scan  needs indexes (not available yet)
+
+## 4. Kinds and suggestions
+
+### Job (from jobs; grade: trace)
+
+- JobEvents is a store field (order open: fifoStore or lifoStore or hashStore or btreeStore; grade: shape), from job_events
+  - [S1] job_events has a single-column key in the schema: the key
+  - [S5] job_events.job_id refers to jobs (declared by a foreign key)
+  - [S6] job_events refers only to jobs through job_id (declared by a foreign key) and nothing refers to job_events: a candidate owned collection of jobs
+  - [R-transactions] atomic group tx1 spans 2 kinds: job_events, jobs
+  - [R-transactions] atomic group tx2 spans 2 kinds: job_events, jobs
+- [S1] jobs has a single-column key in the schema: the key
+- open choice: job_events.order
+
+### Queue (from queues; grade: trace)
+
+- [S1] queues has a single-column key in the schema: the key
+- [S1] queues.name has a UNIQUE key in the schema: unique
+- [T6] trace line 3 reads queues by name: a read across owners, so a bucket
+
+### Worker (from workers; grade: shape)
+
+- [S1] workers has a single-column key in the schema: the key
+
+## 4b. Source map
+
+Where each bucket and store field came from, and the statement shapes behind each decision, cut at 160 bytes.
+
+### Job (tables: jobs)
+
+- key (_id) ← jobs.id
+- JobEvents (store field) ← job_events (job_id → jobs)
+
+### Queue (tables: queues)
+
+- key (_id) ← queues.id
+- reads across owners: `select * from queues where name = ?` 5 executions
+
+### Worker (tables: workers)
+
+- key (_id) ← workers.id
+
+## 5. Will not port
+
+- atomic group tx1 spans 2 kinds: job_events, jobs: writes to several kinds that must commit together; fold them into one document or keep the application's transaction
+- atomic group tx2 spans 2 kinds: job_events, jobs: writes to several kinds that must commit together; fold them into one document or keep the application's transaction
+
+## 6. Cost
+
+Computed from the formats, not measured. A bucket costs no file, descriptor, mapping or goroutine.
+
+| Design | Buckets | Store fields | Declaration bytes | Documents | Store elements | Keys per document |
+| --- | --- | --- | --- | --- | --- | --- |
+| Design A (as suggested) | 3 | 1 | 1334 | unknown | unknown | Job 1+6+0, Queue 1+2+0, Worker 1+2+0 |
+
+Design A (as suggested): reads that scan today or cannot be served: scan: get queues by name (weight 5)
+
+## 7. HQL
+
+1 choice is open; this section has more than one statement for `Job`. Pick one.
+
+### Job
+
+```text
+create bucket Job { queue_id int, status string, payload any, run_at datetime, locked_by int, attempts int, JobEvents fifoStore }
+```
+
+### Job (JobEvents as lifoStore)
+
+```text
+create bucket Job { queue_id int, status string, payload any, run_at datetime, locked_by int, attempts int, JobEvents lifoStore }
+```
+
+### Job (JobEvents as hashStore)
+
+```text
+create bucket Job { queue_id int, status string, payload any, run_at datetime, locked_by int, attempts int, JobEvents hashStore }
+```
+
+### Job (JobEvents as btreeStore)
+
+```text
+create bucket Job { queue_id int, status string, payload any, run_at datetime, locked_by int, attempts int, JobEvents btreeStore }
+```
+
+### Queue
+
+```text
+create bucket Queue { name string, paused bool }
+-- not available yet: index Queue.name (list filters scan)
+-- not available yet: unique name (a unique field cannot be declared at create)
+```
+
+### Worker
+
+```text
+create bucket Worker { host string, seen_at datetime }
+```
+
+## Next
+
+1. In a hoardDB shell, pick a database: `create database app`, then `use app`.
+2. Run the statement you picked for each bucket.
+3. Loading is not one command for SQL data. `hoarddb ingest` reads BSON and JSON Lines and refuses a document with no `_id` or with a field the bucket did not declare, so export each table with its key as `_id` and its columns under the declared field names. Every value is exported as JSON text, so check the types against the statement.
+
+### Job
+
+```sh
+mysql --default-character-set=utf8mb4 -B -N -r -e "SET time_zone = '+00:00'; SELECT JSON_OBJECT('_id', \`id\`, 'queue_id', \`queue_id\`, 'status', \`status\`, 'payload', \`payload\`, 'run_at', IF(\`run_at\` IS NULL, NULL, JSON_OBJECT('\$date', DATE_FORMAT(\`run_at\`, '%Y-%m-%dT%H:%i:%s.%fZ'))), 'locked_by', \`locked_by\`, 'attempts', \`attempts\`) FROM \`jobs\`" <db> > jobs.jsonl
+```
+
+### Queue
+
+```sh
+mysql --default-character-set=utf8mb4 -B -N -r -e "SET time_zone = '+00:00'; SELECT JSON_OBJECT('_id', \`id\`, 'name', \`name\`, 'paused', IF(\`paused\` IS NULL, NULL, IF(\`paused\`, CAST('true' AS JSON), CAST('false' AS JSON)))) FROM \`queues\`" <db> > queues.jsonl
+```
+
+### Worker
+
+```sh
+mysql --default-character-set=utf8mb4 -B -N -r -e "SET time_zone = '+00:00'; SELECT JSON_OBJECT('_id', \`id\`, 'host', \`host\`, 'seen_at', IF(\`seen_at\` IS NULL, NULL, JSON_OBJECT('\$date', DATE_FORMAT(\`seen_at\`, '%Y-%m-%dT%H:%i:%s.%fZ')))) FROM \`workers\`" <db> > workers.jsonl
+```
+
+Then load the files, one command each, with your connection flags added:
+
+- `hoarddb ingest jobs.jsonl --into app.Job`
+- job_events (job_events.jsonl) has no ingest target: it becomes the JobEvents field of Job, and ingest loads documents into buckets, not elements into a store field. Add its elements from your application, or choose the design that makes it its own bucket and load it into that bucket
+- `hoarddb ingest queues.jsonl --into app.Queue`
+- `hoarddb ingest workers.jsonl --into app.Worker`

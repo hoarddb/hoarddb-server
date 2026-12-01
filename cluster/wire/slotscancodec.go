@@ -145,8 +145,8 @@ func checkSlotListRequest(req SlotListRequest) error {
 	if req.ResumeSlot >= slotCount {
 		return slotScanRefusal("resume_slot %d is past the last slot, %d.", req.ResumeSlot, slotCount-1)
 	}
-	if len(req.ResumeID) > maxEncodedID {
-		return slotScanRefusal("resume_id is %d bytes and an encoded id is at most %d.", len(req.ResumeID), maxEncodedID)
+	if len(req.ResumeID) > MaxEncodedID {
+		return slotScanRefusal("resume_id is %d bytes and an encoded id is at most %d.", len(req.ResumeID), MaxEncodedID)
 	}
 	if req.Want < 1 {
 		return slotScanRefusal("want is %d and a page asks an owner for at least 1 record.", req.Want)
@@ -326,8 +326,8 @@ func AppendSlotRecord(entries []byte, rec SlotRecord) ([]byte, error) {
 	if rec.Slot >= slotCount {
 		return nil, slotScanRefusal("a record names slot %d and the last slot is %d.", rec.Slot, slotCount-1)
 	}
-	if len(rec.EncID) == 0 || len(rec.EncID) > maxEncodedID {
-		return nil, slotScanRefusal("a record's id is %d bytes and must be 1 to %d.", len(rec.EncID), maxEncodedID)
+	if len(rec.EncID) == 0 || len(rec.EncID) > MaxEncodedID {
+		return nil, slotScanRefusal("a record's id is %d bytes and must be 1 to %d.", len(rec.EncID), MaxEncodedID)
 	}
 	entries = binary.BigEndian.AppendUint16(entries, rec.Slot)
 	entries = binary.AppendUvarint(entries, uint64(len(rec.EncID)))
@@ -365,8 +365,8 @@ func walkSlotRecords(entries []byte, out *[]SlotRecord) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		if len(encID) == 0 || len(encID) > maxEncodedID {
-			return 0, slotScanRefusal("record %d has an id of %d bytes and it must be 1 to %d.", count, len(encID), maxEncodedID)
+		if len(encID) == 0 || len(encID) > MaxEncodedID {
+			return 0, slotScanRefusal("record %d has an id of %d bytes and it must be 1 to %d.", count, len(encID), MaxEncodedID)
 		}
 		body, after, err := cutUvarintField(after, "body", count)
 		if err != nil {

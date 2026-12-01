@@ -687,8 +687,11 @@ func TestALostPinRestartsTheSeedOnAResetRange(t *testing.T) {
 	}
 }
 
-func TestBusyIsRetriedAfterItsHint(t *testing.T) {
-	rig := newT3Rig(t, t3Options{})
+// TestABusyPullAsksAgainAtItsOwnIntervalAndFinishesWhenAPlaceFrees: SEED_BUSY's hint is the
+// longest wait (the hold left), not the next chance, so the pull keeps asking at its own busy
+// interval and makes progress as soon as the other holder lets go (BUG-0942).
+func TestABusyPullAsksAgainAtItsOwnIntervalAndFinishesWhenAPlaceFrees(t *testing.T) {
+	rig := newT3Rig(t, t3Options{seed: SeedOptions{BusyRetryAfter: 5 * time.Millisecond}})
 	owner := t3NewSource(t, "x", "x", uint64(rig.state.Epoch), SeedOptions{IncomingMax: 1, BusyRetryAfter: 5 * time.Millisecond})
 	rig.owner, rig.sources = "x", map[string]*t3Source{"x": owner}
 	owner.fill(t, rig.slot, reconDB, 4, t3Cut(t, rig), 0)

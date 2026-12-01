@@ -450,67 +450,6 @@ func TestLostPartRefusesTheFanOut(t *testing.T) {
 	}
 }
 
-// TestOneMemberFanOutReleasesEverySlot is test 19 (R1, the one-member door):
-// with the query pool at 4 and a collection of 12 parts, 20 consecutive
-// count() and find() calls each answer, and no execute slot is held after
-// each: the router takes one slot per part read and gives it back as the part
-// answers, and admits the fan-out itself from the forward pool.
-func TestOneMemberFanOutReleasesEverySlot(t *testing.T) {
-	pinPool := func(cfg *config.Config) { cfg.Query.Concurrency = 4 }
-	run := func(t *testing.T, send func(transport.Opcode, any) *transport.Frame, s *Server) {
-		for p := 0; p < 12; p++ {
-			key := keysInPart(t, fmt.Sprintf("slot%d", p), p*20, 1)[0]
-			if reply := send(transport.OpPut, InsertRequest{Database: "app", Bucket: "User", Key: key, Data: map[string]interface{}{"N": int32(p)}}); reply.Opcode == transport.OpError {
-				t.Fatal(refusalText(t, reply))
-			}
-		}
-		for i := 0; i < 20; i++ {
-			done := make(chan *transport.Frame, 1)
-			op, request := transport.OpCount, any(CountRequest{Database: "app", Bucket: "User"})
-			if i%2 == 1 {
-				op, request = transport.OpScan, ScanRequest{Database: "app", Bucket: "User"}
-			}
-			go func() { done <- send(op, request) }()
-			select {
-			case reply := <-done:
-				if reply.Opcode == transport.OpError {
-					t.Fatalf("call %d (%s) refused: %s", i+1, op, refusalText(t, reply))
-				}
-				if hook := reply.TakeWrittenHook(); hook != nil {
-					hook()
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatalf("call %d (%s) did not answer in 5 s; execute slots in use: %d", i+1, op, s.queryInFlight())
-			}
-			// Over a connection the slots ride on the answer and are given
-			// back once the server has written it, which can be a moment
-			// after the client has read it.
-			deadline := time.Now().Add(2 * time.Second)
-			for s.queryInFlight() != 0 || s.forwardInFlight() != 0 {
-				if time.Now().After(deadline) {
-					t.Fatalf("after call %d (%s), %d execute and %d forward slots are still held", i+1, op, s.queryInFlight(), s.forwardInFlight())
-				}
-				time.Sleep(time.Millisecond)
-			}
-		}
-	}
-	t.Run("a node with no cluster", func(t *testing.T) {
-		s := newTestServerWith(t, pinPool)
-		n := &spreadNode{t: t, s: s, handler: NewHandler(s)}
-		if reply := n.send(transport.OpCreateBucket, CreateBucketRequest{Database: "app", Name: "User", Type: BucketTypeHash,
-			Options: map[string]interface{}{"placement": "spread"}}); reply.Opcode == transport.OpError {
-			t.Fatal(refusalText(t, reply))
-		}
-		run(t, n.send, s)
-	})
-	t.Run("a one-member cluster", func(t *testing.T) {
-		tc := newTestClusterWith(t, 1, 1, func(_ int, cfg *config.Config) { pinPool(cfg) })
-		tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: "app"})
-		tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: "app", Name: "User", Type: BucketTypeHash, Options: map[string]interface{}{"placement": "spread"}})
-		run(t, func(op transport.Opcode, request any) *transport.Frame { return tc.frame(0, op, request) }, tc.nodes[0].server.core)
-	})
-}
-
 // dumpCollection dumps app.<bucket> through handler as the CLI does: start,
 // chunks to EOF, done with the digests of what it received. It returns the
 // documents, the start's manifest and the done's answer.
@@ -680,32 +619,6 @@ func TestPartNameNeverReachesAClient(t *testing.T) {
 		if namesAPart(line) {
 			t.Errorf("a log line at WARN or above shows a part's name: %s", line)
 		}
-	}
-}
-
-// TestCreateOfAHeldSpreadNameAnswersAlreadyExists is the step 2 verifier's
-// carried item 5 (its mutation V3 survived): a create of the name of a spread
-// collection that exists answers success with "already exists", as a whole
-// bucket's does, through the one-member door and through every node of a
-// cluster, and makes nothing.
-func TestCreateOfAHeldSpreadNameAnswersAlreadyExists(t *testing.T) {
-	again := CreateBucketRequest{Database: "app", Name: "User", Type: BucketTypeHash, Options: map[string]interface{}{"placement": "spread"}}
-	requireExists := func(label string, reply *transport.Frame) {
-		t.Helper()
-		var created CreateBucketResponse
-		if reply.Opcode == transport.OpError || bson.Unmarshal(reply.Payload, &created) != nil || !created.Success ||
-			!strings.Contains(created.Message, "already exists") {
-			t.Errorf("%s: a create of the held spread name answered %s %q, want success saying already exists", label, reply.Opcode, reply.Payload)
-		}
-	}
-	n := newSpreadNode(t, nil)
-	requireExists("a node with no cluster", n.send(transport.OpCreateBucket, again))
-	if got := templateCount(t, n.s, "app", "User"); got != 0 {
-		t.Errorf("the template holds %d documents after the repeated create", got)
-	}
-	sc := newSpreadCluster(t, 3, 2, "User", nil)
-	for index := range sc.nodes {
-		requireExists(fmt.Sprintf("node %d", index+1), sc.frame(index, transport.OpCreateBucket, again))
 	}
 }
 

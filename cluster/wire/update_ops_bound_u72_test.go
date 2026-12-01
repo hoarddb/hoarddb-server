@@ -98,11 +98,22 @@ func TestU72RenameChargesBothKeys(t *testing.T) {
 	}
 }
 
-// TestU72RenameOfALargeValueIsNotCappedAs16MiB: [GUARD the 16 MiB cap applies to operators
-// that grow a value, not to moving one that is already stored].
+// u72ValueLogKV is the fault store as a real member runs it: a value this size or larger lives in
+// the value log, so a batch carries its pointer (outOfLineValueBytes) and not its bytes.
+type u72ValueLogKV struct{ *kvfault.Store }
+
+// ValueThreshold is the size from which the store keeps a value out of the batch's byte count.
+func (u72ValueLogKV) ValueThreshold() int64 { return 1 << 20 }
+
+// TestU72RenameOfALargeValueIsNotCappedAs16MiB: [GUARD the 16 MiB update-operator cap
+// (maxUpdateValueBytes) applies only to a computed push/addToSet result, not to moving or
+// setting a stored large value]. The store keeps the value in the value log, as a member's does:
+// on a store that counted a 17 MiB value into the batch, the cluster-wide batch bound (BUG-0956,
+// a copy must not refuse) would refuse the rename for its batch bytes, which is not this cap.
 func TestU72RenameOfALargeValueIsNotCappedAs16MiB(t *testing.T) {
 	big := stringValue(strings.Repeat("x", 17<<20))
 	world := u72BoundSeed(t, 64<<20, map[uint16][]byte{2: big})
+	world.applier = NewDocumentApplier(u72ValueLogKV{world.kv}, nil).WithFieldEngines(u67NoStores{})
 	op := world.update(cluster.FieldOp{FieldID: 2, OpCode: cluster.UpdateRenameTo, Value: []byte{0, 5}})
 	if code := world.precondition(t, op); code != 0 {
 		t.Fatalf("a rename of a stored 17 MiB value: code %v, want accepted", code)

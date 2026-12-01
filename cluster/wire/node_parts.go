@@ -41,6 +41,9 @@ type topologyView struct {
 	selfState string
 	// clusterVersion is the cluster version of this state, which describe_node reports.
 	clusterVersion uint8
+	// clusterIdentity is the key id of the anchor of this state's genesis record, which
+	// describe_node reports; empty before the node holds a cluster.
+	clusterIdentity string
 	// databases are the committed rows by id ascending, for RING_TOPOLOGY.
 	databases []cluster.Database
 	table     *cluster.SlotTable
@@ -94,13 +97,13 @@ func (t *ClusterTopology) Refresh() cluster.ClusterState {
 		members:        len(state.Members),
 		voters:         len(state.Voters),
 		selfState:      selfMemberState(t.self, state.Members),
-		clusterVersion: state.ClusterVersion,
-		databases:      slices.SortedFunc(slices.Values(state.Databases), func(a, b cluster.Database) int { return cmp.Compare(a.ID, b.ID) }),
-		table:          cluster.BuildTable(state),
-		staleReads:     state.Settings.StaleReads,
-		stepDownMs:     state.Settings.StepDownMs,
-		byID:           make(map[uint64]databaseRow, len(state.Databases)),
-		byName:         make(map[string]uint64, len(state.Databases)),
+		clusterVersion: state.ClusterVersion, clusterIdentity: state.AnchorKeyID(),
+		databases:  slices.SortedFunc(slices.Values(state.Databases), func(a, b cluster.Database) int { return cmp.Compare(a.ID, b.ID) }),
+		table:      cluster.BuildTable(state),
+		staleReads: state.Settings.StaleReads,
+		stepDownMs: state.Settings.StepDownMs,
+		byID:       make(map[uint64]databaseRow, len(state.Databases)),
+		byName:     make(map[string]uint64, len(state.Databases)),
 	}
 	for _, member := range state.Members {
 		if member.Witness && (member.State == cluster.MemberActive || member.State == cluster.MemberDown || member.State == cluster.MemberLeaving) {
@@ -151,6 +154,9 @@ func (t *ClusterTopology) Committed() uint64 { return t.current().epoch }
 
 // Self implements Topology.
 func (t *ClusterTopology) Self() string { return t.self }
+
+// Voters is the number of voters in the committed state: the figure NO_QUORUM prints.
+func (t *ClusterTopology) Voters() int { return int(t.current().committedVoters) }
 
 // Members implements Topology.
 func (t *ClusterTopology) Members() int { return t.current().members }
@@ -371,6 +377,11 @@ func (NoPeers) SendHandoffReady(_ context.Context, peer string, _ uint64, _ Hand
 // QueryPosition implements HandoffLink.
 func (NoPeers) QueryPosition(_ context.Context, peer string, _ PositionQuery) (PositionReply, error) {
 	return PositionReply{}, fmt.Errorf("asking %s for a position: %w", peer, ErrNoPeers)
+}
+
+// QueryPositions implements HandoffLink.
+func (NoPeers) QueryPositions(_ context.Context, peer string, _ uint64, _ []uint16) ([]PositionBatchEntry, error) {
+	return nil, fmt.Errorf("asking %s for positions: %w", peer, ErrNoPeers)
 }
 
 // CatchUp implements HandoffCatchUp.

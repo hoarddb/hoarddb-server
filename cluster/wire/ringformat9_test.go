@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -12,20 +13,20 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// TestFormat8DirectoryIsRefusedAndAFreshOneIsFormat9 pins the first release's ring format by its
-// number (owner ruling 2026-11-21): the release writes format 9, so a ring directory of any
-// development build, all of which stopped at format 8 or below, is refused at open by the marker,
-// before the store or the raft state is read, in the text that names the directory, what wrote it
-// and what to do. The numbers are literals on purpose: the other format tests follow ringFormat
-// and would pass with the constant left at 8.
-// Against: cutting the first release at the development format, so a development directory opens.
-func TestFormat8DirectoryIsRefusedAndAFreshOneIsFormat9(t *testing.T) {
+// TestAPreviousFormatDirectoryIsRefusedAndAFreshOneIsMarkedCurrent: a ring directory of the format
+// before this build's (the first release wrote format 9) is refused at open by the marker, before
+// the store or the raft state is read, in the text that names the directory, the format this build
+// reads and what to do; a fresh directory is marked with the current format. The numbers follow
+// ringFormat, and TestEveryStateLevelBumpBumpsTheRingFormat holds the constant to its level.
+// Against: reading the previous format's directory with this build's state vocabulary.
+func TestAPreviousFormatDirectoryIsRefusedAndAFreshOneIsMarkedCurrent(t *testing.T) {
+	previous := ringFormatPrefix + strconv.Itoa(ringFormat-1)
 	development := filepath.Join(t.TempDir(), "ring")
 	mustMkdir(t, filepath.Join(development, "badger"))
 	mustMkdir(t, filepath.Join(development, "wal"))
 	mustWrite(t, filepath.Join(development, "badger", "000001.sst"), "a table of a development build")
 	mustWrite(t, filepath.Join(development, "wal", "000001.seg"), "a log of a development build")
-	mustWrite(t, filepath.Join(development, ringFormatFile), "hoarddb ring format 8\n")
+	mustWrite(t, filepath.Join(development, ringFormatFile), previous+"\n")
 
 	before := treeDigest(t, development)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -35,10 +36,10 @@ func TestFormat8DirectoryIsRefusedAndAFreshOneIsFormat9(t *testing.T) {
 		if closeErr := node.Close(); closeErr != nil {
 			t.Errorf("closing the node that should not have opened: %v", closeErr)
 		}
-		t.Fatalf("OpenNode(%s) opened a format 8 directory", development)
+		t.Fatalf("OpenNode(%s) opened a directory of the previous format", development)
 	}
 	want := "refusing the ring directory: the ring data directory " + development +
-		" is not in the format this release reads, which is format 9 (FORMAT says: hoarddb ring format 8). " +
+		" is not in the format this release reads, which is format " + strconv.Itoa(ringFormat) + " (FORMAT says: " + previous + "). " +
 		"Nothing in the directory was read, changed or deleted. " +
 		"This node is not a member of a cluster, so it can start with an empty ring directory: move " + development +
 		" aside (keep it if you want it) and start the node again; it starts with no data"
@@ -46,7 +47,7 @@ func TestFormat8DirectoryIsRefusedAndAFreshOneIsFormat9(t *testing.T) {
 		t.Errorf("the refusal is\n  %q\nwant\n  %q", err.Error(), want)
 	}
 	// No other build was released, so the text names none and no format but the one it reads.
-	for _, removed := range []string{"written in format", "build that wrote", "earlier build", "development build", "migrate", "(format 8)"} {
+	for _, removed := range []string{"written in format", "build that wrote", "earlier build", "development build", "migrate", "(format " + strconv.Itoa(ringFormat-1) + ")"} {
 		if strings.Contains(err.Error(), removed) {
 			t.Errorf("the refusal still says %q: %s", removed, err.Error())
 		}
@@ -62,7 +63,7 @@ func TestFormat8DirectoryIsRefusedAndAFreshOneIsFormat9(t *testing.T) {
 	}
 
 	// The fix the text gives a single node can be followed: with the directory moved aside, the
-	// node opens on the same path and marks it format 9.
+	// node opens on the same path and marks it with the current format.
 	if err := os.Rename(development, development+".aside"); err != nil {
 		t.Fatal(err)
 	}
@@ -75,8 +76,8 @@ func TestFormat8DirectoryIsRefusedAndAFreshOneIsFormat9(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(marker) != "hoarddb ring format 9\n" {
-		t.Fatalf("a fresh ring directory is marked %q, want %q", marker, "hoarddb ring format 9\n")
+	if string(marker) != ringFormatLine {
+		t.Fatalf("a fresh ring directory is marked %q, want %q", marker, ringFormatLine)
 	}
 }
 

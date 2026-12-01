@@ -50,7 +50,7 @@
     {
       "shape": "key read",
       "source": "get users by _id",
-      "replacement": "db.User[\"\u003cid\u003e\"].get()",
+      "replacement": "db.User[\"<id>\"].get()",
       "cost_class": "seek",
       "lines": [
         1
@@ -59,7 +59,7 @@
     {
       "shape": "child rows by parent key, ordered",
       "source": "list comments by post_id sort ts:asc limit 20",
-      "replacement": "db.Post[\"\u003cid\u003e\"].Comments.list({limit: 20})  (fifoStore)",
+      "replacement": "db.Post[\"<id>\"].Comments.list({limit: 20})  (fifoStore)",
       "cost_class": "seek",
       "lines": [
         2
@@ -84,27 +84,27 @@
       ],
       "fields": [
         {
-          "name": "AuthorId",
+          "name": "author_id",
           "type": "string",
           "source": "author_id"
         },
         {
-          "name": "Body",
+          "name": "body",
           "type": "string",
           "source": "body"
         },
         {
-          "name": "CreatedAt",
+          "name": "created_at",
           "type": "datetime",
           "source": "created_at"
         },
         {
-          "name": "Tags",
+          "name": "tags",
           "type": "array",
           "source": "tags"
         },
         {
-          "name": "Title",
+          "name": "title",
           "type": "string",
           "planned": "unique",
           "source": "title"
@@ -212,13 +212,13 @@
       ],
       "fields": [
         {
-          "name": "Email",
+          "name": "email",
           "type": "string",
           "planned": "unique",
           "source": "email"
         },
         {
-          "name": "Name",
+          "name": "name",
           "type": "string",
           "planned": "unique",
           "source": "name"
@@ -337,28 +337,28 @@
   "hql": [
     {
       "heading": "Post",
-      "text": "create bucket Post { AuthorId string, Body string, CreatedAt datetime, Tags array, Title string, Comments fifoStore }",
+      "text": "create bucket Post { author_id string, body string, created_at datetime, tags array, title string, Comments fifoStore }",
       "marks": [
-        "-- not available yet: unique Title (a unique field cannot be declared at create)"
+        "-- not available yet: unique title (a unique field cannot be declared at create)"
       ],
       "alternative": false
     },
     {
       "heading": "Comment (alternative: Comments as its own bucket)",
-      "text": "create bucket Comment { AuthorId string, Body string, PostId string, Ts datetime }",
+      "text": "create bucket Comment { author_id string, body string, post_id string, ts datetime }",
       "marks": [
         "-- instead of the Comments field above; with both, keep Post and add this bucket",
-        "-- not available yet: index Comment.AuthorId (list filters scan)"
+        "-- not available yet: index Comment.author_id (list filters scan)"
       ],
       "alternative": true
     },
     {
       "heading": "User",
-      "text": "create bucket User { Email string, Name string, Avatar blobStore }",
+      "text": "create bucket User { email string, name string, Avatar blobStore }",
       "marks": [
         "-- cannot be written on this build: blobStore has no put yet; alternative: the pointer layout of large-files.md",
-        "-- not available yet: unique Email (a unique field cannot be declared at create)",
-        "-- not available yet: unique Name (a unique field cannot be declared at create)"
+        "-- not available yet: unique email (a unique field cannot be declared at create)",
+        "-- not available yet: unique name (a unique field cannot be declared at create)"
       ],
       "alternative": false
     }

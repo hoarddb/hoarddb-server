@@ -11,7 +11,7 @@ attackers.
 
 Send your report to:
 
-> **admin@hoarddb.com**
+> **github@hoarddb.com**
 
 Please include:
 

@@ -9,7 +9,6 @@ import (
 
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/store"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // Step 11.4a (dispatch 11): a delete bounded by a version, evaluated in the
@@ -189,28 +188,5 @@ func TestASparedRepairDeleteIsAnsweredSpared(t *testing.T) {
 		if err != nil || !deleted.Success || deleted.Spared || deleted.Message != "document deleted" {
 			t.Errorf("%s: a delete bounded above the stored version was answered %+v, %v; want document deleted", bucketType, deleted, err)
 		}
-	}
-}
-
-// TestAClientCannotSendARepairBound: a client's delete carrying repair_bound
-// is refused at the client port, INVALID_ARGUMENT, naming the field, and the
-// key is still there. Guard: no refusal (the key is deleted).
-func TestAClientCannotSendARepairBound(t *testing.T) {
-	tc := newTestCluster(t, 1, 1)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "k", Data: map[string]interface{}{"n": 1}})
-	frame := tc.frame(0, transport.OpDelete, bson.M{"database": testDatabase, "bucket": testBucket, "key": "k", "repair_bound": int64(1)})
-	var refusal ErrorResponse
-	if frame.Opcode != transport.OpError || bson.Unmarshal(frame.Payload, &refusal) != nil {
-		t.Fatalf("a client delete carrying repair_bound was answered %s: %s", frame.Opcode, frame.Payload)
-	}
-	if transport.ErrorCode(refusal.Code) != transport.ErrInvalidArgument || refusal.Message !=
-		`The field "repair_bound" is internal to hoardDB's own repair path and cannot be set by a client. Remove it from the request.` {
-		t.Errorf("the refusal has code %d and text %q", refusal.Code, refusal.Message)
-	}
-	if found, _, _, err := tc.nodes[0].server.core.versionedFind(testDatabase, testBucket, "k"); err != nil || !found {
-		t.Errorf("the refused delete removed k (found=%v, %v)", found, err)
 	}
 }

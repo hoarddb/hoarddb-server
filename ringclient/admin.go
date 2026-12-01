@@ -23,7 +23,12 @@ func (c *Client) adminWithID(ctx context.Context, request wire.RingAdminRequest,
 	if err != nil {
 		return wire.RingAdminReply{}, fmt.Errorf("ringclient: encoding %s: %w", request.Cmd, err)
 	}
-	payload, err := c.call(ctx, transport.OpRingAdmin, id, body)
+	var payload []byte
+	if adminRepeats(request.Cmd) {
+		payload, err = c.callRepeating(ctx, repeatUntilDeadline, transport.OpRingAdmin, id, body)
+	} else {
+		payload, err = c.call(ctx, transport.OpRingAdmin, id, body)
+	}
 	if err != nil {
 		return wire.RingAdminReply{}, fmt.Errorf("%s: %w", request.Cmd, err)
 	}
@@ -222,11 +227,22 @@ func (c *Client) DescribeDatabase(ctx context.Context, database string, page Pag
 	}
 	out := DatabaseDescription{Name: reply.Name, ID: reply.DatabaseID, RF: reply.RF, Storage: reply.Storage,
 		MemoryBytes: reply.MemoryBytes, MemoryCapBytes: reply.MemoryCapBytes, Buckets: make([]BucketSummary, len(reply.Buckets)),
-		More: reply.More, Cursor: reply.Cursor}
+		More: reply.More, Cursor: reply.Cursor, CopiesReady: reply.CopiesReady, CopiesTotal: reply.CopiesTotal}
 	for i, listed := range reply.Buckets {
 		out.Buckets[i] = BucketSummary{Name: listed.Name, ID: listed.BucketID, State: listed.State}
 	}
 	return out, nil
+}
+
+// AlterDatabase raises database's replication factor to rf. The copies are made in the background:
+// the reply says how many are ready and DescribeDatabase follows it. Raising to the factor in
+// force changes nothing and answers WasRF equal to RF. Lowering is refused by the server.
+func (c *Client) AlterDatabase(ctx context.Context, database string, rf int32) (DatabaseAlter, error) {
+	reply, err := c.admin(ctx, wire.RingAdminRequest{Cmd: wire.AdminAlterDatabase, Database: database, RF: &rf})
+	if err != nil {
+		return DatabaseAlter{}, err
+	}
+	return DatabaseAlter{ID: reply.DatabaseID, RF: reply.RF, WasRF: reply.WasRF, CopiesReady: reply.CopiesReady, CopiesTotal: reply.CopiesTotal}, nil
 }
 
 func bucketInfoOf(database, name string, reply wire.RingAdminReply) BucketInfo {
@@ -277,7 +293,7 @@ func (c *Client) DescribeNode(ctx context.Context) (NodeDescription, error) {
 	}
 	out := NodeDescription{NodeID: node.NodeID, Version: node.Version, UptimeMS: node.UptimeMS, MemberState: node.MemberState, Members: node.Members,
 		Voters: node.Voters, Epoch: node.Epoch, Leader: node.Leader, DefaultRF: node.DefaultRF, Serving: node.Serving,
-		StateRange: node.StateRange, RefusedPeers: node.RefusedPeers, ClusterVersion: node.ClusterVersion,
+		StateRange: node.StateRange, RefusedPeers: node.RefusedPeers, ClusterVersion: node.ClusterVersion, KeyID: node.KeyID, ClusterIdentity: node.ClusterIdentity,
 		PasswordKey: node.PasswordKey}
 	if host := node.Host; host != nil {
 		out.Host = &HostDescription{CPUs: host.CPUs, HostCPUs: host.HostCPUs, MemUsed: host.MemUsed, MemTotal: host.MemTotal, MemSource: host.MemSource}
@@ -371,11 +387,12 @@ type MembershipResult struct {
 }
 
 // Join registers the running node id at the internode address addr as a member of the cluster
-// this connection is on. witness asks for a witness and must agree with the node's own
-// configuration, which is the truth. A join of a known id at the same address answers the same
-// result again.
-func (c *Client) Join(ctx context.Context, id, addr string, witness bool) (MembershipResult, error) {
-	return c.membership(ctx, wire.RingAdminRequest{Cmd: wire.AdminJoin, NodeID: id, DataAddr: addr, Witness: witness})
+// this connection is on. keyID is the key id the node printed on its start-up line: the join commits
+// the node only when it authenticates with that key. witness asks for a witness and must agree with
+// the node's own configuration, which is the truth. A join of a known id at the same address
+// answers the same result again.
+func (c *Client) Join(ctx context.Context, id, addr, keyID string, witness bool) (MembershipResult, error) {
+	return c.membership(ctx, wire.RingAdminRequest{Cmd: wire.AdminJoin, NodeID: id, DataAddr: addr, Witness: witness, KeyID: keyID})
 }
 
 // Promote makes member id a voter, if the cluster has a free voter slot. A member that already
@@ -389,8 +406,8 @@ func (c *Client) Promote(ctx context.Context, id string) (MembershipResult, erro
 // under its own id and pulls every pair it owns from the other copies. The server refuses it when
 // id held the only copy of some pairs unless acceptLoss is true, which accepts that those
 // documents are lost.
-func (c *Client) ReplaceNode(ctx context.Context, id, addr string, acceptLoss bool) (MembershipResult, error) {
-	return c.membership(ctx, wire.RingAdminRequest{Cmd: wire.AdminReplaceNode, NodeID: id, DataAddr: addr, AcceptLoss: acceptLoss})
+func (c *Client) ReplaceNode(ctx context.Context, id, addr, keyID string, acceptLoss bool) (MembershipResult, error) {
+	return c.membership(ctx, wire.RingAdminRequest{Cmd: wire.AdminReplaceNode, NodeID: id, DataAddr: addr, AcceptLoss: acceptLoss, KeyID: keyID})
 }
 
 func (c *Client) membership(ctx context.Context, request wire.RingAdminRequest) (MembershipResult, error) {
@@ -430,4 +447,34 @@ func (c *Client) EarlierStoreBuckets(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("ringclient: the health reply's bucket count is a %s, not a number", count.Type)
 	}
 	return buckets, nil
+}
+
+// adminRepeats is the repeat table of RING_ADMIN: whether a command refused NO_QUORUM or
+// LEASE_LAPSED is sent again, under the same request id, until the caller's deadline. Both
+// refusals come before anything is proposed ("Nothing was written"), so a resend can only
+// be the first real attempt.
+//
+//   - Reads (describe_*, show_*, seeding_status, and show_users and describe_user) repeat: they change nothing.
+//   - create_database and create_bucket repeat: the server documents both as safe to repeat,
+//     and a create of a bucket that already exists with the same declaration answers with the
+//     existing bucket. A create_database that finds the database already there is CONFLICT,
+//     which the restore reads as success when the options match.
+//   - alter_database is sent once: it changes the replication factor, and a repeat after an
+//     unknown outcome could answer "already at N" or a refusal that hides the first result,
+//     so the caller sees the first refusal and decides.
+//   - Everything else is sent once and the refusal is the caller's: alter_bucket and
+//     drop_bucket until their idempotence is stated (drop of a recreated name drops the new
+//     bucket), the membership verbs (join, promote, leave, remove_node, replace_node) because
+//     they change who the cluster is, and seeding_retry and seeding_forget because they act on
+//     a node's pull state, and the user commands (create, alter, drop, grant, revoke) because a resend
+//     of an account change needs its own decision about the drop sequence they carry (users.go). An unknown command is never assumed safe.
+func adminRepeats(cmd string) bool {
+	switch cmd {
+	case wire.AdminCreateDatabase, wire.AdminCreateBucket,
+		wire.AdminDescribeBucket, wire.AdminShowBuckets, wire.AdminShowDatabases,
+		wire.AdminDescribeDatabase, wire.AdminDescribeNode, wire.AdminSeedingStatus,
+		wire.AdminShowUsers, wire.AdminDescribeUser:
+		return true
+	}
+	return false
 }

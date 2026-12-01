@@ -429,7 +429,7 @@ func (s *SlotScanner) page(ctx context.Context, req cluster.SlotListRequest) (cl
 		if !plan.matches(doc) {
 			return true, nil
 		}
-		body, err := plan.body(snapshot, doc)
+		body, err := planBody(plan, plan.snapshotStores(snapshot, doc), doc)
 		if err != nil {
 			return false, err
 		}
@@ -477,11 +477,49 @@ func (s *SlotScanner) Count(ctx context.Context, req cluster.SlotCountRequest) (
 	return matched, nil
 }
 
+// storeStateSource answers the state of one store field of the document a body is built for:
+// its element count, and whether its state key exists. A store never written has no state key
+// and prints nothing; one popped to empty prints 0 elements.
+type storeStateSource interface {
+	state(id uint16) (count uint64, present bool, err error)
+}
+
+// snapshotStoreState reads a document's store states from a snapshot, one state key per field.
+type snapshotStoreState struct {
+	snapshot     storage.KVSnapshot
+	slot         uint16
+	db, bucketID uint64
+	encID        []byte
+}
+
+func (s snapshotStoreState) state(id uint16) (uint64, bool, error) {
+	stateKey := store.FieldStateKey(store.StorePrefix(s.slot, s.db, s.bucketID, s.encID, id))
+	encoded, err := s.snapshot.Get(stateKey)
+	if errors.Is(err, storage.ErrKeyNotFound) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	state, err := store.DecodeFieldInstanceState(stateKey, encoded)
+	if err != nil {
+		return 0, false, fmt.Errorf("decoding it: %w", err)
+	}
+	return state.Count, true, nil
+}
+
+// snapshotStores is the snapshot source of doc's store states under plan p.
+func (p scanPlan) snapshotStores(snapshot storage.KVSnapshot, doc scannedDoc) snapshotStoreState {
+	return snapshotStoreState{snapshot: snapshot, slot: doc.slot, db: p.db, bucketID: p.bucketID, encID: doc.encID}
+}
+
 // body is the document as BSON: _id_ first, the declared scalars in field-id order, then
 // each store field that has held elements as the string "<type> (<n> element|elements)".
 // A key of a retired field id is skipped; the sweep removes it later. A projected body
-// holds _id_ and the projected scalars only and reads no store state.
-func (p scanPlan) body(snapshot storage.KVSnapshot, doc scannedDoc) ([]byte, error) {
+// holds _id_ and the projected scalars only and asks stores nothing. It is a function over the
+// source's type, not a method taking the interface, so a source passed by value is not boxed:
+// the interface would cost every unprojected read one allocation.
+func planBody[S storeStateSource](p scanPlan, stores S, doc scannedDoc) ([]byte, error) {
 	var elements []byte
 	elements = appendElement(elements, "_id_", doc.header)
 	fields := slices.Clone(doc.fields)
@@ -495,7 +533,7 @@ func (p scanPlan) body(snapshot storage.KVSnapshot, doc scannedDoc) ([]byte, err
 	}
 	if p.project == nil {
 		var err error
-		if elements, err = p.appendStoreSummaries(snapshot, doc, elements); err != nil {
+		if elements, err = appendStoreSummaries(p, stores, elements); err != nil {
 			return nil, err
 		}
 	}
@@ -504,31 +542,26 @@ func (p scanPlan) body(snapshot storage.KVSnapshot, doc scannedDoc) ([]byte, err
 }
 
 // appendStoreSummaries adds each store field that has held elements to a body, in field-id
-// order, with a state read per store field.
-func (p scanPlan) appendStoreSummaries(snapshot storage.KVSnapshot, doc scannedDoc, elements []byte) ([]byte, error) {
-	stores := slices.Clone(p.table.Entries)
-	slices.SortFunc(stores, func(a, b machine.FieldEntry) int { return int(a.ID) - int(b.ID) })
-	for _, entry := range stores {
+// order, asking stores for each store field's state.
+func appendStoreSummaries[S storeStateSource](p scanPlan, stores S, elements []byte) ([]byte, error) {
+	entries := slices.Clone(p.table.Entries)
+	slices.SortFunc(entries, func(a, b machine.FieldEntry) int { return int(a.ID) - int(b.ID) })
+	for _, entry := range entries {
 		if !isStoreType(entry.Type) {
 			continue
 		}
-		stateKey := store.FieldStateKey(store.StorePrefix(doc.slot, p.db, p.bucketID, doc.encID, entry.ID))
-		encoded, err := snapshot.Get(stateKey)
-		if errors.Is(err, storage.ErrKeyNotFound) {
-			continue
-		}
+		count, present, err := stores.state(entry.ID)
 		if err != nil {
 			return nil, fmt.Errorf("reading the state of store field %q: %w", entry.Name, err)
 		}
-		state, err := store.DecodeFieldInstanceState(stateKey, encoded)
-		if err != nil {
-			return nil, fmt.Errorf("decoding the state of store field %q: %w", entry.Name, err)
+		if !present {
+			continue
 		}
 		noun := "elements"
-		if state.Count == 1 {
+		if count == 1 {
 			noun = "element"
 		}
-		marker := fmt.Sprintf("%s (%d %s)", entry.Type, state.Count, noun)
+		marker := fmt.Sprintf("%s (%d %s)", entry.Type, count, noun)
 		text := binary.LittleEndian.AppendUint32(nil, uint32(len(marker)+1))
 		text = append(append(text, marker...), 0x00)
 		elements = appendElement(elements, entry.Name, append([]byte{byte(bson.TypeString)}, text...))

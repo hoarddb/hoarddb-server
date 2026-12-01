@@ -17,6 +17,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-server/authrules"
 	"github.com/hoarddb/hoarddb-server/cluster"
+	"github.com/hoarddb/hoarddb-server/cluster/trusttest"
 	"github.com/hoarddb/hoarddb-server/clusterpepper"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
@@ -36,7 +37,7 @@ func newPepperRaftTest(t *testing.T) *pepperRaftTest {
 	raft := openDivergedRaft(t, t.TempDir())
 	pt := &pepperRaftTest{t: t, raft: raft, node: bareNode(raft), file: clusterpepper.File{Path: filepath.Join(t.TempDir(), clusterpepper.FileName)}}
 	for _, m := range []cluster.Member{{ID: "data2", Incarnation: 1, DataAddr: "data2:1"}, {ID: "wit", Incarnation: 1, DataAddr: "wit:1", Witness: true}} {
-		pt.propose(cluster.CommandRegisterMember, cluster.RegisterMemberBody(m, make([]byte, 1024), cluster.BuildStateRange()))
+		pt.propose(cluster.CommandRegisterMember, registerBody(m))
 	}
 	pt.reopenKeeper()
 	return pt
@@ -54,7 +55,7 @@ func (pt *pepperRaftTest) reopenKeeper() {
 
 func (pt *pepperRaftTest) propose(kind byte, body []byte) {
 	pt.t.Helper()
-	if _, err := pt.raft.Propose(cluster.Command{Version: cluster.CommandVersion, Kind: kind, BaseSeq: uint64(pt.raft.StateSeq()), Body: body}); err != nil {
+	if _, err := pt.raft.Propose(cluster.Command{Version: cluster.CommandVersion, Kind: kind, BaseSeq: uint64(pt.raft.StateSeq()), Body: trusttest.Complete(pt.raft.State(), kind, body)}); err != nil {
 		pt.t.Fatalf("kind 0x%02x: %v", kind, err)
 	}
 }

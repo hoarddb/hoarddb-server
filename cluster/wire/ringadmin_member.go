@@ -97,6 +97,7 @@ type adminMemberJoinDoc struct {
 	NodeID   string `bson:"node_id"`
 	DataAddr string `bson:"data_addr"`
 	Witness  bool   `bson:"witness,omitempty"`
+	KeyID    string `bson:"key_id,omitempty"`
 }
 
 type adminMemberNodeDoc struct {
@@ -109,6 +110,7 @@ type adminMemberReplaceDoc struct {
 	NodeID     string `bson:"node_id"`
 	DataAddr   string `bson:"data_addr"`
 	AcceptLoss bool   `bson:"accept_loss,omitempty"`
+	KeyID      string `bson:"key_id,omitempty"`
 }
 
 type adminMemberReplyDoc struct {
@@ -183,20 +185,20 @@ func checkMembershipRequest(req RingAdminRequest) error {
 func membershipDocOf(req RingAdminRequest) any {
 	switch req.Cmd {
 	case AdminJoin:
-		return adminMemberJoinDoc{Cmd: req.Cmd, NodeID: req.NodeID, DataAddr: req.DataAddr, Witness: req.Witness}
+		return adminMemberJoinDoc{Cmd: req.Cmd, NodeID: req.NodeID, DataAddr: req.DataAddr, Witness: req.Witness, KeyID: req.KeyID}
 	case AdminReplaceNode:
-		return adminMemberReplaceDoc{Cmd: req.Cmd, NodeID: req.NodeID, DataAddr: req.DataAddr, AcceptLoss: req.AcceptLoss}
+		return adminMemberReplaceDoc{Cmd: req.Cmd, NodeID: req.NodeID, DataAddr: req.DataAddr, AcceptLoss: req.AcceptLoss, KeyID: req.KeyID}
 	}
 	return adminMemberNodeDoc{Cmd: req.Cmd, NodeID: req.NodeID}
 }
 
 // membershipMembers lists the members each membership command takes besides cmd.
 var membershipMembers = map[string][]string{
-	AdminJoin:        {"node_id", "data_addr", "witness"},
+	AdminJoin:        {"node_id", "data_addr", "witness", "key_id"},
 	AdminPromote:     {"node_id"},
 	AdminLeave:       {"node_id"},
 	AdminRemoveNode:  {"node_id"},
-	AdminReplaceNode: {"node_id", "data_addr", "accept_loss"},
+	AdminReplaceNode: {"node_id", "data_addr", "accept_loss", "key_id"},
 }
 
 func unpackMembershipRequest(cmd string, raw []byte) (RingAdminRequest, error) {
@@ -221,13 +223,13 @@ func unpackMembershipRequest(cmd string, raw []byte) (RingAdminRequest, error) {
 		if err := bson.Unmarshal(raw, &doc); err != nil {
 			return bad(err)
 		}
-		return RingAdminRequest{Cmd: cmd, NodeID: doc.NodeID, DataAddr: doc.DataAddr, Witness: doc.Witness}, nil
+		return RingAdminRequest{Cmd: cmd, NodeID: doc.NodeID, DataAddr: doc.DataAddr, Witness: doc.Witness, KeyID: doc.KeyID}, nil
 	case AdminReplaceNode:
 		var doc adminMemberReplaceDoc
 		if err := bson.Unmarshal(raw, &doc); err != nil {
 			return bad(err)
 		}
-		return RingAdminRequest{Cmd: cmd, NodeID: doc.NodeID, DataAddr: doc.DataAddr, AcceptLoss: doc.AcceptLoss}, nil
+		return RingAdminRequest{Cmd: cmd, NodeID: doc.NodeID, DataAddr: doc.DataAddr, AcceptLoss: doc.AcceptLoss, KeyID: doc.KeyID}, nil
 	}
 	var doc adminMemberNodeDoc
 	if err := bson.Unmarshal(raw, &doc); err != nil {
@@ -292,8 +294,9 @@ type MembershipOutcome struct {
 //     (name HOARDDB_LISTEN and the fix); there is no address denylist, and the address must not
 //     be dialled before the membership commit has succeeded.
 type MembershipOps interface {
-	// Join registers node id at the data address addr as a non-voting member; witness makes it a witness.
-	Join(ctx context.Context, id, addr string, witness bool) (MembershipOutcome, error)
+	// Join registers node id at the data address addr as a non-voting member, provided it answers
+	// with the key keyID names; witness makes it a witness.
+	Join(ctx context.Context, id, addr, keyID string, witness bool) (MembershipOutcome, error)
 	// Promote makes the joined non-voter id a voter.
 	Promote(ctx context.Context, id string) (MembershipOutcome, error)
 	// Leave starts the orderly departure of member id.
@@ -301,9 +304,9 @@ type MembershipOps interface {
 	// RemoveNode removes member id, which must be down or dead.
 	RemoveNode(ctx context.Context, id string) (MembershipOutcome, error)
 	// ReplaceNode gives member id, down or dead, to the process now at the data address addr,
-	// which must be the member's own (BUG-0870); acceptLoss accepts that the pairs only id held
-	// lose their documents.
-	ReplaceNode(ctx context.Context, id, addr string, acceptLoss bool) (MembershipOutcome, error)
+	// which must be the member's own (BUG-0870) and answer with the key keyID names; acceptLoss
+	// accepts that the pairs only id held lose their documents.
+	ReplaceNode(ctx context.Context, id, addr, keyID string, acceptLoss bool) (MembershipOutcome, error)
 }
 
 // ErrMembershipDisabled is what NoMembership refuses every call with. It is INVALID_ARGUMENT
@@ -316,7 +319,7 @@ var ErrMembershipDisabled error = &cluster.Error{Code: cluster.CodeInvalidArgume
 type NoMembership struct{}
 
 // Join refuses with ErrMembershipDisabled.
-func (NoMembership) Join(context.Context, string, string, bool) (MembershipOutcome, error) {
+func (NoMembership) Join(context.Context, string, string, string, bool) (MembershipOutcome, error) {
 	return MembershipOutcome{}, ErrMembershipDisabled
 }
 
@@ -336,7 +339,7 @@ func (NoMembership) RemoveNode(context.Context, string) (MembershipOutcome, erro
 }
 
 // ReplaceNode refuses with ErrMembershipDisabled.
-func (NoMembership) ReplaceNode(context.Context, string, string, bool) (MembershipOutcome, error) {
+func (NoMembership) ReplaceNode(context.Context, string, string, string, bool) (MembershipOutcome, error) {
 	return MembershipOutcome{}, ErrMembershipDisabled
 }
 
@@ -367,7 +370,7 @@ func (s *ringServer) serveMembership(ctx context.Context, req RingAdminRequest) 
 	var err error
 	switch req.Cmd {
 	case AdminJoin:
-		outcome, err = s.membership.Join(ctx, req.NodeID, req.DataAddr, req.Witness)
+		outcome, err = s.membership.Join(ctx, req.NodeID, req.DataAddr, req.KeyID, req.Witness)
 	case AdminPromote:
 		outcome, err = s.membership.Promote(ctx, req.NodeID)
 	case AdminLeave:
@@ -375,7 +378,7 @@ func (s *ringServer) serveMembership(ctx context.Context, req RingAdminRequest) 
 	case AdminRemoveNode:
 		outcome, err = s.membership.RemoveNode(ctx, req.NodeID)
 	default:
-		outcome, err = s.membership.ReplaceNode(ctx, req.NodeID, req.DataAddr, req.AcceptLoss)
+		outcome, err = s.membership.ReplaceNode(ctx, req.NodeID, req.DataAddr, req.KeyID, req.AcceptLoss)
 	}
 	if err != nil {
 		return RingAdminReply{}, err

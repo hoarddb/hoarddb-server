@@ -36,7 +36,35 @@ type restoreLinkPlan struct {
 	group          map[string]bool
 	groupOrder     []*dumpBucket
 	groupDatabases []*dumpDB
+	// dead names the fields whose link points at nothing, by "<db>.<bucket>.<field>": the
+	// file's dead-link entry and the fields a version 1 file marks <unavailable>. They are
+	// created without their link (spec 4.3 item 3).
+	dead map[string]bool
 }
+
+// deadFields returns the names of the record's fields that are created without their link,
+// in field order.
+func (p *restoreLinkPlan) deadFields(record *dumpBucket) []string {
+	if p == nil {
+		return nil
+	}
+	var names []string
+	for _, field := range record.Fields {
+		if p.dead[deadLinkPlace(record, field.Name)] {
+			names = append(names, field.Name)
+		}
+	}
+	return names
+}
+
+// deadLinkPlace is the place string of a field in the dump's dead-link entry.
+func deadLinkPlace(record *dumpBucket, field string) string {
+	return record.DB + "." + record.Name + "." + field
+}
+
+// linkUnavailableWord is what a describe prints for a link whose target it may not name or
+// that is gone (cluster/wire/ringadmin_serve.go:referenceUnavailable).
+const linkUnavailableWord = "<unavailable>"
 
 // linked returns the buckets of one database that must be created ahead of their place in
 // the file, targets first. A database of the group has none here: the group creates its own.
@@ -80,6 +108,9 @@ type linkCollector struct {
 	selectedRecords []*dumpDB
 	// declaring holds the buckets that have a field 'of' another bucket than themselves.
 	declaring map[linkBucketKey]*dumpBucket
+	// dead holds the places of the fields created without their link, from the file's
+	// dead-link entry and from <unavailable> links.
+	dead map[string]bool
 }
 
 func newLinkCollector(flags *ringRestoreFlags) *linkCollector {
@@ -88,6 +119,7 @@ func newLinkCollector(flags *ringRestoreFlags) *linkCollector {
 		dumpDatabases: map[string]bool{},
 		selectedOrder: map[string]int{},
 		declaring:     map[linkBucketKey]*dumpBucket{},
+		dead:          map[string]bool{},
 	}
 }
 
@@ -100,28 +132,40 @@ func (c *linkCollector) addDatabase(record *dumpDB) {
 	}
 }
 
-// addBucket notes a bucket of a selected database. A link to a bucket that was dropped
-// before the dump (#<id>) can never be rebuilt, so it is refused here, before anything is
-// created: a bucket made without its link would be a different bucket.
-func (c *linkCollector) addBucket(record *dumpBucket) error {
+// addBucket notes a bucket of a selected database. A link written <unavailable> points at a
+// bucket that is gone or hidden, so its field is created without the link (spec 4.3); every
+// other link is kept for resolve.
+func (c *linkCollector) addBucket(record *dumpBucket) {
 	for _, field := range record.Fields {
-		if strings.HasPrefix(field.Of, "#") {
-			return restoreRefusal("Bucket %q field %q links to a bucket that was dropped before this dump was taken (%s), so the link cannot be recreated. Nothing was written. Restore is refused for this dump: run 'alter bucket %s in %s { drop %s }' on the source to remove the field, take a new dump with 'hoarddb dump', and restore that.",
-				terminalSafeText(record.Name), terminalSafeText(field.Name), terminalSafeText(field.Of),
-				terminalSafeText(record.Name), terminalSafeText(record.DB), terminalSafeText(field.Name))
+		if field.Of == linkUnavailableWord {
+			c.dead[deadLinkPlace(record, field.Name)] = true
+			continue
 		}
 		if field.Of != "" && linkTargetOf(record, field.Of) != (linkBucketKey{db: record.DB, name: record.Name}) {
 			c.declaring[linkBucketKey{db: record.DB, name: record.Name}] = record
 		}
 	}
-	return nil
 }
 
-// links lists the fields of a bucket that are 'of' a bucket other than itself, in field order.
-func linksOf(record *dumpBucket) []restoreLink {
+// addTotals notes the file's dead-link places. The totals record is the last before the
+// summary, so a caller reads it after every bucket and before resolve.
+func (c *linkCollector) addTotals(totals *dumpTotals) {
+	for _, entry := range totals.LeftOut {
+		if entry.What != leftOutDeadLink {
+			continue
+		}
+		for _, place := range entry.Where {
+			c.dead[place] = true
+		}
+	}
+}
+
+// linksOf lists the fields of a bucket that are 'of' a bucket other than itself, in field
+// order, leaving out the fields that are created without their link.
+func (c *linkCollector) linksOf(record *dumpBucket) []restoreLink {
 	var links []restoreLink
 	for _, field := range record.Fields {
-		if field.Of == "" {
+		if field.Of == "" || c.dead[deadLinkPlace(record, field.Name)] {
 			continue
 		}
 		target := linkTargetOf(record, field.Of)
@@ -142,11 +186,14 @@ func (c *linkCollector) resolve(ctx context.Context, source restoreTargetSource,
 	declaring := c.sortedDeclaring()
 	wanted := map[linkBucketKey]bool{}
 	for _, record := range declaring {
-		for _, link := range linksOf(record) {
+		for _, link := range c.linksOf(record) {
 			database := link.target.db
 			if _, inRun := c.selectedOrder[database]; inRun {
 				wanted[link.target] = true
 				continue
+			}
+			if source == nil {
+				continue // verify has no ring: a target outside the file is the target ring's to answer
 			}
 			if err := c.checkTargetOnRing(ctx, source, record, link); err != nil {
 				return nil, err
@@ -158,14 +205,18 @@ func (c *linkCollector) resolve(ctx context.Context, source restoreTargetSource,
 		return nil, err
 	}
 	for _, record := range declaring {
-		for _, link := range linksOf(record) {
+		for _, link := range c.linksOf(record) {
 			if _, inRun := c.selectedOrder[link.target.db]; inRun && found[link.target] == nil {
 				return nil, restoreRefusal("Bucket %q field %q of database %q links to bucket %q, which is not in this dump, so it cannot exist on the target when the link is created. Nothing was written. Restore is refused for this dump: take a new dump of the whole database with 'hoarddb dump' and restore that.",
 					terminalSafeText(record.Name), terminalSafeText(link.field), terminalSafeText(record.DB), terminalSafeText(link.target.db+"."+link.target.name))
 			}
 		}
 	}
-	return c.orderLinkedBuckets(declaring, found)
+	plan, err := c.orderLinkedBuckets(declaring, found)
+	if plan != nil {
+		plan.dead = c.dead
+	}
+	return plan, err
 }
 
 // sortedDeclaring returns the declaring buckets in a fixed order, so a refusal is the same on
@@ -173,7 +224,9 @@ func (c *linkCollector) resolve(ctx context.Context, source restoreTargetSource,
 func (c *linkCollector) sortedDeclaring() []*dumpBucket {
 	records := make([]*dumpBucket, 0, len(c.declaring))
 	for _, record := range c.declaring {
-		records = append(records, record)
+		if len(c.linksOf(record)) > 0 {
+			records = append(records, record)
+		}
 	}
 	sort.Slice(records, func(i, j int) bool {
 		if records[i].DB != records[j].DB {
@@ -188,9 +241,7 @@ func (c *linkCollector) sortedDeclaring() []*dumpBucket {
 // without the privilege to describe it counts as absent, as pass 2 does for a database, and
 // the create that follows reports the real reason.
 func (c *linkCollector) checkTargetOnRing(ctx context.Context, source restoreTargetSource, record *dumpBucket, link restoreLink) error {
-	_, err := retryQuorumCtx(ctx, func() (ringclient.BucketInfo, error) {
-		return source.DescribeBucket(ctx, link.target.db, link.target.name)
-	})
+	_, err := source.DescribeBucket(ctx, link.target.db, link.target.name)
 	if err == nil {
 		return nil
 	}
@@ -265,7 +316,7 @@ func (c *linkCollector) orderLinkedBuckets(declaring []*dumpBucket, found map[li
 		key := linkBucketKey{db: record.DB, name: record.Name}
 		state[key] = inProgress
 		path = append(path, record.DB+"."+record.Name)
-		for _, link := range linksOf(record) {
+		for _, link := range c.linksOf(record) {
 			target := found[link.target]
 			if target == nil {
 				continue // a bucket of the target ring, outside the run

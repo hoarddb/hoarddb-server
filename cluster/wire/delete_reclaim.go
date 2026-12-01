@@ -20,8 +20,8 @@ const (
 	reclaimHead = 12
 	// reclaimScope is the slot, database and bucket id: 2 + 8 + 8 bytes.
 	reclaimScope = 18
-	// maxEncodedID is conv §2's largest encID.
-	maxEncodedID = 1024
+	// MaxEncodedID is conv §2's largest encID, exported so the vector generator holds its cap row to it.
+	MaxEncodedID = 1024
 )
 
 // ReclaimRecord is a delete's node-local 'd' record (conv §11, §12):
@@ -55,8 +55,8 @@ func DecodeReclaimKey(key []byte) (ReclaimRecord, error) {
 	}
 	scope := key[reclaimHead : reclaimHead+reclaimScope]
 	encID := key[reclaimHead+reclaimScope : len(key)-reclaimTail]
-	if len(encID) > maxEncodedID {
-		return ReclaimRecord{}, fmt.Errorf("the record's id is %d bytes and the maximum is %d", len(encID), maxEncodedID)
+	if len(encID) > MaxEncodedID {
+		return ReclaimRecord{}, fmt.Errorf("the record's id is %d bytes and the maximum is %d", len(encID), MaxEncodedID)
 	}
 	n, err := store.EncodedComponentLen(encID)
 	if err != nil {

@@ -3,9 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
@@ -19,55 +17,6 @@ import (
 // lived between the listener and the handler: a direct handleGetFast call
 // never meets the gate.
 
-const getFastTestPassword = "get-fast-password-123"
-
-// getFastUsers are the scoped users the listener tests log in as. Each holds
-// one grant, so a test names the role it is about.
-var getFastUsers = []UserRole{
-	{Role: "reader", DB: "app"},
-	{Role: "writer", DB: "app"},
-	{Role: "db-manager", DB: "app"},
-	{Role: "backup-operator", DB: "app"},
-	{Role: "reader", DB: "*"},
-}
-
-// getFastUsername names the user holding exactly one grant.
-func getFastUsername(grant UserRole) string {
-	if grant.DB == "*" {
-		return grant.Role + "-everywhere"
-	}
-	return grant.Role + "-" + grant.DB
-}
-
-// newGetFastAuthzServer starts a server with the driver listener, two
-// databases holding one readable document each, and one user per grant in
-// getFastUsers. It returns the listener's address.
-func newGetFastAuthzServer(t *testing.T) string {
-	t.Helper()
-	qs, addr := newTCPEnabledServer(t, nil)
-	seedSmallQueryBucket(t, qs.core, "events")
-	createTestBucket(t, qs.core, "secret", "vault", BucketTypeHash)
-	insertScanDoc(t, qs.core, "secret", "vault", "k01", map[string]interface{}{"n": int32(7)})
-
-	root := dialTCPServer(t, addr)
-	root.login()
-	for _, grant := range getFastUsers {
-		// One credential per user: the store refuses a salt it has seen.
-		credential, err := NewCredential(getFastTestPassword, DefaultArgon2Params())
-		if err != nil {
-			t.Fatalf("NewCredential: %v", err)
-		}
-		var created UserMutationResponse
-		root.call(transport.OpUserCreate, &UserCreateRequest{
-			RequestID:  fmt.Sprintf("create-%s-%d", getFastUsername(grant), time.Now().UnixNano()),
-			Username:   getFastUsername(grant),
-			Credential: UserCredential{Algo: credential.Algo, Salt: credential.Salt, Hash: credential.Hash, Params: credential.Params},
-			Roles:      []UserRole{grant},
-		}, &created)
-	}
-	return addr
-}
-
 // mustGetFastPayload encodes a GET_FAST request with the production encoder.
 func mustGetFastPayload(t *testing.T, database, bucket, key string) []byte {
 	t.Helper()
@@ -76,20 +25,6 @@ func mustGetFastPayload(t *testing.T, database, bucket, key string) []byte {
 		t.Fatalf("encoding GET_FAST for %s.%s/%s: %v", database, bucket, key, err)
 	}
 	return payload
-}
-
-// sendGetFast sends one GET_FAST payload and returns the answer, or the error
-// that stood in for one. A closed stream is an error here, not a test abort:
-// on the unfixed tree a payload the gate mis-scoped reaches the handler, and
-// the handler's failure resets the connection.
-func sendGetFast(conn *queryConn, payload []byte) (*transport.Frame, error) {
-	if err := conn.send(transport.NewFrame(transport.OpGetFast, payload)); err != nil {
-		return nil, err
-	}
-	if err := conn.conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
-		return nil, fmt.Errorf("setting the read deadline: %w", err)
-	}
-	return conn.read()
 }
 
 // answerText renders an answer for a failure message: an error frame as its
@@ -164,154 +99,6 @@ func TestGateAndRouterAgreeOnTheScopeOfEveryScopedOpcode(t *testing.T) {
 		if gateDatabase == "" {
 			t.Errorf("%s: the scope the gate and router agree on names no database", op)
 		}
-	}
-}
-
-// TestGetFastOverTheListenerAnswersEveryRoleThatMayRead is the half of
-// the GET_FAST defect a user feels: root, and every role that satisfies a read on the
-// database, gets the document from GET_FAST, and a miss is a status, not an
-// error.
-func TestGetFastOverTheListenerAnswersEveryRoleThatMayRead(t *testing.T) {
-	addr := newGetFastAuthzServer(t)
-
-	logins := []string{"admin"}
-	for _, grant := range getFastUsers {
-		logins = append(logins, getFastUsername(grant))
-	}
-	for _, username := range logins {
-		t.Run(username, func(t *testing.T) {
-			password := getFastTestPassword
-			if username == "admin" {
-				password = "test123"
-			}
-			conn := mustDialQueryConn(t, addr, username, password)
-
-			found, err := sendGetFast(conn, mustGetFastPayload(t, "app", "events", "k01"))
-			if err != nil {
-				t.Fatalf("GET_FAST app.events/k01: %v", err)
-			}
-			if found.Opcode != transport.OpGetFastResponse {
-				t.Fatalf("GET_FAST app.events/k01 answered %s; want %s", answerText(found), transport.OpGetFastResponse)
-			}
-			status, documentBytes, err := transport.UnmarshalGetFastResponse(found.Payload)
-			if err != nil {
-				t.Fatalf("decoding the GET_FAST response: %v", err)
-			}
-			if status != transport.GetFastFound {
-				t.Fatalf("GET_FAST app.events/k01 status = 0x%02X; want found (0x%02X)", status, transport.GetFastFound)
-			}
-			var document struct {
-				N int32 `bson:"n"`
-			}
-			if err := bson.Unmarshal(documentBytes, &document); err != nil {
-				t.Fatalf("decoding the document GET_FAST returned: %v", err)
-			}
-			if document.N != 1 {
-				t.Fatalf("GET_FAST app.events/k01 returned n=%d; want 1", document.N)
-			}
-
-			missed, err := sendGetFast(conn, mustGetFastPayload(t, "app", "events", "no-such-key"))
-			if err != nil {
-				t.Fatalf("GET_FAST for a missing key: %v", err)
-			}
-			if missed.Opcode != transport.OpGetFastResponse {
-				t.Fatalf("GET_FAST for a missing key answered %s; want %s", answerText(missed), transport.OpGetFastResponse)
-			}
-			missStatus, _, err := transport.UnmarshalGetFastResponse(missed.Payload)
-			if err != nil {
-				t.Fatalf("decoding the GET_FAST miss: %v", err)
-			}
-			if missStatus != transport.GetFastNotFound {
-				t.Fatalf("GET_FAST for a missing key status = 0x%02X; want not-found (0x%02X)", missStatus, transport.GetFastNotFound)
-			}
-		})
-	}
-}
-
-// TestGetFastOverTheListenerRefusesADatabaseOutsideTheGrant is what the
-// undecodable-payload refusal closed, held for GET_FAST: a user granted one database is refused another,
-// as a permission denial that names the grant to ask for, and the document
-// does not come back. The session survives the refusal.
-func TestGetFastOverTheListenerRefusesADatabaseOutsideTheGrant(t *testing.T) {
-	addr := newGetFastAuthzServer(t)
-
-	for _, username := range []string{"reader-app", "writer-app", "db-manager-app"} {
-		t.Run(username, func(t *testing.T) {
-			conn := mustDialQueryConn(t, addr, username, getFastTestPassword)
-
-			refused, err := sendGetFast(conn, mustGetFastPayload(t, "secret", "vault", "k01"))
-			if err != nil {
-				t.Fatalf("GET_FAST secret.vault/k01: %v", err)
-			}
-			message := refusalMessage(t, refused)
-			for _, want := range []string{"permission denied", `lacks "reader" on "secret"`, "grant role reader@secret to " + username} {
-				if !strings.Contains(message, want) {
-					t.Errorf("the refusal %q does not contain %q: a user scoped to \"app\" must be refused \"secret\" as unauthorized, with the grant to ask for", message, want)
-				}
-			}
-
-			allowed, err := sendGetFast(conn, mustGetFastPayload(t, "app", "events", "k01"))
-			if err != nil {
-				t.Fatalf("GET_FAST app.events/k01 after the refusal: %v", err)
-			}
-			if allowed.Opcode != transport.OpGetFastResponse {
-				t.Fatalf("after the refusal, GET_FAST on the granted database answered %s; want %s", answerText(allowed), transport.OpGetFastResponse)
-			}
-		})
-	}
-}
-
-// TestMalformedGetFastIsRefusedAtTheGate sends payloads the gate cannot scope
-// as GET_FAST. Each must be answered by the gate's refusal, on a stream that
-// stays open, with a message that says how GET_FAST is laid out.
-//
-// The BSON-shaped case is the one that matters for isolation. It names a
-// database the user is granted, in the encoding every other opcode uses, so a
-// gate reading GET_FAST as BSON authorizes it and hands the handler a payload
-// the handler reads by a different layout. Gate and handler must read the
-// same bytes the same way (the root cause of the refusal).
-func TestMalformedGetFastIsRefusedAtTheGate(t *testing.T) {
-	addr := newGetFastAuthzServer(t)
-
-	bsonShaped := mustMarshalBSON(t, FindRequest{Database: "app", Bucket: "events", Key: "k01"})
-	const layoutAdvice = "1-byte database length"
-	for _, tt := range []struct {
-		name    string
-		payload []byte
-		want    string
-	}{
-		{"truncated database name", []byte{200, 'a', 'p', 'p'}, layoutAdvice},
-		{"truncated key", mustGetFastPayload(t, "app", "events", "k01")[:13], layoutAdvice},
-		{"empty payload", nil, layoutAdvice},
-		{"BSON naming a granted database", bsonShaped, layoutAdvice},
-		{"no database", mustGetFastPayload(t, "", "events", "k01"), "does not name a database"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			conn := mustDialQueryConn(t, addr, "reader-app", getFastTestPassword)
-
-			refused, err := sendGetFast(conn, tt.payload)
-			if err != nil {
-				t.Fatalf("the malformed GET_FAST got no answer (%v): the gate must refuse it with an error frame, not pass it to a handler that resets the stream", err)
-			}
-			message := refusalMessage(t, refused)
-			if !strings.Contains(message, "refusing") || !strings.Contains(message, "GET_FAST") {
-				t.Errorf("the refusal %q is not the gate's: it must name GET_FAST and say it is refusing", message)
-			}
-			if !strings.Contains(message, tt.want) {
-				t.Errorf("the refusal %q does not contain %q", message, tt.want)
-			}
-			if strings.Contains(message, "write_concern") {
-				t.Errorf("the refusal %q tells a GET_FAST client to send BSON string fields, which GET_FAST does not have", message)
-			}
-
-			allowed, err := sendGetFast(conn, mustGetFastPayload(t, "app", "events", "k01"))
-			if err != nil {
-				t.Fatalf("GET_FAST after the refusal: %v", err)
-			}
-			if allowed.Opcode != transport.OpGetFastResponse {
-				t.Fatalf("after the refusal, a well-formed GET_FAST answered %s; want %s", answerText(allowed), transport.OpGetFastResponse)
-			}
-		})
 	}
 }
 

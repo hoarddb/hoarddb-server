@@ -1,0 +1,192 @@
+<!-- hoarddb-plan v1 -->
+# hoardDB plan
+
+A suggestion, not a change: nothing here was created, and you pick every structure.
+
+## 1. Inputs
+
+- source: sql; thresholds version 1
+- comments: about 24,000 documents (estimate from --counts)
+- page_views: about 218,000 documents (estimate from --counts)
+- post_tags: about 5,000 documents (estimate from --counts)
+- posts: about 2,000 documents (estimate from --counts)
+- tags: about 60 documents (estimate from --counts)
+- users: about 200 documents (estimate from --counts)
+- presence: a schema cannot measure it, so every field counts as present in every row and the sparse-field detector never fires
+- note: 2 tables of one shape (page_views_001, page_views_002) are read as one kind page_views
+- note: post_tags has the composite key (post_id, tag_id): the bucket needs one text key; join them in the export
+- note: posts.body may hold large bytes; a schema does not say how large
+- note: users.avatar may hold large bytes; a schema does not say how large
+- note: bigint unsigned columns can hold a value above 9223372036854775807, which does not fit the int type, and ingest refuses that row: comments.id, comments.post_id, comments.author_id, page_views_001.post_id, post_tags.post_id, posts.id, posts.author_id, users.id
+- note: 3 references are declared by a foreign key
+- note: references inferred from the column name, with no declared key: comments.post_id -> posts, page_views_001.post_id -> posts
+- note: columns named like a reference that name no table, so no reference is read: comments.author_id
+- note: post_tags is a link table of posts and tags
+- note: 1 view is read but not planned as kinds: recent_posts
+- note: statements not read: create trigger x1
+- note: data in the dump was skipped unread: 177 bytes
+- trace: 0 lines
+
+## 2. Scorecard
+
+| # | Rule | Cell | Finding |
+| --- | --- | --- | --- |
+| 1 | dynamic filters | P | none found |
+| 2 | client sorting | P | none found |
+| 3 | non-reducible joins | P | none found |
+| 4 | permissions in the query | P | none found |
+| 5 | atomic multi-entity writes | P | none found |
+
+P is a pass, p is partial (admin surface only, or a sort that comes from a setting), F is a fail.
+
+### Verdict: not decided: no query log, so no rule has anything to count. Add --log
+
+#### Confidence and limits
+
+No rule found a trace line to count against.
+This verdict is built on what the inputs claim: the sample, the model and the trace. It does not see how often each read runs (only the `weight` you gave), which lines are on the admin surface (only the `surface` you gave), the counts and fans you supplied, or any query you left out. A line left out can only make the verdict kinder.
+To change a verdict, change the design the trace describes and then update the trace. Editing a line to move a cell changes the claim, not the application.
+No query log was read, so every cell above is empty, not passed: a P with nothing counted says nothing about the application.
+
+## 3. Query reductions
+
+No traced read has a reduction yet. Add trace lines to see them.
+
+## 4. Kinds and suggestions
+
+### Comment (from comments; grade: shape)
+
+- [S1] comments has a single-column key in the schema: the key
+
+### PageView (from page_views; grade: shape)
+
+- [S1] page_views has a single-column key in the schema: the key
+
+### PostTag (from post_tags; grade: shape)
+
+
+### Post (from posts; grade: shape)
+
+- [S1] posts has a single-column key in the schema: the key
+
+### Tag (from tags; grade: shape)
+
+- [S1] tags has a single-column key in the schema: the key
+- [S1] tags.name has a UNIQUE key in the schema: unique
+
+### User (from users; grade: shape)
+
+- [S1] users has a single-column key in the schema: the key
+- [S1] users.email has a UNIQUE key in the schema: unique
+
+## 5. Will not port
+
+Nothing in the inputs is outside what hoardDB serves.
+
+## 6. Cost
+
+Computed from the formats, not measured. A bucket costs no file, descriptor, mapping or goroutine.
+
+| Design | Buckets | Store fields | Declaration bytes | Documents | Store elements | Keys per document |
+| --- | --- | --- | --- | --- | --- | --- |
+| Design A (as suggested) | 6 | 0 | 2616 | ≈ 249,260 | ≈ 0 | Comment 1+4+0, PageView 1+2+0, PostTag 1+2+0, Post 1+4+0, Tag 1+1+0, User 1+5+0 |
+
+Design A (as suggested): reads that scan today or cannot be served: none
+
+## 7. HQL
+
+### Comment
+
+```text
+create bucket Comment { post_id int, author_id int, body string, created_at datetime }
+```
+
+### PageView
+
+```text
+create bucket PageView { post_id int, seen_at datetime }
+```
+
+### PostTag
+
+```text
+create bucket PostTag { post_id int, tag_id int }
+```
+
+### Post
+
+```text
+create bucket Post { author_id int, title string, body string, created_at datetime }
+```
+
+### Tag
+
+```text
+create bucket Tag { name string }
+-- not available yet: unique name (a unique field cannot be declared at create)
+```
+
+### User
+
+```text
+create bucket User { email string, name string, avatar binary, active bool, created_at datetime }
+-- not available yet: unique email (a unique field cannot be declared at create)
+```
+
+## Next
+
+1. In a hoardDB shell, pick a database: `create database app`, then `use app`.
+2. Run the statement you picked for each bucket.
+3. Loading is not one command for SQL data. `hoarddb ingest` reads BSON and JSON Lines and refuses a document with no `_id` or with a field the bucket did not declare, so export each table with its key as `_id` and its columns under the declared field names. Every value is exported as JSON text, so check the types against the statement.
+
+### Comment
+
+```sh
+mysql --default-character-set=utf8mb4 -B -N -r -e "SET time_zone = '+00:00'; SELECT JSON_OBJECT('_id', \`id\`, 'post_id', \`post_id\`, 'author_id', \`author_id\`, 'body', \`body\`, 'created_at', IF(\`created_at\` IS NULL, NULL, JSON_OBJECT('\$date', DATE_FORMAT(\`created_at\`, '%Y-%m-%dT%H:%i:%s.%fZ')))) FROM \`comments\`" <db> > comments.jsonl
+```
+
+### PageView
+
+```sh
+mysql --default-character-set=utf8mb4 -B -N -r -e "SET time_zone = '+00:00'; SELECT JSON_OBJECT('_id', CONCAT_WS(':', 'page_views_001', \`id\`), 'post_id', \`post_id\`, 'seen_at', IF(\`seen_at\` IS NULL, NULL, JSON_OBJECT('\$date', DATE_FORMAT(\`seen_at\`, '%Y-%m-%dT%H:%i:%s.%fZ')))) FROM \`page_views_001\`" <db> > page_views.jsonl
+mysql --default-character-set=utf8mb4 -B -N -r -e "SET time_zone = '+00:00'; SELECT JSON_OBJECT('_id', CONCAT_WS(':', 'page_views_002', \`id\`), 'post_id', \`post_id\`, 'seen_at', IF(\`seen_at\` IS NULL, NULL, JSON_OBJECT('\$date', DATE_FORMAT(\`seen_at\`, '%Y-%m-%dT%H:%i:%s.%fZ')))) FROM \`page_views_002\`" <db> >> page_views.jsonl
+```
+
+PageView reads 2 tables whose keys overlap, so each _id is written as <table>:<key>
+
+### PostTag
+
+```sh
+mysql --default-character-set=utf8mb4 -B -N -r -e "SET time_zone = '+00:00'; SELECT JSON_OBJECT('_id', CONCAT_WS(':', \`post_id\`, \`tag_id\`), 'post_id', \`post_id\`, 'tag_id', \`tag_id\`) FROM \`post_tags\`" <db> > post_tags.jsonl
+```
+
+PostTag has a composite key, so _id is its columns (post_id, tag_id) joined with ":": check that none of them can hold that character
+
+### Post
+
+```sh
+mysql --default-character-set=utf8mb4 -B -N -r -e "SET time_zone = '+00:00'; SELECT JSON_OBJECT('_id', \`id\`, 'author_id', \`author_id\`, 'title', \`title\`, 'body', \`body\`, 'created_at', IF(\`created_at\` IS NULL, NULL, JSON_OBJECT('\$date', DATE_FORMAT(\`created_at\`, '%Y-%m-%dT%H:%i:%s.%fZ')))) FROM \`posts\`" <db> > posts.jsonl
+```
+
+### Tag
+
+```sh
+mysql --default-character-set=utf8mb4 -B -N -r -e "SET time_zone = '+00:00'; SELECT JSON_OBJECT('_id', \`id\`, 'name', \`name\`) FROM \`tags\`" <db> > tags.jsonl
+```
+
+### User
+
+```sh
+mysql --default-character-set=utf8mb4 -B -N -r -e "SET time_zone = '+00:00'; SELECT JSON_OBJECT('_id', \`id\`, 'email', \`email\`, 'name', \`name\`, 'active', IF(\`active\` IS NULL, NULL, IF(\`active\`, CAST('true' AS JSON), CAST('false' AS JSON))), 'created_at', IF(\`created_at\` IS NULL, NULL, JSON_OBJECT('\$date', DATE_FORMAT(\`created_at\`, '%Y-%m-%dT%H:%i:%s.%fZ')))) FROM \`users\`" <db> > users.jsonl
+```
+
+User.avatar is binary and is not exported: neither database writes bytes as JSON in a form ingest reads, so add it from your application
+
+Then load the files, one command each, with your connection flags added:
+
+- `hoarddb ingest comments.jsonl --into app.Comment`
+- `hoarddb ingest page_views.jsonl --into app.PageView`
+- `hoarddb ingest post_tags.jsonl --into app.PostTag`
+- `hoarddb ingest posts.jsonl --into app.Post`
+- `hoarddb ingest tags.jsonl --into app.Tag`
+- `hoarddb ingest users.jsonl --into app.User`

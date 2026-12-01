@@ -209,8 +209,8 @@ func TestDumpHeaderRecordsTheUser(t *testing.T) {
 	if header.Scope != "db:app" {
 		t.Errorf("the header's scope is %q, want %q for --db app", header.Scope, "db:app")
 	}
-	if header.V != dumpFormatVersion {
-		t.Errorf("the header's v is %d, want the format version %d", header.V, dumpFormatVersion)
+	if header.V != dumpWriteFormatVersion {
+		t.Errorf("the header's v is %d, want the format version %d", header.V, dumpWriteFormatVersion)
 	}
 	if header.Tool == "" {
 		t.Error("the header's tool is empty; it must say what wrote the file")
@@ -282,9 +282,13 @@ func TestDumpPrintsTheNotPointInTimeStatementAtStartAndEnd(t *testing.T) {
 	if done < start {
 		t.Errorf("the end line came before the start statement:\nstderr: %s", stderr)
 	}
+	// Only the list of what the file left out follows the end line (spec 4.5).
 	lines := strings.Split(strings.TrimRight(stderr, "\n"), "\n")
-	if last := lines[len(lines)-1]; !strings.HasPrefix(last, "Done: ") {
-		t.Errorf("the last line of the run is %q, and the end line must be last:\nstderr: %s", last, stderr)
+	doneAt := dumpDoneLineAt(stderr)
+	for _, line := range lines[doneAt+1:] {
+		if line != leftOutHeading && line != leftOutNothingLine && !strings.HasPrefix(line, "  ") {
+			t.Errorf("the line %q follows the end line, and only the left-out list may:\nstderr: %s", line, stderr)
+		}
 	}
 	if !strings.Contains(stderr, outPath) {
 		t.Errorf("the end line does not name the file %s:\nstderr: %s", outPath, stderr)

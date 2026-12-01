@@ -21,6 +21,17 @@ import (
 func TestALostAckIsRecoveredAndTheInsertStillConfirmsOnTheCopy(t *testing.T) {
 	c := proofSetup(t, harness.Options{WCTimeout: 40 * time.Second})
 	id, owner, copyNode, _ := proofID(t, c, "lostack")
+	// The refused dial must be the copy's ack and nothing else, or a different path confirms the
+	// insert sooner and the ack deadline is never exercised. Two things on the copy would take
+	// that one dial: the first record fetches the bucket's declaration from the owner, and the
+	// copy catch-up queue (BUG-0972 part B) catches up every pair not yet current about a second
+	// after setup and acknowledges from there. So the queue is allowed to drain first, and a
+	// first insert warms the copy's declaration before the dial is refused.
+	awaitSweep(t, c.Node(copyNode), 0, 30*time.Second)
+	warm := proofIDsOwnedBy(t, c, owner, copyNode, "lostack-warm", 1)[0]
+	if _, err := c.Node(owner).Insert(proofCtx(t), proofDB, proofBucket, bson.D{{Key: "_id_", Value: warm}, {Key: "name", Value: "Warm"}}); err != nil {
+		t.Fatalf("the warming insert through the owner %s: %v (background %v)", owner, err, c.BackgroundErrors())
+	}
 	c.DropChannel(copyNode, owner, transport.ChannelData, 1)
 	start := time.Now()
 	got, err := c.Node(owner).Insert(proofCtx(t), proofDB, proofBucket, bson.D{{Key: "_id_", Value: id}, {Key: "name", Value: "Ada"}})

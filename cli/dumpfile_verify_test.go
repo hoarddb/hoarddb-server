@@ -459,21 +459,22 @@ func TestAFlippedByteInTheFooterIsDamageNotIncomplete(t *testing.T) {
 }
 
 // TestAHeaderOfAnotherFormatVersionNamesBothVersions pins that the header's v member is
-// checked: a file of another format version is refused with a text that names the file's
-// version and the one this build reads, only after the checksum and counts agree, like an
-// unknown kind. A flipped byte in v of a good file is damage, never a version claim.
+// checked: a file of a version above this build's is refused with a text that names the
+// file's version and the one this build reads, decided from the header before anything else
+// (the ring dump-complete spec section 3.1, F-3). A flipped byte in v of a good
+// file that lands on a version this build reads is damage, because the checksum disagrees.
 func TestAHeaderOfAnotherFormatVersionNamesBothVersions(t *testing.T) {
 	header := dumpTestHeader()
-	header.V = 2
+	header.V = 3
 	records := dumpVerifyTestRecords(t, "fifoStore")
 	records[0] = header
 	path := writeVerifyTestDump(t, records, dumpVerifyTestCounts)
 
 	verification, err := verifyDump(path)
 	if !errors.Is(err, errDumpNewerVersion) {
-		t.Fatalf("a version 2 dump gave %v (verification %+v), want errDumpNewerVersion", err, verification)
+		t.Fatalf("a version 3 dump gave %v (verification %+v), want errDumpNewerVersion", err, verification)
 	}
-	want := "This dump is format version 2 and this version of hoarddb reads version 1. Use the hoarddb that wrote it, or take a new dump with this version."
+	want := "This dump is format version 3 and this version of hoarddb reads version 2. Use the hoarddb that wrote it, or take a new dump with this version."
 	if err.Error() != want {
 		t.Fatalf("the refusal printed %q, want %q", err, want)
 	}

@@ -47,6 +47,12 @@ const (
 	// shapeInc is {k, v[, r]} for an inc on a hashStore or btreeStore: v is a BSON document of
 	// dotted paths to numbers, and r asks for the element as applied.
 	shapeInc
+	// shapeElements is {vs: [v, …]} for a push many to a fifoStore or lifoStore.
+	shapeElements
+	// shapeHeapElements is {es: [{p, e, v}, …]} for a push many to a heapStore.
+	shapeHeapElements
+	// shapeKeyedElements is {kvs: [{k, v}, …]} for a put many to a hashStore or btreeStore.
+	shapeKeyedElements
 )
 
 // verbArg is a decoded STORE_VERB arg; only the fields of its shape are set.
@@ -127,6 +133,18 @@ func verbShapeOf(verb byte, engine store.FieldEngine) (verbShape, bool) {
 		case store.FieldHeap:
 			return shapeTakeEntry, true
 		}
+	case cluster.VerbPushMany:
+		switch engine {
+		case store.FieldFIFO, store.FieldLIFO:
+			return shapeElements, true
+		case store.FieldHeap:
+			return shapeHeapElements, true
+		}
+	case cluster.VerbPutMany:
+		switch engine {
+		case store.FieldHash, store.FieldBTree:
+			return shapeKeyedElements, true
+		}
 	}
 	return 0, false
 }
@@ -136,29 +154,59 @@ func verbArgRefusal(format string, args ...any) error {
 }
 
 func checkVerbKey(name, key string) error {
-	if len(key) < 1 || len(key) > maxVerbKeyBytes {
-		return verbArgRefusal("%q is %d bytes and must be 1 to %d bytes. Nothing was written", name, len(key), maxVerbKeyBytes)
+	reason, advice := verbKeyReason(name, len(key), utf8.ValidString(key))
+	switch {
+	case reason == "":
+		return nil
+	case advice != "":
+		return verbArgRefusal("%s. Nothing was written. %s", reason, advice)
+	}
+	return verbArgRefusal("%s. Nothing was written", reason)
+}
+
+// verbKeyReason is why a k or e of length bytes is refused, "" when it is taken, and the fix a
+// single verb's refusal adds. It takes the length and the UTF-8 verdict rather than the key, so the
+// edge check of a many-element arg judges a key in place without making it a string.
+func verbKeyReason(name string, length int, validUTF8 bool) (reason, advice string) {
+	if length < 1 || length > maxVerbKeyBytes {
+		return fmt.Sprintf("%q is %d bytes and must be 1 to %d bytes", name, length, maxVerbKeyBytes), ""
 	}
 	// A key comes back in the keys member of a reply, a BSON string, which is UTF-8 (build
 	// SPEC-GAP U85-5).
-	if !utf8.ValidString(key) {
-		return verbArgRefusal("%q is not valid UTF-8. Nothing was written. Send a key and an entry id as text; encode binary values as hex or base64 first", name)
+	if !validUTF8 {
+		return fmt.Sprintf("%q is not valid UTF-8", name), "Send a key and an entry id as text; encode binary values as hex or base64 first"
 	}
-	return nil
+	return "", ""
 }
 
 func checkVerbElement(element []byte) error {
-	if len(element) < 1 {
-		return verbArgRefusal("%q is empty and must be at least 1 byte (a BSON document). Nothing was written", "v")
+	if reason := verbElementReason(element); reason != "" {
+		return verbArgRefusal("%s. Nothing was written", reason)
 	}
 	return nil
 }
 
+// verbElementReason is why an element v is refused, "" when it is taken.
+func verbElementReason(element []byte) string {
+	if len(element) < 1 {
+		return fmt.Sprintf("%q is empty and must be at least 1 byte (a BSON document)", "v")
+	}
+	return ""
+}
+
 func checkVerbPriority(priority int64) error {
-	if priority == math.MinInt64 {
-		return verbArgRefusal("%q is %d and must be between %d and %d. Nothing was written", "p", priority, math.MinInt64+1, math.MaxInt64)
+	if reason := verbPriorityReason(priority); reason != "" {
+		return verbArgRefusal("%s. Nothing was written", reason)
 	}
 	return nil
+}
+
+// verbPriorityReason is why a heap priority p is refused, "" when it is taken.
+func verbPriorityReason(priority int64) string {
+	if priority == math.MinInt64 {
+		return fmt.Sprintf("%q is %d and must be between %d and %d", "p", priority, int64(math.MinInt64+1), int64(math.MaxInt64))
+	}
+	return ""
 }
 
 func encodeVerbDoc(doc any) ([]byte, error) {

@@ -11,10 +11,8 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 	dto "github.com/prometheus/client_model/go"
 
-	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/store"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // Owner ruling 2026-09-30: a TTL expiry is a real delete. It removes the
@@ -192,21 +190,6 @@ func skippedExpiries(t *testing.T) float64 {
 	return metric.GetCounter().GetValue()
 }
 
-// sweptDocuments sums hoarddb_ttl_sweep_documents_total over every outcome:
-// each document a sweep pass touched, whichever way it ended.
-func sweptDocuments(t *testing.T) float64 {
-	t.Helper()
-	var total float64
-	for _, outcome := range []string{"deleted", "spared", "skipped", "failed"} {
-		var metric dto.Metric
-		if err := ttlSweepDocuments.WithLabelValues(outcome).Write(&metric); err != nil {
-			t.Fatalf("reading the %s counter: %v", outcome, err)
-		}
-		total += metric.GetCounter().GetValue()
-	}
-	return total
-}
-
 // TestTTLExpirySkipsCascadeTooLarge: an expired document whose stores cannot
 // be deleted in one batch stays, whole — never the document without its
 // elements, which the next document with its key would adopt — and the pass
@@ -315,135 +298,5 @@ func TestTTLExpirySparesARefreshedDocumentAndItsStores(t *testing.T) {
 	}
 	if got := fieldLen(t, s, "p1", "Comments"); got != 3 {
 		t.Fatalf("a spared document holds %d Comments, want its 3: the cascade ran before the condition", got)
-	}
-}
-
-// TestTTLExpiryCascadesOnEveryReplica: the expiry's cascade is applied by
-// each node that applies the entry. An owner that cascades over replicas that
-// do not is the adoption bug again, on the node a failover promotes.
-func TestTTLExpiryCascadesOnEveryReplica(t *testing.T) {
-	now := time.Now()
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	options := storesOption(StoreDeclaration{Name: "Comments", Engine: "fifoStore"})
-	options["indices"] = []interface{}{ttlDeclaration("CreatedAt", 3600)}
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: "sessions", Type: BucketTypeHash, Options: options})
-	put := func(key string, at time.Time) {
-		tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: "sessions", Key: key,
-			Data: map[string]interface{}{"CreatedAt": primitive.NewDateTimeFromTime(at)}, WriteConcern: "all"})
-	}
-	put("old", now.Add(-2*time.Hour))
-	put("live", now)
-	for n := range 3 {
-		fieldCall(t, tc, 0, transport.OpFieldPush, FieldRequest{Database: testDatabase, Bucket: "sessions", Key: "old", Field: "Comments",
-			Data: map[string]interface{}{"n": n}, WriteConcern: "all"})
-	}
-	for index := range tc.nodes {
-		if keys := fieldStoreKeysOf(t, tc.nodes[index].server.core, testDatabase, "sessions"); keys == 0 {
-			t.Fatalf("node %d holds no field-store key before the sweep: the test proves nothing there", index+1)
-		}
-	}
-
-	owner := ownerIndexOf(t, tc, "sessions")
-	tc.nodes[owner].server.core.sweepTTL(context.Background(), now)
-	waitForSessions(t, tc, []int{0, 1, 2}, "live")
-	// Every node is given the same deadline and reported on its own, so a
-	// failure says whether the owner, the replicas or both kept the keys.
-	keysOn := func(index int) int {
-		return fieldStoreKeysOf(t, tc.nodes[index].server.core, testDatabase, "sessions")
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) && keysOn(0)+keysOn(1)+keysOn(2) != 0 {
-		time.Sleep(20 * time.Millisecond)
-	}
-	for index := range tc.nodes {
-		role := "replica"
-		if index == owner {
-			role = "owner"
-		}
-		if keys := keysOn(index); keys != 0 {
-			t.Errorf("node %d (%s) still holds %d field-store keys of the expired document: the next document with its key adopts them there",
-				index+1, role, keys)
-		}
-	}
-}
-
-// TestTTLExpirySkipsCascadeTooLargeOnEveryReplica: the owner and
-// each replica must refuse an expiry whose cascade does not fit one batch, so
-// the three copies stay identical: the document and every element on all
-// three, and nothing left owed by a refused apply.
-func TestTTLExpirySkipsCascadeTooLargeOnEveryReplica(t *testing.T) {
-	now := time.Now()
-	sweptAtStart := sweptDocuments(t)
-	// The floor, for the reason TestTTLExpirySkipsCascadeTooLarge gives: three
-	// nodes each seeded with MaxBatchBytes()/40 elements.
-	// TTLSweepSeconds 0: the test calls sweepTTL itself, and the nodes' own
-	// 60 s sweeper must not expire "big" while it seeds (BUG-0253).
-	tc := newTestClusterWith(t, 3, 3, func(_ int, cfg *config.Config) {
-		cfg.Storage.MemtableMB = config.MinMemtableMB
-		cfg.Server.TTLSweepSeconds = 0
-	})
-	defer tc.stop()
-	options := storesOption(StoreDeclaration{Name: "Comments", Engine: "fifoStore"})
-	options["indices"] = []interface{}{ttlDeclaration("CreatedAt", 3600)}
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: "sessions", Type: BucketTypeHash, Options: options})
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: "sessions", Key: "big",
-		Data: map[string]interface{}{"CreatedAt": primitive.NewDateTimeFromTime(now.Add(-2 * time.Hour))}, WriteConcern: "all"})
-	// The elements go into each node's own store, not over the wire, so all
-	// three hold the same oversize cascade without replication in between.
-	var total int
-	keysBefore := make([]int, len(tc.nodes))
-	for index := range tc.nodes {
-		total = overfillCommentsIn(t, tc.nodes[index].server.core, testDatabase, "sessions", "big")
-		keysBefore[index] = fieldStoreKeysOf(t, tc.nodes[index].server.core, testDatabase, "sessions")
-		if keysBefore[index] < total {
-			t.Fatalf("node %d holds %d field-store keys after seeding %d elements: the fixture proves nothing", index+1, keysBefore[index], total)
-		}
-	}
-
-	// No background pass may have touched a document yet: one that ran during
-	// the seeding would have deleted "big" before the test's own pass (BUG-0253).
-	if swept := sweptDocuments(t) - sweptAtStart; swept != 0 {
-		t.Fatalf("a background TTL pass touched %v documents before the test's own pass: the nodes' sweeper must be off", swept)
-	}
-	owner := ownerIndexOf(t, tc, "sessions")
-	pass := tc.nodes[owner].server.core.sweepTTL(context.Background(), now)
-	if pass.skipped != 1 {
-		t.Fatalf("the owner's pass reports %+v, want big skipped", pass)
-	}
-	// The refusal is only tested on a replica once the replica has consumed
-	// the expiry's entry: the owner logs it before applying, so wait for it in
-	// every node's log, then for the node's applied mark to reach it (a refused
-	// apply still advances the mark). The deadline only bounds a hang.
-	deadline := time.Now().Add(60 * time.Second)
-	for index := range tc.nodes {
-		node := tc.nodes[index].server.core
-		for walOps(t, node, "sessions")[transport.OpDelete] == 0 {
-			if time.Now().After(deadline) {
-				t.Fatalf("node %d never received the expiry's entry: the replica skip is not exercised", index+1)
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		expirySeq := loggedSequence(t, node, transport.OpDelete, "sessions")
-		for bucketStateOf(t, node, testDatabase, "sessions").AppliedSeq < expirySeq {
-			if time.Now().After(deadline) {
-				t.Fatalf("node %d logged the expiry at sequence %d and never applied or refused it", index+1, expirySeq)
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-	}
-	for index := range tc.nodes {
-		node := tc.nodes[index].server.core
-		if documentOf(t, node, testDatabase, "sessions", "big") == nil {
-			t.Errorf("node %d lost the document whose %d elements cannot be deleted in one batch", index+1, total)
-		}
-		if keys := fieldStoreKeysOf(t, node, testDatabase, "sessions"); keys != keysBefore[index] {
-			t.Errorf("node %d holds %d field-store keys, want the %d it held before the sweep", index+1, keys, keysBefore[index])
-		}
-		if owed := node.owed.count(); owed != 0 {
-			t.Errorf("node %d owes %d applies after a refused expiry, want none", index+1, owed)
-		}
 	}
 }

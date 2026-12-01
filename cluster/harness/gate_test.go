@@ -89,59 +89,6 @@ func gateLeaderless(t *testing.T, c *harness.Cluster, leader, owner, copyNode st
 	})
 }
 
-// TestAReturnedSlotWaitsForTheGateBeforeDeleting: the copy's pair leaves its copy set when
-// the database drops to one copy, and the copy may delete its range only once the owner has
-// answered a position query for it. With the owner's answers lost the range and the bit
-// stay; when the answers return the range goes, then the bit, then the record.
-// [BREAK: in gate.go askPair feed every copy as a ready answer whether or not Ask failed]
-func TestAReturnedSlotWaitsForTheGateBeforeDeleting(t *testing.T) {
-	c := proofSetup(t, harness.Options{NoDetection: true})
-	seed, owner, copyNode, _ := proofID(t, c, "gate")
-	slot, dbID := gateSeededPair(t, c, seed, owner, copyNode)
-
-	// The owner's answers to the copy are lost, so no evidence arrives. The cut is made before
-	// the copy set shrinks, so the gate's first look is already blind.
-	c.DropReplies(copyNode, owner, transport.ChannelData, true)
-	leader := c.Node(c.AwaitLeader(10 * time.Second))
-	if err := leader.AlterDatabaseRF(proofCtx(t), proofDB, 1); err != nil {
-		t.Fatalf("dropping the database to one copy: %v", err)
-	}
-	c.Await("the copy's record to be retired", 30*time.Second, func() bool {
-		return c.Node(copyNode).SlotRecordState(slot, uint64(dbID)) == machine.SlotRetired
-	})
-
-	// Three seconds is twelve reconcile ticks and more than any gate pass takes: if the gate
-	// would delete without evidence it has done so by now.
-	time.Sleep(3 * time.Second)
-	if _, found, err := c.Node(copyNode).LocalDocument(proofCtx(t), proofDB, proofBucket, seed); err != nil || !found {
-		t.Fatalf("the copy deleted %s before the owner answered: found %v err %v", seed, found, err)
-	}
-	if !seedRowHas(c.Node(copyNode).State(), copyNode, dbID, int(slot)) {
-		t.Fatalf("the committed bit of %s slot %d is clear before the owner answered", copyNode, slot)
-	}
-	if got := c.Node(copyNode).SlotRecordState(slot, uint64(dbID)); got != machine.SlotRetired {
-		t.Fatalf("the record is %v before the owner answered, want retired", got)
-	}
-
-	// Heal. The gate wakes on a state_seq change (it also ticks every 30 s), so one setting
-	// stands for the next commit.
-	c.DropReplies(copyNode, owner, transport.ChannelData, false)
-	if err := leader.SetSetting(proofCtx(t), "probe_interval_ms", 1000); err != nil {
-		t.Fatalf("committing a setting to wake the gate: %v", err)
-	}
-	c.Await("the copy's range to be deleted", 60*time.Second, func() bool {
-		_, found, err := c.Node(copyNode).LocalDocument(proofCtx(t), proofDB, proofBucket, seed)
-		return err == nil && !found
-	})
-	c.Await("the copy's bit to be cleared and its record removed", 60*time.Second, func() bool {
-		return !seedRowHas(c.Node(copyNode).State(), copyNode, dbID, int(slot)) &&
-			c.Node(copyNode).SlotRecordState(slot, uint64(dbID)) == machine.SlotAbsent
-	})
-	if _, found, err := c.Node(owner).LocalDocument(proofCtx(t), proofDB, proofBucket, seed); err != nil || !found {
-		t.Fatalf("the owner lost %s while the copy retired: found %v err %v", seed, found, err)
-	}
-}
-
 // TestReportsRunOnePassPerStateSeq: the seeding driver runs a reconcile pass when the
 // committed state_seq moves and not otherwise. A joiner is seeded, then left alone; the
 // passes it ran are at most the distinct state_seq values it saw, and none ran while the

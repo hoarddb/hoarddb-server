@@ -1,0 +1,225 @@
+<!-- hoarddb-plan v1 -->
+# hoardDB plan
+
+A suggestion, not a change: nothing here was created, and you pick every structure.
+
+## 1. Inputs
+
+- source: sql; thresholds version 1
+- customers: documents not counted (a schema holds no rows; pass --counts for estimates)
+- order_lines: documents not counted (a schema holds no rows; pass --counts for estimates)
+- orders: documents not counted (a schema holds no rows; pass --counts for estimates)
+- products: documents not counted (a schema holds no rows; pass --counts for estimates)
+- regions: documents not counted (a schema holds no rows; pass --counts for estimates)
+- stock: documents not counted (a schema holds no rows; pass --counts for estimates)
+- presence: a schema cannot measure it, so every field counts as present in every row and the sparse-field detector never fires
+- note: 5 references are declared by a foreign key
+- note: 3 statement shapes on order_lines vary in their grouping, so the aggregate is dynamic: read as one list
+- note: query log (PostgreSQL text log): 390 statements read, 0 not understood (0.0 %), 60 housekeeping statements set aside
+- note: capture window: 2026-11-23 12:00:01 to 2026-11-23 12:07:30
+- trace: 9 lines
+
+## 2. Scorecard
+
+| # | Rule | Cell | Finding |
+| --- | --- | --- | --- |
+| 1 | dynamic filters | P | none found |
+| 2 | client sorting | P | none found |
+| 3 | non-reducible joins | F | 4 primary read or write: joins that are not a fetch by the far side's key |
+| 4 | permissions in the query | P | none found |
+| 5 | atomic multi-entity writes | F | 3 primary read or write: writes to more than one kind that must commit together |
+
+P is a pass, p is partial (admin surface only, or a sort that comes from a setting), F is a fail.
+
+Workload: of 390 understood statement executions in the log, 5.1 % are seeks or keyed batches, 0 % are merges or scatters, 0 % are scans and 94.8 % will not port.
+
+### Verdict: not a good candidate for hoardDB
+
+94.8 % of statement executions in the log have no hoardDB read that serves them
+
+#### Confidence and limits
+
+Decided by the workload, not by one trace line: 94.8 % of statement executions in the log have no hoardDB read that serves them.
+This verdict is built on what the inputs claim: the schema, and the statements in the log with how often each ran. It does not see which statements are on the admin surface (every shape counts as primary; mark an admin line in the saved model), the fans you supplied, or any query the log did not capture. A line left out can only make the verdict kinder.
+To change a verdict, change the design the trace describes and then update the trace. Editing a line to move a cell changes the claim, not the application.
+The log covers 2026-11-23 12:00:01 to 2026-11-23 12:07:30: a report that runs monthly, or a screen nobody opened in that window, is not in it, so its reads are missing and the verdict can only be kinder.
+
+## 3. Query reductions
+
+- key read (trace line 3)
+  - source: `get orders by _id`
+  - hoardDB: `db.Order["<id>"].get()`
+  - cost: seek
+
+## 4. Kinds and suggestions
+
+### Customer (from customers; grade: shape)
+
+- [S1] customers has a single-column key in the schema: the key
+
+### Order (from orders; grade: trace)
+
+- OrderLines is a store field (order open: fifoStore or lifoStore or hashStore or btreeStore; grade: shape), from order_lines
+  - [S1] order_lines has a single-column key in the schema: the key
+  - [S5] order_lines.order_id refers to orders (declared by a foreign key)
+  - [S6] order_lines refers only to orders through order_id (declared by a foreign key) and nothing refers to order_lines: a candidate owned collection of orders
+  - [S5] order_lines.product_id refers to products (declared by a foreign key)
+  - [R-transactions] atomic group tx1 spans 3 kinds: order_lines, orders, stock
+- [S1] orders has a single-column key in the schema: the key
+- [T1] trace line 3 reads orders by _id
+- open choice: order_lines.order
+
+### Product (from products; grade: shape)
+
+- [S1] products has a single-column key in the schema: the key
+
+### Region (from regions; grade: shape)
+
+- [S1] regions has a single-column key in the schema: the key
+
+### Stock (from stock; grade: shape)
+
+- [S1] stock has a single-column key in the schema: the key
+
+## 4b. Source map
+
+Where each bucket and store field came from, and the statement shapes behind each decision, cut at 160 bytes.
+
+### Customer (tables: public.customers)
+
+- key (_id) ← public.customers.id
+
+### Order (tables: public.orders)
+
+- key (_id) ← public.orders.id
+- OrderLines (store field) ← public.order_lines (order_id → orders)
+- key reads: `select * from orders where id = ?` 20 executions
+
+### Product (tables: public.products)
+
+- key (_id) ← public.products.id
+
+### Region (tables: public.regions)
+
+- key (_id) ← public.regions.id
+
+### Stock (tables: public.stock)
+
+- key (_id) ← public.stock.product_id
+
+## 5. Will not port
+
+- join order_lines to orders on order_id (join to aggregate, trace line 5): no reduction; serve it in the application or an external engine
+- join orders to customers on customer_id (join to aggregate, trace line 6): no reduction; serve it in the application or an external engine
+- join customers to regions on region_id (join to aggregate, trace line 7): no reduction; serve it in the application or an external engine
+- join order_lines to products on product_id (join to aggregate, trace line 8): no reduction; serve it in the application or an external engine
+- atomic group tx1 spans 3 kinds: order_lines, orders, stock: writes to several kinds that must commit together; fold them into one document or keep the application's transaction
+
+## 6. Cost
+
+Computed from the formats, not measured. A bucket costs no file, descriptor, mapping or goroutine.
+
+| Design | Buckets | Store fields | Declaration bytes | Documents | Store elements | Keys per document |
+| --- | --- | --- | --- | --- | --- | --- |
+| Design A (as suggested) | 5 | 1 | 2206 | unknown | unknown | Customer 1+2+0, Order 1+3+0, Product 1+3+0, Region 1+1+0, Stock 1+1+0 |
+
+Design A (as suggested): reads that scan today or cannot be served: none
+
+## 7. HQL
+
+1 choice is open; this section has more than one statement for `Order`. Pick one.
+
+### Customer
+
+```text
+create bucket Customer { name string, region_id int }
+```
+
+### Order
+
+```text
+create bucket Order { customer_id int, placed_at datetime, total decimal, OrderLines fifoStore }
+```
+
+### Order (OrderLines as lifoStore)
+
+```text
+create bucket Order { customer_id int, placed_at datetime, total decimal, OrderLines lifoStore }
+```
+
+### Order (OrderLines as hashStore)
+
+```text
+create bucket Order { customer_id int, placed_at datetime, total decimal, OrderLines hashStore }
+```
+
+### Order (OrderLines as btreeStore)
+
+```text
+create bucket Order { customer_id int, placed_at datetime, total decimal, OrderLines btreeStore }
+```
+
+### Product
+
+```text
+create bucket Product { sku string, name string, price decimal }
+```
+
+### Region
+
+```text
+create bucket Region { name string }
+```
+
+### Stock
+
+```text
+create bucket Stock { quantity int }
+```
+
+## Next
+
+1. In a hoardDB shell, pick a database: `create database app`, then `use app`.
+2. Run the statement you picked for each bucket.
+3. Loading is not one command for SQL data. `hoarddb ingest` reads BSON and JSON Lines and refuses a document with no `_id` or with a field the bucket did not declare, so export each table with its key as `_id` and its columns under the declared field names. Every value is exported as JSON text, so check the types against the statement.
+
+### Customer
+
+```sh
+PGTZ=UTC PGCLIENTENCODING=UTF8 psql -At -c "SELECT row_to_json(x) FROM (SELECT \"id\" AS \"_id\", \"name\" AS \"name\", \"region_id\" AS \"region_id\" FROM \"public\".\"customers\") x" <db> > customers.jsonl
+```
+
+### Order
+
+```sh
+PGTZ=UTC PGCLIENTENCODING=UTF8 psql -At -c "SELECT row_to_json(x) FROM (SELECT \"id\" AS \"_id\", \"customer_id\" AS \"customer_id\", CASE WHEN \"placed_at\" IS NULL OR NOT isfinite(\"placed_at\"::timestamptz) THEN NULL ELSE json_build_object('\$date', to_char(\"placed_at\"::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')) END AS \"placed_at\", CASE WHEN \"total\" IS NULL THEN NULL ELSE json_build_object('\$numberDecimal', \"total\"::numeric::text) END AS \"total\" FROM \"public\".\"orders\") x" <db> > orders.jsonl
+```
+
+Order: dates of infinity are exported as null, since ingest cannot read them
+
+### Product
+
+```sh
+PGTZ=UTC PGCLIENTENCODING=UTF8 psql -At -c "SELECT row_to_json(x) FROM (SELECT \"id\" AS \"_id\", \"sku\" AS \"sku\", \"name\" AS \"name\", CASE WHEN \"price\" IS NULL THEN NULL ELSE json_build_object('\$numberDecimal', \"price\"::numeric::text) END AS \"price\" FROM \"public\".\"products\") x" <db> > products.jsonl
+```
+
+### Region
+
+```sh
+PGTZ=UTC PGCLIENTENCODING=UTF8 psql -At -c "SELECT row_to_json(x) FROM (SELECT \"id\" AS \"_id\", \"name\" AS \"name\" FROM \"public\".\"regions\") x" <db> > regions.jsonl
+```
+
+### Stock
+
+```sh
+PGTZ=UTC PGCLIENTENCODING=UTF8 psql -At -c "SELECT row_to_json(x) FROM (SELECT \"product_id\" AS \"_id\", \"quantity\" AS \"quantity\" FROM \"public\".\"stock\") x" <db> > stock.jsonl
+```
+
+Then load the files, one command each, with your connection flags added:
+
+- `hoarddb ingest customers.jsonl --into app.Customer`
+- `hoarddb ingest orders.jsonl --into app.Order`
+- order_lines (order_lines.jsonl) has no ingest target: it becomes the OrderLines field of Order, and ingest loads documents into buckets, not elements into a store field. Add its elements from your application, or choose the design that makes it its own bucket and load it into that bucket
+- `hoarddb ingest products.jsonl --into app.Product`
+- `hoarddb ingest regions.jsonl --into app.Region`
+- `hoarddb ingest stock.jsonl --into app.Stock`

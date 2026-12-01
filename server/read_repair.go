@@ -1027,12 +1027,6 @@ func unansweredHoldersMessage(key string, reads map[string]holderRead) string {
 		key, len(failedIDs), len(reads), firstID, reads[firstID].err)
 }
 
-// readVersionedFromPeer asks one holder for a key's raw document and version.
-func (c *Cluster) readVersionedFromPeer(ctx context.Context, node ring.Node, req ConsistentGetRequest) (bool, uint64, bson.Raw, error) {
-	answer, err := c.readVersionedAnswer(ctx, node, req)
-	return answer.found, answer.version, answer.data, err
-}
-
 // readVersionedAnswer asks one holder for a key's raw document, its version
 // and the copy's lineage.
 func (c *Cluster) readVersionedAnswer(ctx context.Context, node ring.Node, req ConsistentGetRequest) (versionedAnswer, error) {

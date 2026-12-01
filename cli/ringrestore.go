@@ -172,10 +172,12 @@ func runRingRestore(ctx context.Context, args []string, env ringRestoreEnv) int 
 		return refuseRingRestore(env, flags, fmt.Errorf("the dump verified with consistency %q, which has no statement; this is a bug in hoarddb", verification.Consistency))
 	}
 	// The statement goes before any other line, so an operator sees what the dump promises
-	// even when the rest of the output scrolls away (section 3.4, pass 1).
+	// even when the rest of the output scrolls away (section 3.4, pass 1). What the file left
+	// out follows it, before any server is contacted, and again at the end (spec section 7).
 	_, _ = fmt.Fprintln(env.stderr, statement)
-	if verification.HasQueueField {
-		_, _ = fmt.Fprintln(env.stderr, restoreQueueLeftOutLine)
+	printDumpLeftOut(env.stderr, verification)
+	if err := refuseAccountsThisBuildCannotRestore(verification); err != nil {
+		return refuseRingRestore(env, flags, err)
 	}
 
 	client, _, options, redial, exit := dialRingForMembers(ctx, env.stderr, flags.flagSet, flags.connection)
@@ -264,13 +266,13 @@ type ringRestoreRun struct {
 	redial       ringRedial
 	// target answers the pass-2 reads; nil means the client, and a test replaces it.
 	target restoreTargetSource
-	// creator answers the creates of pass 3; nil means the client, and a test replaces it.
-	creator restoreCreateSource
 	// members is the cluster's member set, nil when a test drives the run without one: the
 	// emptiness checks read every member.
 	members *ringMemberSet
 	// links is pass 2's order for the buckets that take part in a link.
 	links *restoreLinkPlan
+	// linksDropped counts the fields created without their link.
+	linksDropped int64
 	// sourceInfo is the dump's size and time as pass 1 saw them.
 	sourceInfo os.FileInfo
 	started    time.Time
@@ -398,20 +400,20 @@ func (r *ringRestoreRun) finish(applier *restoreApplier) int {
 	_, _ = fmt.Fprintf(r.stderr, "Restored %s: databases %s, buckets %s, entities %s, elements %s in %s.\n",
 		r.flags.file, formatCount(tally.databases), formatCount(tally.buckets), formatCount(tally.entities), formatCount(tally.elements),
 		time.Since(r.started).Round(time.Millisecond))
+	// A version 1 file named its blob fields under unsupported; a version 2 file names none,
+	// because the ring holds no blob payload. Aggregates get no line: the restore's own writes
+	// maintain them, so their values are whole when the run ends (spec section 7).
 	if tally.blobFields > 0 {
 		_, _ = fmt.Fprintf(r.stderr, "%s blob fields restored empty: payloads are not in a dump.\n", formatCount(tally.blobFields))
 	}
-	if tally.aggregates > 0 {
-		_, _ = fmt.Fprintf(r.stderr, "%s aggregates are rebuilding on the server and report building until they catch up.\n", formatCount(tally.aggregates))
-	}
-	if r.verification.HasQueueField {
-		_, _ = fmt.Fprintln(r.stderr, restoreQueueLeftOutLine)
-	}
+	printDumpLeftOut(r.stderr, r.verification)
 	if r.flags.jsonOut {
 		object := ringRestoreJSON{
 			File: r.flags.file, Databases: tally.databases, Buckets: tally.buckets, Entities: tally.entities,
 			Elements: tally.elements, BlobFieldsLeftEmpty: tally.blobFields, AggregatesRebuilding: tally.aggregates,
-			Consistency: ringDumpJSONConsistency{Word: r.verification.Consistency, Statement: restoreConsistencyStatement},
+			Consistency:  ringDumpJSONConsistency{Word: r.verification.Consistency, Statement: restoreConsistencyStatement},
+			LeftOut:      dumpLeftOutOf(r.verification),
+			LinksDropped: r.linksDropped,
 		}
 		if r.verification.HasQueueField {
 			object.QueueMessagesLeftOut, object.QueueMessagesLeftOutText = true, restoreQueueLeftOutLine
@@ -424,14 +426,32 @@ func (r *ringRestoreRun) finish(applier *restoreApplier) int {
 // ringRestoreJSON is the one object --json prints after the text lines of a restore that
 // completed.
 type ringRestoreJSON struct {
-	File                     string                  `json:"file"`
-	Databases                int64                   `json:"databases"`
-	Buckets                  int64                   `json:"buckets"`
-	Entities                 int64                   `json:"entities"`
-	Elements                 int64                   `json:"elements"`
-	BlobFieldsLeftEmpty      int64                   `json:"blob_fields_left_empty"`
+	File                string `json:"file"`
+	Databases           int64  `json:"databases"`
+	Buckets             int64  `json:"buckets"`
+	Entities            int64  `json:"entities"`
+	Elements            int64  `json:"elements"`
+	BlobFieldsLeftEmpty int64  `json:"blob_fields_left_empty"`
+	// AggregatesRebuilding is the number of aggregates the restored buckets declare. The key
+	// keeps its 1.1 name for scripts; nothing is rebuilding once the run ends.
 	AggregatesRebuilding     int64                   `json:"aggregates_rebuilding"`
 	Consistency              ringDumpJSONConsistency `json:"consistency"`
 	QueueMessagesLeftOut     bool                    `json:"queue_messages_left_out,omitempty"`
 	QueueMessagesLeftOutText string                  `json:"queue_messages_left_out_text,omitempty"`
+	// LeftOut is the file's list of what its dump left out, empty for a version 1 file.
+	LeftOut []dumpLeftOut `json:"left_out"`
+	// LinksDropped is how many fields were created without their link (spec 4.3).
+	LinksDropped int64 `json:"links_dropped"`
+}
+
+// refuseAccountsThisBuildCannotRestore refuses, before any server is contacted, a file that
+// holds user accounts: this build reads the user kind but does not create accounts yet
+// (dispatch C of the complete dump builds that), and a restore that skipped them would lose
+// them without a word.
+func refuseAccountsThisBuildCannotRestore(verification dumpVerification) error {
+	if verification.Totals == nil || verification.Totals.Users == 0 {
+		return nil
+	}
+	return &restoreUsageError{Message: fmt.Sprintf("This dump holds %s, and this build of hoarddb does not restore accounts. Nothing was written. Restore it with a hoarddb that restores accounts.",
+		countNoun(int(verification.Totals.Users), "user account"))}
 }

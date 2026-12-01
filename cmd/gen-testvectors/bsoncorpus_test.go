@@ -77,12 +77,11 @@ func TestBSONCorpusIsDeterministic(t *testing.T) {
 }
 
 // TestBSONCorpusMatchesCommitted fails when the committed file is not what the
-// server's encoder writes today. server_commit is the one field allowed to
-// differ: it names the commit the file was last generated at.
+// server's encoder writes today, server_commit included: it is always vectorsServerCommit, so the file's own value
+// is not borrowed for the comparison (a private hash committed there would fail it).
 func TestBSONCorpusMatchesCommitted(t *testing.T) {
 	committed := committedBSONCorpus(t)
-	committedCorpus := mustParseCorpus(t, committed)
-	generated := freshBSONCorpus(t, committedCorpus.ServerCommit)
+	generated := freshBSONCorpus(t, vectorsServerCommit)
 	if !bytes.Equal(committed, generated) {
 		t.Fatalf("%s does not match the server's encoder at this commit; regenerate with 'make bson-vectors' and review the diff: a byte that changes here is a change to every in-tree codec", committedBSONCorpusPath)
 	}

@@ -43,6 +43,12 @@ const (
 	VerbPut byte = 4
 	// VerbInc adds to the numbers of a keyed element of a hashStore or btreeStore (F5).
 	VerbInc byte = 5
+	// VerbPushMany appends a list of elements to a fifoStore or lifoStore, or adds a list of entries
+	// to a heapStore, all or none, in one operation (GAP-47).
+	VerbPushMany byte = 6
+	// VerbPutMany writes a list of keyed elements of a hashStore or btreeStore, all or none, in one
+	// operation (GAP-47).
+	VerbPutMany byte = 7
 )
 
 // Update operation codes of an OpUpdate FieldOp (conv §9.1).
@@ -395,8 +401,8 @@ func opcodecValidateField(class byte, field FieldOp) error {
 			return opcodecError("field %d renames to a 2-byte field id, got %d bytes", field.FieldID, len(field.Value))
 		}
 	case OpStoreVerb:
-		if field.Verb < VerbPush || field.Verb > VerbInc {
-			return opcodecError("field %d has store verb %d, want 1 push, 2 pop, 3 take, 4 put or 5 inc", field.FieldID, field.Verb)
+		if field.Verb < VerbPush || field.Verb > VerbPutMany {
+			return opcodecError("field %d has store verb %d, want 1 push, 2 pop, 3 take, 4 put, 5 inc, 6 push many or 7 put many", field.FieldID, field.Verb)
 		}
 	}
 	return nil

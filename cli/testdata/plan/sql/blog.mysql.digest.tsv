@@ -1,0 +1,12 @@
+COUNT_STAR	DIGEST_TEXT
+60	SELECT * FROM `comments` WHERE `post_id` = ? ORDER BY `created_at` ASC LIMIT ?
+25	SELECT * FROM `posts` WHERE `id` = ?
+12	SELECT * FROM `posts` WHERE `author_id` = ? ORDER BY `created_at` DESC LIMIT ?
+8	SELECT `t` . `name` FROM `post_tags` `pt` JOIN `tags` `t` ON `t` . `id` = `pt` . `tag_id` WHERE `pt` . `post_id` = ?
+6	SELECT * FROM `users` WHERE `email` = ?
+9	INSERT INTO `comments` ( `post_id` , `author_id` , `body` , `created_at` ) VALUES (...)
+3	UPDATE `posts` SET `title` = ? WHERE `id` = ?
+14	SET NAMES `utf8mb4`
+41	SELECT * FROM `posts` WHERE `id` IN (...)
+2	SELECT * FROM `users` WHERE `email` = 'canary.mail.7731@example.test' AND `name` = 'Neil'
+NULL	NULL

@@ -220,6 +220,10 @@ func decodeControlBody(kind byte, body []byte) (ControlMessage, error) {
 		return decodeMembershipRelayReply(body)
 	case KindPepperRequest:
 		return decodePepperRequest(body)
+	case KindVoteSignRequest:
+		return decodeVoteSignRequest(body)
+	case KindVoteSignReply:
+		return decodeVoteSignReply(body)
 	case KindPepperReply:
 		return decodePepperReply(body)
 	}
@@ -234,8 +238,14 @@ type Message struct {
 
 // ChannelHandler answers one request. A nil reply with a nil error is an
 // acknowledgement with no message (FAILURE_REPORT and CLUSTER_NOTICE have no
-// reply kind); an error is sent to the caller as an OpError frame.
+// reply kind); an error is sent to the caller as an OpError frame, except
+// ErrDropConnection, which closes the connection with no answer at all.
 type ChannelHandler func(ctx context.Context, from Handshake, req Message) (*Message, error)
+
+// ErrDropConnection is the error a ChannelHandler returns to close the caller's connection without
+// an answer: for a caller the handler could not authenticate until it read the request, which must
+// learn nothing, not even a refusal.
+var ErrDropConnection = errors.New("the connection is closed without an answer")
 
 // channelOpcodes returns the request and reply opcodes of a channel (conventions
 // section 6): data and seed share one pair, the kind separates them.
@@ -469,6 +479,9 @@ func (s *ChannelServer) answer(conn net.Conn, from Handshake, frame *Frame) erro
 	// caller that sends its next request the moment it reads this reply is then not refused
 	// for a slot this request still holds.
 	release()
+	if errors.Is(err, ErrDropConnection) {
+		return err
+	}
 	if err != nil {
 		return refuseWith(ErrInternal, err.Error())
 	}

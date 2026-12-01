@@ -368,7 +368,7 @@ func TestASweptWindowStillAnswersARetryInsideIt(t *testing.T) {
 		last = popped
 	}
 	slot := node.pairs.HeldSlots(1)
-	dbID, _ := node.database(u30iDB)
+	dbID, _ := node.database(context.Background(), u30iDB)
 	countAll := func() int {
 		total := 0
 		for _, s := range node.pairs.HeldSlots(dbID) {

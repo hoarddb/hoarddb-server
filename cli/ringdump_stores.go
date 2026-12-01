@@ -35,36 +35,38 @@ const (
 	dumpChunkBytes = config.DefaultMaxDocumentBytes / 2
 )
 
-// ringDumpBlobFieldFormat is the one warning a bucket's blobStore field gets: a dump never
-// reads a blob, so its payload is not in the file and a restore cannot recreate it
-// (section 3.1, the bucket record's unsupported list).
-const ringDumpBlobFieldFormat = "Bucket %s field %s (blobStore): blob payloads are not dumped, so they are not in this file and restore cannot bring them back.\n"
-
-// noteBucketStores is what is said once per bucket, not once per entity: a blobStore
-// field's payload is not in the file, and the run remembers that it holds a queue field so
-// the closing lines can carry the queue sentence (section 3.1, "What the tool prints").
-// It is called as the bucket's entity pass starts, right after the bucket record is
-// written, so a bucket with no entity still says both.
+// noteBucketStores is what is said once per bucket, not once per entity: a bucket with a
+// queue field puts its name under the queue-messages entry, whose messages under a lease and
+// dead-lettered are in no list reply (spec 3.2). It is called as the bucket's entity pass
+// starts, right after the bucket record is written, so a bucket with no entity is named too.
+// A blobStore field says nothing: no blob payload can exist on the ring (spec 4.5, T8 in
+// cluster/wire), so nothing of it is left out.
 func (r *ringDumpRun) noteBucketStores(database, bucket string, declaration ringclient.BucketInfo) {
 	for _, field := range declaration.Fields {
-		switch field.Type {
-		case dumpBlobStoreWord:
-			_, _ = fmt.Fprintf(r.stderr, ringDumpBlobFieldFormat,
-				terminalSafeText(database+"."+bucket), terminalSafeText(field.Name))
-		case dumpFifoStoreWord, dumpLifoStoreWord:
+		if field.Type == dumpFifoStoreWord || field.Type == dumpLifoStoreWord {
 			r.heldQueueField = true
+			why, fix := dumpQueueLeftOutWhy, dumpQueueLeftOutFix
+			if r.flags.settleQueues {
+				why, fix = leftOutSettledQueueWhy, leftOutSettledQueueFix
+			}
+			r.leftOut.add(leftOutQueueMessages, why, fix, database+"."+bucket)
+			return
 		}
 	}
 }
 
 // dumpStoreFields writes the elems records of one entity: its non-blob store fields in
 // declared order, each read once (section 3.2 item 5, section 3.3). A blobStore field is
-// skipped without a call, because its payload is in no list reply and the bucket record
-// already names it under unsupported.
+// skipped without a call: the ring takes only count on one, so it holds no payload to list.
 func (r *ringDumpRun) dumpStoreFields(entity dumpEntityRecord) error {
 	for _, field := range entity.declaration.Fields {
 		if !ringStoreType(field.Type) || field.Type == dumpBlobStoreWord {
 			continue
+		}
+		if r.flags.settleQueues && (field.Type == dumpFifoStoreWord || field.Type == dumpLifoStoreWord) {
+			if err := r.settleField(entity, field); err != nil {
+				return err
+			}
 		}
 		if err := r.dumpStoreField(entity, field); err != nil {
 			return err

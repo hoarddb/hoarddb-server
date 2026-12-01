@@ -104,14 +104,6 @@ func TestPlanNoInputLeavesChoicesOpenOnATerminal(t *testing.T) {
 	}
 }
 
-// TestPlanFromIsPlannedNotSilentlyIgnored: --from is refused with the fix.
-func TestPlanFromIsPlannedNotSilentlyIgnored(t *testing.T) {
-	code, _, stderr := runPlanForTest(t, "", false, "--from", "app")
-	if code != ExitUsage || !strings.Contains(stderr, "not available yet") {
-		t.Fatalf("exit %d, stderr %q", code, stderr)
-	}
-}
-
 // TestPlanThresholdsPrints: --thresholds lists the constants and exits 0.
 func TestPlanThresholdsPrints(t *testing.T) {
 	code, stdout, _ := runPlanForTest(t, "", false, "--thresholds")

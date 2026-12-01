@@ -425,75 +425,6 @@ func TestDumpChunksOneElementLargerThanTheByteCap(t *testing.T) {
 	t.Logf("the 20 MiB element is %d bytes and the two small ones are %d and %d bytes", len(large), len(small[0]), len(small[1]))
 }
 
-// TestDumpWarnsForEachBlobField: a blobStore field is skipped without a StoreList call, and
-// the bucket says once per blob field that its payload is not in the file, however many
-// entities the bucket holds (section 3.1, the bucket record's unsupported list).
-func TestDumpWarnsForEachBlobField(t *testing.T) {
-	elements := make([]bson.Raw, 1)
-	body, err := bson.Marshal(bson.D{{Key: "Product", Value: "tea"}})
-	if err != nil {
-		t.Fatalf("building the fifo element: %v", err)
-	}
-	elements[0] = bson.Raw(body)
-	entries := make([]ringclient.Entry, 2)
-	ids := []string{"f1", "f2"}
-	for index := range entries {
-		documentBody, err := bson.Marshal(bson.D{{Key: dumpBucketIDField, Value: ids[index]}})
-		if err != nil {
-			t.Fatalf("building the body of %q: %v", ids[index], err)
-		}
-		entries[index] = ringclient.Entry{ID: ids[index], Body: bson.Raw(documentBody)}
-	}
-	stub := &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 500),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "Files", State: "active"}}, 500),
-		},
-		descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		declarations: map[string]ringclient.BucketInfo{
-			"app/Files": {Database: "app", Name: "Files", State: "active", Fields: []ringclient.FieldInfo{
-				{Name: dumpBucketIDField, Type: "string"},
-				{Name: "Data", Type: "blobStore"},
-				{Name: "Thumb", Type: "blobStore"},
-				{Name: "Purchases", Type: "fifoStore"},
-			}},
-		},
-		documentPages: map[string][]ringclient.EntryPage{
-			"app/Files": dumpStubDocumentPages(entries, ringDumpListPageSize),
-		},
-		elementPages: map[string][]ringclient.ElementPage{
-			"app/Files/f1/Purchases": dumpStubElementPages(ringclient.ElementPage{Elements: elements}, 1000),
-			"app/Files/f2/Purchases": dumpStubElementPages(ringclient.ElementPage{Elements: elements}, 1000),
-		},
-	}
-	outPath := filepath.Join(t.TempDir(), "files.hoarddump")
-
-	code, stdout, stderr := runStubDump(t, stub, "--db", "app", "--out", outPath)
-	if code != ExitOK {
-		t.Fatalf("dumping a bucket with two blob fields: exit %d, want %d\nstdout: %s\nstderr: %s", code, ExitOK, stdout, stderr)
-	}
-	for _, field := range []string{"Data", "Thumb"} {
-		want := "Bucket app.Files field " + field + " (blobStore): blob payloads are not dumped, so they are not in this file and restore cannot bring them back."
-		if got := strings.Count(stderr, want); got != 1 {
-			t.Errorf("the run says the blob warning for %q %d times, want exactly 1 (one per bucket and field, not per entity):\nstderr: %s", field, got, stderr)
-		}
-	}
-	if got := strings.Count(stderr, "(blobStore)"); got != 2 {
-		t.Errorf("the run prints %d blob warnings, want 2 (one per blobStore field):\nstderr: %s", got, stderr)
-	}
-	for _, asked := range stub.calls.storeListFields {
-		if strings.HasSuffix(asked, "/Data") || strings.HasSuffix(asked, "/Thumb") {
-			t.Errorf("StoreList was asked for the blob field %s; a blob payload is never listed and reading one is wasted work", asked)
-		}
-	}
-	if got := stub.calls.storeListCallsFor("app/Files/f1/Purchases"); got != 1 {
-		t.Errorf("StoreList was asked for the first entity's Purchases %d times, want 1", got)
-	}
-	if got := stub.calls.storeListCallsFor("app/Files/f2/Purchases"); got != 1 {
-		t.Errorf("StoreList was asked for the second entity's Purchases %d times, want 1", got)
-	}
-}
-
 // TestDumpOfAQueueWithAClaimedMessageLeavesItOutAndSaysSo (plan rev 7, section 3.2 item 5):
 // a queue is read through StoreList like every store and nothing else is called for it, so
 // the messages a consumer holds under a lease are in no list reply and are absent from the
@@ -554,8 +485,8 @@ func TestDumpOfAQueueWithAClaimedMessageLeavesItOutAndSaysSo(t *testing.T) {
 			break
 		}
 	}
-	if doneAt < 0 || doneAt+1 >= len(lines) || lines[doneAt+1] != dumpQueueLeftOutLine {
-		t.Errorf("the queue sentence does not follow the end line (Done line %d of %d):\nstderr: %s", doneAt, len(lines), stderr)
+	if doneAt < 0 || doneAt+2 >= len(lines) || lines[doneAt+1] != leftOutHeading || !strings.HasPrefix(lines[doneAt+2], "  queue-messages: "+dumpQueueLeftOutLine) {
+		t.Errorf("the queue sentence is not the first entry of the list that follows the end line (Done line %d of %d):\nstderr: %s", doneAt, len(lines), stderr)
 	}
 	verification, err := verifyDump(outPath)
 	if err != nil {

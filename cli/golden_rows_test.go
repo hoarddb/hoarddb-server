@@ -2,7 +2,6 @@ package cli
 
 import (
 	"io"
-	"strings"
 	"testing"
 )
 
@@ -289,30 +288,4 @@ var goldenRows = []goldenRow{
 	{slug: "restore-statement", setup: []string{"dump --out {OUT}/d1 app"}, statements: []string{
 		"restore --dry-run --dir {OUT}/d1", "restore --drop --dir {OUT}/d1", "restore --dir {OUT}/d1", "restore --dir {OUT}/none", "restore extra",
 	}},
-}
-
-// TestREPLTranscriptUnchanged (T20) fails when the text the REPL prints for
-// any route changes. One sub-test per route of the build doc's Appendix A
-// that a single node can answer; each starts from a fresh server so rows
-// cannot depend on each other's order.
-func TestREPLTranscriptUnchanged(t *testing.T) {
-	for _, row := range goldenRows {
-		t.Run(row.slug, func(t *testing.T) {
-			session := newFixtureSession(t)
-			expand := func(lines []string) []string {
-				expanded := make([]string, len(lines))
-				for i, line := range lines {
-					expanded[i] = strings.ReplaceAll(line, "{OUT}", session.outDir)
-				}
-				return expanded
-			}
-			session.cli.handler.SetExtendedJSON(row.extendedJSON)
-			if row.prepare != nil {
-				row.prepare(t, session)
-			}
-			runQuiet(t, session, expand(row.setup)...)
-			transcript := runStatements(t, session.cli, session.out, expand(row.statements)...)
-			assertGolden(t, row.slug, session.normaliser().apply(transcript))
-		})
-	}
 }

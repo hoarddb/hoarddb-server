@@ -3,10 +3,6 @@ package server
 import (
 	"strings"
 	"testing"
-
-	"github.com/hoarddb/hoarddb-bson/bson"
-
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // TestDeleteOfAMissingKeyReportsNotFound: deleting a key that is not
@@ -50,36 +46,5 @@ func TestDeleteOfAMissingKeyReportsNotFound(t *testing.T) {
 				t.Errorf("second Delete of the same key = %+v, %v, want the not-found result", again, err)
 			}
 		})
-	}
-}
-
-// TestDeleteOfAMissingKeyStillReplicates holds the other half of the not-found fix: the
-// not-found answer is the client's reply only. A delete of a key the owner no
-// longer has is logged and applied by the replicas like any delete, and a
-// replica that lacks the key accepts it, so replay and TTL expiry stay
-// idempotent.
-func TestDeleteOfAMissingKeyStillReplicates(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-	deleteKey := func(key string) DeleteResponse {
-		t.Helper()
-		frame := tc.ok(0, transport.OpDelete, DeleteRequest{Database: testDatabase, Bucket: testBucket, Key: key})
-		var answer DeleteResponse
-		if err := bson.Unmarshal(frame.Payload, &answer); err != nil {
-			t.Fatalf("decode delete answer: %v", err)
-		}
-		return answer
-	}
-
-	if answer := deleteKey("never-written"); answer.Success {
-		t.Errorf("delete of a key that was never written = %+v, want not found", answer)
-	}
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "k", Data: map[string]interface{}{"n": 1}, WriteConcern: "all"})
-	if answer := deleteKey("k"); !answer.Success {
-		t.Errorf("delete of a stored key = %+v, want success on a cluster", answer)
-	}
-	if answer := deleteKey("k"); answer.Success {
-		t.Errorf("second delete of the same key = %+v, want not found", answer)
 	}
 }

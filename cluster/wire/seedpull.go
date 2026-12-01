@@ -417,13 +417,13 @@ func (p *Puller) finish(key reconcileKey, retry time.Duration, finished bool) {
 }
 
 // note records why a pull is waiting, and marks it stalled when it made no progress for
-// seed_idle_seconds.
-func (p *Puller) note(key reconcileKey, source, detail string) {
+// seed_idle_seconds. It reports whether it moved the pull on to its next source.
+func (p *Puller) note(key reconcileKey, source, detail string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	entry := p.entries[key]
 	if entry == nil {
-		return
+		return false
 	}
 	entry.status.Detail, entry.status.Source = detail, source
 	if p.now().Sub(entry.anchor()) > p.opt.Idle {
@@ -431,7 +431,21 @@ func (p *Puller) note(key reconcileKey, source, detail string) {
 		// seed_idle_seconds asks the next legal source, whatever the wait was.
 		entry.status.State = PullStalled
 		p.bump(entry)
+		return true
 	}
+	return false
+}
+
+// moveOn is the wait of an answer that sends the pull to its next source (a repeated redirect, a
+// refusal as not a holder or not current): it moves the rotation on by exactly one. note already
+// moves a stalled pull on, and a second step on top of it skipped the next source: with two
+// candidates the pull came back to the copy that redirected it, every round, and never asked the
+// owner (BUG-0929).
+func (p *Puller) moveOn(key reconcileKey, source, detail string) pullWait {
+	if !p.note(key, source, detail) {
+		p.rotate(key)
+	}
+	return pullWait{after: p.opt.RetryBackoff, detail: detail}
 }
 
 // bump moves the pull on to its next source. The caller holds p.mu.
@@ -792,11 +806,27 @@ func (p *Puller) register(ctx context.Context, key reconcileKey, source string, 
 		return transport.SeedAccept{}, p.refused(key, source, reply), false
 	case transport.KindSeedBusy:
 		busy, err := transport.DecodeSeedBusy(payloadOf(*reply))
-		after := p.opt.RetryBackoff
-		if err == nil && busy.RetryAfterMs > 0 {
-			after = time.Duration(busy.RetryAfterMs) * time.Millisecond
+		if err != nil {
+			detail := fmt.Sprintf("%s answered SEED_REGISTER with a SEED_BUSY that could not be read (%v), so the wait is unknown. The pull asks again in %s; if this repeats, check that every member runs the same version ('nodes' lists them)", source, err, p.opt.BusyRetryAfter)
+			return transport.SeedAccept{}, p.waiting(key, source, detail, p.opt.BusyRetryAfter), false
 		}
-		return transport.SeedAccept{}, p.waiting(key, source, fmt.Sprintf("%s is serving its most seeds already (SEED_BUSY). The pull asks again in %s", source, after), after), false
+		left := time.Duration(busy.RetryAfterMs) * time.Millisecond
+		// The hint is when the oldest place frees if its holder stays silent, not when a place
+		// will: one may free sooner, so the pull asks again at its own busy interval and gives
+		// the hint as the longest wait. Waiting the hint itself would turn a stall the hold
+		// bounds into one it guarantees (BUG-0942). The floor keeps a hint of a few
+		// milliseconds from becoming a loop of registrations. The text names the source's key
+		// without a number: the hold and the places are the source's, which this side cannot read.
+		after := p.opt.BusyRetryAfter
+		if left > 0 && left < after {
+			after = max(left, min(seedBusyAskFloor, p.opt.BusyRetryAfter))
+		}
+		if left <= 0 {
+			detail := fmt.Sprintf("%s is serving all of its seed places already (SEED_BUSY): other copies hold them, and one may have stopped mid-copy. It gave no wait figure; a place frees when its holder finishes or after the source's replication.seed_resume_hold_seconds. The pull asks again in %s. Run 'nodes' to see whether a member is down", source, after)
+			return transport.SeedAccept{}, p.waiting(key, source, detail, after), false
+		}
+		detail := fmt.Sprintf("%s is serving all of its seed places already (SEED_BUSY): other copies hold them and have not called for a while, so a member may have stopped mid-copy. A place frees when its holder finishes or when the source's replication.seed_resume_hold_seconds runs out for the oldest holder; the longest wait is %g s. Run 'nodes' to see whether a member is down", source, left.Seconds())
+		return transport.SeedAccept{}, p.waiting(key, source, detail, after), false
 	case transport.KindSeedRestart:
 		return transport.SeedAccept{}, p.sourceRestarted(key, source, reply), false
 	}
@@ -880,8 +910,7 @@ func (p *Puller) redirected(key reconcileKey, source string, reply *transport.Me
 	}
 	p.mu.Unlock()
 	if again || redirect.Source == p.cfg.Self || redirect.Source == "" {
-		p.rotate(key)
-		return p.waiting(key, source, fmt.Sprintf("%s redirected to %q, and a redirect is followed once. The pull tries the next copy", source, redirect.Source))
+		return p.moveOn(key, source, fmt.Sprintf("%s redirected to %q, and a redirect is followed once. The pull tries the next copy", source, redirect.Source))
 	}
 	if _, err := p.feed(key, machine.RegisterRefused{Reason: seedRefusedDisk, Redirect: redirect.Source}); err != nil {
 		return p.waiting(key, source, err.Error())
@@ -905,13 +934,21 @@ func (p *Puller) refused(key reconcileKey, source string, reply *transport.Messa
 		// range when its own state says the same; the pull has nothing to do.
 		p.note(key, source, refusal.Detail)
 		return pullWait{after: p.opt.RetryBackoff * 4, detail: refusal.Detail}
-	case seedRefusedNotHolder, seedRefusedNotCurrent:
-		p.rotate(key)
 	}
+	detail := fmt.Sprintf("%s refused the seed (reason %d): %s", source, refusal.Reason, refusal.Detail)
+	if refusal.Reason != seedRefusedNotHolder && refusal.Reason != seedRefusedNotCurrent {
+		if out.Restart != 0 {
+			return pullWait{}
+		}
+		return p.waiting(key, source, detail)
+	}
+	// The pull moves to its next source by one step. A restart notes nothing, so it rotates here;
+	// a wait goes through moveOn, because the note of a stalled pull moves it on by itself (BUG-0930).
 	if out.Restart != 0 {
+		p.rotate(key)
 		return pullWait{}
 	}
-	return p.waiting(key, source, fmt.Sprintf("%s refused the seed (reason %d): %s", source, refusal.Reason, refusal.Detail))
+	return p.moveOn(key, source, detail)
 }
 
 // sourceRestarted handles SEED_RESTART at registration or at an ack: the attempt starts
@@ -1454,10 +1491,35 @@ const resetRangeBatch = 1024
 
 // resetRange deletes every key of the pair and, when it deleted any, syncs the store (seeding
 // section 4 step 3).
+func (p *Puller) resetRange(ctx context.Context, key reconcileKey) error {
+	deletedAny, err := p.clearRange(ctx, key)
+	if err != nil {
+		return err
+	}
+	if !deletedAny {
+		// The walk found no key, so this call wrote nothing and there is no delete to make
+		// durable. The vouched cut made each store sync cost a marker write, and a sync here
+		// would vouch nothing the attempt's ready record does not (seeding-speed-note.md).
+		return nil
+	}
+	if err := p.cfg.KV.Sync(); err != nil {
+		return fmt.Errorf("syncing the reset of slot %d of database %d: %w", key.slot, key.db, err)
+	}
+	return nil
+}
+
+// deleteRangeUnsynced is the retire gate's range delete: resetRange without its sync, because
+// the gate deletes the ranges of a group of pairs and syncs the store once after the last.
+func (p *Puller) deleteRangeUnsynced(ctx context.Context, key reconcileKey) error {
+	_, err := p.clearRange(ctx, key)
+	return err
+}
+
+// clearRange deletes every key of the pair without a sync and reports whether it deleted any.
 // Each batch is charged to the node's reclaim budget, so a reseed deletes at
 // storage.reclaim_keys_per_second beside the sweeps and never as one call that stops the
 // store's compaction and refuses its writers (plan §1.3).
-func (p *Puller) resetRange(ctx context.Context, key reconcileKey) error {
+func (p *Puller) clearRange(ctx context.Context, key reconcileKey) (bool, error) {
 	prefix := storage.PairPrefix(key.slot, key.db)
 	snapshot := p.cfg.KV.NewSnapshot()
 	defer snapshot.Discard()
@@ -1479,34 +1541,25 @@ func (p *Puller) resetRange(ctx context.Context, key reconcileKey) error {
 	}
 	for iter.Seek(prefix); iter.Valid(); iter.Next() {
 		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("resetting slot %d of database %d: %w", key.slot, key.db, err)
+			return false, fmt.Errorf("resetting slot %d of database %d: %w", key.slot, key.db, err)
 		}
 		if err := batch.Delete(iter.Key()); err != nil {
-			return fmt.Errorf("staging a delete in slot %d of database %d: %w", key.slot, key.db, err)
+			return false, fmt.Errorf("staging a delete in slot %d of database %d: %w", key.slot, key.db, err)
 		}
 		queued++
 		if queued >= resetRangeBatch {
 			if err := flush(); err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
 	if err := iter.Err(); err != nil {
-		return fmt.Errorf("walking slot %d of database %d to reset it: %w", key.slot, key.db, err)
+		return false, fmt.Errorf("walking slot %d of database %d to reset it: %w", key.slot, key.db, err)
 	}
 	if queued > 0 {
 		if err := flush(); err != nil {
-			return err
+			return false, err
 		}
 	}
-	if !deletedAny {
-		// The walk found no key, so this call wrote nothing and there is no delete to make
-		// durable. The vouched cut made each store sync cost a marker write, and a sync here
-		// would vouch nothing the attempt's ready record does not (seeding-speed-note.md).
-		return nil
-	}
-	if err := p.cfg.KV.Sync(); err != nil {
-		return fmt.Errorf("syncing the reset of slot %d of database %d: %w", key.slot, key.db, err)
-	}
-	return nil
+	return deletedAny, nil
 }

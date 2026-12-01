@@ -72,10 +72,89 @@ type u33Link struct {
 	asked   []string
 	replies map[string]PositionReply
 	silent  map[string]bool
+	// delay is how long every position query takes, as a network round trip does.
+	delay time.Duration
+	// batches records every POSITION_BATCH_QUERY. batchErr makes a peer's batch fail, batchShort
+	// makes a peer leave the last slot out of its reply, batchHang makes a peer's batch wait for
+	// the caller's context, and replaying names slots a peer answers with no position.
+	batches    []u33Batch
+	batchErr   map[string]error
+	batchShort map[string]bool
+	batchHang  map[string]bool
+	replaying  map[uint16]bool
+}
+
+// u33Batch is one POSITION_BATCH_QUERY a u33Link was sent.
+type u33Batch struct {
+	peer  string
+	db    uint64
+	slots []uint16
 }
 
 func newU33Link() *u33Link {
-	return &u33Link{replies: map[string]PositionReply{}, silent: map[string]bool{}}
+	return &u33Link{replies: map[string]PositionReply{}, silent: map[string]bool{},
+		batchErr: map[string]error{}, batchShort: map[string]bool{}, batchHang: map[string]bool{}, replaying: map[uint16]bool{}}
+}
+
+// QueryPositions answers a batch from the same table as QueryPosition, after one delay.
+func (l *u33Link) QueryPositions(ctx context.Context, peer string, db uint64, slots []uint16) ([]PositionBatchEntry, error) {
+	time.Sleep(l.delay)
+	l.mu.Lock()
+	l.batches = append(l.batches, u33Batch{peer: peer, db: db, slots: append([]uint16(nil), slots...)})
+	hang := l.batchHang[peer]
+	l.mu.Unlock()
+	if hang {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := l.batchErr[peer]; err != nil {
+		return nil, err
+	}
+	reply, ok := l.replies[peer]
+	if !ok || l.silent[peer] {
+		return nil, errors.New("peer " + peer + " did not answer")
+	}
+	entries := make([]PositionBatchEntry, 0, len(slots))
+	for _, slot := range slots {
+		entry := PositionBatchEntry{Slot: slot, State: reply.State, AppliedPos: reply.AppliedPos}
+		if l.replaying[slot] {
+			entry = PositionBatchEntry{Slot: slot, State: PositionBatchReplaying}
+		}
+		entries = append(entries, entry)
+	}
+	if l.batchShort[peer] {
+		entries = entries[:len(entries)-1]
+	}
+	return entries, nil
+}
+
+// batchOneByOne answers a batch with one call of ask per slot, for the test links whose single
+// query models a peer that is gated, silent or blocked: an error for any slot fails the batch,
+// as a peer-wide condition fails a real one, and a blocked peer blocks it.
+func batchOneByOne(ctx context.Context, ask func(context.Context, string, PositionQuery) (PositionReply, error), peer string, db uint64, slots []uint16) ([]PositionBatchEntry, error) {
+	entries := make([]PositionBatchEntry, 0, len(slots))
+	for _, slot := range slots {
+		reply, err := ask(ctx, peer, PositionQuery{Slot: slot, DB: db})
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, PositionBatchEntry{Slot: slot, State: reply.State, AppliedPos: reply.AppliedPos})
+	}
+	return entries, nil
+}
+
+func (l *u33Link) batchCalls() []u33Batch {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]u33Batch(nil), l.batches...)
+}
+
+func (l *u33Link) singleCalls() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.asked)
 }
 
 func (l *u33Link) SendHandoffReq(_ context.Context, peer string, db uint64, msg HandoffReq) error {
@@ -100,6 +179,7 @@ func (l *u33Link) SendHandoffReady(_ context.Context, peer string, db uint64, ms
 }
 
 func (l *u33Link) QueryPosition(_ context.Context, peer string, query PositionQuery) (PositionReply, error) {
+	time.Sleep(l.delay)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.asked = append(l.asked, peer)
@@ -124,9 +204,15 @@ type u33Catch struct {
 	calls   []pairKey
 	current map[pairKey]bool
 	never   bool
+	// during, when set, runs once inside the first catch-up, before it is recorded.
+	during     func()
+	duringOnce sync.Once
 }
 
 func (c *u33Catch) CatchUp(_ context.Context, slot uint16, db uint64, _ cluster.Position, _ uint64) error {
+	if c.during != nil {
+		c.duringOnce.Do(c.during)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.calls = append(c.calls, pairKey{slot, db})

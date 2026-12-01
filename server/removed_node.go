@@ -220,14 +220,14 @@ var (
 func (c *Cluster) admitNewcomerAsked(ctx context.Context, newcomer ring.Node) error {
 	resp, _, err := c.probeGossip(ctx, newcomer.Addr)
 	if err != nil {
-		return fmt.Errorf("%w: %s (%v). A join adds a running node: start it, configured as a member of this cluster, and run 'join' again",
+		return fmt.Errorf("%w: %s (%v). A join adds a running node: start it, configured as a member of this cluster, and run 'join <node>@<host:port> --key-id <key id>' again",
 			errJoinUnanswered, newcomer.Addr, err)
 	}
 	if resp.RemovedAt == 0 {
 		return nil
 	}
 	return fmt.Errorf("%w: %s was removed at membership epoch %d and refuses every write while it keeps that record. "+
-		"Stop it, empty its data directory, start it again and run 'join', once the members hold its buckets",
+		"Stop it, empty its data directory, start it again and run 'join <node>@<host:port> --key-id <key id>', once the members hold its buckets",
 		errRejoinRemovedNode, newcomer.ID, resp.RemovedAt)
 }
 

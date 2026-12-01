@@ -3,8 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/hoarddb/hoarddb-server/transport"
@@ -43,104 +41,6 @@ func TestConsistentGetOnAMissingBucketMatchesGet(t *testing.T) {
 				t.Errorf("consistent get refused with code %d %q, GET with code %d %q", refusal.Code, refusal.Message, want.Code, want.Message)
 			}
 		})
-	}
-}
-
-// TestConsistentGetOfAWrongTypeBucketFromANodeThatDoesNotHoldItIsRefusedLikeTheHolder
-// is BUG-0469's cluster path: the coordinator reads every holder, and a holder
-// that refused the verb as the wrong store type reached the comparison as an
-// unanswered holder, so a node that does not hold the bucket answered with a
-// "did not answer" refusal instead of the wrong-type sentence the holder gives.
-func TestConsistentGetOfAWrongTypeBucketFromANodeThatDoesNotHoldItIsRefusedLikeTheHolder(t *testing.T) {
-	tc := newTestCluster(t, 3, 1)
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeFIFO})
-	waitForServing(t, tc, testDatabase, testBucket, 1)
-	holder, _ := ownerAndReplicas(t, tc, testDatabase, testBucket)
-
-	// The cluster's read path forwards a read to the bucket's owner, so a node
-	// outside the replica set coordinates only when handed the frame below the
-	// forward (Server.dispatch): the coordinator that reads every holder over
-	// the wire, where the holder's refusal reaches it as a peer's answer.
-	want := wrongTypeSentence("consistent get is not supported for bucket type fifo.", BucketTypeFIFO).Error()
-	for index := range tc.nodes {
-		role := "a node that does not hold the bucket"
-		if index == holder {
-			role = "the holder"
-		}
-		reply := consistentGetFrame(t, tc.nodes[index], testDatabase, testBucket, "k")
-		what := "consistent get of a fifo bucket at " + role
-		if reply.Opcode != transport.OpError {
-			t.Fatalf("%s: answered %s, want an ERROR frame", what, reply.Opcode)
-		}
-		refusal := decodeErrorFrame(t, reply, what)
-		if refusal.Code != 4 {
-			t.Errorf("%s: code %d (%q), want 4 INVALID_ARGUMENT", what, refusal.Code, refusal.Message)
-		}
-		if !strings.HasSuffix(refusal.Message, want) {
-			t.Errorf("%s: message %q does not end with the wrong-type sentence %q", what, refusal.Message, want)
-		}
-	}
-
-	outsider := (holder + 1) % len(tc.nodes)
-	reply, err := tc.nodes[outsider].server.core.dispatch(context.Background(), requestFrame(t, transport.OpConsistentGet,
-		ConsistentGetRequest{Database: testDatabase, Bucket: testBucket, Key: "k"}))
-	if err != nil {
-		t.Fatalf("dispatching CONSISTENT_GET at node %d: %v", outsider+1, err)
-	}
-	what := "consistent get coordinated by a node outside the bucket's replica set"
-	if reply.Opcode != transport.OpError {
-		t.Fatalf("%s: answered %s, want an ERROR frame", what, reply.Opcode)
-	}
-	refusal := decodeErrorFrame(t, reply, what)
-	if refusal.Code != 4 || !strings.HasSuffix(refusal.Message, want) {
-		t.Errorf("%s: code %d %q, want 4 ending with %q", what, refusal.Code, refusal.Message, want)
-	}
-}
-
-// TestConsistentGetOfAMissingBucketInAClusterIsNotFoundAtEveryNode is the last
-// open case of BUG-0469: every holder answered that it has no such bucket, and
-// the coordinator reported them as holders that "did not answer", with advice to
-// retry. It is the NOT_FOUND refusal GET and a standalone consistent get give.
-func TestConsistentGetOfAMissingBucketInAClusterIsNotFoundAtEveryNode(t *testing.T) {
-	tc := newTestCluster(t, 3, 1)
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-	waitForServing(t, tc, testDatabase, testBucket, 1)
-
-	cases := []struct {
-		name, database, bucket string
-		wantText               string
-	}{
-		{"missing bucket", testDatabase, "nobody", "show buckets in " + testDatabase},
-		{"missing database", "nodb", testBucket, "show databases"},
-	}
-	for _, tcase := range cases {
-		check := func(what string, reply *transport.Frame) {
-			t.Helper()
-			if reply.Opcode != transport.OpError {
-				t.Fatalf("%s: answered %s, want an ERROR frame", what, reply.Opcode)
-			}
-			refusal := decodeErrorFrame(t, reply, what)
-			if refusal.Code != 1 {
-				t.Errorf("%s: code %d (%q), want 1 NOT_FOUND", what, refusal.Code, refusal.Message)
-			}
-			if !strings.Contains(refusal.Message, tcase.wantText) || strings.Contains(refusal.Message, "retry") {
-				t.Errorf("%s: message %q should give the standard not-found advice (%q) and no retry advice", what, refusal.Message, tcase.wantText)
-			}
-		}
-		for index := range tc.nodes {
-			check(fmt.Sprintf("consistent get of a %s at node %d", tcase.name, index+1),
-				consistentGetFrame(t, tc.nodes[index], tcase.database, tcase.bucket, "k"))
-		}
-		for index := range tc.nodes {
-			reply, err := tc.nodes[index].server.core.dispatch(context.Background(), requestFrame(t, transport.OpConsistentGet,
-				ConsistentGetRequest{Database: tcase.database, Bucket: tcase.bucket, Key: "k"}))
-			if err != nil {
-				t.Fatalf("dispatching CONSISTENT_GET at node %d: %v", index+1, err)
-			}
-			check(fmt.Sprintf("consistent get of a %s coordinated through dispatch at node %d", tcase.name, index+1), reply)
-		}
 	}
 }
 

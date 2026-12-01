@@ -104,3 +104,77 @@ func TestClientConfigForHoldsADialToTheMembersOwnKey(t *testing.T) {
 		t.Fatalf("without BindIDs a dial with no id, held to the pinned set, refused a pinned key: %v", err)
 	}
 }
+
+// TestACommittedKeyIsBelievedWithoutBeingPinned: [GUARD admission spec S2a at the TLS layer. A
+// trust that was started with no peer key refuses a dial to B; once the cluster's state is bound
+// and names B's key, the same trust dials B, holds a dial to B to B's committed key and no other
+// member's, and accepts B inbound. A key the state does not name is still refused. Only
+// ClientConfigAny, the dial to a node the cluster does not know yet, takes any key].
+func TestACommittedKeyIsBelievedWithoutBeingPinned(t *testing.T) {
+	addrB, fpB, _ := trustServer(t)
+	addrC, fpC, _ := trustServer(t)
+	addrStranger, fpStranger, _ := trustServer(t)
+	own, fpOwn, err := transport.MakeServerTLSConfig(filepath.Join(t.TempDir(), "keys"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust, err := NewTrust(own, []string{fpOwn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf, err := trust.ClientConfig(addrB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := trustDial(t, conf, addrB); err == nil {
+		t.Fatal("a trust started with no peer key dialled B before any state named its key")
+	}
+
+	committed := map[string]string{"B": fpB, "C": fpC}
+	trust.BindCommitted(
+		func(id string) (string, bool) { fp, ok := committed[id]; return fp, ok },
+		func(keyID string) bool { return keyID == fpB || keyID == fpC },
+		func() bool { return false },
+	)
+	for name, dial := range map[string]struct {
+		id, addr string
+		ok       bool
+	}{
+		"B at B's address":             {"B", addrB, true},
+		"C at C's address":             {"C", addrC, true},
+		"B at C's address":             {"B", addrC, false},
+		"a member no row names":        {"D", addrB, false},
+		"B at a stranger's address":    {"B", addrStranger, false},
+		"no member id, at B's address": {"", addrB, false},
+	} {
+		conf, err := trust.ClientConfigFor(dial.id, dial.addr)
+		if err == nil {
+			err = trustDial(t, conf, dial.addr)
+		}
+		if (err == nil) != dial.ok {
+			t.Errorf("dial to %s: %v, want success %v", name, err, dial.ok)
+		}
+	}
+	// A dial that names no member is held to the keys the state knows.
+	for addr, ok := range map[string]bool{addrB: true, addrStranger: false} {
+		conf, err := trust.ClientConfig(addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := trustDial(t, conf, addr); (err == nil) != ok {
+			t.Errorf("a dial with no member id to %s: %v, want success %v", addr, err, ok)
+		}
+	}
+	if !trust.knows(fpB) || !trust.knows(fpOwn) || trust.knows(fpStranger) {
+		t.Errorf("inbound: B known %v, own key known %v, the stranger known %v; want true, true, false", trust.knows(fpB), trust.knows(fpOwn), trust.knows(fpStranger))
+	}
+	// The one dial that verifies nobody, and still demands an ed25519 certificate.
+	if err := trustDial(t, trust.ClientConfigAny(), addrStranger); err != nil {
+		t.Errorf("ClientConfigAny refused a node the cluster does not know: %v", err)
+	}
+	// When the row goes, so does the key: nothing was cached.
+	delete(committed, "B")
+	if conf, err := trust.ClientConfigFor("B", addrB); err == nil && trustDial(t, conf, addrB) == nil {
+		t.Error("a dial to B succeeded after the state stopped naming its key")
+	}
+}

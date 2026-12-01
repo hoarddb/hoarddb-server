@@ -116,6 +116,43 @@ func TestADirectoryAboveTheBuildsMaxIsRefusedAtOpen(t *testing.T) {
 	}
 }
 
+// TestADirectoryALaterReleaseFinalizedNamesTheBuildToStart (rolling-upgrades contract, "What
+// this release guarantees", G4): a later release's finalize raises CLUSTER_VERSION and then the ring
+// FORMAT, so a node rolled back onto that directory finds both above what it runs. The refusal is the
+// cluster version's, which names the build to start and says to keep the directory, and the
+// directory is left as it was. An older format keeps the format text
+// (TestAFormat8DirectoryIsRefusedForItsFormatWhateverClusterVersionItHolds). Against: the format
+// refusal for a format above this build's, whose text tells a single node to move its ring aside
+// and start with no data, and a member to rebuild onto an empty directory with a build the
+// finalized cluster refuses. This release's text cannot be changed once it ships.
+func TestADirectoryALaterReleaseFinalizedNamesTheBuildToStart(t *testing.T) {
+	build := cluster.BuildStateRange()
+	above := build.Max + 1
+	for name, member := range map[string]bool{"single node": false, "cluster member": true} {
+		t.Run(name, func(t *testing.T) {
+			dir := cvClosedNode(t)
+			if err := os.WriteFile(filepath.Join(dir, "CLUSTER_VERSION"), fmt.Appendf(nil, "hoarddb cluster version %d\n", above), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, ringFormatFile), fmt.Appendf(nil, "%s%d\n", ringFormatPrefix, ringFormat+1), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg := NodeConfig{Dir: dir}
+			if member {
+				cfg.Cluster = &ClusterOptions{}
+			}
+			before := treeDigest(t, dir)
+			refusal := cvOpenRefused(t, cfg)
+			if refusal.Version != above || !strings.Contains(refusal.Error(), "the cluster was finalized past this build") {
+				t.Errorf("the refusal is %q, want the finalized-past text for version %d", refusal.Error(), above)
+			}
+			if after := treeDigest(t, dir); !reflect.DeepEqual(before, after) {
+				t.Errorf("the refused open changed the directory:\n before %v\n after  %v", before, after)
+			}
+		})
+	}
+}
+
 // TestADirectoryBelowTheBuildsMinPassesTheFileCheck (A7, the file half): a directory this build
 // wrote, at its level, is not refused by OpenNode's file check for a build whose range starts above
 // it (a stub: the branch cannot fire in a build before its second release, whose Min is

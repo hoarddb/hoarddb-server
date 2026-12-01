@@ -41,41 +41,6 @@ func drawPlaced[D any](draw func() D, ringAddrs func(D) []string, fits func(addr
 		"ring addresses: %v", placementDraws, tried)
 }
 
-// newTestClusterPlaced is newTestCluster on ring addresses for which fits
-// holds: a test whose setup needs a placement between its founders.
-func newTestClusterPlaced(t *testing.T, count, rf int, fits func(addrs []string) bool) *testCluster {
-	t.Helper()
-	ports, err := drawPlaced(func() []*testNodePorts { return reserveClusterPorts(t, count) }, ringAddrsOf, fits)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tc := startTestClusterOn(t, ports, rf, nil, nil)
-	tc.waitReady()
-	return tc
-}
-
-// reserveJoinerPlaced reserves a joiner's ports at a ring address for which
-// fits holds: a test whose setup needs a placement between the founders and
-// the joiner.
-func reserveJoinerPlaced(t *testing.T, fits func(joiner string) bool) *testNodePorts {
-	t.Helper()
-	ports, err := drawPlaced(func() []*testNodePorts { return []*testNodePorts{reserveNodePorts(t)} }, ringAddrsOf,
-		func(addrs []string) bool { return fits(addrs[0]) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	return ports[0]
-}
-
-// ringAddrsOf is the ring address of each node's ports.
-func ringAddrsOf(ports []*testNodePorts) []string {
-	addrs := make([]string, 0, len(ports))
-	for _, nodePorts := range ports {
-		addrs = append(addrs, nodePorts.ringAddr)
-	}
-	return addrs
-}
-
 // joinerFrom is the placement test of
 // TestACoordinatorThatHasNotHeardOfTheJoinNeverLandsASchemaChangeAtTheJoiner
 // and of the orphan tests: a bucket name founders[from] owns on the founders'

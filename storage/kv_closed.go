@@ -31,6 +31,17 @@ func (closedSnapshot) NewIterator(opts IterOptions) KVIterator { return closedIt
 
 func (closedSnapshot) Discard() {}
 
+// closedOverlay is the overlay a closed store hands out.
+type closedOverlay struct{ closedSnapshot }
+
+func (closedOverlay) Set(key, value []byte) error {
+	return fmt.Errorf("laying a key over a view: %w", ErrStoreClosed)
+}
+
+func (closedOverlay) Delete(key []byte) error {
+	return fmt.Errorf("laying a delete over a view: %w", ErrStoreClosed)
+}
+
 // closedIterator is never positioned, and Err says the store is closed so a
 // walk cannot take the empty range for the end of the data.
 type closedIterator struct{}

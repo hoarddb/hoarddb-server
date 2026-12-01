@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
@@ -207,11 +208,16 @@ func (e *unreachableForward) Unwrap() []error { return []error{e.coded, e.cause}
 // unreachableOwner gives a transport failure of a forward the coded UNAVAILABLE text of cond.
 // A failure the caller caused (its own context ended) and a refusal that already carries a
 // code pass through unchanged: the first is not the owner's fault and the second already
-// says what to do.
+// says what to do. A body over the peer bound is not the owner's fault either: the write is
+// refused for its size (the ring entry refuses such a document first, BUG-0946), and blaming
+// the owner would teach the client to retry a size it can never send.
 func unreachableOwner(ctx context.Context, cond cluster.Condition, owner string, cause error) error {
 	var coded *cluster.Error
 	if errors.As(cause, &coded) || ctx.Err() != nil {
 		return cause
+	}
+	if errors.Is(cause, peer.ErrTooLarge) {
+		return &unreachableForward{coded: messageTooLarge().(*cluster.Error), cause: cause}
 	}
 	return &unreachableForward{
 		coded: &cluster.Error{Code: cluster.CodeUnavailable, Message: cluster.CodeUnavailable.Text(cond, map[string]string{"owner": owner})},
@@ -298,4 +304,45 @@ func (r networkDeclarations) ReadBucketName(ctx context.Context, owner cluster.M
 		return "", false, fmt.Errorf("reading the name of the reverse-index document %x: %w", read.EncodedID, err)
 	}
 	return name, true, nil
+}
+
+// ScanCount sends one SLOT_COUNT to owner for the slots of req.Mask and returns its count. The
+// epoch rides in the envelope. A refusal the owner sent comes back as its *cluster.Error, a build
+// that does not serve the kind as an UNAVAILABLE naming it, an error the owner raised while it scanned
+// as an UNAVAILABLE quoting it, and anything else (no answer, a closed
+// connection) as the transport error, which the coordinator reports as the owner not answering.
+func (l *peerLinks) ScanCount(ctx context.Context, owner string, req cluster.SlotCountRequest) (int64, error) {
+	body, err := EncodeSlotCount(SlotCountRequest{DBID: req.DBID, BucketID: req.BucketID, Filter: req.Filter, Mask: req.Mask[:]})
+	if err != nil {
+		return 0, err
+	}
+	reply, err := l.call(ctx, owner, peer.LaneCount, l.envelope(KindSlotCount, req.Epoch, 0, req.DBID), body, KindSlotCountReply)
+	if err != nil {
+		if refused := slotCountNotServed(owner, err); refused != nil {
+			return 0, refused
+		}
+		var refusal *transport.WireError
+		if errors.As(err, &refusal) {
+			// The owner answered, with an error of its own (a storage failure while it scanned): it
+			// is up, so it is not reported as down, and its words are kept.
+			return 0, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+				"%s answered the count with an error: %s. Nothing was returned. Look at the log of %s for the cause, then run the count again", owner, strings.TrimSuffix(refusal.Message, "."), owner)}
+		}
+		return 0, fmt.Errorf("asking %s to count its slots: %w", owner, err)
+	}
+	count, err := decodeSlotCountAnswer(reply.Body)
+	return count, clientFacing(err, owner)
+}
+
+// QueryPositions implements HandoffLink: one POSITION_BATCH_QUERY for the slots of database db.
+func (l *peerLinks) QueryPositions(ctx context.Context, target string, db uint64, slots []uint16) ([]PositionBatchEntry, error) {
+	body, err := EncodePositionBatchQuery(PositionBatchQuery{Bitmap: BitmapOfSlots(slots)})
+	if err != nil {
+		return nil, err
+	}
+	reply, err := l.call(ctx, target, peer.LaneMain, l.envelope(kindPositionBatchQuery, l.hello().Epoch, 0, db), body, kindPositionBatchReply)
+	if err != nil {
+		return nil, fmt.Errorf("asking %s for the positions of %d slots of database %d: %w", target, len(slots), db, err)
+	}
+	return DecodePositionBatchReply(reply.Body)
 }

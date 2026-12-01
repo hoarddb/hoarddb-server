@@ -75,7 +75,7 @@ read through the field.
 [h]oardDB> status
 ```
 
-`join node-d@<address>` adds a node; [Add a node](cluster-add-a-node.md) has the steps.
+`join node-d@<address> --key-id <key id>` adds a node; [Add a node](cluster-add-a-node.md) has the steps.
 
 **Loading and copying data.** `ingest`, `dump` and `restore` are commands of the
 `hoarddb` program, not statements typed at the prompt:

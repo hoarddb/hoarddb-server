@@ -83,7 +83,7 @@ type u40Rig struct {
 func newU40Rig(t *testing.T) *u40Rig {
 	t.Helper()
 	node, _ := u30iFresh(t)
-	dbID, err := node.database(u30iDB)
+	dbID, err := node.database(context.Background(), u30iDB)
 	if err != nil {
 		t.Fatal(err)
 	}

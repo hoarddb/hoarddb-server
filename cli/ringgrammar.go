@@ -46,6 +46,7 @@ const (
 	kUser     // a user name, bare or in double quotes
 	kRoleSpec // <role> or <role>@<database>, where the database may be *
 	kRoles    // [<role>@<db>, ...] of a create user or alter user
+	kKeyID    // a node's key id, SHA256:<64 hex>, as its start-up line prints it
 )
 
 // ringElem is one element of a form's pattern.
@@ -468,7 +469,7 @@ var ringForms = []ringForm{
 		Heading: "Delete a bucket and its documents",
 		Long: "Drop a bucket and every document and store it holds. The bucket stops answering at once and the statement returns; its documents are deleted in the background, " +
 			"'show buckets' lists it as dropping until they are gone, and the name is free to create again then (the new bucket is empty). There is no prompt and no undo: " +
-			"run 'describe bucket' first if you are not sure which bucket this is. Repeating a drop of a dropping bucket is safe, but a drop repeated after it finished and the name was created again drops the new bucket.",
+			"run 'describe bucket <bucket> in <db>' first if you are not sure which bucket this is. Repeating a drop of a dropping bucket is safe, but a drop repeated after it finished and the name was created again drops the new bucket.",
 		Familiar: "Like SQL DROP TABLE.",
 		Next:     "show buckets, to watch it leave the list",
 		Examples: exs("drop bucket User", "drop bucket User in app"),
@@ -513,7 +514,7 @@ var ringForms = []ringForm{
 			"db.<bucket>.list({limit: <default>})", "db.<bucket>.list({limit: 100})"}},
 	{Verb: "count", Short: "How many documents.", Next: "help list.", Group: "Read", Spec: "queries 1, 2; conventions 17", NeedsDB: true,
 		Pattern:  ringConcat(ringTarget(), []ringElem{rLit("."), rLit("count"), rLit("("), rOpt(rDoc("filter")), rLit(")")}),
-		Long:     "Count a bucket's documents, or those an equality filter matches.",
+		Long:     "Count a bucket's documents across the cluster, or those an equality filter matches. A node that does not answer makes the count refuse and name it; while writes run, the answer is a sum of per-node snapshots.",
 		Examples: exs("db.User.count()", `db.User.count({filter: {Name: "Ada"}})`)},
 
 	{Verb: "insert", Short: "Add a document.", Next: `db.User["ada"].get()`, Group: "Write", Spec: "queries 1; conventions 17", NeedsDB: true,
@@ -581,21 +582,25 @@ var ringForms = []ringForm{
 		Long:     "One user's roles and status.",
 		Examples: exs("user describe ada"), Fixes: []string{"user describe <name>"}},
 
-	{Verb: "join", Short: "Register a running node.", Group: "Cluster", Spec: "conventions 14, 17; queries 5",
-		Pattern:  []ringElem{rLit("join"), rArg("node", kNewNode, "<node>"), rLit("@"), rArg("addr", kAddr, "<host:port>")},
-		Long:     "Register a running node as a member; it seeds, then becomes active.",
-		Examples: exs("join node-b@127.0.0.1:4443"),
-		Fixes:    []string{"join <node>@<addr>", "join <node>@<host:port>"}},
+	{Verb: "join", Short: "Register a running node.", Group: "Cluster", Spec: "conventions 14, 17; queries 5; admission 4.5",
+		Pattern: []ringElem{rLit("join"), rArg("node", kNewNode, "<node>"), rLit("@"), rArg("addr", kAddr, "<host:port>"), rOpt(rLit("--key-id"), rArg("key_id", kKeyID, "<key id>"))},
+		Long: "Register a running node as a member; it seeds, then becomes active. --key-id is the key id the node printed on its start-up line: " +
+			"the join commits the node only if the node at the address holds that key, and a join without it is refused.",
+		Examples: exs("join node-b@127.0.0.1:4443 --key-id SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a"),
+		Fixes:    []string{"join <node>@<addr>", "join <node>@<host:port>", "join <node>@<addr> --key-id <key id>", "join <node>@<host:port> --key-id <key id>"}},
 	ringMember("promote", "Make a member a voter.", "Make a member a voter, if the cluster has a free voter slot.", "promote node-b", false),
 	ringMember("leave", "Take a member out.", "Take a member out of the copy sets, then out of the cluster.", "leave node-b", true),
 	ringMember("remove-node", "Remove a dead member.", "Remove a member that is down.", "remove-node node-b", true),
 	{Verb: "replace-node", Short: "Reseed a node that lost data.", Group: "Cluster", Spec: "conventions 14, 17; queries 5",
-		Pattern: []ringElem{rLit("replace-node"), rArg("node", kMember, "<node>"), rLit("--with"), rArg("with", kNewNode, "<node>"), rLit("@"), rArg("addr", kAddr, "<host:port>"), rOpt(rFlag("accept_loss", "--accept-loss"))},
-		Long: "Bring back a member that lost its data: start it again with its node id, keys and address and an empty ring directory, wait until 'nodes' shows it down, then run this on any member. " +
+		Pattern: []ringElem{rLit("replace-node"), rArg("node", kMember, "<node>"), rLit("--with"), rArg("with", kNewNode, "<node>"), rLit("@"), rArg("addr", kAddr, "<addr>"), rOpt(rLit("--key-id"), rArg("key_id", kKeyID, "<key id>")), rOpt(rFlag("accept_loss", "--accept-loss"))},
+		Long: "Bring back a member that lost its data: start it again with its node id, keys and address and an empty ring directory, wait until 'nodes' shows it down, then run this on any member, " +
+			"with --key-id set to the key id the node printed on its start-up line; without it the statement is refused. " +
 			"It pulls every pair it owns from the other copies and becomes active when it holds them. The node and its address are its own: --with names the same node. " +
 			"Refused when the node held the only copy of some pairs; --accept-loss replaces it anyway, and those documents are lost.",
-		Examples: exs("replace-node node-b --with node-b@127.0.0.1:4443", "replace-node node-b --with node-b@127.0.0.1:4443 --accept-loss"),
-		Fixes:    []string{"replace-node <node> --with <node>@<addr>", "replace-node <node> --with <node>@<addr> --accept-loss"}},
+		Examples: exs("replace-node node-b --with node-b@127.0.0.1:4443 --key-id SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a", "replace-node node-b --with node-b@127.0.0.1:4443 --key-id SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a --accept-loss"),
+		Fixes: []string{"replace-node <node> --with <node>@<addr>", "replace-node <node> --with <node>@<addr> --accept-loss",
+			"replace-node <node> --with <node>@<addr> --key-id <key id>", "replace-node <node> --with <node>@<addr> --key-id <answered>",
+			"replace-node <node> --with <node>@<addr> --key-id <key id> --accept-loss"}},
 	{Verb: "nodes", Short: "List the members.", Group: "Cluster", Spec: "queries 5",
 		Pattern:  []ringElem{rLit("nodes")},
 		Long:     "List the members with their states and addresses, the voter count and the epoch. Which members are witnesses is not shown yet.",

@@ -75,7 +75,7 @@ func (l *failureLedger) noteAnswered(subject string) {
 func (l *failureLedger) noteState(state cluster.ClusterState) {
 	stillRunning := map[string]bool{}
 	for _, member := range state.Members {
-		if member.State != cluster.MemberDown && member.State != cluster.MemberDead {
+		if member.State != cluster.MemberDown && member.State != cluster.MemberDead && member.State != cluster.MemberRemoved {
 			stillRunning[member.ID] = true
 		}
 	}

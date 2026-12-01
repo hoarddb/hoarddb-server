@@ -206,8 +206,8 @@ func TestNearestIsServedOverRingKeyed(t *testing.T) {
 func TestEngineVerbsNameNearest(t *testing.T) {
 	node, _ := u63Fresh(t)
 	for _, entry := range []struct{ field, want string }{
-		{"Queue", "push, pop, peek, list, nearest, count, claim, ack, release, extend and lease_get"},
-		{"Table", "put, inc, take, get, list, nearest and count"},
+		{"Queue", "push, push many, pop, peek, list, nearest, count, claim, ack, release, extend and lease_get"},
+		{"Table", "put, put many, inc, take, get, list, nearest and count"},
 	} {
 		verb := "put"
 		if entry.field == "Table" {

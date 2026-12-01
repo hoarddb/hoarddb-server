@@ -21,10 +21,13 @@ import (
 //	second section (pair lock): apply the durable entries at the head of the pending list, in position order
 //
 // Every other user of the pair lock waits for the pending list to be empty (cluster.PairSet), so it sees
-// the states it saw before the split. A write whose first section could read what a pending entry will write
-// waits for the list to drain first (pendingConflicts): the only reads of the first section are keyed by the
-// operation's own document or dedupe key, apart from the declaration, which only catalog writes and bumps
-// change, and both of those drain.
+// the states it saw before the split. The only reads of the first section are keyed by the operation's own
+// document or dedupe key, apart from the declaration, which only catalog writes and bumps change, and both
+// of those drain. A write whose document has a pending write is judged on the pending state (the store with
+// the pending writes laid over it, writepath_pending.go) and, when it is admitted there, appended behind
+// them, so the writes of a hot document share group commits. A write that is not admitted on the pending
+// state, one whose dedupe key is pending, an epoch opener and a catalog write wait for the list to drain and
+// decide on the committed store.
 
 // pipelineCap is the most owner writes of one pair that may be appended and not applied: the copy
 // window, so a later RF 2 pipeline cannot outrun what one copy accepts in flight.
@@ -56,6 +59,16 @@ type pendingApply struct {
 	// notSynced is the answer of an entry whose batch committed and whose sync failed: applied once,
 	// not known to survive a restart (BUG-0809).
 	notSynced error
+
+	// rewrote marks a catalog write (WriteRequest.Rewrite): no write is decided on a pending state that
+	// holds one.
+	rewrote bool
+	// staged is what the entry's fill writes, and stagedBytes the key and value bytes of it, kept once a
+	// later write of the pair was decided on the pending state (isStaged), so the entry is filled for
+	// staging once. The apply does not use it.
+	staged      []stagedWrite
+	stagedBytes int
+	isStaged    bool
 }
 
 // pendingKeys are the hashes a pending entry is compared by: the document the operation changes (zero when
@@ -118,6 +131,8 @@ func (w *Writer) orderPipelined(ctx context.Context, advancer PipelineAdvancer, 
 		case first.work == nil:
 			return first.out, nil
 		}
+		// A frame's next operation on this pair may start now: it queues behind this entry (runGroup).
+		signalAppended(ctx)
 		return w.secondSection(ref, advancer, req, &first)
 	}
 }
@@ -146,17 +161,18 @@ func (w *Writer) firstSection(p *cluster.Pair, pending *cluster.Pipeline, advanc
 		// and the assignment must use the same value: an epoch that moved between them would give the opener
 		// of the new epoch a PrevEnd below the pending positions, and every copy would reset the pair.
 		committed = w.cfg.Topology.Committed()
-		if pending.Len() > 0 && (committed != pending.Epoch() || req.Rewrite != nil || pending.Conflicts(doc, dedupe)) {
-			// The write could read what a pending entry will write, or opens a new epoch, or is a catalog
-			// write: it waits for the list to empty, then decides again from the start.
-			start := time.Now()
-			if !pending.Drain() {
-				return false
+		overlap := cluster.OverlapNone
+		if pending.Len() > 0 {
+			overlap = pending.Overlap(doc, dedupe)
+			if committed != pending.Epoch() || req.Rewrite != nil || overlap == cluster.OverlapAll {
+				// The write opens a new epoch, or is a catalog write, or reads a dedupe entry a pending
+				// write will make, or cannot be told apart from the pending ones by a document: it waits
+				// for the list to empty, then decides again from the start.
+				if !w.drain(pending) {
+					return false
+				}
+				continue
 			}
-			if w.cfg.DrainObserved != nil {
-				w.cfg.DrainObserved(time.Since(start))
-			}
-			continue
 		}
 		var err error
 		var held bool
@@ -170,10 +186,38 @@ func (w *Writer) firstSection(p *cluster.Pair, pending *cluster.Pipeline, advanc
 			}
 			return true
 		}
+		over := pendingView{ahead: uint64(pending.Len()), applier: w.cfg.Applier}
+		onPending := overlap == cluster.OverlapDocument
+		var endView func()
+		if onPending {
+			// A pending write changes this write's document: judge on the store as the pending writes
+			// will leave it, or wait for them when that state cannot be built.
+			var built bool
+			if over.applier, endView, built = w.overPending(p, pending); !built {
+				if !w.drain(pending) {
+					return false
+				}
+				continue
+			}
+		}
 		var out ordered
 		var proceed bool
-		plan, out, proceed, err = w.planStage(p, req, dbRow, readmitted, uint64(pending.Len()), func() uint64 { return committed })
+		plan, out, proceed, err = w.planStage(p, req, dbRow, readmitted, over, func() uint64 { return committed })
+		if onPending {
+			endView()
+		}
 		if !proceed {
+			if onPending {
+				// Only an admission stands on the pending state: the write is then appended behind the
+				// writes it was judged on and answered after its own flush, which covers theirs. A
+				// refusal, a guard that did not hold or any other answer that takes no position would
+				// tell the client about writes that are not durable and may never be, so it is thrown
+				// away and decided again on the committed store, once they have applied.
+				if !w.drain(pending) {
+					return false
+				}
+				continue
+			}
 			first.out, first.err = out, err
 			return true
 		}
@@ -197,7 +241,7 @@ func (w *Writer) firstSection(p *cluster.Pair, pending *cluster.Pipeline, advanc
 		return true
 	}
 	p.AppendedSeq, p.AppendedEpoch = plan.pos.Seq, committed
-	work := &pendingApply{rec: AppliedRecord{
+	work := &pendingApply{rewrote: req.Rewrite != nil, rec: AppliedRecord{
 		Slot: req.Slot, DB: req.DBID, Op: plan.op, Pos: plan.pos, Cursor: cursor,
 		RequestID: req.RequestID, OpIndex: req.OpIndex, ClaimSink: req.ClaimSink,
 	}}
@@ -211,6 +255,19 @@ func (w *Writer) firstSection(p *cluster.Pair, pending *cluster.Pipeline, advanc
 	}
 	pending.Push(cluster.PendingWrite{Pos: plan.pos, Cursor: cursor, DocKey: pushDoc, DedupeKey: dedupe, Work: work})
 	first.work, first.cursor, first.pos, first.committed = work, cursor, plan.pos, committed
+	return true
+}
+
+// drain waits, with the pair lock released while it waits, for the pending list to empty and reports the
+// wait to the observer. It returns false when the pair entry was dropped meanwhile.
+func (w *Writer) drain(pending *cluster.Pipeline) bool {
+	start := time.Now()
+	if !pending.Drain() {
+		return false
+	}
+	if w.cfg.DrainObserved != nil {
+		w.cfg.DrainObserved(time.Since(start))
+	}
 	return true
 }
 

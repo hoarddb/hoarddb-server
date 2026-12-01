@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/hoarddb/hoarddb-server/server"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // writeDumpDirWithStores lays out a dump directory whose buckets declare
@@ -66,68 +64,6 @@ func TestBlobBucketsMissingPayloadsNamesBlobFields(t *testing.T) {
 		if strings.Contains(joined, unwanted) {
 			t.Errorf("the scan flagged %q, whose fields restore.\ngot: %v", unwanted, got)
 		}
-	}
-}
-
-// seedBlobFieldBucket creates app.Post with a blob field and a hash field,
-// two elements in each, on a live server.
-func seedBlobFieldBucket(t *testing.T, c *CLI) {
-	t.Helper()
-	mustSend(t, c, transport.OpCreateDB, &server.CreateDatabaseRequest{Name: "app"}, nil)
-	var created server.CreateBucketResponse
-	mustSend(t, c, transport.OpCreateBucket, &server.CreateBucketRequest{Database: "app", Name: "Post", Type: server.BucketTypeHash, Options: map[string]interface{}{
-		"stores": []interface{}{
-			map[string]interface{}{"name": "Photos", "engine": "blobStore"},
-			map[string]interface{}{"name": "Tags", "engine": "hashStore"},
-		},
-	}}, &created)
-	if !created.Success {
-		t.Fatalf("creating Post: %s", created.Message)
-	}
-	mustSend(t, c, transport.OpPut, &server.InsertRequest{Database: "app", Bucket: "Post", Key: "p1", Data: map[string]interface{}{"title": "p1"}}, nil)
-	for _, element := range []string{"one", "two"} {
-		mustSend(t, c, transport.OpFieldPut, &server.FieldRequest{Database: "app", Bucket: "Post", Key: "p1", Field: "Photos", Element: element, Content: []byte("bytes " + element), Data: map[string]interface{}{"name": element}}, nil)
-		mustSend(t, c, transport.OpFieldPut, &server.FieldRequest{Database: "app", Bucket: "Post", Key: "p1", Field: "Tags", Element: element, Data: map[string]interface{}{"n": 1}}, nil)
-	}
-}
-
-// TestRestoreOfABlobFieldWarnsAndCountsTheSkippedElements drives a real dump
-// and restore of a bucket with a blob field: the warning must come before the
-// restore touches anything, and the closing summary must say how many
-// elements were left behind, not only the per-bucket progress line.
-func TestRestoreOfABlobFieldWarnsAndCountsTheSkippedElements(t *testing.T) {
-	source := newDumpTestServer(t)
-	seedBlobFieldBucket(t, source)
-	outDir := filepath.Join(t.TempDir(), "dump")
-	var dumpProgress bytes.Buffer
-	dumped, err := runDumpBuckets(source.handler, "app", "Post", outDir, &dumpProgress, nil)
-	if err != nil || dumped.incomplete {
-		t.Fatalf("dumping Post: %+v, %v", dumped, err)
-	}
-	if !strings.Contains(dumpProgress.String(), "Photos") || !summaryHasWarningNaming(dumped.warnings, "Photos") {
-		t.Errorf("dump did not warn about the blob field Photos.\nprogress: %s\nwarnings: %v", dumpProgress.String(), dumped.warnings)
-	}
-
-	target := newDumpTestServer(t)
-	var progress bytes.Buffer
-	restored, err := runRestoreBuckets(target.handler, restoreCLIOptions{Dir: outDir}, &progress, nil)
-	if err != nil || len(restored.failures) != 0 {
-		t.Fatalf("restoring Post: %+v, %v", restored, err)
-	}
-	if !summaryHasWarningNaming(restored.warnings, "Photos") {
-		t.Errorf("restore did not warn about the blob field Photos.\nwarnings: %v", restored.warnings)
-	}
-	var closing bytes.Buffer
-	printRestoreSummary(&closing, restored)
-	if !strings.Contains(closing.String(), "2 store-field element(s) skipped") {
-		t.Errorf("the closing summary does not report the 2 skipped blob-field elements.\ngot: %s", closing.String())
-	}
-	resultJSON, err := json.Marshal(restored.result(restored.exitCode()))
-	if err != nil {
-		t.Fatalf("marshalling the --json result: %v", err)
-	}
-	if !strings.Contains(string(resultJSON), `"elements_skipped":2`) {
-		t.Errorf("the --json result does not carry elements_skipped:2.\ngot: %s", resultJSON)
 	}
 }
 

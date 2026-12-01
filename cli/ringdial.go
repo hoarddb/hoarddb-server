@@ -85,7 +85,7 @@ func dialRing(ctx context.Context, stderr, notice io.Writer, flags *globalFlags,
 	}
 	dial := ringclient.Options{
 		Addr: resolved.addr, User: resolved.username, Password: resolved.password,
-		Insecure: flags.insecure, Fingerprint: fingerprint,
+		Insecure: flags.insecure, Fingerprint: fingerprint, OnRetry: ringRetryNotice(stderr),
 	}
 	client, exit := dialRingTrusted(ctx, stderr, notice, dial)
 	return client, dial.Addr, resolved.username, exit
@@ -134,7 +134,7 @@ func dialRingVerb(ctx context.Context, stderr io.Writer, fs *flag.FlagSet, conne
 	}
 	dial := ringclient.Options{
 		Addr: resolved.addr, User: resolved.username, Password: resolved.password,
-		Insecure: *connection.insecure,
+		Insecure: *connection.insecure, OnRetry: ringRetryNotice(stderr),
 	}
 	if manyPins {
 		dial.Fingerprints = append([]string(nil), *connection.fingerprints...)

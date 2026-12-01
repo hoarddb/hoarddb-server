@@ -21,6 +21,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/transport"
@@ -76,10 +77,12 @@ var (
 	)
 
 	// pipelineDrainsTotal and pipelineDrainWaitSeconds count the owner writes that waited for a
-	// pair's pending list to drain because they could read what a pending write changes (a
-	// same-document or same-request write, a catalog write or an epoch opener), and the seconds
-	// they waited. Two node-wide series: no label, nothing per bucket, store or document, and
-	// O(1) work per wait at any bucket count.
+	// pair's pending list to drain, and the seconds they waited: an epoch opener, a catalog write,
+	// a retry behind its own original, and a write to a document with a pending write that was
+	// not admitted on the pending state (a refusal, a guard that did not hold) or could not be
+	// judged on it. A same-document write that is admitted on the pending state joins the group
+	// commit and is not counted. Two node-wide series: no label, nothing per bucket, store or
+	// document, and O(1) work per wait at any bucket count.
 	pipelineDrainsTotal = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "hoarddb_write_pipeline_drains_total",
 		Help: "Owner writes that waited for a pair's pending writes to drain before they could be appended.",
@@ -88,6 +91,19 @@ var (
 		Name: "hoarddb_write_pipeline_drain_wait_seconds_total",
 		Help: "Seconds the writes counted by hoarddb_write_pipeline_drains_total spent waiting.",
 	})
+
+	// storeManyOpsTotal and storeManyElementsTotal count the push many and put many writes this
+	// node applied as owner, and their elements, so an operator sees that a loader uses the many
+	// verbs and how full its operations are (GAP-47 §11). Labelled by verb only: two series each,
+	// nothing per bucket, store or document.
+	storeManyOpsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "hoarddb_ring_store_many_ops_total",
+		Help: "Push many and put many writes this node applied as owner, by verb.",
+	}, []string{"verb"})
+	storeManyElementsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "hoarddb_ring_store_many_elements_total",
+		Help: "Elements the writes counted by hoarddb_ring_store_many_ops_total carried, by verb.",
+	}, []string{"verb"})
 
 	// Auth-config replication (spec 5.3.3). The per-node version alone cannot
 	// show divergence or how long a member has been behind, which is why the
@@ -356,6 +372,8 @@ func init() {
 		bucketOpsTotal,
 		guardTotal,
 		pipelineDrainsTotal,
+		storeManyOpsTotal,
+		storeManyElementsTotal,
 		pipelineDrainWaitSeconds,
 		authConfigVersion,
 		authConfigLag,
@@ -550,6 +568,9 @@ func metricsGatherer(server *Server) prometheus.Gatherer {
 	if server.seedMetrics != nil {
 		gatherers = append(gatherers, server.seedMetrics)
 	}
+	if server.documentCacheMetrics != nil {
+		gatherers = append(gatherers, server.documentCacheMetrics)
+	}
 	if server.cluster != nil {
 		gatherers = append(gatherers, server.cluster.metrics)
 	}
@@ -641,6 +662,16 @@ func startPProfServer(logger *slog.Logger) error {
 func observeDrain(waited time.Duration) {
 	pipelineDrainsTotal.Inc()
 	pipelineDrainWaitSeconds.Add(waited.Seconds())
+}
+
+// observeStoreMany counts one push many or put many the ring node applied as owner.
+func observeStoreMany(verb byte, elements int) {
+	label := "push_many"
+	if verb == cluster.VerbPutMany {
+		label = "put_many"
+	}
+	storeManyOpsTotal.WithLabelValues(label).Inc()
+	storeManyElementsTotal.WithLabelValues(label).Add(float64(elements))
 }
 
 // observeGuard counts one guarded write the ring node ordered.

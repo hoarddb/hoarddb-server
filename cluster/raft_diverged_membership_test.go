@@ -20,7 +20,7 @@ func TestAFlaggedLeaderChangesNoRaftConfiguration(t *testing.T) {
 	followerAddr := followerCfg.Listener.Addr().String()
 	follower := openOrFail(t, followerCfg)
 	_ = follower
-	if _, err := leader.Join(JoinRequest{Member: Member{ID: "n2", Incarnation: 1, DataAddr: followerAddr}, RaftAddr: followerAddr, PlacingSet: make([]byte, 1024)}); err != nil {
+	if _, err := leader.Join(JoinRequest{Member: Member{ID: "n2", PublicKey: trustPublic("n2"), Incarnation: 1, DataAddr: followerAddr}, RaftAddr: followerAddr, PlacingSet: make([]byte, 1024)}); err != nil {
 		t.Fatalf("join: %v", err)
 	}
 	spareCfg := quickRaft(t, t.TempDir(), "n3")
@@ -51,7 +51,7 @@ func TestAFlaggedLeaderChangesNoRaftConfiguration(t *testing.T) {
 		}
 	}
 	refused("AddJoiner", leader.AddJoiner("n3", spareAddr))
-	_, err := leader.Join(JoinRequest{Member: Member{ID: "n3", Incarnation: 1, DataAddr: spareAddr}, RaftAddr: spareAddr, PlacingSet: make([]byte, 1024)})
+	_, err := leader.Join(JoinRequest{Member: Member{ID: "n3", PublicKey: trustPublic("n3"), Incarnation: 1, DataAddr: spareAddr}, RaftAddr: spareAddr, PlacingSet: make([]byte, 1024)})
 	refused("Join", err)
 	_, err = leader.Promote("n2")
 	refused("Promote", err)

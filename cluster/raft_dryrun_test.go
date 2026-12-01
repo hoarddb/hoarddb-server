@@ -61,7 +61,7 @@ func TestTheDryRunCoversEveryAppendPath(t *testing.T) {
 	check("Propose with an unread field", err, CodeInvalidArgument)
 	_, err = r.ProposeContext(context.Background(), Command{Version: CommandVersion, Kind: CommandCreateDatabase, BaseSeq: stamp(), Body: unreadFieldBody("x", 2)})
 	check("ProposeContext with an unread field", err, CodeInvalidArgument)
-	_, err = r.propose(CommandRegisterMember, fsmDoc(fsmStr("id", "n9"), fsmI64("incarnation", 1), fsmStr("data_addr", "n9:1"), fsmStr("extra", "x")))
+	_, err = proposeCompleted(r, CommandRegisterMember, fsmDoc(fsmStr("id", "n9"), fsmI64("incarnation", 1), fsmStr("data_addr", "n9:1"), fsmStr("extra", "x")))
 	check("propose (register member) with an unread field", err, CodeInvalidArgument)
 	_, err = r.propose(CommandSetVoters, fsmDoc(fsmStr("id", "n1"), fsmBool("voting", true), fsmStr("extra", "x")))
 	check("propose (set voters) with an unread field", err, CodeInvalidArgument)

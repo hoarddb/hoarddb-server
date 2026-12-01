@@ -2,6 +2,8 @@ package wire
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -32,6 +34,11 @@ func (l *u57herdLink) QueryPosition(ctx context.Context, peer string, query Posi
 		return PositionReply{}, ctx.Err()
 	}
 	return l.u33Link.QueryPosition(ctx, peer, query)
+}
+
+// QueryPositions answers a batch through this link's own single query.
+func (l *u57herdLink) QueryPositions(ctx context.Context, peer string, db uint64, slots []uint16) ([]PositionBatchEntry, error) {
+	return batchOneByOne(ctx, l.QueryPosition, peer, db, slots)
 }
 
 func (l *u57herdLink) queries() int {
@@ -130,4 +137,30 @@ func TestARestartHerdOpensOverSeveralTicksAndEveryPairOpens(t *testing.T) {
 		t.Fatalf("a Tick advanced %d pairs, want at most %d", most, handoffAdvancePerTick)
 	}
 	t.Logf("%d pairs opened in %d Ticks (at most %d pairs per Tick) in %s of unit time", len(owned), ticks, most, time.Since(began))
+}
+
+// TestTickReportsManyFailingPairsAsOneBoundedError (BUG-0911): every awaiting pair fails its
+// position query in the same Tick; the returned error is what the node logs as one record, so
+// it must stay small, name the total and name the first pairs.
+func TestTickReportsManyFailingPairsAsOneBoundedError(t *testing.T) {
+	node, link, owned := u57herdNode(t, false)
+	link.u33Link.mu.Lock()
+	link.silent["A"] = true
+	link.u33Link.mu.Unlock()
+
+	err := node.h.Tick(context.Background())
+	if err == nil {
+		t.Fatal("Tick returned nil with every awaiting pair failing")
+	}
+	text := err.Error()
+	if len(text) >= 4096 {
+		t.Fatalf("Tick's error is %d bytes, want under 4096", len(text))
+	}
+	want := fmt.Sprintf("%d pairs", min(handoffAdvancePerTick, len(owned)))
+	if !strings.Contains(text, want) {
+		t.Fatalf("error does not name the count %q: %.300s", want, text)
+	}
+	if !strings.Contains(text, "slot ") || !strings.Contains(text, "Run 'nodes'") {
+		t.Fatalf("error names no example slot or fix: %.300s", text)
+	}
 }

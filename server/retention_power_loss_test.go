@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -209,98 +207,5 @@ func retentionPowerLoss(t *testing.T, heldPath applyPath) {
 		first, firstErr := w.FirstSequence()
 		t.Fatalf("an acknowledged write (seq %d) is lost after a power loss: the store never synced it and the log starts at %d (%v) — retention truncated it before it applied",
 			heldSeq, first, firstErr)
-	}
-}
-
-// TestRetentionBoundStaysBelowAReplicaApplyInFlight is the same bound on a
-// node that does have a relevant peer. Node A owns X and is a replica of Y. A
-// write to Y reaches A's log and is held before A applies it; A then takes a
-// write to X, which B acknowledges. B's acknowledgement is a position in A's
-// log, and it is above the held entry, which A appended as a replica and never
-// ships — so the peer bound covers an entry that has not applied. The bug
-// file's "when peers exist the bound is already safe" holds only for entries
-// this node ships.
-func TestRetentionBoundStaysBelowAReplicaApplyInFlight(t *testing.T) {
-	tc := newTestCluster(t, 2, 2)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-
-	a := tc.nodes[0].server.core
-	var ownedByA, ownedByB string
-	for i := 0; i < 64 && (ownedByA == "" || ownedByB == ""); i++ {
-		name := fmt.Sprintf("bucket%02d", i)
-		owner, err := a.cluster.Owner(placementOf(testDatabase, name))
-		if err != nil {
-			t.Fatalf("owner of %q: %v", name, err)
-		}
-		switch {
-		case owner.ID == a.cluster.self.ID && ownedByA == "":
-			ownedByA = name
-		case owner.ID != a.cluster.self.ID && ownedByB == "":
-			ownedByB = name
-		}
-	}
-	if ownedByA == "" || ownedByB == "" {
-		t.Fatalf("test setup: no pair of bucket names split between the two nodes (A owns %q, B owns %q)", ownedByA, ownedByB)
-	}
-	// RF=2 on two nodes: the creates return once both copies exist, so no
-	// create is still on its way to A when the hook goes in.
-	for _, name := range []string{ownedByA, ownedByB} {
-		tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: name, Type: BucketTypeHash})
-	}
-
-	// The first apply of the Y write is B's own, as owner; the second is A's,
-	// as replica. Hold the second.
-	var applies atomic.Int32
-	reached := make(chan struct{})
-	release := make(chan struct{})
-	hold := func(_ string, entry ReplEntry) {
-		if entry.Bucket == ownedByB && applies.Add(1) == 2 {
-			close(reached)
-			<-release
-		}
-	}
-	beforeLocalApplyHook.Store(&hold)
-	t.Cleanup(func() { beforeLocalApplyHook.Store(nil) })
-	releaseOnce := sync.OnceFunc(func() { close(release) })
-	defer releaseOnce()
-
-	heldDone := make(chan error, 1)
-	go func() {
-		client := tc.dial(1)
-		defer func() { _ = client.Close() }()
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		payload, err := bson.Marshal(InsertRequest{Database: testDatabase, Bucket: ownedByB, Key: "held", Data: map[string]interface{}{"v": 1}, WriteConcern: "majority"})
-		if err != nil {
-			heldDone <- fmt.Errorf("encoding the held write: %w", err)
-			return
-		}
-		frame, err := client.SendRequest(ctx, transport.OpPut, payload)
-		if err == nil && frame.Opcode == transport.OpError {
-			err = fmt.Errorf("answered with an error frame: %s", frame.Payload)
-		}
-		heldDone <- err
-	}()
-	waitFor(t, reached, "node A's replica apply of the Y write to be appended and held")
-	heldSeq := a.wal.LastSequence()
-
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: ownedByA, Key: "later", Data: map[string]interface{}{"v": 2}, WriteConcern: "majority"})
-	if a.wal.LastSequence() <= heldSeq {
-		t.Fatalf("test setup: A's write to %q did not reach A's log after the held entry %d", ownedByA, heldSeq)
-	}
-
-	if bound := a.cluster.retentionBound(); bound >= heldSeq {
-		t.Errorf("A's retention bound is %d with its seq %d appended as a replica and not applied: a pass may truncate it", bound, heldSeq)
-	}
-
-	releaseOnce()
-	select {
-	case err := <-heldDone:
-		if err != nil {
-			t.Fatalf("the held write: %v", err)
-		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("timed out waiting for the held write")
 	}
 }

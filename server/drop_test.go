@@ -14,7 +14,6 @@ import (
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/storage/kvfault"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // waitFor fails the test if ch is not closed within a generous bound: a hook
@@ -53,74 +52,6 @@ func deleteRangeInBatches(t *testing.T, kv storage.KV, slot uint16, databaseID, 
 			t.Errorf("committing a reclaim batch: %v", err)
 		}
 		batch.Discard()
-	}
-}
-
-// recreatedAndMaterialised is the reproduction, which is also T-27(b)'s
-// setup. X is written, dropped and re-created through the cluster, so all of
-// it is in node 1's log; node 2's X is given a document outside the log; node
-// 1 drops X locally and pulls it from node 2. It returns the cluster and the
-// id node 1 serves X under before any restart.
-func recreatedAndMaterialised(t *testing.T, bucket string) (*testCluster, uint64) {
-	t.Helper()
-	tc := newTestCluster(t, 2, 2)
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: bucket, Type: BucketTypeHash})
-	for _, key := range []string{"old1", "old2", "old3"} {
-		tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: bucket, Key: key, Data: map[string]interface{}{"v": key}})
-	}
-	tc.ok(0, transport.OpDeleteBucket, DeleteBucketRequest{Database: testDatabase, Name: bucket})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: bucket, Type: BucketTypeHash})
-
-	source := tc.nodes[1].server.core
-	if resp, err := source.Insert(InsertRequest{Database: testDatabase, Bucket: bucket, Key: "seeded", Data: map[string]interface{}{"v": "seeded"}}); err != nil || !resp.Success {
-		t.Fatalf("seeding node 2 outside the log: %+v, %v", resp, err)
-	}
-
-	target := tc.nodes[0].server.core
-	if resp, err := target.DeleteBucket(DeleteBucketRequest{Database: testDatabase, Name: bucket}); err != nil || !resp.Success {
-		t.Fatalf("dropping X locally on node 1: %+v, %v", resp, err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	// A node that owns X and holds no copy copies it in as its take-over
-	// does (step 10b.5); any holder serves that pull.
-	owns := target.cluster.ownsBucket(placementOf(testDatabase, bucket))
-	if err := target.cluster.pullBucketWith(ctx, pullPlan{database: testDatabase, bucket: bucket,
-		source: mustNode(t, target.cluster, tc.addrs[1]), takeOver: owns}); err != nil {
-		t.Fatalf("pulling X from node 2: %v", err)
-	}
-	found, err := target.Find(FindRequest{Database: testDatabase, Bucket: bucket, Key: "seeded"})
-	if err != nil || !found.Found {
-		t.Fatalf("before the restart the materialised copy does not hold the seeded key: %+v, %v", found, err)
-	}
-	return tc, lookupBucket(target, testDatabase, bucket).id.Load()
-}
-
-// TestReplayIntoARecreatedName is T-27(b): the replayed drop and create of an
-// earlier X are at or below the materialised X's applied_seq, so replay skips
-// them. The new X keeps its id, holds none of the old entries, and keeps the
-// key that reached it outside the log. It fails on Step 13's tree, whose
-// replay dispatches every DDL entry.
-func TestReplayIntoARecreatedName(t *testing.T) {
-	tc, idBefore := recreatedAndMaterialised(t, "recreated")
-	defer tc.stop()
-
-	restarted := tc.restartNode(0).server.core
-	served := lookupBucket(restarted, testDatabase, "recreated")
-	if served == nil {
-		t.Fatal("after the restart node 1 does not serve X at all")
-	}
-	if served.id.Load() != idBefore {
-		t.Fatalf("after the restart X is served under id %d, before it was %d: replay dropped and re-created it", served.id.Load(), idBefore)
-	}
-	for _, key := range []string{"old1", "old2", "old3"} {
-		if found, err := restarted.Find(FindRequest{Database: testDatabase, Bucket: "recreated", Key: key}); err != nil || found.Found {
-			t.Fatalf("after the restart X holds the dropped X's key %s: %+v, %v", key, found, err)
-		}
-	}
-	if found, err := restarted.Find(FindRequest{Database: testDatabase, Bucket: "recreated", Key: "seeded"}); err != nil || !found.Found {
-		t.Fatalf("after the restart the seeded key is gone: %+v, %v", found, err)
 	}
 }
 

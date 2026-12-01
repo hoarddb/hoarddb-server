@@ -49,7 +49,7 @@ func TestTheDialerLogsAHandshakeThatIsClosed(t *testing.T) {
 	call := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = network.Ask(ctx, "n2", closer.Addr().String(), transport.ChannelIdentity, transport.Message{Env: transport.Envelope{Version: transport.EnvelopeVersion, Kind: transport.KindIdentityRequest}})
+		_, _, _ = network.Ask(ctx, "n2", closer.Addr().String(), transport.ChannelIdentity, transport.Message{Env: transport.Envelope{Version: transport.EnvelopeVersion, Kind: transport.KindIdentityRequest}})
 	}
 	for i := 0; i < 3; i++ {
 		call()
@@ -106,7 +106,7 @@ func TestTheIdentityDialSendsZeroLevelBytes(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		msg := transport.Message{Env: transport.Envelope{Version: transport.EnvelopeVersion}}
 		if ch == transport.ChannelIdentity {
-			_, _ = network.Ask(ctx, "n2", ln.Addr().String(), ch, msg)
+			_, _, _ = network.Ask(ctx, "n2", ln.Addr().String(), ch, msg)
 		} else {
 			_, _ = network.Call(ctx, "n2", ch, 0, msg)
 		}

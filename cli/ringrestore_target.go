@@ -53,7 +53,7 @@ func openDumpSkimmer(path string) (*dumpSkimmer, error) {
 // close releases the file.
 func (s *dumpSkimmer) close() error { return s.file.Close() }
 
-// next returns the next db or bucket record, with the offset where it started. It returns
+// next returns the next db, bucket or totals record, with the offset where it started. It returns
 // io.EOF at the summary, where the records a restore applies end. A file that no longer
 // reads as it did in pass 1 is an error that says so.
 func (s *dumpSkimmer) next() (dumpRecord, int64, error) {
@@ -80,7 +80,7 @@ func (s *dumpSkimmer) next() (dumpRecord, int64, error) {
 		switch kind {
 		case dumpKindSummary, dumpKindFooter:
 			return nil, start, io.EOF
-		case dumpKindDB, dumpKindBucket:
+		case dumpKindDB, dumpKindBucket, dumpKindTotals:
 			body := make([]byte, length)
 			if _, err := s.file.ReadAt(body, start); err != nil {
 				return nil, start, fmt.Errorf("reading the %s record at offset %d: %w", kind, start, err)
@@ -130,9 +130,7 @@ type restoreTargetState struct {
 // both count as absent here and the create that follows reports the real reason before
 // anything is written.
 func readTargetState(ctx context.Context, source restoreTargetSource, database string) (restoreTargetState, ringclient.DatabaseDescription, error) {
-	description, err := retryQuorumCtx(ctx, func() (ringclient.DatabaseDescription, error) {
-		return source.DescribeDatabase(ctx, database, ringclient.PageRequest{Limit: 1})
-	})
+	description, err := source.DescribeDatabase(ctx, database, ringclient.PageRequest{Limit: 1})
 	if err != nil {
 		var refusal *ringclient.Error
 		if errors.As(err, &refusal) && (refusal.Code == cluster.CodePermissionDenied || refusal.Code == cluster.CodeNotFound) {
@@ -143,9 +141,7 @@ func readTargetState(ctx context.Context, source restoreTargetSource, database s
 	state := restoreTargetState{exists: true}
 	var cursor []byte
 	for {
-		page, err := retryQuorumCtx(ctx, func() (ringclient.BucketPage, error) {
-			return source.ShowBuckets(ctx, database, ringclient.PageRequest{Limit: restoreBucketListPage, Cursor: cursor})
-		})
+		page, err := source.ShowBuckets(ctx, database, ringclient.PageRequest{Limit: restoreBucketListPage, Cursor: cursor})
 		if err != nil {
 			return state, description, fmt.Errorf("listing the buckets of database %q on the target: %w", database, err)
 		}
@@ -263,9 +259,9 @@ func planRestoreTargets(ctx context.Context, flags *ringRestoreFlags, source res
 			if !flags.selects(record.DB) {
 				continue
 			}
-			if err := collector.addBucket(record); err != nil {
-				return nil, err
-			}
+			collector.addBucket(record)
+		case *dumpTotals:
+			collector.addTotals(record)
 		}
 	}
 	if flags.database != "" && !sawSelected {
@@ -461,4 +457,36 @@ func (r *ringRestoreRun) checkGroupDatabaseUntouched(record *dumpDB, made int64)
 	}
 	return restoreRefusal("Restore refused: database %q holds %s, and the restore made %s in it, so something else is writing to it, and restore never merges into existing data. Nothing was filled. %s",
 		terminalSafeText(target), bucketCount(state.active+state.dropping), bucketCount(made), r.renameAdvice(r.flags, record.Name, target))
+}
+
+// checkLinksInFile is the link check of restore --verify: pass 2's reading of the file with no
+// server. A link to a bucket the file neither holds nor reports as dead is refused with
+// restore's own text, so Verified means the file can be restored apart from what its targets
+// hold.
+func checkLinksInFile(path string) error {
+	skimmer, err := openDumpSkimmer(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = skimmer.close() }()
+	collector := newLinkCollector(&ringRestoreFlags{file: path})
+	for {
+		record, _, err := skimmer.next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		switch record := record.(type) {
+		case *dumpDB:
+			collector.addDatabase(record)
+		case *dumpBucket:
+			collector.addBucket(record)
+		case *dumpTotals:
+			collector.addTotals(record)
+		}
+	}
+	_, err = collector.resolve(context.Background(), nil, path)
+	return err
 }

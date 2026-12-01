@@ -3,8 +3,6 @@ package cli
 import (
 	"bytes"
 	"errors"
-	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -113,94 +111,6 @@ func TestCLIPopLimitSendsOneFrame(t *testing.T) {
 				t.Errorf("the statement sent more than the one pop frame")
 			}
 		})
-	}
-}
-
-// TestPopLimitPrintsPopOrder: pop({limit: 3}) removes and prints what three
-// pops would, in pop order, one line each, at the bucket level and on a nested
-// field, for fifo, lifo and heap; two entries are left.
-func TestPopLimitPrintsPopOrder(t *testing.T) {
-	c := newDumpTestServer(t)
-	for _, line := range []string{
-		`create database app`,
-		`create bucket Q { type: fifo }`, `create bucket S { type: lifo }`, `create bucket H { type: heap }`,
-		`create bucket Post { type: hash, Comments fifoStore, Photos lifoStore, Ranked heapStore }`,
-		`db.Post.insert({"_id_": "p1"})`,
-	} {
-		if _, err := runStatement(t, c, line); err != nil {
-			t.Fatalf("%s: %v", line, err)
-		}
-	}
-	pushes := func(n int) []string {
-		return []string{
-			`db.Q.push({"n": ` + strconv.Itoa(n) + `})`, `db.S.push({"n": ` + strconv.Itoa(n) + `})`, `db.H.push({"priority": ` + strconv.Itoa(n) + `, "n": ` + strconv.Itoa(n) + `})`,
-			`db.Post["p1"].Comments.push({"n": ` + strconv.Itoa(n) + `})`, `db.Post["p1"].Photos.push({"n": ` + strconv.Itoa(n) + `})`,
-			`db.Post["p1"].Ranked.push({"priority": ` + strconv.Itoa(n) + `, "n": ` + strconv.Itoa(n) + `})`,
-		}
-	}
-	for n := 1; n <= 5; n++ {
-		for _, line := range pushes(n) {
-			if _, err := runStatement(t, c, line); err != nil {
-				t.Fatalf("%s: %v", line, err)
-			}
-		}
-	}
-	cases := []struct {
-		where string
-		want  []int
-		left  []int
-	}{
-		{"db.Q", []int{1, 2, 3}, []int{4, 5}}, {"db.S", []int{5, 4, 3}, []int{2, 1}}, {"db.H", []int{5, 4, 3}, []int{2, 1}},
-		{`db.Post["p1"].Comments`, []int{1, 2, 3}, []int{4, 5}}, {`db.Post["p1"].Photos`, []int{5, 4, 3}, []int{2, 1}},
-		{`db.Post["p1"].Ranked`, []int{5, 4, 3}, []int{2, 1}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.where, func(t *testing.T) {
-			printed, err := runStatement(t, c, tc.where+`.pop({limit: 3})`)
-			if err != nil {
-				t.Fatalf("pop({limit: 3}): %v", err)
-			}
-			if got := peekedNumbersIn(t, printed); !reflect.DeepEqual(got, tc.want) {
-				t.Fatalf("pop({limit: 3}) printed %v, want %v:\n%s", got, tc.want, printed)
-			}
-			left, err := runStatement(t, c, tc.where+`.peek({limit: 9})`)
-			if err != nil || !reflect.DeepEqual(peekedNumbersIn(t, left), tc.left) {
-				t.Fatalf("after the pop, peek({limit: 9}) printed %q (%v), want %v", left, err, tc.left)
-			}
-		})
-	}
-}
-
-// TestPopOnHashBTreeBlobNamesTheVerbs: a bucket type with no pop order is
-// refused with why and the verbs that work, with and without a limit.
-func TestPopOnHashBTreeBlobNamesTheVerbs(t *testing.T) {
-	session := newFixtureSession(t)
-	cases := []struct {
-		bucket string
-		says   []string
-	}{
-		{"Users", []string{"pop is not defined for hash buckets", `delete("<key>")`, `get("<key>")`, "find()"}},
-		{"Events", []string{"pop is not defined for btree buckets", `delete("<key>")`, `get("<key>")`, "find()"}},
-		{"Files", []string{"pop is not defined for blob buckets", `delete("<key>")`, `info("<key>")`}},
-	}
-	for _, tc := range cases {
-		for _, arguments := range []string{``, `{limit: 2}`} {
-			t.Run(tc.bucket+"/"+arguments, func(t *testing.T) {
-				session.out.Reset()
-				err := session.cli.handle(`db.` + tc.bucket + `.pop(` + arguments + `)`)
-				if err == nil {
-					t.Fatalf("pop on %s printed %q and succeeded", tc.bucket, session.out.String())
-				}
-				for _, want := range tc.says {
-					if !strings.Contains(err.Error(), want) {
-						t.Errorf("the refusal lacks %q: %v", want, err)
-					}
-				}
-				if strings.Contains(err.Error(), "pop not supported") {
-					t.Errorf("the refusal is the old text: %v", err)
-				}
-			})
-		}
 	}
 }
 

@@ -431,7 +431,7 @@ func scalarString(v interface{}) string {
 		}
 		return fmt.Sprintf("%g", t)
 	default:
-		data, err := json.Marshal(t)
+		data, err := plainJSON(t)
 		if err != nil {
 			return fmt.Sprintf("%v", t)
 		}
@@ -622,10 +622,10 @@ func objectLine(m map[string]interface{}, keys []string) string {
 		if i > 0 {
 			b.WriteString(", ")
 		}
-		kb, _ := json.Marshal(k)
+		kb, _ := plainJSON(k)
 		b.Write(kb)
 		b.WriteString(": ")
-		vb, err := json.Marshal(printableValue(m[k]))
+		vb, err := plainJSON(printableValue(m[k]))
 		if err != nil {
 			vb = []byte(fmt.Sprintf("%q", fmt.Sprintf("%v", m[k])))
 		}
@@ -692,7 +692,7 @@ func jsonLineExtJSONImpl(m map[string]interface{}) string {
 	extJSON, err := bson.MarshalExtJSON(m, false, false)
 	if err != nil {
 		// Fallback to standard JSON if Extended JSON fails
-		data, _ := json.Marshal(m)
+		data, _ := plainJSON(m)
 		return string(data)
 	}
 
@@ -715,10 +715,10 @@ func jsonLineExtJSONImpl(m map[string]interface{}) string {
 		if i > 0 {
 			b.WriteString(", ")
 		}
-		kb, _ := json.Marshal(k)
+		kb, _ := plainJSON(k)
 		b.Write(kb)
 		b.WriteString(": ")
-		vb, err := json.Marshal(parsed[k])
+		vb, err := plainJSON(parsed[k])
 		if err != nil {
 			vb = []byte(fmt.Sprintf("%q", fmt.Sprintf("%v", parsed[k])))
 		}

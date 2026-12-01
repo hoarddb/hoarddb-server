@@ -311,6 +311,11 @@ type StorageConfig struct {
 	BadgerIndexCacheMB  int `yaml:"badger_index_cache_mb" env:"HOARDDB_BADGER_INDEX_CACHE_MB"`
 	BadgerNumCompactors int `yaml:"badger_num_compactors" env:"HOARDDB_BADGER_NUM_COMPACTORS"`
 
+	// DocumentCacheMB is the budget of the decoded document read cache, in megabytes, node-wide
+	// (read-cache spec §5). 0, the default, builds no cache. A value from 1 to 7, or below 0,
+	// stops the server from starting: an entry is capped at 32 KiB and a shard must hold several.
+	DocumentCacheMB int `yaml:"document_cache_mb" env:"HOARDDB_DOCUMENT_CACHE_MB"`
+
 	// BadgerTableSync is how the store makes each new table file (a memtable
 	// flush or a compaction output) durable: "msync", the default, is
 	// Badger's own single sync per table, which on ext4 waits for a journal
@@ -368,11 +373,9 @@ type StorageConfig struct {
 
 type HashRingConfig struct {
 	SeedNodes []string `yaml:"seed_nodes" env:"HOARDDB_SEED_NODES"`
-	// SeedFingerprints is the trust anchor for seed dials: each entry is a
-	// canonical SHA256:<hex> fingerprint (trusted for any seed) or a mapped
-	// host:port=SHA256:<hex> (trusted only for that address). It is required
-	// whenever SeedNodes is set — a seed dial without an anchor would accept
-	// any certificate.
+	// SeedFingerprints is read only by the old replicated mode, which no start reaches. A server
+	// start that sets it is refused (refuseSeedFingerprints): a ring node is started with no peer
+	// key, and a join names the newcomer's key with --key-id. DELETE with the old mode.
 	SeedFingerprints []string `yaml:"seed_fingerprints" env:"HOARDDB_SEED_FINGERPRINTS"`
 }
 
@@ -408,7 +411,10 @@ const DefaultMaxBlobBytes = 16 << 20 // 16 MiB
 // replication wrapper that carries the same payload to a replica (a second
 // copy of the key, the bucket name, the token and the entry fields). A blob
 // larger than MaxFrameLength minus this cannot be written, replicated or read
-// back through a forwarding node in one frame.
+// back through a forwarding node in one frame. This reasoning is the legacy
+// single-engine server's. A ring node ignores MaxBlobBytes and has a tighter
+// bound of its own: a write over 16 MiB less 64 KiB is refused, because a
+// member sends another at most 16 MiB in one message (BUG-0946).
 const BlobFrameReserve = 64 << 10 // 64 KiB
 
 // MaxBlobBytesCeiling is the largest MaxBlobBytes a node accepts: the largest
@@ -426,7 +432,10 @@ const DefaultMaxDocumentBytes = 24 << 20 // 24 MiB
 // carries it to a replica, and the dump window
 // (server/dump.go:maxDumpDocumentBytes) with their envelopes; 30 MiB leaves
 // 2 MiB of the 32 MiB frame for all of them, which
-// TestThirtyMiBDocumentReplicatesDumpsAndRestores measures.
+// TestThirtyMiBDocumentReplicatesDumpsAndRestores measures. That holds for the
+// legacy single-engine server only. A ring node ignores this setting and refuses
+// a document over 16 MiB less 64 KiB (the peer message bound less its envelope),
+// so the ceiling must not be read as what a ring cluster can replicate (BUG-0946).
 const MaxDocumentBytesCeiling = 30 << 20 // 30 MiB
 
 // MinDocumentBytes is the smallest MaxDocumentBytes a node accepts. Below it
@@ -607,6 +616,9 @@ func load(yamlPath string, refuseOldMode bool) (*Config, error) {
 	if env := os.Getenv("HOARDDB_SEED_FINGERPRINTS"); env != "" {
 		cfg.HashRing.SeedFingerprints = strings.Split(env, ",")
 	}
+	if refuseOldMode && len(cfg.HashRing.SeedFingerprints) > 0 {
+		return nil, refuseSeedFingerprints()
+	}
 	// The start-up cluster check (E11) runs on every start, not only when the
 	// node has peers. The defaults pass it, so a single node with no cluster
 	// settings is unaffected, and the join path reuses the same function
@@ -689,6 +701,10 @@ func (c *Config) Validate() error {
 		return err
 	}
 
+	if err := validateDocumentCacheMB(c.Storage.DocumentCacheMB); err != nil {
+		return err
+	}
+
 	if c.Storage.BadgerTableSync != TableSyncStepwise && c.Storage.BadgerTableSync != TableSyncMsync {
 		return fmt.Errorf(`storage.badger_table_sync (HOARDDB_BADGER_TABLE_SYNC) is %q, but it must be %q or %q
        remove it to use the default, %q; set %q only on ext4 or XFS with a journal, where it lowers write tail latency`,
@@ -738,14 +754,6 @@ func (c *Config) Validate() error {
 	// Validate seed nodes and fingerprints
 	if len(c.HashRing.SeedNodes) == 0 {
 		return nil
-	}
-	if len(c.HashRing.SeedFingerprints) == 0 {
-		return fmt.Errorf(`cluster seeds are configured but seed_fingerprints is empty
-       set HOARDDB_SEED_FINGERPRINTS to the SHA256 fingerprint(s) of your
-       seed node(s); each seed prints its fingerprint at startup:
-         grep fingerprint <seed startup log>
-       this is required on every join: without it a peer's certificate
-       cannot be verified and any server could impersonate the cluster`)
 	}
 	for _, entry := range c.HashRing.SeedFingerprints {
 		entry = strings.TrimSpace(entry)
@@ -969,6 +977,7 @@ func applyEnvOverrides(cfg *Config) error {
 	setInt(&cfg.Storage.BadgerBlockCacheMB, "HOARDDB_BADGER_BLOCK_CACHE_MB")
 	setInt(&cfg.Storage.BadgerIndexCacheMB, "HOARDDB_BADGER_INDEX_CACHE_MB")
 	setInt(&cfg.Storage.BadgerNumCompactors, "HOARDDB_BADGER_NUM_COMPACTORS")
+	setInt(&cfg.Storage.DocumentCacheMB, "HOARDDB_DOCUMENT_CACHE_MB")
 	setString(&cfg.Storage.BadgerTableSync, "HOARDDB_BADGER_TABLE_SYNC")
 	setString(&cfg.Storage.WALPreallocate, "HOARDDB_WAL_PREALLOCATE")
 	setInt(&cfg.Storage.MemtableMB, "HOARDDB_MEMTABLE_MB")
@@ -1166,7 +1175,7 @@ func MemtableBatchBytes(memtableMB int) int64 {
 // version, shared by every tls refusal.
 const tlsNotBuiltAdvice = `custom certificates are not available in this version: every node serves the self-signed certificate it generates in <data_dir>/keys/, whatever the tls settings say
        remove the setting (or set HOARDDB_TLS_MODE=auto) to start
-       to verify a node's identity, read the fingerprint from its start-up log and pin it with HOARDDB_SEED_FINGERPRINTS (see "Seed pinning" in the configuration docs)`
+       to verify a node's identity, read the key id from its start-up line and give it to 'join <node>@<host:port> --key-id <key id>'`
 
 // validateTLS refuses tls settings that no code reads. Custom mode
 // is not built, so accepting it, or a certificate path under auto mode, would
@@ -1193,6 +1202,23 @@ func validateTLS(tlsCfg TLSConfig) error {
 		}
 	}
 	return nil
+}
+
+// MinDocumentCacheMB is the smallest document cache budget that is not off: the cache is
+// split into 64 shards and an entry of up to 32 KiB must fit several times in one (read-cache
+// spec §5).
+const MinDocumentCacheMB = 8
+
+// validateDocumentCacheMB refuses a document cache budget from 1 to MinDocumentCacheMB-1 or below
+// zero. Zero is off.
+func validateDocumentCacheMB(budgetMB int) error {
+	if budgetMB == 0 || budgetMB >= MinDocumentCacheMB {
+		return nil
+	}
+	return fmt.Errorf("storage.document_cache_mb is %d, which is not a usable budget. "+
+		"The cache keeps 64 shards and an entry of up to 32 KiB must fit several times in one, so the smallest budget is %d MB. "+
+		"Set storage.document_cache_mb (or HOARDDB_DOCUMENT_CACHE_MB) to 0 to turn the cache off, or to %d or more",
+		budgetMB, MinDocumentCacheMB, MinDocumentCacheMB)
 }
 
 // validateMemtableMB refuses a memtable size outside the supported range. Zero

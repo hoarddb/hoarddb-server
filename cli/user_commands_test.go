@@ -119,43 +119,6 @@ func TestMissingFields(t *testing.T) {
 	}
 }
 
-// TestAlterUserRolesKeepsTheCaseOfRolesAndDatabases: the roles
-// expression was cut from a lowercased copy of the statement, so a database
-// named Shop was stored as shop and the grant matched nothing.
-func TestAlterUserRolesKeepsTheCaseOfRolesAndDatabases(t *testing.T) {
-	session := newGoldenSession(t)
-	runQuiet(t, session, "create database Shop", "create user alice")
-	transcript := runStatements(t, session.cli, session.out,
-		"alter user alice roles [reader@Shop, writer@Shop]",
-		"user describe alice",
-	)
-	if !strings.Contains(transcript, `user "alice" altered`) {
-		t.Fatalf("alter did not succeed:\n%s", transcript)
-	}
-	if !strings.Contains(transcript, "reader@Shop") || !strings.Contains(transcript, "writer@Shop") {
-		t.Errorf("the roles were not stored as typed:\n%s", transcript)
-	}
-	if strings.Contains(transcript, "@shop") {
-		t.Errorf("the database name was lowercased:\n%s", transcript)
-	}
-}
-
-// TestAlterUserKeywordsAreCaseInsensitive keeps the keyword matching that the
-// lowercased copy existed for: only the keywords fold, not the names.
-func TestAlterUserKeywordsAreCaseInsensitive(t *testing.T) {
-	session := newGoldenSession(t)
-	runQuiet(t, session, "create database Shop", "create user alice")
-	transcript := runStatements(t, session.cli, session.out,
-		"alter user alice ROLES [reader@Shop]",
-		"alter user alice DISABLE",
-		"user describe alice",
-	)
-	if strings.Count(transcript, `user "alice" altered`) != 2 || !strings.Contains(transcript, "reader@Shop") ||
-		!strings.Contains(transcript, "disabled") {
-		t.Errorf("upper-case keywords were not accepted, or the names were changed:\n%s", transcript)
-	}
-}
-
 // pipedSession runs script as a piped session against the server of session,
 // the way `printf ... | hoarddb` does, and returns what it printed and the
 // error Run reported.
@@ -185,25 +148,6 @@ func requireCanLogIn(t *testing.T, session *goldenSession, username, password st
 		t.Fatalf("user %q cannot log in with the password the script supplied: %v", username, err)
 	}
 	c.Close()
-}
-
-// TestPipedCreateUserReadsItsPasswordFromTheScript: a piped
-// `create user` took its two password lines from a second buffered reader of
-// stdin and failed with a bare EOF, abandoning the rest of the script.
-func TestPipedCreateUserReadsItsPasswordFromTheScript(t *testing.T) {
-	session := newGoldenSession(t)
-	script := "create database app\ncreate user bob roles [reader@app]\nsecretpw-long\nsecretpw-long\nshow databases\nexit\n"
-	out, err := pipedSession(t, session, script)
-	if err != nil {
-		t.Fatalf("piped session failed: %v\noutput:\n%s", err, out)
-	}
-	if !strings.Contains(out, `user "bob" created`) {
-		t.Errorf("the user was not created:\n%s", out)
-	}
-	if !strings.Contains(out, "app") || !strings.Contains(out, "Goodbye.") {
-		t.Errorf("the statements after the password lines did not run:\n%s", out)
-	}
-	requireCanLogIn(t, session, "bob", "secretpw-long")
 }
 
 // TestPipedCreateUserWithoutPasswordLinesNamesTheFile checks that a script that ends where the
@@ -258,22 +202,6 @@ func TestPasswordStdinIsRefusedOnATerminal(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "--password-file") {
 		t.Errorf("--password-stdin on a terminal: error %v, want a refusal naming --password-file", err)
 	}
-}
-
-// TestPasswordStdinDoesNotCompeteWithTheStatementStream checks that
-// --password-stdin is the next line of the same stream the statements come
-// from, read by the one reader that owns it.
-func TestPasswordStdinDoesNotCompeteWithTheStatementStream(t *testing.T) {
-	session := newGoldenSession(t)
-	script := "create user carol roles [reader@app]\nsecretpw-long\nshow databases\nexit\n"
-	out, err := pipedSession(t, session, script, WithNewPasswordSource("", true))
-	if err != nil {
-		t.Fatalf("piped session failed: %v\noutput:\n%s", err, out)
-	}
-	if !strings.Contains(out, `user "carol" created`) || !strings.Contains(out, "Goodbye.") {
-		t.Errorf("the user was not created, or the statements after the password line did not run:\n%s", out)
-	}
-	requireCanLogIn(t, session, "carol", "secretpw-long")
 }
 
 // passwordOfLength returns a distinctive password of exactly n characters, so

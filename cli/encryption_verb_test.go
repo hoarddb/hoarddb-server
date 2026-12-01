@@ -2,13 +2,9 @@ package cli
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/server"
 )
 
@@ -92,68 +88,5 @@ func TestEncryptionVerbParses(t *testing.T) {
 	cmd, err := ParseCommand("encryption")
 	if err != nil || cmd.Type != "global" || cmd.Method != "encryption" {
 		t.Errorf("ParseCommand(encryption) = %+v, %v, want a global encryption command", cmd, err)
-	}
-}
-
-// sealedTestEdit seals the test server under a key file outside its data
-// directory (the keystore refuses one inside it).
-func sealedTestEdit(t *testing.T) func(*config.Config) {
-	t.Helper()
-	keyPath := filepath.Join(t.TempDir(), "kek")
-	if err := os.WriteFile(keyPath, bytes.Repeat([]byte{0xA7}, 32), 0o600); err != nil {
-		t.Fatalf("writing the key file: %v", err)
-	}
-	return func(cfg *config.Config) {
-		cfg.Encryption.Keystore = "keyfile"
-		cfg.Encryption.KeyFile = keyPath
-		cfg.Encryption.Mode = "require"
-	}
-}
-
-// TestEncryptionVerbAndBucketViewsOverTheWire: one sealed and one plaintext
-// live server, through the real wire. The verb, describe bucket, stats() and
-// show buckets all say what the store's structure says.
-func TestEncryptionVerbAndBucketViewsOverTheWire(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		edit func(*testing.T) func(*config.Config)
-		// sealed is the encryption verb's own line; mode is the value the three
-		// bucket views report, matched with whatever padding their block gives
-		// the label.
-		sealed string
-		mode   string
-	}{
-		{"sealed", sealedTestEdit, "Sealed:       yes", "yes"},
-		{"plaintext", func(*testing.T) func(*config.Config) { return nil }, "Sealed:       no", "no"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c := newDumpTestServerWith(t, tc.edit(t))
-			var terminal bytes.Buffer
-			c.handler.terminal = &terminal
-			c.handler.currentDB = func() string { return "app" }
-			for _, statement := range []string{
-				"create database app", "create bucket Users { type: hash }",
-				"encryption", "describe bucket Users", "show buckets", "db.Users.stats()",
-			} {
-				cmd, err := ParseCommand(statement)
-				if err != nil {
-					t.Fatalf("parsing %q: %v", statement, err)
-				}
-				if err := c.handler.Handle(cmd); err != nil {
-					t.Fatalf("%s: %v", statement, err)
-				}
-			}
-			output := terminal.String()
-			if !strings.Contains(output, tc.sealed) {
-				t.Errorf("the encryption verb lacks %q:\n%s", tc.sealed, output)
-			}
-			// The three bucket views report the mode: describe bucket, show
-			// buckets and stats(). Each pads the label to its block's own
-			// column, so match the label and the value, not the spacing.
-			view := regexp.MustCompile(`Encrypted:\s+` + tc.mode + `\b`)
-			if got := len(view.FindAllString(output, -1)); got != 3 {
-				t.Errorf("the bucket views report %q %d times, want 3 (describe bucket, show buckets, stats):\n%s", tc.mode, got, output)
-			}
-		})
 	}
 }

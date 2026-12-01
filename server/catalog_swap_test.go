@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/storage/kvfault"
 )
@@ -38,7 +39,13 @@ var idleBucketShapes = []catalogGCShape{catalogGCShapes[0], catalogGCShapes[len(
 // read so that what is read is what stays live.
 func idleBucketDelta(t *testing.T, shape catalogGCShape) (objectsPerBucket, scannablePerBucket float64) {
 	t.Helper()
-	s := newTestServer(t)
+	return idleBucketDeltaWith(t, shape, nil)
+}
+
+// idleBucketDeltaWith is idleBucketDelta on a server whose config edit has changed.
+func idleBucketDeltaWith(t *testing.T, shape catalogGCShape, edit func(*config.Config)) (objectsPerBucket, scannablePerBucket float64) {
+	t.Helper()
+	s := newTestServerWith(t, edit)
 	if created, err := s.CreateDatabase(catalogGCDatabase); err != nil || !created.Success {
 		t.Fatalf("creating database %q: %+v, %v", catalogGCDatabase, created, err)
 	}
@@ -75,6 +82,23 @@ func TestIdleBucketsAddNoGCTracedObjects(t *testing.T) {
 		t.Run(shape.name, func(t *testing.T) {
 			if objects, _ := idleBucketDelta(t, shape); objects >= 0.1 {
 				t.Errorf("an idle %s bucket adds %.4f heap objects the collector traces; the limit is 0.1", shape.name, objects)
+			}
+		})
+	}
+}
+
+// TestIdleBucketsAddNoGCTracedObjectsWithTheDocumentCacheOn is the same gate on a server
+// configured with a document cache budget (read-cache spec §6): the cache is one per node and
+// adds nothing a bucket count multiplies.
+func TestIdleBucketsAddNoGCTracedObjectsWithTheDocumentCacheOn(t *testing.T) {
+	if testing.Short() {
+		t.Skip("creates 21,000 buckets per shape; skipped under -short")
+	}
+	for _, shape := range idleBucketShapes {
+		t.Run(shape.name, func(t *testing.T) {
+			objects, _ := idleBucketDeltaWith(t, shape, func(cfg *config.Config) { cfg.Storage.DocumentCacheMB = 8 })
+			if objects >= 0.1 {
+				t.Errorf("an idle %s bucket adds %.4f heap objects the collector traces with the document cache on; the limit is 0.1", shape.name, objects)
 			}
 		})
 	}

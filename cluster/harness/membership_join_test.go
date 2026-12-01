@@ -86,25 +86,73 @@ func TestAWitnessJoinIsActiveAtOnceAndVotes(t *testing.T) {
 	}
 }
 
-// TestJoinIsRefusedWhileADatabaseExists (J1). [BREAK: skip the database check in joinOnLeader].
-func TestJoinIsRefusedWhileADatabaseExists(t *testing.T) {
+// TestAJoinOnAClusterWithAnRF1DatabaseIsRefusedAndNamesIt (owner ruling 2026-11-23): at
+// replication factor 1 a slot that moves to a joiner never opens on it (the RF 1 handoff note of
+// the join-with-data plan), so a join is refused while any database keeps one copy, naming each
+// such database and the fix, and nothing is registered. The refusal is not J1: it stays when J1
+// is lifted.
+// [BREAK: delete the RF 1 check in Node.runJoin]
+func TestAJoinOnAClusterWithAnRF1DatabaseIsRefusedAndNamesIt(t *testing.T) {
 	c := joinCluster(t, 1, 1, nil)
-	if _, err := c.Node("n1").CreateDatabaseRF(proofCtx(t), "app", 1); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"app", "logs"} {
+		if _, err := c.Node("n1").CreateDatabaseRF(proofCtx(t), name, 1); err != nil {
+			t.Fatal(err)
+		}
 	}
 	joiner := c.OpenJoiner()
 	_, err := joinAt(t, c, "n1", joiner, false)
 	var refusal *cluster.Error
 	if !errors.As(err, &refusal) || refusal.Code != cluster.CodeInvalidArgument {
-		t.Fatalf("a join with data present: %v", err)
+		t.Fatalf("a join with RF 1 databases present: %v", err)
 	}
-	for _, text := range []string{`database "app"`, "does not seed a joining node", "'create database app'"} {
+	for _, text := range []string{`"app"`, `"logs"`, "replication factor 1", "Nothing was changed", "'alter database app { replication_factor: 2 }'", "then run the join again", "later build"} {
 		if !strings.Contains(refusal.Message, text) {
-			t.Errorf("J1 text lacks %q:\n%s", text, refusal.Message)
+			t.Errorf("the RF 1 refusal lacks %q:\n%s", text, refusal.Message)
 		}
+	}
+	// The advice names the statement as the fix; whether this build has it is one separate
+	// sentence (wire.alterDatabaseNotYet), which the build that makes alter database available deletes.
+	if strings.Contains(refusal.Message, "(this one does not yet)") {
+		t.Errorf("the RF 1 refusal still hedges the fix inside its advice:\n%s", refusal.Message)
 	}
 	if _, ok := memberOf(c.Node("n1").State(), joiner); ok {
 		t.Fatal("the refused join registered the node")
+	}
+}
+
+// TestTheRF1RefusalDoesNotApplyToAWitnessJoin (owner ruling 2026-11-23): a witness holds no
+// documents and moves no slots, so a database at replication factor 1 does not refuse it: it is
+// admitted and active at once. A data-member join on the same cluster gets the RF 1 refusal and
+// registers nothing. [BREAK: apply the RF 1 check to a witness join too]
+func TestTheRF1RefusalDoesNotApplyToAWitnessJoin(t *testing.T) {
+	c := joinCluster(t, 1, 2, func(o *harness.Options) { o.Witnesses = []string{"n2"} })
+	if _, err := c.Node("n1").CreateDatabaseRF(proofCtx(t), "app", 1); err != nil {
+		t.Fatal(err)
+	}
+	witness, member := c.OpenJoiner(), c.OpenJoiner()
+	got, err := joinAt(t, c, "n1", witness, true)
+	if err != nil {
+		t.Fatalf("a witness join with an RF 1 database present: %v, want it admitted", err)
+	}
+	if !strings.Contains(got.Result, "as a witness") {
+		t.Fatalf("the witness join answered %q", got.Result)
+	}
+	var row cluster.Member
+	var ok bool
+	c.Await("the witness to be active on n1", 15*time.Second, func() bool {
+		row, ok = memberOf(c.Node("n1").State(), witness)
+		return ok && row.State == cluster.MemberActive
+	})
+	if !ok || !row.Witness || row.State != cluster.MemberActive {
+		t.Fatalf("after its join the witness is %+v (registered %v), want an active witness", row, ok)
+	}
+	_, err = joinAt(t, c, "n1", member, false)
+	var refusal *cluster.Error
+	if !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "replication factor 1") {
+		t.Fatalf("a data-member join with an RF 1 database present: %v, want the RF 1 refusal", err)
+	}
+	if _, registered := memberOf(c.Node("n1").State(), member); registered {
+		t.Fatal("the refused data-member join registered the node")
 	}
 }
 
@@ -127,7 +175,7 @@ func TestAJoinOfAKnownIdAtAnotherAddressIsConflict(t *testing.T) {
 	c := joinCluster(t, 1, 1, nil)
 	joiner := c.OpenJoiner()
 	mustJoin(t, c, "n1", joiner)
-	_, err := c.Membership("n1").Join(askCtx(t), joiner, "127.0.0.1:1", false)
+	_, err := c.Membership("n1").Join(askCtx(t), joiner, "127.0.0.1:1", c.KeyID(joiner), false)
 	var refusal *cluster.Error
 	if !errors.As(err, &refusal) || refusal.Code != cluster.CodeConflict || !strings.Contains(refusal.Message, "replace-node "+joiner) {
 		t.Fatalf("a join of a known id at another address: %v", err)

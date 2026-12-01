@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"sync/atomic"
 
@@ -183,86 +182,24 @@ func (w FieldWrite) saveFieldState(stateKey []byte, state FieldInstanceState, ex
 }
 
 // FieldPush appends element to a fifo or lifo instance and returns the
-// position it took. The cursor arithmetic is QueueStore.pushEntries' on the
-// instance state: cursors merge forward and never move backwards.
+// position it took: the one-element case of FieldPushMany.
 func FieldPush(w FieldWrite, ref FieldRef, element []byte) (uint64, error) {
-	callReclaimVerbHook("field push")
-	if ref.Engine != FieldFIFO && ref.Engine != FieldLIFO {
-		return 0, wrongEngine("push without a priority", ref)
-	}
-	prefix := ref.StorePrefix()
-	stateKey := FieldStateKey(prefix)
-	state, existed, err := loadFieldState(w.Snap, stateKey)
-	if err != nil {
-		return 0, err
-	}
-	position := state.Next
-	key := FieldElementKey(prefix, storage.NSQueue, PositionRemainder(position))
-	if err := w.Batch.Set(key, element); err != nil {
-		return 0, fmt.Errorf("writing a field-store element of %d bytes at position %d: %w", len(element), position, err)
-	}
-	state.Next = max(state.Next, position+1)
-	state.Tail = max(state.Tail, position)
-	state.Count++
-	w.State.LogicalBytes += int64(len(key) + len(element))
-	return position, w.saveFieldState(stateKey, state, existed)
+	return FieldPushMany(w, ref, [][]byte{element})
 }
 
 // FieldHeapPush stores element at (priority, entryID). An element already
 // stored there is overwritten and the count does not grow, as a heap
 // bucket's putElements does, so a redelivered push does not grow the
-// instance.
+// instance. It is the one-element case of FieldHeapPushMany.
 func FieldHeapPush(w FieldWrite, ref FieldRef, priority int64, entryID string, element []byte) error {
-	callReclaimVerbHook("field heap push")
-	if ref.Engine != FieldHeap {
-		return wrongEngine("push with a priority", ref)
-	}
-	// Refused for a field as for a heap bucket (store/heap.go:preparePush):
-	// one priority range for every heap.
-	if priority == math.MinInt64 {
-		return fmt.Errorf("priority must be in range [%d, %d], got %d", math.MinInt64+1, math.MaxInt64, priority)
-	}
-	remainder, err := HeapRemainder(priority, entryID)
-	if err != nil {
-		return err
-	}
-	return w.putElement(ref, FieldElementKey(ref.StorePrefix(), storage.NSQueue, remainder), element)
+	return FieldHeapPushMany(w, ref, []HeapElement{{Priority: priority, EntryID: entryID, Element: element}})
 }
 
 // FieldPut upserts element under elementKey in a hash or btree instance; the
-// count grows only when the key was absent.
+// count grows only when the key was absent. It is the one-element case of
+// FieldPutMany.
 func FieldPut(w FieldWrite, ref FieldRef, elementKey string, element []byte) error {
-	if ref.Engine.ordered() || ref.Engine == FieldBlob {
-		return wrongEngine("put", ref)
-	}
-	remainder, err := KeyedRemainder(elementKey)
-	if err != nil {
-		return err
-	}
-	return w.putElement(ref, FieldElementKey(ref.StorePrefix(), storage.NSDocuments, remainder), element)
-}
-
-// putElement writes key → element as an upsert and maintains the count.
-func (w FieldWrite) putElement(ref FieldRef, key, element []byte) error {
-	stateKey := FieldStateKey(ref.StorePrefix())
-	state, existed, err := loadFieldState(w.Snap, stateKey)
-	if err != nil {
-		return err
-	}
-	previous, err := w.Snap.Get(key)
-	switch {
-	case errors.Is(err, storage.ErrKeyNotFound):
-		state.Count++
-		w.State.LogicalBytes += int64(len(key) + len(element))
-	case err != nil:
-		return fmt.Errorf("reading field-store element: %w", err)
-	default:
-		w.State.LogicalBytes += int64(len(element) - len(previous))
-	}
-	if err := w.Batch.Set(key, element); err != nil {
-		return fmt.Errorf("writing field-store element: %w", err)
-	}
-	return w.saveFieldState(stateKey, state, existed)
+	return FieldPutMany(w, ref, []KeyedElement{{Key: elementKey, Element: element}})
 }
 
 // FieldDelete removes elementKey from a hash or btree instance and reports

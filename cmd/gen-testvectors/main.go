@@ -2,10 +2,11 @@
 // frozen wire vectors every hoardDB driver is built against
 // (clients/handbook/testing.md section 1; the driver-go-build record Step 1).
 //
-// It drives real servers — one in this process, and a three-node cluster of
-// processes built from this commit — with the server's own request types and
-// its own BSON encoder, and records what they answer. The output is protocol
-// data, licensed Apache-2.0 under clients/; this program imports server
+// It builds the ring vectors with the server's own encoders and checks them
+// against its decoders, and it drives a ring-mode server in this process for the
+// AUTH and PING exchanges and the connection-level refusals. It sends no opcode
+// of the retired single-engine protocol, which a ring node refuses
+// (legacyOpcodeRefusal). The output is protocol data, licensed Apache-2.0 under clients/; this program imports server
 // types and stays in the server's tree.
 //
 //	go run ./cmd/gen-testvectors -out ../clients/testdata/driver-vectors
@@ -16,6 +17,10 @@
 // -trust-out and -trust-check do the same for the known_servers trust corpus,
 // clients/testdata/trust-vectors/v1.json (trustcorpus.go), which needs no
 // server either.
+// -routing-out and -routing-check do the same for the ring routing vectors,
+// clients/testdata/driver-vectors/ring-routing.json (routing_vectors.go), the
+// placements and frame plans the three drivers are held to; they need no server
+// either and leave v1.json alone.
 package main
 
 import (
@@ -49,24 +54,29 @@ func run(args []string, stdout, stderr io.Writer) error {
 	bsonCheckPath := flags.String("bson-check", "", "regenerate the BSON codec corpus in memory and compare with this committed file instead of writing")
 	trustOutDir := flags.String("trust-out", "", "directory to write the known_servers trust corpus "+trustCorpusFileName+" into (clients/testdata/trust-vectors); needs no server")
 	trustCheckPath := flags.String("trust-check", "", "regenerate the known_servers trust corpus in memory and compare with this committed file instead of writing")
+	routingOutDir := flags.String("routing-out", "", "directory to write the ring routing vectors "+routingVectorsFileName+" into (clients/testdata/driver-vectors); needs no server")
+	routingCheckPath := flags.String("routing-check", "", "regenerate the ring routing vectors in memory and compare with this committed file instead of writing")
 	keepGoing := flags.Bool("keep-going", false, "capture every exchange and report every failure, instead of stopping at the first")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	modes := 0
-	for _, given := range []string{*outDir, *checkPath, *bsonOutDir, *bsonCheckPath, *trustOutDir, *trustCheckPath} {
+	for _, given := range []string{*outDir, *checkPath, *bsonOutDir, *bsonCheckPath, *trustOutDir, *trustCheckPath, *routingOutDir, *routingCheckPath} {
 		if given != "" {
 			modes++
 		}
 	}
 	if modes > 1 {
-		return fmt.Errorf("give exactly one of -out, -check, -bson-out, -bson-check, -trust-out or -trust-check")
+		return fmt.Errorf("give exactly one of -out, -check, -bson-out, -bson-check, -trust-out, -trust-check, -routing-out or -routing-check")
 	}
 	if *bsonOutDir != "" || *bsonCheckPath != "" {
 		return runBSONCorpus(*bsonOutDir, *bsonCheckPath, stdout)
 	}
 	if *trustOutDir != "" || *trustCheckPath != "" {
 		return runTrustCorpus(*trustOutDir, *trustCheckPath, stdout)
+	}
+	if *routingOutDir != "" || *routingCheckPath != "" {
+		return runRoutingVectors(*routingOutDir, *routingCheckPath, stdout)
 	}
 	if (*outDir == "") == (*checkPath == "") {
 		return fmt.Errorf("give exactly one of -out <dir> or -check <file>")
@@ -100,7 +110,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if err := checkConsumeConstants(*checkPath); err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(stdout, "%s and %s match the server\n", *checkPath, constantsFileName)
+		if err := checkServerLimits(*checkPath); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(stdout, "%s, %s and %s match the server\n", *checkPath, constantsFileName, serverLimitsFileName)
 		return err
 	}
 
@@ -115,7 +128,11 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "wrote %s (%d bytes) and %s\n", target, len(generated), constants)
+	limits, err := writeServerLimits(*outDir)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "wrote %s (%d bytes), %s and %s\n", target, len(generated), constants, limits)
 	return err
 }
 

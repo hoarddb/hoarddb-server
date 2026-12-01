@@ -17,3 +17,10 @@ func (c *Cluster) TruncateLogBelow(id string, seq uint64) error {
 	}
 	return nil
 }
+
+// OversizeNextRecord makes the next record appended to a node's log read back over the 16 MiB
+// one member can send another, and stay so on every later read: the state an old oversize record
+// leaves (BUG-0946), which no write reaches now that the owner refuses one. The write itself
+// applies and is acknowledged as an ordinary one; only the replication stream and catch-up that
+// read the log see the oversize record.
+func (c *Cluster) OversizeNextRecord(id string) { c.members[id].disk.padNext.Store(true) }

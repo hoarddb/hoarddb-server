@@ -75,6 +75,9 @@ var u70Legacy = map[wire.RingClass][]transport.Opcode{
 	wire.RingClassSeedingStatus: {transport.OpListNodes},
 	wire.RingClassSeedingRetry:  {transport.OpMigrate},
 	wire.RingClassSeedingForget: {transport.OpMigrate},
+	// alter_database is a cluster operation: a raise spends every member's disk, so it is the
+	// legacy migrate's rule, cluster-manager on every database (owner ruling 2026-11-23).
+	wire.RingClassAlterDatabase: {transport.OpMigrate},
 	wire.RingClassCreateUser:    {transport.OpUserCreate},
 	wire.RingClassAlterUser:     {transport.OpUserAlter},
 	wire.RingClassDropUser:      {transport.OpUserDrop},
@@ -115,7 +118,7 @@ func TestU70EveryRingClassNeedsWhatItsLegacyOpcodesNeed(t *testing.T) {
 			}
 			continue
 		}
-		if c6IsMembershipClass(class) || class == wire.RingClassSeedingStatus || class == wire.RingClassSeedingRetry || class == wire.RingClassSeedingForget {
+		if c6IsMembershipClass(class) || class == wire.RingClassSeedingStatus || class == wire.RingClassSeedingRetry || class == wire.RingClassSeedingForget || class == wire.RingClassAlterDatabase {
 			for _, op := range legacy {
 				if rule := opRules[op]; rule.Action != ActionClusterAdmin || rule.Scope != ScopeNone {
 					t.Errorf("class 0x%02x stands for %s, now ruled %+v: the unscoped cluster authorization must follow it", class, op, rule)
@@ -355,7 +358,7 @@ func TestC6MembershipClassBytesAreNotOpcodes(t *testing.T) {
 // database or not, and a denial is audited as a missing cluster-manager grant].
 func TestT6SeedingClassesNeedTheClusterManagerRole(t *testing.T) {
 	authz := newTestServer(t).RingAuthorizer()
-	classes := []wire.RingClass{wire.RingClassSeedingStatus, wire.RingClassSeedingRetry, wire.RingClassSeedingForget}
+	classes := []wire.RingClass{wire.RingClassSeedingStatus, wire.RingClassSeedingRetry, wire.RingClassSeedingForget, wire.RingClassAlterDatabase}
 	cases := []struct {
 		name  string
 		ctx   context.Context

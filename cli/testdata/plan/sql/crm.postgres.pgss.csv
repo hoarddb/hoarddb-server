@@ -1,0 +1,20 @@
+calls,query
+5000,SELECT * FROM contacts WHERE account_id = $1 ORDER BY last_name
+3000,SELECT * FROM contacts WHERE account_id = $1 AND last_name ILIKE $2 ORDER BY last_name
+2500,SELECT * FROM contacts WHERE account_id = $1 AND email ILIKE $2 ORDER BY email
+1500,SELECT * FROM contacts WHERE account_id = $1 AND city = $2 ORDER BY city
+800,SELECT * FROM contacts WHERE account_id = $1 AND phone LIKE $2 ORDER BY created_at DESC
+1200,"SELECT * FROM contacts WHERE account_id = $1 AND first_name ILIKE $2 AND last_name ILIKE $3
+  ORDER BY last_name, first_name"
+8000,"SELECT a.id, a.name FROM accounts a JOIN account_grants g ON g.account_id = a.id
+ WHERE g.group_id IN (SELECT group_id FROM group_members WHERE user_id = $1)"
+50000,SELECT * FROM activities WHERE contact_id = $1 ORDER BY happened_at DESC LIMIT $2
+22000,SELECT * FROM contacts WHERE id = $1
+4000,SELECT * FROM deals WHERE id = $1
+3000,SELECT * FROM deal_lines WHERE deal_id = $1 ORDER BY line_no
+9000,"INSERT INTO activities (contact_id, kind, note, happened_at) VALUES ($1, $2, $3, $4)"
+12000,BEGIN
+12000,COMMIT
+700,SET application_name = $1
+150,<insufficient privilege>
+2,"SELECT * FROM contacts WHERE email = 'canary.mail.7731@example.test' AND last_name = 'Neil' AND id = 9921"

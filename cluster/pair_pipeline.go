@@ -74,18 +74,40 @@ func (pl *Pipeline) Epoch() uint64 {
 	return pl.e.pending[len(pl.e.pending)-1].Pos.Epoch
 }
 
-// Conflicts reports whether a pending write may change what a write of the document with hash doc
-// and the dedupe key with hash dedupe would read. A pending write with no document key
-// conflicts with everything.
-func (pl *Pipeline) Conflicts(doc, dedupe uint64) bool {
+// PendingOverlap is how a new write relates to the pending writes of its pair.
+type PendingOverlap uint8
+
+const (
+	// OverlapNone: no pending write changes what the new write's first section reads.
+	OverlapNone PendingOverlap = iota
+	// OverlapDocument: a pending write changes the new write's document, and none overlaps it
+	// in a way that needs the list to drain. The new write may be decided on the pending state.
+	OverlapDocument
+	// OverlapAll: the new write must wait for the list to drain. A pending write is not one
+	// document, or the new write is not, or a pending write has the new write's dedupe key.
+	OverlapAll
+)
+
+// Overlap reports how a write of the document with hash doc and the dedupe key with hash
+// dedupe relates to the pending writes. A zero document key, pending or new, overlaps
+// everything; so does an equal dedupe key, because the dedupe entry of a pending write is
+// read from the committed store only.
+func (pl *Pipeline) Overlap(doc, dedupe uint64) PendingOverlap {
+	overlap := OverlapNone
 	for i := range pl.e.pending {
 		w := &pl.e.pending[i]
-		if w.DocKey == 0 || doc == 0 || w.DocKey == doc || w.DedupeKey == dedupe {
-			return true
+		if w.DocKey == 0 || doc == 0 || w.DedupeKey == dedupe {
+			return OverlapAll
+		}
+		if w.DocKey == doc {
+			overlap = OverlapDocument
 		}
 	}
-	return false
+	return overlap
 }
+
+// At is pending write i, oldest first. The pointer is valid until the next Push or PopHead.
+func (pl *Pipeline) At(i int) *PendingWrite { return &pl.e.pending[i] }
 
 // WaitTurn blocks, with the lock held and released while it waits, until a new write may be
 // appended: no drain caller is entitled to run first, none is waiting on a list that still
@@ -101,7 +123,7 @@ func (pl *Pipeline) WaitTurn(max int) bool {
 }
 
 // Drain blocks like the entry of With does: until the list is empty and this caller holds a
-// turn. A write whose first section cannot overlap the pending ones calls it, then decides
+// turn. A write whose first section cannot be decided over the pending ones calls it, then decides
 // again from the start, because the lock was released while it waited. It returns false when
 // the entry was dropped meanwhile.
 func (pl *Pipeline) Drain() bool {

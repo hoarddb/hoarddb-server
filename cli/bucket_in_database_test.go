@@ -213,6 +213,8 @@ func TestPrintedDescribeHintParses(t *testing.T) {
 				// Format verbs fill in as the bucket first, then the database.
 				statement := strings.Replace(match[1], "%s", "Post", 1)
 				statement = strings.Replace(statement, "%s", "app", 1)
+				// A static text names the bucket and database as placeholders (ringgrammar.go, BUG-0944).
+				statement = strings.NewReplacer("<bucket>", "Post", "<db>", "app").Replace(statement)
 				cmd, err := ParseCommand(statement)
 				if err != nil {
 					t.Errorf("%s prints %q, which does not parse: %v", file, match[1], err)

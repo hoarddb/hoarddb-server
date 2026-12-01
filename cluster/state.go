@@ -3,6 +3,7 @@ package cluster
 import (
 	"bytes"
 	"cmp"
+	"crypto/ed25519"
 	"encoding/binary"
 	"fmt"
 	"slices"
@@ -65,6 +66,16 @@ type ClusterState struct {
 	// UserRequests are the request ids of the last authrules.RequestListSize applied user
 	// commands, oldest first, each with the state_seq that applied it. Shared by clone like Users.
 	UserRequests []UserRequest
+	// Genesis is the genesis record BOOTSTRAP committed, in the canonical bytes the anchor signed,
+	// and GenesisSig is the anchor's signature over it (replication admission spec 4.4). Both are
+	// set once and never changed. Empty only in a state no BOOTSTRAP built.
+	Genesis    []byte
+	GenesisSig []byte
+	// Ledger is every change to the members' keys and to the voters since the genesis record, in
+	// committed order, each with the signatures that authorised it. With Genesis it is what a
+	// joiner replays (TrustLedger). It grows by one entry per admission, voter change or removal,
+	// never per bucket. Shared by clone like Users: an applier appends to a copy.
+	Ledger []LedgerEntry
 }
 
 // Member is one row of ClusterState.members.
@@ -84,6 +95,11 @@ type Member struct {
 	// BOOTSTRAP, or the joining commit of a replace). A join retried after a lost reply is answered
 	// from it, so the same position comes back across a leader change.
 	JoinedStateSeq int64
+	// PublicKey is the member's own ed25519 key: the key a peer's connection must have
+	// authenticated with to speak as this member (replication admission spec 3.2). BOOTSTRAP and
+	// every admission set it; it is empty only in a state built by hand, and a member with no
+	// committed key can open no connection.
+	PublicKey []byte
 }
 
 // DriverAddr is the address a driver connects to: the client address the member published, or
@@ -192,8 +208,8 @@ func compareBitmaps(a, b SeedBitmap) int {
 // EncodeClusterState writes the canonical document: one fixed field order,
 // every array sorted (members and voters by id, databases by name, bitmaps by
 // node then database id), so one logical state is one byte string. It refuses
-// a duplicate row, a member state outside the five, and a bitmap that is not
-// 1024 bytes, with INVALID_ARGUMENT.
+// a duplicate row, a member state outside the six, a removed member in a cluster whose version
+// does not carry that state, and a bitmap that is not 1024 bytes, with INVALID_ARGUMENT.
 func EncodeClusterState(st ClusterState) ([]byte, error) {
 	// The decoder of every build refuses 0, so a state no BOOTSTRAP has set is not written: a
 	// snapshot of it would stop every node that restores it.
@@ -220,6 +236,11 @@ func EncodeClusterState(st ClusterState) ([]byte, error) {
 			return nil, stateRefusal("member %q appears twice in the cluster state: a member id is unique", m.ID)
 		}
 		if _, err := DecodeMemberState(byte(m.State)); err != nil {
+			return nil, fmt.Errorf("member %q: %w", m.ID, err)
+		}
+		// The writer's half of the version gate: a state an older build could be handed never
+		// holds a member state that build cannot decode.
+		if err := memberStateNeedsVersion(m.State, st.ClusterVersion); err != nil {
 			return nil, fmt.Errorf("member %q: %w", m.ID, err)
 		}
 		if err := checkMemberRow(m); err != nil {
@@ -260,6 +281,8 @@ func checkMemberRow(m Member) error {
 		return stateRefusal("member %q has a client address of %d bytes and at most %d are kept (a host name of at most %d characters, a colon and the port)", m.ID, len(m.ClientAddr), MaxClientAddrBytes, MaxClientAddrBytes-6)
 	case m.Suffrage != "voter" && m.Suffrage != "nonvoter":
 		return stateRefusal("member %q has suffrage %q: it is \"voter\" or \"nonvoter\", the words SET_VOTERS writes", m.ID, m.Suffrage)
+	case len(m.PublicKey) != 0 && len(m.PublicKey) != trustKeyBytes:
+		return stateRefusal("member %q has a public key of %d bytes: a node key is an ed25519 key of %d bytes", m.ID, len(m.PublicKey), trustKeyBytes)
 	}
 	return nil
 }
@@ -299,6 +322,10 @@ func encodeClusterStateInGivenOrder(st ClusterState) []byte {
 		row = bsoncore.AppendBooleanElement(row, "witness", m.Witness)
 		row = bsoncore.AppendInt64Element(row, "joined_epoch", m.JoinedEpoch)
 		row = bsoncore.AppendInt64Element(row, "joined_state_seq", m.JoinedStateSeq)
+		if len(m.PublicKey) != 0 {
+			// Written only when set, like client_addr: every row a command writes has one.
+			row = bsoncore.AppendBinaryElement(row, "public_key", bsontype.BinaryGeneric, m.PublicKey)
+		}
 		members[i] = bsoncore.AppendDocumentElement(nil, strconv.Itoa(i), bsoncore.BuildDocument(nil, row))
 	}
 	body = bsoncore.AppendArrayElement(body, "members", bsoncore.BuildDocument(nil, bytes.Join(members, nil)))
@@ -337,6 +364,12 @@ func encodeClusterStateInGivenOrder(st ClusterState) []byte {
 	settings = bsoncore.AppendInt32Element(settings, "probe_failures", s.ProbeFailures)
 	body = bsoncore.AppendDocumentElement(body, "settings", bsoncore.BuildDocument(nil, settings))
 	body = appendUsers(body, st.Users, st.PepperKID, st.UserDropSeq, st.UserRequests)
+	if len(st.Genesis) != 0 {
+		// The trust chain, written together or not at all: a state BOOTSTRAP built always has it.
+		body = bsoncore.AppendBinaryElement(body, "genesis", bsontype.BinaryGeneric, st.Genesis)
+		body = bsoncore.AppendBinaryElement(body, "genesis_sig", bsontype.BinaryGeneric, st.GenesisSig)
+		body = bsoncore.AppendArrayElement(body, "ledger", appendLedgerEntries(st.Ledger))
+	}
 
 	return bsoncore.BuildDocument(nil, body)
 }
@@ -521,12 +554,12 @@ func (f *stateFields) rows(key string, rowType bsontype.Type, read func(i int, r
 }
 
 func decodeStateWord(word string) (MemberState, error) {
-	for s := MemberJoining; s <= MemberDead; s++ {
+	for s := MemberJoining; s <= MemberRemoved; s++ {
 		if s.String() == word {
 			return s, nil
 		}
 	}
-	return 0, differs(stateRefusal("member state %q is not a state: use joining, active, down, leaving or dead", word),
+	return 0, differs(stateRefusal("member state %q is not a state: use joining, active, down, leaving, dead or removed", word),
 		"holds the value %q for member state, which this build does not accept", word)
 }
 
@@ -652,10 +685,42 @@ func DecodeClusterState(raw []byte) (ClusterState, error) {
 	if err := decodeUsers(top, &st); err != nil {
 		return st, err
 	}
+	if err := decodeTrust(top, &st); err != nil {
+		return st, err
+	}
 	if err := top.finish(); err != nil {
 		return st, err
 	}
 	return st, nil
+}
+
+// decodeTrust reads the trust chain when the state carries one: genesis, genesis_sig and ledger,
+// together. It checks shapes, as the rest of the decoder does; the signatures were verified by
+// the appliers that wrote the fields, and a joiner verifies them again in its replay.
+func decodeTrust(top *stateFields, st *ClusterState) error {
+	if top.pos >= len(top.elems) || top.elems[top.pos].Key() != "genesis" {
+		return nil
+	}
+	var err error
+	if st.Genesis, err = top.bytes("genesis"); err != nil {
+		return err
+	}
+	if len(st.Genesis) == 0 {
+		return stateRefusal("cluster state field \"genesis\" is empty: it is written only when the state holds a genesis record")
+	}
+	if st.GenesisSig, err = top.binary("genesis_sig", ed25519.SignatureSize); err != nil {
+		return err
+	}
+	st.Ledger, err = top.ledger("ledger")
+	return err
+}
+
+// optPublicKey reads public_key when the next field is that one; it is written only when set.
+func (f *stateFields) optPublicKey() ([]byte, error) {
+	if f.pos >= len(f.elems) || f.elems[f.pos].Key() != "public_key" {
+		return nil, nil
+	}
+	return f.binary("public_key", trustKeyBytes)
 }
 
 // decodeClusterVersion reads the cluster_version field: 1 to 255, since a state that is written
@@ -706,6 +771,9 @@ func decodeStateMember(raw []byte) (Member, error) {
 		return m, err
 	}
 	if m.JoinedStateSeq, err = f.int64("joined_state_seq"); err != nil {
+		return m, err
+	}
+	if m.PublicKey, err = f.optPublicKey(); err != nil {
 		return m, err
 	}
 	if err := checkMemberRow(m); err != nil {

@@ -52,6 +52,10 @@ type ClusterConfig struct {
 	Advertise string `yaml:"advertise" env:"HOARDDB_CLUSTER_ADVERTISE"`
 	// Witness joins the node as a witness: it votes and stores no data.
 	Witness bool `yaml:"witness" env:"HOARDDB_CLUSTER_WITNESS"`
+	// Identity is --cluster-identity: the key id of the anchor of the cluster this node may join,
+	// SHA256:<64 hex>, which every member prints on its start-up line. Empty, a node that waits to
+	// be joined joins the first cluster that admits it and refuses any other from then on.
+	Identity string `yaml:"identity" env:"HOARDDB_CLUSTER_IDENTITY"`
 	// AllowMembership is the operator lock on join, promote, leave, remove-node and
 	// replace-node. Unset means true in cluster mode: a membership statement works with the
 	// keys the five-minute page already sets. False refuses every membership statement on this
@@ -377,7 +381,7 @@ func (c *Config) validateClusterMode() error {
 	}
 	if strings.Contains(c.Server.NodeID, ":") {
 		return fmt.Errorf( //nolint:staticcheck // ST1005: the text names the key and the fix, and ends in a full stop like the other start-up refusals
-			"server.node_id is %q, which contains a colon: in cluster mode seed_fingerprints reads a key with a colon as an address, not a node id. "+
+			"server.node_id is %q, which contains a colon: in cluster mode a seed entry reads a name with a colon as an address, not a node id. "+
 				"Set 'server.node_id: <name without a colon>' in the configuration file, or HOARDDB_NODE_ID=<name>, then restart this node.",
 			c.Server.NodeID)
 	}
@@ -567,7 +571,7 @@ func (c *Config) RefuseOldReplicatedMode() error {
 		"%s selects the old replicated mode, which is no longer supported. "+
 			"To run a cluster, start the ring instead: set %s=true; the first node lists nobody (or only itself) in HOARDDB_SEED_NODES, "+
 			"and each later node lists the nodes already in the cluster as <node-id>@<host:port>; "+
-			"HOARDDB_SEED_FINGERPRINTS holds one <node-id>=SHA256:<64 hex> entry per node listed, which that node prints at its start "+
+			"then run 'join <node-id>@<host:port> --key-id <key id>' on a member for each later node, with the key id that node prints at its start "+
 			"(see the Cluster mode section of the configuration page of the user docs). "+
 			"In the ring a database gets its copies from 'create database <name> { replication_factor: N }', not from HOARDDB_REPLICATION_FACTOR. "+
 			"The ring does not read the data the old mode wrote: it opens <data dir>/ring and leaves the old files alone, "+

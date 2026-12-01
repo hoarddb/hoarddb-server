@@ -2,6 +2,9 @@ package cli
 
 import (
 	"context"
+	"fmt"
+
+	"github.com/hoarddb/hoarddb-bson/bson"
 
 	"github.com/hoarddb/hoarddb-server/ringclient"
 )
@@ -27,6 +30,20 @@ type ringDumpSource interface {
 	// StoreList is one page of one store field of one document, in the store's own order;
 	// the dump follows its cursor until More is false.
 	StoreList(ctx context.Context, database, bucket, id, field string, limit int, after []byte) (ringclient.ElementPage, error)
+	// GetDocument reads one document by id, in one frame. The dump uses it only for a page
+	// whose list was refused as over the ceiling (spec 4.2).
+	GetDocument(ctx context.Context, database, bucket, id string) (bson.Raw, error)
+	// StoreCount is how many elements a store field holds now; --settle-queues reads it
+	// after each ack.
+	StoreCount(ctx context.Context, database, bucket, id, field string) (int64, error)
+	// AckLease acknowledges a lease id nobody issued on a queue field. The ring answers
+	// "unknown" and removes nothing, but runs the field's return step first, which is the
+	// only way a 1.1 client can make due leases give their messages back (spec 4.1).
+	AckLease(ctx context.Context, database, bucket, id, field string, lease [16]byte) error
+	// DescribeServers is every member the dump reads, in member id order, with the release
+	// each runs: the source record's servers (spec 3.2). describe_node answers for the member
+	// it is sent to, so a cluster needs one call per member.
+	DescribeServers(ctx context.Context) ([]dumpServer, error)
 }
 
 // ringClientSource is the ring itself: one client, one line per method.
@@ -74,9 +91,36 @@ func (s ringClientSource) ListDocuments(ctx context.Context, database, bucket st
 	return s.client.Bucket(database, bucket).List(ctx, nil, page)
 }
 
+// DescribeServers is the one server the client is connected to.
+func (s ringClientSource) DescribeServers(ctx context.Context) ([]dumpServer, error) {
+	node, err := s.client.DescribeNode(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("asking the server which member it is: %w", err)
+	}
+	return []dumpServer{{ID: node.NodeID, Version: node.Version}}, nil
+}
+
 // StoreList is one page of a store field of a document, read through the bucket the dump
 // enumerated. The store's own order is the order the dump records (section 3.1, "Order of
 // elements"); a fifoStore and a lifoStore list in arrival order.
 func (s ringClientSource) StoreList(ctx context.Context, database, bucket, id, field string, limit int, after []byte) (ringclient.ElementPage, error) {
 	return s.client.Bucket(database, bucket).StoreList(ctx, id, field, limit, after)
+}
+
+// StoreCount is the field's element count, read through the connection the operator dialled:
+// a keyed read is forwarded to the entity's owner.
+func (s ringClientSource) StoreCount(ctx context.Context, database, bucket, id, field string) (int64, error) {
+	return s.client.Bucket(database, bucket).StoreCount(ctx, id, field)
+}
+
+// AckLease sends the ack of an unissued lease; its answer (unknown) carries nothing the settle needs.
+func (s ringClientSource) AckLease(ctx context.Context, database, bucket, id, field string, lease [16]byte) error {
+	_, err := s.client.Bucket(database, bucket).Ack(ctx, id, field, lease)
+	return err
+}
+
+// GetDocument reads one document by key through the connection the operator dialled, which
+// forwards it to the owner.
+func (s ringClientSource) GetDocument(ctx context.Context, database, bucket, id string) (bson.Raw, error) {
+	return s.client.Bucket(database, bucket).Get(ctx, id)
 }

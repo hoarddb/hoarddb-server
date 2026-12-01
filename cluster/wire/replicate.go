@@ -11,6 +11,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
+	"github.com/hoarddb/hoarddb-server/cluster/peer"
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
@@ -212,9 +213,6 @@ type ReplicatorConfig struct {
 	// Buffer, when set, is offered every frame a pair that is not ready was pushed. Nil here:
 	// the live-write buffer sets it (plan §2).
 	Buffer SeedBuffer
-	// Seek turns a catch-up request into the log sequence to read from. Nil reads from
-	// the log's first sequence: a cursor in the requester's log cannot seek this one.
-	Seek func(req CatchUpRequest) uint64
 	// Window is replication.repl_window; 0 means 64.
 	Window int
 	// DedupeWindow is replication.dedupe_window and the stored result cap, the same
@@ -424,6 +422,10 @@ type Replicator struct {
 
 	// catchUpHook runs between the floor check and the read of a served catch-up.
 	catchUpHook func()
+	// catchUpWindow, when not zero, replaces catchUpWindowEntries as the first window a served
+	// catch-up reads back from the pair's tail: tests use a few entries to cross windows on a
+	// short log.
+	catchUpWindow uint64
 }
 
 // NewReplicator returns a Replicator over cfg. It starts no goroutine until Run.
@@ -621,6 +623,10 @@ func (r *Replicator) dispatch(ctx context.Context) {
 	clear(r.dirty)
 	r.mu.Unlock()
 
+	// Every key is queued before any lane starts: a lane started at the first key would run a
+	// pass over that one pair while the rest are still being queued, and send one frame per pass
+	// instead of one for the dispatch (BUG-0967).
+	var started []string
 	for _, key := range keys {
 		if r.ownershipMoved(key) {
 			continue
@@ -633,32 +639,47 @@ func (r *Replicator) dispatch(ctx context.Context) {
 				r.lanes[peer] = lane
 			}
 			lane.queue[key] = struct{}{}
-			start := !lane.busy
-			lane.busy = true
-			if start {
+			if !lane.busy {
+				lane.busy = true
 				r.laneWG.Add(1)
+				started = append(started, peer)
 			}
 			r.mu.Unlock()
-			if start {
-				go r.runLane(ctx, peer, lane)
-			}
 		}
+	}
+	for _, peer := range started {
+		r.mu.Lock()
+		lane := r.lanes[peer]
+		r.mu.Unlock()
+		go r.runLane(ctx, peer, lane)
 	}
 }
 
 // ownershipMoved reports that another node owns the pair now, and forgets the pair's failed
 // sends: they were this node's as owner, and the new owner ships its own log. A pair with
 // no known owner (its copies are down) is still shipped.
+//
+// Leaving the retry sets must also leave the copies shippable (BUG-0972): Retry is the only
+// thing that clears a "behind" with no applied ack, and it visits only those sets, so a copy
+// left behind here would never be sent another frame if ownership came back. Each copy's send
+// state is therefore rewound in place to its last acknowledged record, as Retry's re-arm does.
+// The acknowledgement fields (acked, ackedCursor, holds) stay: Covered, Acked and Await still
+// answer from them on this ex-owner, and Resync still finds the pair. refused stays too, so an
+// applied ack below acked from a copy that reset itself meanwhile is still taken as the reset
+// it is rather than counted at the stale position.
 func (r *Replicator) ownershipMoved(key pairKey) bool {
 	owner, known := r.cfg.Owner(key.slot, key.db)
 	if !known || owner == r.cfg.Self {
 		return false
 	}
+	floor := func() uint64 { return r.cfg.FloorCursor(key.slot, key.db) }
 	r.mu.Lock()
 	if ps := r.pairs[key]; ps != nil {
-		for id := range ps.peers {
+		for id, st := range ps.peers {
 			delete(r.failed, retryKey{key, id})
 			delete(r.awaiting, retryKey{key, id})
+			st.behind, st.rearmAt, st.backoffs, st.sendFailed, st.staleAcks, st.ackBy = false, time.Time{}, 0, false, 0, time.Time{}
+			rewindLocked(st, floor)
 		}
 	}
 	r.mu.Unlock()
@@ -966,7 +987,7 @@ func (r *Replicator) sendShipment(ctx context.Context, sh shipment) error {
 		if err := r.cfg.Link.Write(ctx, peer, frame); err != nil {
 			r.rewindAfterSendFailure(key, peer)
 			r.noteSendFailure(ctx, peer, err)
-			return fmt.Errorf("sending position %s of slot %d to %s: %w", rec.Pos, key.slot, peer, err)
+			return sendFailureError(key.slot, rec, peer, err)
 		}
 		r.noteSendSuccess(peer)
 		r.mu.Lock()
@@ -985,6 +1006,18 @@ func (r *Replicator) sendShipment(ctx context.Context, sh shipment) error {
 		r.signal()
 	}
 	return nil
+}
+
+// sendFailureError is the error of one record that failed to send. A record refused for its size
+// (peer.ErrTooLarge) fails the same way on every retry, so the report says so: it names the slot,
+// the position and the size, because the copy stays behind on that pair until the record is dealt
+// with and nothing else would show it (BUG-0946).
+func sendFailureError(slot uint16, rec PairRecord, peerID string, err error) error {
+	if errors.Is(err, peer.ErrTooLarge) {
+		return fmt.Errorf("record %s of slot %d is %d bytes, over what a member can send another member, and can never be sent to %s: the copy stays behind on this slot until the record is removed or the bound is raised: %w",
+			rec.Pos, slot, len(rec.Record.Body), peerID, err)
+	}
+	return fmt.Errorf("sending position %s of slot %d to %s: %w", rec.Pos, slot, peerID, err)
 }
 
 // armAckLocked starts the copy's ack deadline when a frame goes in flight and none is running. It

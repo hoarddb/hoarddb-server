@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"errors"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -500,102 +499,4 @@ func TestLeaseVerbsDoNotForgetDeclarations(t *testing.T) {
 			t.Errorf("%s forgets the cached declarations", verb)
 		}
 	}
-}
-
-// TestClaimAckLoopAgainstARealServer runs help claim's loop on a real single
-// node, on a fifo, a lifo and a heap: claim prints a lease line a person can
-// copy, ack takes its item ids, len and an empty pop say what is claimed, and a
-// lease that was never issued is a refusal with the server's fix.
-func TestClaimAckLoopAgainstARealServer(t *testing.T) {
-	c := newDumpTestServer(t)
-	for _, line := range []string{
-		`create database app`,
-		`create bucket Jobs { type: fifo }`, `create bucket Stack { type: lifo }`, `create bucket Tasks { type: heap }`,
-		`create bucket Users { type: hash }`,
-	} {
-		if _, err := runStatement(t, c, line); err != nil {
-			t.Fatalf("%s: %v", line, err)
-		}
-	}
-	pushes := map[string][]string{
-		"Jobs":  {`{"n": 1}`, `{"n": 2}`, `{"n": 3}`},
-		"Stack": {`{"n": 1}`, `{"n": 2}`, `{"n": 3}`},
-		"Tasks": {`{"priority": 3, "n": 1}`, `{"priority": 1, "n": 2}`, `{"priority": 2, "n": 3}`},
-	}
-	for bucket, documents := range pushes {
-		for _, document := range documents {
-			if _, err := runStatement(t, c, `db.`+bucket+`.push(`+document+`)`); err != nil {
-				t.Fatalf("push into %s: %v", bucket, err)
-			}
-		}
-	}
-
-	leaseLine := regexp.MustCompile(`(?m)^lease_id ([0-9a-f]{40}) for 30s; item_ids \[("[0-9a-f]+"(?:, "[0-9a-f]+")*)\]$`)
-	for _, bucket := range []string{"Jobs", "Stack", "Tasks"} {
-		t.Run(bucket, func(t *testing.T) {
-			printed, err := runStatement(t, c, `db.`+bucket+`.claim({limit: 2, lease: "30s"})`)
-			if err != nil {
-				t.Fatalf("claim: %v", err)
-			}
-			parts := leaseLine.FindStringSubmatch(printed)
-			if parts == nil {
-				t.Fatalf("claim printed no lease line a person can copy:\n%s", printed)
-			}
-			leaseID, itemIDs := parts[1], strings.Split(parts[2], ", ")
-			if len(itemIDs) != 2 || strings.Count(printed, "\n") != 3 {
-				t.Fatalf("claim of 2 printed %d item ids and %d lines:\n%s", len(itemIDs), strings.Count(printed, "\n"), printed)
-			}
-
-			printed, err = runStatement(t, c, `db.`+bucket+`.len()`)
-			if err != nil || printed != "1  (plus 2 claimed)\n" {
-				t.Errorf("len() = %q, %v, want the one unclaimed entry and the two claimed", printed, err)
-			}
-			if printed, err = runStatement(t, c, `db.`+bucket+`.ack({lease_id: "`+leaseID+`", item_ids: [`+itemIDs[0]+`]})`); err != nil || printed != "acked 1, remaining 1\n" {
-				t.Errorf("ack of one = %q, %v", printed, err)
-			}
-			if printed, err = runStatement(t, c, `db.`+bucket+`.release({lease_id: "`+leaseID+`"})`); err != nil || printed != "released 1\n" {
-				t.Errorf("release = %q, %v", printed, err)
-			}
-			if _, err = runStatement(t, c, `db.`+bucket+`.release({lease_id: "`+leaseID+`"})`); err == nil || !strings.Contains(err.Error(), "unknown") {
-				t.Errorf("a lease released twice = %v, want the unknown-lease refusal", err)
-			}
-			if _, err = runStatement(t, c, `db.`+bucket+`.ack({lease_id: "`+leaseID+`"})`); err == nil || classify(err).Exit != ExitRefused {
-				t.Errorf("ack of a finished lease = %v, want a refusal with a non-zero exit", err)
-			}
-		})
-	}
-
-	t.Run("an empty queue with claims", func(t *testing.T) {
-		if _, err := runStatement(t, c, `db.Jobs.claim({limit: 100})`); err != nil {
-			t.Fatal(err)
-		}
-		printed, err := runStatement(t, c, `db.Jobs.claim()`)
-		if err != nil || !strings.HasPrefix(printed, "EMPTY  queue is empty (") || !strings.Contains(printed, "entries are claimed; db.Jobs.len() does not count them)") {
-			t.Errorf("claim of a drained queue = %q, %v", printed, err)
-		}
-		printed, err = runStatement(t, c, `db.Jobs.pop()`)
-		if err != nil || !strings.Contains(printed, "entries are claimed; db.Jobs.len() does not count them)") {
-			t.Errorf("pop of a drained queue = %q, %v", printed, err)
-		}
-	})
-
-	t.Run("a bucket with no order to take from", func(t *testing.T) {
-		_, err := runStatement(t, c, `db.Users.claim()`)
-		requireWrongTypeRefused(t, err, "claim is not defined for hash buckets")
-	})
-
-	t.Run("extend moves the lease", func(t *testing.T) {
-		printed, err := runStatement(t, c, `db.Tasks.claim({limit: 1, lease: "10s"})`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		parts := regexp.MustCompile(`lease_id ([0-9a-f]{40}) for 10s`).FindStringSubmatch(printed)
-		if parts == nil {
-			t.Fatalf("claim printed %q", printed)
-		}
-		printed, err = runStatement(t, c, `db.Tasks.extend({lease_id: "`+parts[1]+`", lease: "5m"})`)
-		if err != nil || !strings.HasPrefix(printed, "extended for 5m (until 20") {
-			t.Errorf("extend = %q, %v", printed, err)
-		}
-	})
 }

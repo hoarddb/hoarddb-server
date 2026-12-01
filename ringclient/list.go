@@ -31,7 +31,7 @@ func (b *Bucket) List(ctx context.Context, filter any, page PageRequest) (EntryP
 	if err != nil {
 		return EntryPage{}, fmt.Errorf("ringclient: encoding the list of %s: %w", b.where(), err)
 	}
-	payload, err := b.client.call(ctx, transport.OpRingList, b.client.NextRequestID(), body)
+	payload, err := b.client.callRepeating(ctx, repeatUntilDeadline, transport.OpRingList, b.client.NextRequestID(), body)
 	if err != nil {
 		return EntryPage{}, err
 	}
@@ -53,7 +53,11 @@ func (b *Bucket) List(ctx context.Context, filter any, page PageRequest) (EntryP
 	return out, nil
 }
 
-// Count returns how many documents the bucket holds, or how many match filter.
+// Count returns how many documents the whole bucket holds, or how many match filter: the node
+// that answers asks every owner of the bucket's slots and adds their counts, so the answer is the
+// same through any member. It refuses, naming the member, when an owner does not answer, instead
+// of returning a short number. While writes are running it is a sum of per-node snapshots taken
+// moments apart, so it is approximate across nodes.
 func (b *Bucket) Count(ctx context.Context, filter any) (int64, error) {
 	raw, err := filterBytes(filter)
 	if err != nil {
@@ -63,7 +67,7 @@ func (b *Bucket) Count(ctx context.Context, filter any) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("ringclient: encoding the count of %s: %w", b.where(), err)
 	}
-	payload, err := b.client.call(ctx, transport.OpRingCount, b.client.NextRequestID(), body)
+	payload, err := b.client.callRepeating(ctx, repeatUntilDeadline, transport.OpRingCount, b.client.NextRequestID(), body)
 	if err != nil {
 		return 0, err
 	}

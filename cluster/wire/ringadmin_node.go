@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"crypto/ed25519"
 	"fmt"
 	"math"
 	"strings"
@@ -98,6 +99,10 @@ type RingAdminNode struct {
 	// node's acceptors refused for a range that does not overlap its own.
 	StateRange   string
 	RefusedPeers []string
+	// KeyID is the node's own key id, the one join --key-id names; ClusterIdentity is the key id of
+	// the anchor of the cluster it belongs to, empty before it holds one. Both are omitted by a
+	// build that sends none.
+	KeyID, ClusterIdentity string
 	// ClusterVersion is the cluster version of the state the node has applied, 0 when it holds
 	// none (and then left out of the reply).
 	ClusterVersion int32
@@ -131,19 +136,21 @@ type adminNodeRequestDoc struct {
 }
 
 type adminNodeReplyDoc struct {
-	Cmd          string   `bson:"cmd"`
-	NodeID       string   `bson:"node_id"`
-	Version      string   `bson:"version"`
-	UptimeMS     int64    `bson:"uptime_ms"`
-	MemberState  string   `bson:"member_state"`
-	Members      int32    `bson:"members"`
-	Voters       int32    `bson:"voters"`
-	Epoch        int64    `bson:"epoch"`
-	Leader       string   `bson:"leader"`
-	DefaultRF    int32    `bson:"default_rf"`
-	Serving      string   `bson:"serving"`
-	StateRange   string   `bson:"state_range,omitempty"`
-	RefusedPeers []string `bson:"refused_peers,omitempty"`
+	Cmd             string   `bson:"cmd"`
+	NodeID          string   `bson:"node_id"`
+	Version         string   `bson:"version"`
+	UptimeMS        int64    `bson:"uptime_ms"`
+	MemberState     string   `bson:"member_state"`
+	Members         int32    `bson:"members"`
+	Voters          int32    `bson:"voters"`
+	Epoch           int64    `bson:"epoch"`
+	Leader          string   `bson:"leader"`
+	DefaultRF       int32    `bson:"default_rf"`
+	Serving         string   `bson:"serving"`
+	StateRange      string   `bson:"state_range,omitempty"`
+	RefusedPeers    []string `bson:"refused_peers,omitempty"`
+	KeyID           string   `bson:"key_id,omitempty"`
+	ClusterIdentity string   `bson:"cluster_identity,omitempty"`
 	// ClusterVersion is in the first release's reply, so a CLI of that release decodes every later
 	// node's describe_node (replies are decoded strictly: re-encoded and compared).
 	ClusterVersion int32         `bson:"cluster_version,omitempty"`
@@ -168,7 +175,8 @@ func adminNodeReplyDocOf(reply RingAdminReply) adminNodeReplyDoc {
 	node := reply.Node
 	doc := adminNodeReplyDoc{Cmd: reply.Cmd, NodeID: node.NodeID, Version: node.Version, UptimeMS: node.UptimeMS, MemberState: node.MemberState,
 		Members: node.Members, Voters: node.Voters, Epoch: node.Epoch, Leader: node.Leader, DefaultRF: node.DefaultRF, Serving: node.Serving,
-		StateRange: node.StateRange, RefusedPeers: node.RefusedPeers, ClusterVersion: node.ClusterVersion, PasswordKey: node.PasswordKey}
+		StateRange: node.StateRange, RefusedPeers: node.RefusedPeers, ClusterVersion: node.ClusterVersion, PasswordKey: node.PasswordKey,
+		KeyID: node.KeyID, ClusterIdentity: node.ClusterIdentity}
 	if host := node.Host; host != nil {
 		hostDoc := adminHostDoc{CPUs: host.CPUs, HostCPUs: host.HostCPUs, MemUsed: host.MemUsed, MemTotal: host.MemTotal, MemSource: host.MemSource}
 		if host.Load != nil {
@@ -185,7 +193,8 @@ func adminNodeReplyDocOf(reply RingAdminReply) adminNodeReplyDoc {
 func adminNodeOf(doc adminNodeReplyDoc) (*RingAdminNode, error) {
 	node := &RingAdminNode{NodeID: doc.NodeID, Version: doc.Version, UptimeMS: doc.UptimeMS, MemberState: doc.MemberState,
 		Members: doc.Members, Voters: doc.Voters, Epoch: doc.Epoch, Leader: doc.Leader, DefaultRF: doc.DefaultRF, Serving: doc.Serving,
-		StateRange: doc.StateRange, RefusedPeers: doc.RefusedPeers, ClusterVersion: doc.ClusterVersion, PasswordKey: doc.PasswordKey}
+		StateRange: doc.StateRange, RefusedPeers: doc.RefusedPeers, ClusterVersion: doc.ClusterVersion, PasswordKey: doc.PasswordKey,
+		KeyID: doc.KeyID, ClusterIdentity: doc.ClusterIdentity}
 	if doc.Host == nil {
 		return node, nil
 	}
@@ -224,7 +233,7 @@ func checkAdminNode(node *RingAdminNode) error {
 	for _, check := range []error{
 		text("node_id", node.NodeID, 1, ringMaxName), text("version", node.Version, 1, ringMaxName),
 		text("member_state", node.MemberState, 0, ringMaxAdminState), text("leader", node.Leader, 0, ringMaxName),
-		text("state_range", node.StateRange, 0, 32),
+		text("state_range", node.StateRange, 0, 32), text("key_id", node.KeyID, 0, 80), text("cluster_identity", node.ClusterIdentity, 0, 80),
 	} {
 		if check != nil {
 			return check
@@ -396,7 +405,10 @@ func (n *Node) describeNode(facts RingNodeFacts) RingAdminNode {
 		MemberState: view.selfState, Members: int32(view.members), Voters: int32(view.voters), Epoch: int64(view.epoch),
 		Leader: leader, DefaultRF: defaultReplicationFactor, Serving: serving,
 		StateRange: fmt.Sprintf("%d-%d", n.stateRange().Min, n.stateRange().Max), ClusterVersion: int32(view.clusterVersion),
-		PasswordKey: n.PasswordKeyStatus(),
+		PasswordKey: n.PasswordKeyStatus(), ClusterIdentity: view.clusterIdentity,
+	}
+	if n.cfg.NodeKey != nil {
+		node.KeyID = cluster.KeyID(n.cfg.NodeKey.Public().(ed25519.PublicKey))
 	}
 	for _, row := range n.RefusedPeers() {
 		node.RefusedPeers = append(node.RefusedPeers, refusedPeerLine(row))

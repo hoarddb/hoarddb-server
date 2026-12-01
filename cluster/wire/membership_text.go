@@ -1,10 +1,12 @@
 package wire
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
+	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // The refusal texts of the membership node-side plan (sections 1.5, 2.2, 3.8 and 6). Each names
@@ -21,30 +23,34 @@ func filled(code cluster.Code, template string, pairs ...string) error {
 	return &cluster.Error{Code: code, Message: strings.NewReplacer(pairs...).Replace(template)}
 }
 
-// identityKeyBelongsToAnother is I1: the key pinned under id answered at addr, and says it is another node.
+// identityKeyBelongsToAnother is I1: a node answered at addr, and says it is another node than
+// the one named.
 func identityKeyBelongsToAnother(id, addr, other string) error {
 	return filled(cluster.CodeClusterMismatch,
-		"cannot join <node>@<addr>: the node at <addr> presented the key pinned under <node> but says it is <other>. "+
-			"One id has one key: run 'nodes' to see the members, correct hash_ring.seed_fingerprints on this node (and on <node>) "+
-			"so <node>=SHA256:<hex> is that node's own key, then restart and retry 'join <node>@<addr>'",
+		"cannot join <node>@<addr>: the node at <addr> says it is <other>, not <node>. Nothing was changed. "+
+			"A node is joined under its own id (server.node_id): run 'nodes' to see the members and their addresses, "+
+			"then retry with the id and the address of the node you mean, as 'join <node>@<addr>'",
 		"<node>", id, "<addr>", addr, "<other>", other)
-}
-
-// identityMissingPin is I2: no fingerprint is pinned under the id the operator typed.
-func identityMissingPin(id, addr string) error {
-	return filled(cluster.CodeInvalidArgument,
-		"cannot join <node>@<addr>: no fingerprint is pinned for <node>, so this node cannot tell its key from a stranger's. "+
-			"Add <node>=SHA256:<<node>'s fingerprint> to hash_ring.seed_fingerprints (HOARDDB_SEED_FINGERPRINTS) on this node and on every member, "+
-			"then restart them, and retry 'join <node>@<addr>'. <node> prints its fingerprint on its start-up line",
-		"<node>", id, "<addr>", addr)
 }
 
 // identityHoldsOwnCluster is I3: the node holds Raft state and names no cluster.
 func identityHoldsOwnCluster(id, addr string) error {
 	return filled(cluster.CodeClusterMismatch,
-		"cannot join <node>@<addr>: it has bootstrapped a cluster of its own (it holds Raft state and names no cluster), "+
-			"so joining it here would run two clusters from one data directory. Stop <node>, start it on a fresh data directory "+
+		"cannot join <node>@<addr>: it has bootstrapped a cluster of its own, or another node's Raft reached it first (it holds Raft state and names no cluster), "+
+			"so joining it here would run two clusters from one data directory, or run this one on a term nobody here set. Stop <node>, start it on a fresh data directory "+
 			"with hash_ring.seed_nodes naming this cluster, then retry 'join <node>@<addr>'",
+		"<node>", id, "<addr>", addr)
+}
+
+// identityHoldsStateWithoutRow refuses a node with no row that holds Raft state and names this
+// cluster: the state may be left from a join that did not finish, or sent by a removed member, so
+// it is started over on an empty data directory, which gives it a new key and so a new key id.
+func identityHoldsStateWithoutRow(id, addr string) error {
+	return filled(cluster.CodeClusterMismatch,
+		"cannot join <node>@<addr>: it holds Raft state of this cluster but has no row in it, so that state is not one this cluster vouches for "+
+			"(it may be left from a join that did not finish, or sent by a removed member), and joining it would run this cluster on a log nobody here wrote. Nothing was changed. "+
+			"Stop <node>, move its data directory (storage.data_dir, HOARDDB_DATA_DIR) aside, start it on an empty one, "+
+			"then run 'join <node>@<addr> --key-id <key id>' with the key id on its new start-up line",
 		"<node>", id, "<addr>", addr)
 }
 
@@ -66,11 +72,18 @@ func identityClientAddrRefused(id, addr, client string, cause error) error {
 
 // identityUnreachable is I5: the node did not answer the identity request.
 func identityUnreachable(id, addr string, cause error) error {
+	var refusal *transport.WireError
+	if errors.As(cause, &refusal) && strings.Contains(refusal.Message, errStarting.Error()) {
+		return filled(cluster.CodeUnavailable,
+			"cannot join <node>@<addr>: <node> is still starting and cannot answer yet. Nothing was changed. "+
+				"Wait a few seconds, then run 'join <node>@<addr>' again",
+			"<node>", id, "<addr>", addr)
+	}
 	return filled(cluster.CodeUnavailable,
 		"cannot join <node>@<addr>: <addr> did not answer the identity request (<cause>). Nothing was changed. "+
 			"Check that <node> is running with cluster.enabled: true and that <addr> is reachable from this node. "+
-			"If it is running, it may hold a cluster of its own or be pinned to other keys, and then it refuses this node's connection before it can answer: "+
-			"start <node> on a fresh data directory with hash_ring.seed_fingerprints naming this node's key and <node>=SHA256:<hex> for its own, then retry 'join <node>@<addr>'",
+			"If it is running, it may belong to another cluster (a node answers only the cluster it joined, or the one its --cluster-identity names), "+
+			"and then it refuses this node's connection before it can answer: start <node> on a fresh data directory, then retry 'join <node>@<addr>'",
 		"<node>", id, "<addr>", addr, "<cause>", fmt.Sprint(cause))
 }
 

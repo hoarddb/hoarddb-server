@@ -40,7 +40,17 @@ type BadgerKV struct {
 	syncDB func() (uint64, error)
 	// vouched is the ring store's sync marker (OpenVouchedBadgerKV); off for OpenBadgerKV.
 	vouched vouchedState
+	// observer is told about every commit and drop (SetCommitObserver); nil when none is set.
+	observer atomic.Pointer[observerRef]
 }
+
+// observerRef holds a CommitObserver for an atomic.Pointer, which cannot hold an interface.
+type observerRef struct{ observer CommitObserver }
+
+// commitHook, when set, runs inside the observer's commit bracket just before Badger commits.
+// Nil in production: only a test sets it, to panic where Badger's own assertions can panic and
+// prove the bracket still ends.
+var commitHook func()
 
 // ErrStoreClosed is what a store user gets once the node store is closed. A
 // user that was in flight when the server began to stop is the usual one.
@@ -143,6 +153,22 @@ func closeAfterOpenFailure(db *badger.DB, err error) error {
 	return err
 }
 
+// SetCommitObserver makes observer see every later commit and drop of this store. The ring
+// node calls it once, right after the store opens and before any read or write of it: a batch
+// made before the call is not observed, and a cache fed by the observer must never have seen
+// the store unobserved.
+func (kv *BadgerKV) SetCommitObserver(observer CommitObserver) {
+	kv.observer.Store(&observerRef{observer: observer})
+}
+
+// commitObserver is the observer set on kv, or nil.
+func (kv *BadgerKV) commitObserver() CommitObserver {
+	if ref := kv.observer.Load(); ref != nil {
+		return ref.observer
+	}
+	return nil
+}
+
 // NewBatch starts a read-write transaction. It is a Txn and never a
 // WriteBatch: WriteBatch commits on its own when it reaches the batch bound,
 // which would split one logical batch into two commits.
@@ -152,7 +178,8 @@ func (kv *BadgerKV) NewBatch() KVBatch {
 	if kv.closed {
 		return closedBatch{}
 	}
-	return &badgerBatch{kv: kv, db: kv.db, dir: kv.dir, dirGuard: kv.dirGuard, txn: kv.db.NewTransaction(true)}
+	return &badgerBatch{kv: kv, db: kv.db, dir: kv.dir, dirGuard: kv.dirGuard, txn: kv.db.NewTransaction(true),
+		observer: kv.commitObserver()}
 }
 
 // NewSnapshot opens a read-only transaction, which reads a timestamp and does
@@ -164,6 +191,18 @@ func (kv *BadgerKV) NewSnapshot() KVSnapshot {
 		return closedSnapshot{}
 	}
 	return &badgerSnapshot{kv: kv, txn: kv.db.NewTransaction(false), dir: kv.dir}
+}
+
+// NewOverlay opens a read-write transaction that is never committed. Badger serves such a
+// transaction's point reads from its own pending writes first and merges them into its
+// iterators, at the transaction's read timestamp, so the view needs no merge of its own.
+func (kv *BadgerKV) NewOverlay() KVOverlay {
+	kv.lifecycle.RLock()
+	defer kv.lifecycle.RUnlock()
+	if kv.closed {
+		return closedOverlay{}
+	}
+	return &badgerOverlay{badgerSnapshot{kv: kv, txn: kv.db.NewTransaction(true), dir: kv.dir}}
 }
 
 // discardTransaction ends txn unless the store is closed. Badger's Txn.Discard
@@ -263,6 +302,11 @@ func (kv *BadgerKV) DropPrefixes(prefixes [][]byte) error {
 	if poison := kv.syncPoison.Load(); poison != nil {
 		return fmt.Errorf("dropping %d key prefixes from the node store: %w", len(prefixes), &StoreRefusesWritesError{Dir: kv.dir, Cause: poison})
 	}
+	if observer := kv.commitObserver(); observer != nil {
+		// A drop changes keys no batch names, so the observer is told that every key may move.
+		observer.BeginDrop()
+		defer observer.EndDrop()
+	}
 	if err := kv.db.DropPrefix(prefixes...); err != nil {
 		return fmt.Errorf("dropping %d key prefixes from the node store: %w", len(prefixes), refusedWrite(kv.dir, err))
 	}
@@ -310,6 +354,10 @@ type badgerBatch struct {
 	// entries from one that ran out of bytes: Badger reports both as
 	// ErrTxnTooBig.
 	entries int64
+	// observer is the store's observer when the batch was made, or nil; keys is the
+	// identity of each document key the batch writes, a repeat of the previous one left out.
+	observer CommitObserver
+	keys     []CommitKey
 }
 
 func (b *badgerBatch) Set(key, value []byte) error {
@@ -321,6 +369,9 @@ func (b *badgerBatch) Set(key, value []byte) error {
 	if corpusTapEnabled && err == nil {
 		recordCorpusValue(key, value)
 	}
+	if b.observer != nil && err == nil {
+		b.noteIdentity(key)
+	}
 	return b.refuse(err, key)
 }
 
@@ -328,7 +379,25 @@ func (b *badgerBatch) Delete(key []byte) error {
 	if b.refusal != nil {
 		return b.refusal
 	}
-	return b.refuse(b.txn.Delete(bytes.Clone(key)), key)
+	err := b.txn.Delete(bytes.Clone(key))
+	if b.observer != nil && err == nil {
+		b.noteIdentity(key)
+	}
+	return b.refuse(err, key)
+}
+
+// noteIdentity records the document key's identity for the observer. A document's header and
+// scalars arrive one after another, so leaving out a repeat of the previous identity keeps
+// the list to about one per document and per namespace.
+func (b *badgerBatch) noteIdentity(key []byte) {
+	identity, ok := DocumentIdentity(key)
+	if !ok {
+		return
+	}
+	if n := len(b.keys); n > 0 && b.keys[n-1] == identity {
+		return
+	}
+	b.keys = append(b.keys, identity)
 }
 
 func (b *badgerBatch) refuse(err error, key []byte) error {
@@ -374,7 +443,7 @@ func (b *badgerBatch) Commit(sync bool) error {
 		b.txn.Discard()
 		return fmt.Errorf("committing a batch: %w", &StoreRefusesWritesError{Dir: b.dir, Cause: gone})
 	}
-	if err := b.txn.Commit(); err != nil {
+	if err := b.commitObserved(); err != nil {
 		return fmt.Errorf("committing a batch: %w", refusedWrite(b.dir, err))
 	}
 	if !sync {
@@ -389,6 +458,23 @@ func (b *badgerBatch) Commit(sync bool) error {
 		return fmt.Errorf("syncing a committed batch: %w: %w", ErrCommittedNotSynced, err)
 	}
 	return nil
+}
+
+// commitObserved commits the transaction inside the observer's bracket: BeginCommit before
+// the batch can be visible, EndCommit once Badger has returned. The end is deferred because
+// Badger asserts inside Txn.Commit and the transport recovers a handler's panic; an end that
+// did not run would leave the observer's cache refusing fills for good. The bracket closes
+// before the sync, which changes nothing a snapshot sees.
+func (b *badgerBatch) commitObserved() error {
+	if b.observer == nil || len(b.keys) == 0 {
+		return b.txn.Commit()
+	}
+	b.observer.BeginCommit(b.keys)
+	defer b.observer.EndCommit(b.keys)
+	if commitHook != nil {
+		commitHook()
+	}
+	return b.txn.Commit()
 }
 
 func (b *badgerBatch) Discard() {
@@ -460,6 +546,27 @@ func sharedPrefix(lower, upper []byte) []byte {
 
 func (s *badgerSnapshot) Discard() {
 	s.kv.discardTransaction(s.txn)
+}
+
+// badgerOverlay is a snapshot over a read-write transaction: Set and Delete add to the
+// transaction's pending writes, which Discard throws away.
+type badgerOverlay struct {
+	badgerSnapshot
+}
+
+func (o *badgerOverlay) Set(key, value []byte) error {
+	// Badger keeps references to key and value for as long as the transaction lives.
+	if err := o.txn.Set(bytes.Clone(key), bytes.Clone(value)); err != nil {
+		return &KeyError{Operation: "laying a key over a view", Key: bytes.Clone(key), Cause: err}
+	}
+	return nil
+}
+
+func (o *badgerOverlay) Delete(key []byte) error {
+	if err := o.txn.Delete(bytes.Clone(key)); err != nil {
+		return &KeyError{Operation: "laying a delete over a view", Key: bytes.Clone(key), Cause: err}
+	}
+	return nil
 }
 
 type badgerIterator struct {
@@ -718,6 +825,17 @@ func (it *badgerIterator) Value() ([]byte, error) {
 	}
 	it.value = stored
 	return it.value, nil
+}
+
+// ValueSize is the size of the current key's value without copying it: Badger keeps the size in the
+// item, so a walk that only totals sizes reads no value log. A reverse walk has copied the value
+// already, and a key with no live value answers as Value does.
+func (it *badgerIterator) ValueSize() (int64, error) {
+	if !it.valueRead && it.liveItem != nil {
+		return it.liveItem.ValueSize(), nil
+	}
+	stored, err := it.Value()
+	return int64(len(stored)), err
 }
 
 func (it *badgerIterator) Visits() int64 {

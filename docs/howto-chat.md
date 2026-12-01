@@ -126,6 +126,8 @@ the prose is not.
 
 A room: its members, a page of its messages, and the user's rooms.
 
+Where a transcript shows the cursor in a `more:` line (`<cursor>`), your run prints its own value: it differs every time, so the page shows a placeholder.
+
 ```
 [h]oardDB [scenarios_chat]> use scenarios_chat
 Switched to database 'scenarios_chat'
@@ -244,7 +246,7 @@ user is in, by filter on the relationship bucket.
 {"Room": "r139", "Since": 1700836160, "User": "u36", "_id_": "r139/u36"}
 {"Room": "r36", "Since": 1700218160, "User": "u36", "_id_": "r36/u36"}
 {"Room": "r43", "Since": 1700260160, "User": "u36", "_id_": "r43/u36"}
-more: db.Member.list({filter: {User: "u36"}, limit: 5, cursor: "010000000000000001f71c16461de345c504ca0a507234332f753336000013be80e2"})
+more: db.Member.list({filter: {User: "u36"}, limit: 5, cursor: "<cursor>"})
 ```
 
 The filter runs on the nodes that hold the bucket's slots and reads every document

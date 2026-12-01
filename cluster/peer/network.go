@@ -14,7 +14,9 @@ package peer
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -38,6 +40,11 @@ const (
 	// its own so that read, which is small and answered without a gate, never waits for
 	// the forwarded writes that keep every LaneForward connection busy (BUG-0770).
 	LaneDecl
+	// LaneCount carries the SLOT_COUNT calls of a count that fans out to the owners. A count is
+	// a scan whose cost grows with the owner's documents, so it has a small lane of its own
+	// (CountConns): held counts never take a forward connection, and forwarded client writes
+	// and reads never wait behind a count (review of BUG-0849).
+	LaneCount
 	laneCount
 )
 
@@ -63,6 +70,12 @@ const (
 // moved to another connection: when its connection breaks, that call fails (the caller
 // learns the write is unknown) and is not retried here.
 const ForwardConns = 8
+
+// CountConns is the most connections the count lane opens to one peer, and so the most counts in
+// flight to one peer at once. Like ForwardConns it is a per-peer constant that does not grow with
+// databases, buckets or slots. A peer holds up to ForwardConns + CountConns + 2 data connections
+// to every other node.
+const CountConns = 2
 
 // Dialer opens the raw connection to a peer. The default dials TCP and, when the network
 // has a TLS config, runs the pinned handshake. The harness replaces it to inject faults.
@@ -96,9 +109,13 @@ type Config struct {
 	// data and control channel servers. Zero fields take the transport's defaults.
 	MuxLimits  transport.PeerMuxLimits
 	PeerLimits transport.ChannelLimits
-	// TLS is the client TLS config for a dial to addr (pinned fingerprints); nil dials
-	// plain TCP, which only a single-process test or an untrusted-network-free host does.
+	// TLS is the client TLS config for a dial to member id at addr, held to the key the node
+	// holds for id; nil dials plain TCP, which only a single-process test or an
+	// untrusted-network-free host does.
 	TLS func(id, addr string) (*tls.Config, error)
+	// TLSAny is the client TLS config of AskUnverified: it accepts any key, for a node the
+	// cluster does not know yet. Nil when TLS is nil.
+	TLSAny func() *tls.Config
 	// IDAt names the member or configured server whose address is addr, for a dial that carries
 	// no id (the Raft stream layer dials by address). Nil, or a miss, refuses the dial.
 	IDAt func(addr string) (id string, found bool, err error)
@@ -126,6 +143,11 @@ var ErrBackoff = errors.New("peer is in backoff")
 
 // ErrTooLarge is the refusal for a message body over the configured bound.
 var ErrTooLarge = errors.New("message body too large")
+
+// DefaultMaxMessageBytes is the body bound a Config that leaves MaxMessageBytes zero takes.
+// A ring entry computes the largest document it accepts from this same constant, so the two
+// bounds cannot drift apart: a document the entry accepts is one a member can send.
+const DefaultMaxMessageBytes = 16 << 20
 
 type clientKey struct {
 	peer string
@@ -190,7 +212,7 @@ func New(cfg Config) (*Network, error) {
 		cfg.BackoffMax = 2 * time.Second
 	}
 	if cfg.MaxMessageBytes <= 0 {
-		cfg.MaxMessageBytes = 16 << 20
+		cfg.MaxMessageBytes = DefaultMaxMessageBytes
 	}
 	if cfg.ConnMaxIdle <= 0 {
 		cfg.ConnMaxIdle = defaultConnMaxIdle
@@ -265,8 +287,10 @@ func (n *Network) dial(ctx context.Context, peer string, ch transport.Channel, a
 	if n.cfg.TLS == nil {
 		return raw, nil
 	}
-	conf, err := n.cfg.TLS(peer, addr)
-	if err != nil {
+	var conf *tls.Config
+	if Unverified(ctx) {
+		conf = HoldTo(ctx, n.cfg.TLSAny())
+	} else if conf, err = n.cfg.TLS(peer, addr); err != nil {
 		return nil, errors.Join(fmt.Errorf("building the TLS config for %s: %w", addr, err), raw.Close())
 	}
 	conn := tls.Client(raw, conf)
@@ -279,8 +303,9 @@ func (n *Network) dial(ctx context.Context, peer string, ch transport.Channel, a
 // Ask sends msg on channel ch to the node peer at addr over a connection of its own and returns
 // the reply. It is for a node that is not a member yet, so it has no cached client and no
 // address in the committed state: the caller names the id whose key the node must present, and
-// the connection is closed when the answer arrives.
-func (n *Network) Ask(ctx context.Context, peer, addr string, ch transport.Channel, msg transport.Message) (*transport.Message, error) {
+// the connection is closed when the answer arrives. It also returns the key the node's
+// connection authenticated with (nil without TLS): the key a join commits for the node.
+func (n *Network) Ask(ctx context.Context, peer, addr string, ch transport.Channel, msg transport.Message) (*transport.Message, ed25519.PublicKey, error) {
 	// The identity dial declares no state range, whatever this build's is: the acceptor is
 	// exempt from the range check so the asker can judge the reply itself, and a joiner on a
 	// build from before the range would close a handshake carrying one without a word.
@@ -293,16 +318,85 @@ func (n *Network) Ask(ctx context.Context, peer, addr string, ch transport.Chann
 		}
 	}
 	client := transport.NewChannelClient(addr, ch, hello)
-	client.SetDialer(func(ctx context.Context, addr string) (net.Conn, error) { return n.dial(ctx, peer, ch, addr) })
+	var answeredWith ed25519.PublicKey
+	client.SetDialer(func(ctx context.Context, addr string) (net.Conn, error) {
+		conn, err := n.dial(ctx, peer, ch, addr)
+		if err == nil {
+			answeredWith = transport.ConnPublicKey(conn)
+		}
+		return conn, err
+	})
 	reply, err := client.Call(ctx, msg)
 	n.noteClosedHandshake(ctx, peer, err)
 	if closeErr := client.Close(); err == nil && closeErr != nil {
 		err = closeErr
 	}
 	if err != nil {
-		return nil, fmt.Errorf("asking %s at %s on the %s channel: %w", peer, addr, ch, err)
+		return nil, nil, fmt.Errorf("asking %s at %s on the %s channel: %w", peer, addr, ch, err)
 	}
-	return reply, nil
+	return reply, answeredWith, nil
+}
+
+// unverifiedDial marks the context of a dial that verifies no key.
+type unverifiedDial struct{}
+
+// Unverified reports whether ctx is the context of AskUnverified's dial: a Dialer that replaces
+// the dial must then use a TLS config that accepts any key (Trust.ClientConfigAny).
+func Unverified(ctx context.Context) bool {
+	marked, _ := ctx.Value(unverifiedDial{}).(bool)
+	return marked
+}
+
+// expectedKey marks the context of AskExpecting's dial with the key the node must present.
+type expectedKey struct{}
+
+// AskExpecting is AskUnverified held to one key: the TLS handshake fails unless the node presents
+// keyID, so a node holding another key is sent nothing at all (no request, no ledger). It is for a
+// join or a replace whose operator named the newcomer's key with --key-id.
+func (n *Network) AskExpecting(ctx context.Context, peer, addr, keyID string, ch transport.Channel, msg transport.Message) (*transport.Message, ed25519.PublicKey, error) {
+	return n.AskUnverified(context.WithValue(ctx, expectedKey{}, keyID), peer, addr, ch, msg)
+}
+
+// HoldTo returns conf held to the key AskExpecting put in ctx, or conf itself when ctx holds none.
+// A Dialer that replaces the dial applies it to its TLSAny config, as the network's own dial does.
+func HoldTo(ctx context.Context, conf *tls.Config) *tls.Config {
+	want, held := ctx.Value(expectedKey{}).(string)
+	if !held {
+		return conf
+	}
+	pinned := conf.Clone()
+	verify := conf.VerifyPeerCertificate
+	pinned.VerifyPeerCertificate = func(rawCerts [][]byte, chains [][]*x509.Certificate) error {
+		if verify != nil {
+			if err := verify(rawCerts, chains); err != nil {
+				return err
+			}
+		}
+		pub, err := peerKey(rawCerts)
+		if err != nil {
+			return err
+		}
+		if got := transport.Fingerprint(pub); got != want {
+			return &KeyMismatchError{Want: want, Got: got}
+		}
+		return nil
+	}
+	return pinned
+}
+
+// KeyMismatchError is the TLS refusal of AskExpecting's dial: the node presented Got, not Want.
+type KeyMismatchError struct{ Want, Got string }
+
+func (e *KeyMismatchError) Error() string {
+	return "the node presented key " + e.Got + ", not the key " + e.Want + " it was expected to hold"
+}
+
+// AskUnverified is Ask for a node the cluster holds no key for: the node an operator names in a
+// join, or whatever machine answers for a member that is being replaced. The dial accepts any
+// key, so the reply proves nothing about who answered; the key it returns is the one the node
+// proved it holds, and what the caller commits for the node.
+func (n *Network) AskUnverified(ctx context.Context, peer, addr string, ch transport.Channel, msg transport.Message) (*transport.Message, ed25519.PublicKey, error) {
+	return n.Ask(context.WithValue(ctx, unverifiedDial{}, true), peer, addr, ch, msg)
 }
 
 // DialControl opens a control-channel connection to peer at addr the way every channel
@@ -451,8 +545,11 @@ func (n *Network) entry(peer string, ch transport.Channel, lane Lane) (*clientEn
 		}
 	}
 	size := 1
-	if lane == LaneForward {
+	switch lane {
+	case LaneForward:
 		size = ForwardConns
+	case LaneCount:
+		size = CountConns
 	}
 	entry := &clientEntry{addr: addr, size: size, idle: make(chan *pooledClient, size), done: make(chan struct{})}
 	n.clients[key] = entry

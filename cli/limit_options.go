@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -67,7 +66,7 @@ var verbOptions = map[string]verbOptionRules{
 func checkLimitValue(verb, where string, raw any) error {
 	number, isNumber := raw.(float64)
 	if !isNumber || number != math.Trunc(number) || number < 1 {
-		shown, _ := json.Marshal(raw)
+		shown, _ := plainJSON(raw)
 		return usagef("%s's limit is a whole number of 1 or more, as in %s.%s({limit: 3}); got %s", verb, where, verb, shown)
 	}
 	return nil

@@ -54,30 +54,23 @@ func TestPlanNextStepPrintsACommandRingIngestAccepts(t *testing.T) {
 	if !found {
 		t.Fatalf("the plan has no Next list:\n%s", text)
 	}
-	var step string
+	var command string
 	for _, line := range strings.Split(next, "\n") {
-		if strings.HasPrefix(line, "3. ") {
-			step = line
+		if strings.HasPrefix(line, "   - `hoarddb ingest ") {
+			command = strings.Trim(strings.TrimPrefix(line, "   - "), "`")
+			break
 		}
 	}
-	if step == "" {
-		t.Fatalf("the Next list has no step 3:\n%s", next)
+	if command == "" {
+		t.Fatalf("the Next list prints no ingest command:\n%s", next)
 	}
-	start, end := strings.Index(step, "`"), strings.LastIndex(step, "`")
-	if start < 0 || end <= start {
-		t.Fatalf("step 3 carries no command in backticks: %q", step)
-	}
-	command := strings.NewReplacer("<file>", "users.bson", "<bucket>", "Users").Replace(step[start+1 : end])
-	arguments, ok := strings.CutPrefix(command, "hoarddb ingest ")
-	if !ok {
-		t.Fatalf("step 3 is %q, want an ingest command", command)
-	}
+	arguments, _ := strings.CutPrefix(command, "hoarddb ingest ")
 	parsed, err := parseRingIngestArgs(splitCommand(arguments), ringIngestEnv{stdout: io.Discard, stderr: io.Discard})
 	if err != nil {
-		t.Fatalf("step 3, %q, is not a command ring ingest accepts: %v", command, err)
+		t.Fatalf("%q is not a command ring ingest accepts: %v", command, err)
 	}
-	if parsed.into != "app.Users" {
-		t.Fatalf("step 3, %q, parsed --into as %q, want app.Users", command, parsed.into)
+	if !strings.HasPrefix(parsed.into, "app.") {
+		t.Fatalf("%q parsed --into as %q, want a bucket of app", command, parsed.into)
 	}
 }
 

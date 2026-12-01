@@ -1,8 +1,6 @@
 package server
 
 import (
-	"context"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -12,85 +10,6 @@ import (
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
-
-// TestAdoptedMemberReceivesReplication is the regression test for
-// the cluster-join-correctness-build record defect A: a node joined after boot
-// must get its replication sender, or a majority write whose replica set
-// includes it stalls forever on the write-concern deadline.
-//
-// Reproduces the exact live failure: one node boots alone (RF=2), a joiner
-// is added, then a bucket is created — before the fix the create itself
-// failed with "write concern not satisfied: 1 of 2 copies confirmed"
-// because the owner had no WAL sender for the joiner.
-func TestAdoptedMemberReceivesReplication(t *testing.T) {
-	tc := newTestCluster(t, 1, 2)
-	defer tc.stop()
-
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-	defer cancel()
-	ports := reserveNodePorts(t)
-	newcomer := ports.ringNode()
-	oc0 := tc.nodes[0].server.core.cluster
-	if err := oc0.proposeJoin(ctx, newcomer); err != nil {
-		t.Fatalf("proposeJoin: %v", err)
-	}
-
-	joiner := startJoinTarget(t, tc, ports, tc.token)
-	jc := joiner.server.core.cluster
-	if err := jc.reconcileMembership(tc.addrs[0], oc0.memberNodes(), oc0.memberIDs(), oc0.Epoch()); err != nil {
-		t.Fatalf("joining node resync: %v", err)
-	}
-	if jc.Epoch() != InitialEpoch+1 {
-		t.Fatalf("joining node epoch = %d, want %d", jc.Epoch(), InitialEpoch+1)
-	}
-
-	// The bucket is created after the join, so its replica set spans both
-	// members and the create must be acknowledged by the joiner. Name it so
-	// that *this* node (node 0) owns it: only then does the write need
-	// node 0's WAL sender for the adopted joiner — which is the path defect
-	// A fixed. Before the fix this frame timed out on the write concern.
-	bucketName := ""
-	for i := 0; i < 100; i++ {
-		candidate := fmt.Sprintf("docs%02d", i)
-		if owner, err := oc0.Owner(placementOf(testDatabase, candidate)); err == nil && owner.ID == oc0.self.ID {
-			bucketName = candidate
-			break
-		}
-	}
-	if bucketName == "" {
-		t.Skip("no bucket name in 100 hashes places ownership on node 0; placement changed")
-	}
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{
-		Database: testDatabase, Name: bucketName, Type: BucketTypeHash,
-	})
-
-	tc.ok(0, transport.OpPut, InsertRequest{
-		Database: testDatabase, Bucket: bucketName, Key: "k1",
-		Data: map[string]interface{}{"n": 1}, WriteConcern: "majority",
-	})
-
-	// The document must be readable from both nodes: replication wrote to
-	// the joiner, not just a ring entry that knows about it. `ja` is the
-	// joiner's ring (internode) address, not its driver port — dial the
-	// driver client startJoinTarget already authenticated for us.
-	payload, _ := bson.Marshal(&FindRequest{Database: testDatabase, Bucket: bucketName, Key: "k1"})
-	resp, err := joiner.client.SendRequest(ctx, transport.OpGet, payload)
-	if err != nil {
-		t.Fatalf("read from joiner: %v", err)
-	}
-	if resp.Opcode == transport.OpError {
-		t.Fatalf("read from joiner failed: %s", resp.Payload)
-	}
-	var found FindResponse
-	if err := bson.Unmarshal(resp.Payload, &found); err != nil {
-		t.Fatalf("decode joiner read: %v", err)
-	}
-	if !found.Found {
-		t.Fatal("joiner has no copy of the document; replication did not reach it")
-	}
-}
 
 // TestClusterAddResolvesBareAddress is the regression test for defect B:
 // `join host:port` (no identity) must record the target's announced

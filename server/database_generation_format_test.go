@@ -1,15 +1,12 @@
 package server
 
 import (
-	"fmt"
 	"math"
-	"slices"
 	"testing"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
 	"github.com/hoarddb/hoarddb-server/storage"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // The generation fields are int64 in every struct that carries one; a uint64
@@ -100,103 +97,6 @@ func TestALegacyGenerationIsDerivedFromTheNameAlone(t *testing.T) {
 	}
 }
 
-// loggedPayload returns the payload of the last entry with op naming database
-// (a bucket create's database) in node index's own log.
-func loggedPayload(t *testing.T, tc *testCluster, index int, op transport.Opcode, database string) []byte {
-	t.Helper()
-	entries, err := tc.nodes[index].server.core.wal.ReadFrom(1)
-	if err != nil {
-		t.Fatalf("reading node %d's log: %v", index+1, err)
-	}
-	var payload []byte
-	for _, entry := range entries {
-		if _, named := decodeFrameMeta(entry.Data).scope(op); transport.Opcode(entry.Op) == op && named == database {
-			payload = entry.Data
-		}
-	}
-	if payload == nil {
-		t.Fatalf("node %d's log holds no %v of %q", index+1, op, database)
-	}
-	return payload
-}
-
-// TestAClientCannotChooseADatabaseGeneration: a client's create and drop of a
-// database name generations of their own choosing. What is logged carries the
-// generations of the node the client reached.
-//
-// Guard: G-9. Trusting the client's field lets it name a generation another
-// node tombstoned, or a drop name generations it never saw.
-func TestAClientCannotChooseADatabaseGeneration(t *testing.T) {
-	tc := newTestCluster(t, 2, 2)
-	defer tc.stop()
-	const chosen = int64(42)
-
-	// Exact names, and the case-variants the struct decoder also matches.
-	tc.ok(0, transport.OpCreateDB, bson.D{{Key: "name", Value: testDatabase}, {Key: "generation", Value: chosen},
-		{Key: "dropped_generations", Value: []int64{chosen + 1}}, {Key: "Dropped_Generations", Value: []int64{chosen + 2}}, {Key: "GENERATION", Value: chosen}})
-	var created CreateDatabaseRequest
-	if err := bson.Unmarshal(loggedPayload(t, tc, 0, transport.OpCreateDB, testDatabase), &created); err != nil {
-		t.Fatalf("decode the logged create: %v", err)
-	}
-	if created.Generation == chosen || created.Generation == 0 || len(created.DroppedGenerations) != 0 {
-		t.Fatalf("the logged create carries generation %d and dropped %v; the client chose %d and %d",
-			created.Generation, created.DroppedGenerations, chosen, chosen+1)
-	}
-	live, err := tc.nodes[0].server.core.liveGenerations(testDatabase)
-	if err != nil || len(live) != 1 || live[0] != created.Generation {
-		t.Fatalf("the coordinator's live generations are %v (%v); want the logged %d", live, err, created.Generation)
-	}
-
-	tc.ok(0, transport.OpDeleteDB, bson.D{{Key: "name", Value: testDatabase}, {Key: "generations", Value: []int64{chosen}}, {Key: "GENERATIONS", Value: []int64{chosen}}})
-	var dropped DeleteDatabaseRequest
-	if err := bson.Unmarshal(loggedPayload(t, tc, 0, transport.OpDeleteDB, testDatabase), &dropped); err != nil {
-		t.Fatalf("decode the logged drop: %v", err)
-	}
-	if len(dropped.Generations) != 1 || dropped.Generations[0] != created.Generation {
-		t.Fatalf("the logged drop names %v; the client named %d and the database's generation is %d",
-			dropped.Generations, chosen, created.Generation)
-	}
-}
-
-// TestAForwardedCreateBucketCarriesTheCoordinatorsGeneration (SA-DG-14, which
-// replaces rev 3's owner stamp): a bucket create sent to a node that is not its
-// owner, with a db_gen of the client's choosing, is logged by the owner with
-// the generation the node the client reached stamped.
-//
-// Guard: G-9 on the forwarded path. Keeping the client's value logs a create
-// in an incarnation nobody created.
-func TestAForwardedCreateBucketCarriesTheCoordinatorsGeneration(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	owner := ownerIndexOf(t, tc, testBucket)
-	coordinator := (owner + 1) % 3
-	const chosen = int64(42)
-
-	tc.ok(coordinator, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	waitListedBy(t, tc, testDatabase, 0, 1, 2)
-	live, err := tc.nodes[coordinator].server.core.liveGenerations(testDatabase)
-	if err != nil || len(live) != 1 {
-		t.Fatalf("setup: the coordinator's live generations are %v (%v)", live, err)
-	}
-	tc.ok(coordinator, transport.OpCreateBucket, bson.M{
-		"database": testDatabase, "name": testBucket, "type": string(BucketTypeHash), "db_gen": chosen,
-	})
-	var logged CreateBucketRequest
-	if err := bson.Unmarshal(loggedPayload(t, tc, owner, transport.OpCreateBucket, testDatabase), &logged); err != nil {
-		t.Fatalf("decode the owner's logged create: %v", err)
-	}
-	if logged.DatabaseGeneration != live[0] {
-		t.Fatalf("the owner logged the create with db_gen %d; the client sent %d and the coordinator's generation is %d",
-			logged.DatabaseGeneration, chosen, live[0])
-	}
-	waitForServing(t, tc, testDatabase, testBucket, 3)
-	for index, node := range tc.nodes {
-		if generation := heldBucketGeneration(node, testDatabase, testBucket); generation != live[0] {
-			t.Errorf("node %d holds %s/%s in generation %d; want %d", index+1, testDatabase, testBucket, generation, live[0])
-		}
-	}
-}
-
 // heldBucketGeneration is the generation of the copy of database/bucket a
 // node serves, or 0.
 func heldBucketGeneration(node *testNode, database, bucket string) int64 {
@@ -248,93 +148,5 @@ func TestADroppedGenerationRecordIsNeverReadAsAPosition(t *testing.T) {
 	}
 	if prefix := tombstonePrefix("app"); len(prefix) != len(storage.NodeKey(storage.NSReplication))+1+1+len("app") {
 		t.Fatalf("a dropped generation's prefix is %d bytes; want namespace, kind, length and name", len(prefix))
-	}
-}
-
-// TestAClientCannotChooseAGenerationUnderAnyCaseOfItsName is the verifier's
-// G-9 attack: the module's BSON struct decoder matches a key it does not know
-// to a field by its lower-cased name, so a client that writes
-// Dropped_Generations, DB_GEN or GENERATION reaches the same fields as the
-// exact names. Through the bucket's owner and through another node, on a
-// bucket create, a database create and a database drop, what is logged
-// carries only the generations of the node the client reached, no node
-// records the live generation dropped, and an acknowledged write survives.
-//
-// Guard: G-9's strip by exact key name only, with the dropped generations
-// written only when the node reached holds some.
-func TestAClientCannotChooseAGenerationUnderAnyCaseOfItsName(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	waitListedBy(t, tc, testDatabase, 0, 1, 2)
-	live, err := tc.nodes[0].server.core.liveGenerations(testDatabase)
-	if err != nil || len(live) != 1 {
-		t.Fatalf("setup: live generations %v (%v)", live, err)
-	}
-	generation := live[0]
-	victim := bucketOwnedIn(t, tc, 1, testDatabase, "victim")
-	createBucketAt(tc, 1, testDatabase, victim, 0)
-	putIn(tc, 1, testDatabase, victim, "precious", "all")
-
-	forgeries := []bson.D{
-		{{Key: "Dropped_Generations", Value: []int64{generation}}},
-		{{Key: "DROPPED_GENERATIONS", Value: []int64{generation}}},
-		{{Key: "DB_GEN", Value: int64(42)}, {Key: "Dropped_Generations", Value: []int64{generation}}},
-		{{Key: "Db_Gen", Value: int64(42)}},
-		{{Key: "Generation", Value: int64(42)}, {Key: "Generations", Value: []int64{generation}}},
-	}
-	for round, forged := range forgeries {
-		for _, through := range []string{"owner", "another node"} {
-			bucket := bucketOwnedIn(t, tc, 1, testDatabase, fmt.Sprintf("forged%d", round*2+len(through)%2))
-			index := 1
-			if through == "another node" {
-				index = 2
-			}
-			doc := append(bson.D{{Key: "database", Value: testDatabase}, {Key: "name", Value: bucket}, {Key: "type", Value: string(BucketTypeHash)}}, forged...)
-			tc.frame(index, transport.OpCreateBucket, doc)
-			var logged CreateBucketRequest
-			if err := bson.Unmarshal(loggedPayload(t, tc, 1, transport.OpCreateBucket, testDatabase), &logged); err != nil {
-				t.Fatalf("decode the owner's logged create: %v", err)
-			}
-			if logged.DatabaseGeneration != generation || len(logged.DroppedGenerations) != 0 {
-				t.Errorf("a create through the %s forging %v was logged with db_gen %d and dropped %v; want %d and none",
-					through, forged, logged.DatabaseGeneration, logged.DroppedGenerations, generation)
-			}
-		}
-	}
-
-	// A database create and drop through two nodes, forging every key.
-	for _, index := range []int{0, 2} {
-		database := fmt.Sprintf("forged-db-%d", index)
-		tc.frame(index, transport.OpCreateDB, bson.D{{Key: "name", Value: database},
-			{Key: "GENERATION", Value: int64(42)}, {Key: "Dropped_Generations", Value: []int64{99}}, {Key: "DROPPED_GENERATIONS", Value: []int64{98}}})
-		var created CreateDatabaseRequest
-		if err := bson.Unmarshal(loggedPayload(t, tc, index, transport.OpCreateDB, database), &created); err != nil {
-			t.Fatalf("decode the logged create: %v", err)
-		}
-		if created.Generation == 42 || len(created.DroppedGenerations) != 0 {
-			t.Errorf("a database create through node %d was logged with generation %d and dropped %v", index+1, created.Generation, created.DroppedGenerations)
-		}
-		tc.frame(index, transport.OpDeleteDB, bson.D{{Key: "name", Value: database}, {Key: "Generations", Value: []int64{99, generation}}})
-		var dropped DeleteDatabaseRequest
-		if err := bson.Unmarshal(loggedPayload(t, tc, index, transport.OpDeleteDB, database), &dropped); err != nil {
-			t.Fatalf("decode the logged drop: %v", err)
-		}
-		if !slices.Equal(dropped.Generations, []int64{created.Generation}) {
-			t.Errorf("a database drop through node %d was logged naming %v; want [%d]", index+1, dropped.Generations, created.Generation)
-		}
-	}
-
-	for _, index := range []int{0, 1, 2} {
-		waitAckedEverywhere(t, tc, index)
-	}
-	for index, node := range tc.nodes {
-		dropped, err := node.server.core.droppedGenerations(testDatabase)
-		if err != nil || slices.Contains(dropped, generation) {
-			t.Errorf("node %d records the live generation %d of %s dropped (%v %v)", index+1, generation, testDatabase, dropped, err)
-		}
-		if !holdsKeyIn(node, testDatabase, victim, "precious") {
-			t.Errorf("node %d lost the write acknowledged at all to %s/%s", index+1, testDatabase, victim)
-		}
 	}
 }

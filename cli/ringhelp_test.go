@@ -382,7 +382,8 @@ func TestHelpFitsItsSizes(t *testing.T) {
 // u82IsStatementLine reports whether a help row is a runnable statement or its printed result: a
 // two-space indent, then a db. statement or a scored nearest line.
 func u82IsStatementLine(row string) bool {
-	return strings.HasPrefix(row, "  db.") && !strings.Contains(row, "<") || strings.HasPrefix(row, "  1.000000  ")
+	return strings.HasPrefix(row, "  db.") && !strings.Contains(row, "<") || strings.HasPrefix(row, "  1.000000  ") ||
+		(strings.HasPrefix(row, "  join ") || strings.HasPrefix(row, "  replace-node ")) && strings.Contains(row, " --key-id SHA256:")
 }
 
 // u82KnownExamples is every example the grammar table and the verb table print.

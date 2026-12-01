@@ -3,6 +3,8 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
+	"slices"
 	"strings"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
@@ -14,8 +16,8 @@ const (
 	// dumpBucketIDField is the id member of a bucket's field table. The doc record's id
 	// carries it, so it is not a declared field of the bucket record.
 	dumpBucketIDField = "_id_"
-	// dumpBlobStoreWord is the store word whose payload a dump does not carry; the bucket
-	// record names such a field under unsupported (section 3.1).
+	// dumpBlobStoreWord is the store word of a blob field, whose payload no ring request
+	// writes or lists (cluster/wire/node_ops.go:takesVerb takes only count on it).
 	dumpBlobStoreWord = "blobStore"
 	// dumpBucketDroppingState is the state of a bucket that is leaving. It is still listed
 	// by ShowBuckets and is not dumped (section 3.2 item 2).
@@ -101,9 +103,7 @@ func (r *ringDumpRun) enumerate() error {
 	}
 	var cursor []byte
 	for {
-		page, err := retryQuorum(r, func() (ringclient.DatabasePage, error) {
-			return r.source.ShowDatabases(r.ctx, ringclient.PageRequest{Cursor: cursor})
-		})
+		page, err := r.source.ShowDatabases(r.ctx, ringclient.PageRequest{Cursor: cursor})
 		if err != nil {
 			return fmt.Errorf("listing the databases this session may see: %w", err)
 		}
@@ -126,9 +126,7 @@ func (r *ringDumpRun) enumerate() error {
 // come from DescribeDatabase; its bucket list is ignored, because the buckets are paged
 // by ShowBuckets, where a dropping one can be told apart.
 func (r *ringDumpRun) dumpDatabase(name string) error {
-	description, err := retryQuorum(r, func() (ringclient.DatabaseDescription, error) {
-		return r.source.DescribeDatabase(r.ctx, name, ringclient.PageRequest{Limit: 1})
-	})
+	description, err := r.source.DescribeDatabase(r.ctx, name, ringclient.PageRequest{Limit: 1})
 	if err != nil {
 		return fmt.Errorf("describing database %q: %w", name, err)
 	}
@@ -148,9 +146,7 @@ func (r *ringDumpRun) dumpBuckets(database string) error {
 	}
 	var cursor []byte
 	for {
-		page, err := retryQuorum(r, func() (ringclient.BucketPage, error) {
-			return r.source.ShowBuckets(r.ctx, database, ringclient.PageRequest{Cursor: cursor})
-		})
+		page, err := r.source.ShowBuckets(r.ctx, database, ringclient.PageRequest{Cursor: cursor})
 		if err != nil {
 			return fmt.Errorf("listing the buckets of database %q: %w", database, err)
 		}
@@ -175,9 +171,7 @@ func (r *ringDumpRun) dumpBuckets(database string) error {
 // operator cannot act on: a named bucket keeps its refusal when it has vanished, and a
 // listed one becomes a warning and the run goes on with the next bucket (Db4b).
 func (r *ringDumpRun) dumpBucket(database, name string, named bool) error {
-	declaration, err := retryQuorum(r, func() (ringclient.BucketInfo, error) {
-		return r.source.DescribeBucket(r.ctx, database, name)
-	})
+	declaration, err := r.source.DescribeBucket(r.ctx, database, name)
 	if err != nil {
 		var refusal *ringclient.Error
 		if named && errors.As(err, &refusal) && refusal.Code == cluster.CodeNotFound {
@@ -203,6 +197,7 @@ func (r *ringDumpRun) dumpBucket(database, name string, named bool) error {
 		return fmt.Errorf("writing the bucket record of %s.%s: %w", database, name, err)
 	}
 	r.counters.Buckets++
+	r.noteLinks(database, name, declaration)
 	// The bucket's entities follow here, with this declaration in hand; nothing about the
 	// bucket is kept once its records are written, so a run's memory is one page, one
 	// declaration and one document page whatever the ring holds.
@@ -246,6 +241,7 @@ func (r *ringDumpRun) dumpScopeNames() string {
 // warnDroppingBucket says on stderr that a bucket that is leaving is not in the dump.
 func (r *ringDumpRun) warnDroppingBucket(database, name string) {
 	_, _ = fmt.Fprintf(r.stderr, ringDumpDroppingBucketFormat, terminalSafeText(database+"."+name))
+	r.leftOut.add(leftOutDroppedBucket, leftOutDroppedBucketWhy, leftOutDroppedBucketFix, database+"."+name)
 }
 
 // warnBucketDroppedWhileRead says that a bucket was dropped after part of it was written:
@@ -257,18 +253,21 @@ func (r *ringDumpRun) warnBucketDroppedWhileRead(database, name string) {
 		format = ringDumpBucketDroppedSerialFormat
 	}
 	_, _ = fmt.Fprintf(r.stderr, format, terminalSafeText(database+"."+name))
+	r.leftOut.add(leftOutDroppedBucket, leftOutDroppedBucketWhy, leftOutDroppedBucketFix, database+"."+name)
 }
 
 // warnBucketDroppedBeforeRead says that a listed bucket was gone before its declaration
 // could be read, so nothing of it is in the file.
 func (r *ringDumpRun) warnBucketDroppedBeforeRead(database, name string) {
 	_, _ = fmt.Fprintf(r.stderr, ringDumpBucketDroppedBeforeReadFormat, terminalSafeText(database+"."+name))
+	r.leftOut.add(leftOutDroppedBucket, leftOutDroppedBucketWhy, leftOutDroppedBucketFix, database+"."+name)
 }
 
 // dumpBucketRecord is the bucket record of a declaration: the fields in the order the
 // ring reports them (its declaration order) without _id_, each with the expire_path of
-// its queue field, the bucket's own expire_field, its aggregates, and every blobStore
-// field under unsupported.
+// its queue field, the bucket's own expire_field and its aggregates. unsupported stays
+// empty: a format 2 dump leaves nothing of a field out (spec 4.5), and a blob field holds no
+// payload on the ring.
 func dumpBucketRecord(declaration ringclient.BucketInfo) *dumpBucket {
 	expirePaths := make(map[string]string, len(declaration.ExpireStores))
 	for _, store := range declaration.ExpireStores {
@@ -293,9 +292,6 @@ func dumpBucketRecord(declaration ringclient.BucketInfo) *dumpBucket {
 			Of:         field.Of,
 			ExpirePath: expirePaths[field.Name],
 		})
-		if field.Type == dumpBlobStoreWord {
-			record.Unsupported = append(record.Unsupported, field.Name)
-		}
 	}
 	for _, aggregate := range declaration.Aggregates {
 		record.Aggregates = append(record.Aggregates, dumpAggregate{
@@ -306,4 +302,171 @@ func dumpBucketRecord(declaration ringclient.BucketInfo) *dumpBucket {
 		})
 	}
 	return record
+}
+
+// noteLinks looks at the links of a bucket whose record was just written (spec 4.3). A link
+// the server prints as <unavailable> is dead at once. Any other link to a bucket of a database
+// in the dump's scope adds its target to linkTargets, a set of distinct targets: no place string
+// is kept, because the places are read back from the file at the end (resolveLinks), and a
+// million buckets that link to one shared bucket cost one entry.
+func (r *ringDumpRun) noteLinks(database, bucket string, declaration ringclient.BucketInfo) {
+	own := linkBucketKey{db: database, name: bucket}
+	for _, field := range declaration.Fields {
+		switch field.Of {
+		case "":
+		case linkUnavailableWord:
+			r.leftOut.add(leftOutDeadLink, leftOutDeadLinkWhy, leftOutDeadLinkFix, database+"."+bucket+"."+field.Name)
+		default:
+			target := linkTargetOf(&dumpBucket{DB: database}, field.Of)
+			if target == own || !r.inScope(target.db) {
+				continue
+			}
+			if r.linkTargets == nil {
+				r.linkTargets = map[linkBucketKey]struct{}{}
+			}
+			r.linkTargets[target] = struct{}{}
+		}
+	}
+}
+
+// inScope reports whether a database is one this dump reads: any, or one named by --db.
+func (r *ringDumpRun) inScope(database string) bool {
+	return len(r.flags.databases) == 0 || slices.Contains(r.flags.databases, database)
+}
+
+// linkTargetState is what the ring said of one link target at the end of the dump.
+type linkTargetState struct {
+	// gone is true for a target the ring no longer describes, hides from this session, or is
+	// dropping.
+	gone bool
+}
+
+// linkSite is a field that links to a target, for the lines the dump prints.
+type linkSite struct{ database, bucket, field, target string }
+
+// resolveLinks decides every link target the run noted, once, after the last bucket (spec 4.3).
+// It asks the ring about each distinct target (gone, hidden from this session or dropping: gone),
+// then reads the bucket records already written to the partial file, once, to learn which of
+// the targets the file holds and which fields link to them. The file, not a set of every
+// bucket written, is what remembers: memory stays one entry per distinct target.
+//
+//   - A gone target the file does not hold: its fields are dead links (restore creates them
+//     without the link). A gone target the file holds is a link restore keeps: the bucket is
+//     in the file, though dropped since.
+//   - A target that still exists and the file does not hold (a scope that left it out, such as
+//     --bucket) is no dead link, but restore refuses the file, so the dump says so now.
+func (r *ringDumpRun) resolveLinks() error {
+	if len(r.linkTargets) == 0 {
+		return nil
+	}
+	states := make(map[linkBucketKey]linkTargetState, len(r.linkTargets))
+	for target := range r.linkTargets {
+		declaration, err := r.source.DescribeBucket(r.ctx, target.db, target.name)
+		var refusal *ringclient.Error
+		hidden := err != nil && errors.As(err, &refusal) && (refusal.Code == cluster.CodeNotFound || refusal.Code == cluster.CodePermissionDenied)
+		if err != nil && !hidden {
+			return fmt.Errorf("checking that bucket %s.%s, which a field links to, still exists: %w", target.db, target.name, err)
+		}
+		states[target] = linkTargetState{gone: hidden || declaration.State == dumpBucketDroppingState}
+	}
+	held, goneSites, aliveLinks, err := r.readLinksFromTheFile(states)
+	if err != nil {
+		return err
+	}
+	for _, site := range goneSites {
+		if !held[linkTargetOf(&dumpBucket{DB: site.database}, site.target)] {
+			r.leftOut.add(leftOutDeadLink, leftOutDeadLinkWhy, leftOutDeadLinkFix, site.database+"."+site.bucket+"."+site.field)
+		}
+	}
+	var leftOutSites []linkSite
+	leftOutCount := 0
+	for target, links := range aliveLinks {
+		if held[target] {
+			continue
+		}
+		leftOutCount += links.count
+		leftOutSites = append(leftOutSites, links.first...)
+	}
+	slices.SortFunc(leftOutSites, func(a, b linkSite) int {
+		return strings.Compare(a.database+"."+a.bucket+"."+a.field, b.database+"."+b.bucket+"."+b.field)
+	})
+	if len(leftOutSites) > leftOutPrintedPlaces {
+		leftOutSites = leftOutSites[:leftOutPrintedPlaces]
+	}
+	if entry := r.leftOut.entry(leftOutDeadLink); entry != nil && entry.WhereMore > 0 {
+		return &RingError{Exit: ExitRefused, Message: fmt.Sprintf(
+			"This dump finds more than %s fields linked to buckets that no longer exist, more than a file can name. Drop those fields on the source ('alter bucket <bucket> in <db> { drop <field> }'), then dump again",
+			formatCount(leftOutDeadLinkLimit))}
+	}
+	for _, site := range leftOutSites {
+		_, _ = fmt.Fprintf(r.stderr, "Bucket %q field %q of database %q links to bucket %q, which is not in this file (this dump's scope left it out), so restore will refuse this file. Dump the whole database with 'hoarddb dump --db %s', or restore into a ring that already holds %q.\n",
+			terminalSafeText(site.bucket), terminalSafeText(site.field), terminalSafeText(site.database), terminalSafeText(site.target), terminalSafeText(site.database), terminalSafeText(site.target))
+	}
+	if leftOutCount > len(leftOutSites) {
+		_, _ = fmt.Fprintf(r.stderr, "and %s more fields link to buckets that are not in this file.\n", formatCount(int64(leftOutCount-len(leftOutSites))))
+	}
+	return nil
+}
+
+// aliveLinks is the fields that link to one target that still exists: how many, and the first
+// few, which are all a printed line needs.
+type aliveLinks struct {
+	count int
+	first []linkSite
+}
+
+// readLinksFromTheFile reads the bucket records written so far, in one pass, and returns which
+// of the noted targets the file holds, the fields that link to a target that is gone (needed in
+// full: they are the dead set), and for the targets that still exist only a count and the first
+// few fields (needed only if the file turns out not to hold the target). Memory is the dead
+// links, which the file names anyway, and a few lines per distinct target.
+func (r *ringDumpRun) readLinksFromTheFile(states map[linkBucketKey]linkTargetState) (held map[linkBucketKey]bool, gone []linkSite, alive map[linkBucketKey]*aliveLinks, err error) {
+	skimmer, err := openDumpSkimmer(r.writer.partialPath)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("reading back the buckets written so far to settle their links: %w", err)
+	}
+	defer func() { _ = skimmer.close() }()
+	held = map[linkBucketKey]bool{}
+	alive = map[linkBucketKey]*aliveLinks{}
+	for {
+		record, _, err := skimmer.next()
+		if errors.Is(err, io.EOF) {
+			return held, gone, alive, nil
+		}
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("reading back the buckets written so far to settle their links: %w", err)
+		}
+		bucket, isBucket := record.(*dumpBucket)
+		if !isBucket {
+			continue
+		}
+		key := linkBucketKey{db: bucket.DB, name: bucket.Name}
+		if _, noted := states[key]; noted {
+			held[key] = true
+		}
+		for _, field := range bucket.Fields {
+			if field.Of == "" || field.Of == linkUnavailableWord {
+				continue
+			}
+			target := linkTargetOf(bucket, field.Of)
+			state, noted := states[target]
+			if !noted {
+				continue
+			}
+			site := linkSite{database: bucket.DB, bucket: bucket.Name, field: field.Name, target: field.Of}
+			if state.gone {
+				gone = append(gone, site)
+				continue
+			}
+			links := alive[target]
+			if links == nil {
+				links = &aliveLinks{}
+				alive[target] = links
+			}
+			links.count++
+			if len(links.first) < leftOutPrintedPlaces {
+				links.first = append(links.first, site)
+			}
+		}
+	}
 }

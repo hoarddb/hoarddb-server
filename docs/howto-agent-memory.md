@@ -134,13 +134,15 @@ with `hoarddb seed agent`. The transcript below was captured against that data: 
 users, sixty sessions of forty turns, sixty runs with six scratch keys and ten
 tasks each, two hundred memories per user.
 
+Where a transcript shows the cursor in a `more:` line (`<cursor>`) and the lease id of a claim (`<lease-id>`), your run prints its own value: it differs every time, so the page shows a placeholder, and the `ack` below takes the lease id your `claim` printed.
+
 ```
 [h]oardDB [agents]> use scenarios_agent
 Switched to database 'scenarios_agent'
 [h]oardDB [scenarios_agent]> db.Session.list({limit: 2})
 {"Messages": "fifoStore (40 elements)", "Owner": "u7", "_id_": "s15"}
 {"Messages": "fifoStore (40 elements)", "Owner": "u8", "_id_": "s23"}
-more: db.Session.list({limit: 2, cursor: "0100000000000000016919e017f7c24abc01b906507332330000045e47dd"})
+more: db.Session.list({limit: 2, cursor: "<cursor>"})
 [h]oardDB [scenarios_agent]> db.Session["s15"].Messages.count()
 40
 [h]oardDB [scenarios_agent]> db.Session["s15"].Messages.peek(2)
@@ -173,13 +175,13 @@ OK  put "k2": Scratch now holds 6 elements
 [h]oardDB [scenarios_agent]> db.Run["run17"].Tasks.count()
 10
 [h]oardDB [scenarios_agent]> db.Run["run17"].Tasks.claim(2)
-lease 000001a207f708deae90258337c216c1
+lease <lease-id>
 {"payload": "mwxpbdy tawr jcd xafeli kcxsnvq mk lykuttwrh oykzctwgw", "task": "t0"}
 {"payload": "tawr clqt cjhijr dby jgcia ckzaqjx ovqjfwad aujy", "task": "t1"}
 [h]oardDB [scenarios_agent]> db.Run["run17"].Tasks.count()
 8
-[h]oardDB [scenarios_agent]> db.Run["run17"].Tasks.ack("000001a207f708deae90258337c216c1")
-OK  acked lease 000001a207f708deae90258337c216c1
+[h]oardDB [scenarios_agent]> db.Run["run17"].Tasks.ack("<lease-id>")
+OK  acked lease <lease-id>
 [h]oardDB [scenarios_agent]> db.Run["run17"].Tasks.count()
 8
 ```

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"regexp"
@@ -54,7 +53,7 @@ func formatLease(milliseconds int64) string {
 // in the user's spelling, with the bounds the store defines, before sending.
 func parseLease(verb, where string, raw any) (int64, error) {
 	example := leaseExample(verb, where)
-	shown, _ := json.Marshal(raw)
+	shown, _ := plainJSON(raw)
 	text, isText := raw.(string)
 	if number, isNumber := raw.(float64); isNumber {
 		return 0, usagef("%s's lease needs a unit, as in %s; got %s", verb, example, strconv.FormatFloat(number, 'f', -1, 64))
@@ -107,7 +106,7 @@ func checkLeaseValue(verb, where string, raw any) error {
 // form is the server's to check, and the server's message names the fix.
 func checkLeaseIDValue(verb, where string, raw any) error {
 	if text, isText := raw.(string); !isText || text == "" {
-		shown, _ := json.Marshal(raw)
+		shown, _ := plainJSON(raw)
 		return usagef(`%s's lease_id is the text claim returned, as in %s.%s({lease_id: "<lease_id>"}); got %s`, verb, where, verb, shown)
 	}
 	return nil
@@ -120,12 +119,12 @@ func checkItemIDsValue(verb, where string, raw any) error {
 	example := fmt.Sprintf(`%s.%s({lease_id: "<lease_id>", item_ids: ["<item_id>"]})`, where, verb)
 	listed, isList := raw.([]any)
 	if !isList {
-		shown, _ := json.Marshal(raw)
+		shown, _ := plainJSON(raw)
 		return usagef("%s's item_ids is a list of the item_ids claim returned, as in %s; got %s", verb, example, shown)
 	}
 	for _, element := range listed {
 		if _, isText := element.(string); !isText {
-			shown, _ := json.Marshal(element)
+			shown, _ := plainJSON(element)
 			return usagef("%s's item_ids is a list of the item_ids claim returned, as in %s; got %s in the list", verb, example, shown)
 		}
 	}

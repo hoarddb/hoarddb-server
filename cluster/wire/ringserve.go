@@ -63,10 +63,8 @@ type ringServer struct {
 	manyFetch expandFetcher
 	manyOwner func(ref bucketRef, slot uint16) string
 	manyHeld  func(bytes int64)
-	// batchExecute replaces execute for the operations of a RING_BATCH; nil means execute. Tests
-	// set it to answer one operation as a node with a multi-member cluster can (an outcome the
-	// owner cannot vouch for), which a one-member test node never does.
-	batchExecute func(ctx context.Context, ref bucketRef, requestID [16]byte, req RingKeyedRequest, pos ringBatchPos) (RingReply, error)
+	// batchWorkers runs the operations of RING_BATCH frames on kept goroutines (runGroup).
+	batchWorkers *batchWorkerPool
 }
 
 // ringReplyEnvelopeBytes is the room a reply's own members (outcome, epoch, lease, position and
@@ -82,7 +80,8 @@ func NewRingHandler(node *Node, next transport.RequestHandler, authz RingAuthori
 	if authz == nil {
 		return nil, errNoRingAuthorizer
 	}
-	server := &ringServer{node: node, authz: authz, facts: defaultNodeFacts(), membership: NoMembership{}, users: NoUserAdmin{}, resultBudget: maxRingBatchBudget, elementCeiling: maxResultBytes + ringReplyEnvelopeBytes}
+	server := &ringServer{node: node, authz: authz, facts: defaultNodeFacts(), membership: NoMembership{}, users: NoUserAdmin{}, resultBudget: maxRingBatchBudget, elementCeiling: maxResultBytes + ringReplyEnvelopeBytes,
+		batchWorkers: newBatchWorkerPool(batchWorkerIdle)}
 	for _, option := range options {
 		option(server)
 	}
@@ -549,6 +548,7 @@ func (s *ringServer) fieldOf(ref bucketRef, encID []byte, fieldID uint16, verb s
 // ringVerbNames maps a wire store verb to the name verbStoreTypes and takesVerb use.
 var ringVerbNames = map[byte]string{
 	cluster.VerbPush: "push", cluster.VerbPop: "pop", cluster.VerbTake: "take", cluster.VerbPut: "put", cluster.VerbInc: "inc",
+	cluster.VerbPushMany: "push many", cluster.VerbPutMany: "put many",
 }
 
 // write runs one write class. The op sent to the writer is built here from the parts of the
@@ -688,6 +688,12 @@ func ringCheckDocument(ref bucketRef, op cluster.Op, targets referenceNamer) err
 	if encoded, err := store.EncodeComponent(id); err != nil || string(encoded) != string(op.EncID) {
 		return &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
 			"the id encoding of a document in %s.%s is not the encoding of its _id_ %q. Nothing was written. Encode the key from the same _id_ you send", ref.db, ref.name, id)}
+	}
+	// A document travels to its owner and to every copy in one message, and a member sends at
+	// most peer.DefaultMaxMessageBytes, so a document over that bound could reach no copy but
+	// the node the client sent it to. Refuse it before a position is taken (BUG-0946).
+	if size := documentBytes(op); size > maxDocumentBytes {
+		return documentTooLarge(ref.db, ref.name, id, size)
 	}
 	for _, field := range op.Fields {
 		entry, ok := entryByID(ref.table, field.FieldID)

@@ -27,11 +27,8 @@ under "Not available yet" the ones that parse and are refused.
   the next item).
 - **Batching is on the wire, not in the CLI.** A batch carries up to 255 writes in
   one request, to any buckets. It is not a transaction: each write is applied or
-  refused on its own, and writes to one document apply in the order sent. One
-  exception: when a store write (a push, put, pop, claim and the like) is refused, or its
-  outcome is unknown, the later store writes in that request on the same store of the same
-  document are not run; they are answered refused and nothing is applied for them. Document
-  writes and everything else are not held. After a lost answer, resend the whole request
+  refused on its own, a refused write does not stop the others, and writes to one
+  document apply in the order sent. After a lost answer, resend the whole request
   with the same request id and the writes that were applied answer `deduped`, for
   as long as they are still inside `replication.dedupe_window`.
   There is no `batch` statement; the Go ring client in the server
@@ -44,6 +41,16 @@ under "Not available yet" the ones that parse and are refused.
 - **`alter database` is not available yet.** A database is created with
   `create database app` (one copy) or `create database app { replication_factor: n }`,
   and its factor cannot be changed afterwards.
+- **A cluster whose database keeps one copy cannot grow in place.** A data node joins only while
+  every database has two copies or more, and a second copy needs a second data node, so one data
+  node plus witnesses cannot reach two copies by itself. The way today is to dump the database
+  (`hoarddb dump`), create it again at the factor you want on a cluster that has that many data
+  nodes (`create database app { replication_factor: 2 }`), and restore it (`hoarddb restore`). A
+  memory database keeps one copy by definition, so a cluster that holds one cannot add a data node
+  in this release. A later release will move the slots of a one-copy database to a joining node.
+  While a joining node holds pairs, `create database` at one copy (the default) is refused; wait
+  for the join to finish (`status seeding` on the joining node follows it), or create the database
+  at two copies or more.
 - **A scalar field's declared type is not checked on write.** A field declared `int`
   holds a string if you write one. The server refuses a field name the bucket does
   not declare, and nothing else about the value ([Data types](data-types.md)).
@@ -93,8 +100,10 @@ under "Not available yet" the ones that parse and are refused.
   loads one BSON or JSON Lines file into one bucket, creating the database and
   the bucket when they are absent ([Load a file](ingest.md)).
 - **A dump is not a point-in-time copy.** Stop the writers for a copy of one
-  moment; queue messages that are claimed or dead-lettered, and blob payloads,
-  are not in a dump ([Backup and restore](backup-restore.md#what-a-dump-guarantees)).
+  moment; queue messages under a lease and dead-lettered messages are not in a dump unless
+  `hoarddb dump --settle-queues` gave back the ones whose lease had run out, and then only those, some of which may still
+  be missing ([Backup and restore](backup-restore.md#what-a-dump-guarantees)). A field linked to a bucket that
+  was dropped is restored without its link ([Backup and restore](backup-restore.md#links-whose-bucket-was-dropped)).
 - **A dump of a cluster needs every member.** Each member answers only for the data it
   owns, so `hoarddb dump` reads every member, and it stops instead of writing a file when a
   member it needs is down or unreachable, when it cannot verify a member's certificate, or
@@ -105,31 +114,37 @@ under "Not available yet" the ones that parse and are refused.
   you are connected to.** Each lists or counts only what that member owns, so on a cluster
   of more than one node they show part of a bucket or of a database. `get` by id reads any
   document from any member, and `hoarddb dump` reads every member.
-- **Data in a node's earlier single-node store is not dumped.** Programs that use the earlier
-  driver interface (the public Node and Python drivers, the Go driver's root package) write
-  to a store the ring does not read. `hoarddb dump` refuses when a node holds such data,
+- **Data in a node's earlier single-node store is not dumped.** A ring node now refuses the
+  earlier driver interface's data opcodes (the public Node and Python drivers, the Go driver's
+  root package) with a message that names the ring client, so nothing new reaches that store;
+  data an earlier version wrote there is in a store the ring does not read. `hoarddb dump` refuses when a node holds such data,
   naming each one, unless you pass `--leave-legacy-store-data`; dump and restore do not carry
   it, and no command in this release copies it into the ring.
 
 ### Cluster
 
 - **`join` works on an empty cluster.** Start the new node with the first node in
-  its seed list, pin its key on every member, then run `join <node>@<host:port>`
-  on any member. The join gives the node a vote while the cluster has a free
+  its seed list, then run `join <node>@<host:port> --key-id <key id>`
+  on any member, with the key id the new node printed at start-up. The join gives the node a vote while the cluster has a free
   voter slot, and `promote <node>` gives one later to a node that joined without
   one ([Configuration](configuration.md#cluster-mode) has the steps). Nothing
   frees a slot yet, because `leave` and `remove-node` are not available. Cluster
   membership and database definitions are agreed through one leader (Raft), which
   the cluster elects.
-- **`join` is refused once any database exists.** A joining node cannot yet be
-  seeded with the data it would own. Form the cluster first, then create data.
-- **Replication, seeding and databases with more than one copy are not usable end
-  to end.** `create database app { replication_factor: 2 }` is refused on a
+- **Only a cluster of 3 or more nodes with databases at replication factor 2 or
+  more can take a node while it holds data, and a join has no cancel.** A database
+  keeps one copy unless it was created with more, and `alter database` is not
+  available, so a 1- or 2-node cluster with data cannot take a node (`join`
+  refuses and names the database). The node copies its pairs and is then activated; a
+  node you abandon stays `joining`, and `leave` and `remove-node` are not
+  available (see [Add a node](cluster-add-a-node.md)).
+- **Databases with more than one copy are not yet a promise end to end.** `create database app { replication_factor: 2 }` is refused on a
   cluster that cannot hold it, and a cluster that can is not yet a promise that
   every copy is written and readable. `alter database`, `show replication`,
   `show placement`, `leave` and `remove-node` parse and are refused.
   `replace-node` brings back a member that lost its data, at its own address
-  only. `status seeding`, `seeding retry` and `seeding forget` run on a node
+  only; a bucket whose declaration was on that member is not recovered, see
+  [Add a node to a cluster](cluster-add-a-node.md#if-a-member-lost-its-data). `status seeding`, `seeding retry` and `seeding forget` run on a node
   that belongs to a cluster. `seeding forget` removes this node's record of
   a retired slot and leaves the slot's data on disk.
   If the node is later named a copy of that slot again, or already is one when

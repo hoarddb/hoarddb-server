@@ -445,7 +445,7 @@ func planSaturatingAdd(a, b int64) int64 {
 
 // modelKind writes the kind in the model's shape, fields in name order.
 func (k *planKind) modelKind() ModelKind {
-	kind := ModelKind{Name: k.name, Documents: k.documents, Sampled: k.docs, Fields: make([]ModelField, 0, len(k.fields))}
+	kind := ModelKind{Name: k.name, Files: planMemberFiles(k.members), Documents: k.documents, Sampled: k.docs, Fields: make([]ModelField, 0, len(k.fields))}
 	for _, name := range planSortedNames(k.fields) {
 		field := k.fields[name].modelField(name, k.docs)
 		field.Ref = k.refs[name]
@@ -930,4 +930,14 @@ func permille(part, whole int64) int {
 		return 0
 	}
 	return int(part * 1000 / whole)
+}
+
+// planMemberFiles lists the paths a kind was read from, in order.
+func planMemberFiles(members []*planFileCounter) []string {
+	paths := make([]string, 0, len(members))
+	for _, member := range members {
+		paths = append(paths, member.path)
+	}
+	slices.Sort(paths)
+	return paths
 }

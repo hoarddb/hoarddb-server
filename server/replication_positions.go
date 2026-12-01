@@ -70,11 +70,6 @@ func replicationPrefix() []byte {
 	return storage.NodeKey(storage.NSReplication)
 }
 
-// replicationRange is the half-open range holding every replication record.
-func replicationRange() (lower, upper []byte) {
-	return replicationPrefix(), storage.NodeKey(storage.NSReplication + 1)
-}
-
 // sourceKeyPrefix is the key prefix of one record kind of one source.
 func sourceKeyPrefix(kind byte, source string) []byte {
 	return storage.NodeKey(storage.NSReplication,

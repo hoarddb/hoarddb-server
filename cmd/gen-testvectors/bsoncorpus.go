@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -657,9 +656,7 @@ func runBSONCorpus(outDir, checkPath string, stdout io.Writer) error {
 			return err
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	generated, err := generateBSONCorpus(serverCommit(ctx))
+	generated, err := generateBSONCorpus(vectorsServerCommit)
 	if err != nil {
 		return err
 	}

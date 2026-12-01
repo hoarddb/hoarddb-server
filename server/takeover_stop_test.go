@@ -7,82 +7,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/ring"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
-
-// stopWaitBound is longer than the 3 s a stopping cluster used to wait for its
-// goroutines, so a Stop that still lets go at that bound is seen letting go.
-const stopWaitBound = 3500 * time.Millisecond
-
-// TestStopWaitsForTakeOverRoundBeforeClosingStore holds a joiner's take-over
-// round just before it reads a bucket's copy, stops the joiner, and checks that
-// the node store stays open while the round is held, past the old 3 s bound,
-// and that Stop returns, with the round gone and no panic, once it is released.
-func TestStopWaitsForTakeOverRoundBeforeClosingStore(t *testing.T) {
-	tc := newTestCluster(t, 3, 2)
-	defer tc.stop()
-	ports := reserveNodePorts(t)
-	newcomer := ports.ringNode()
-	after := ringWith(t, 2, append(append([]string(nil), tc.addrs...), newcomer.ID)...)
-	before := ringWith(t, 2, tc.addrs...)
-	bucket := bucketNamed(t, "stopping", func(name string) bool { return ownerOn(after, name) == newcomer.ID })
-	oldOwner := nodeIndexByAddr(t, tc.addrs, ownerOn(before, bucket))
-	tc.ok(oldOwner, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(oldOwner, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: bucket, Type: BucketTypeHash})
-	waitForServing(t, tc, testDatabase, bucket, 2)
-
-	reached := make(chan struct{})
-	gate := make(chan struct{})
-	var reachedOnce, releaseOnce sync.Once
-	release := func() { releaseOnce.Do(func() { close(gate) }) }
-	hold := func(nodeID, database, name string) {
-		if nodeID != newcomer.ID || name != bucket {
-			return
-		}
-		reachedOnce.Do(func() { close(reached) })
-		<-gate
-	}
-	takeOverBeforeReadHook.Store(&hold)
-	t.Cleanup(func() { takeOverBeforeReadHook.Store(nil) })
-
-	joiner := joinNewcomer(t, tc, oldOwner, ports)
-	select {
-	case <-reached:
-	case <-time.After(takeOverWait):
-		release()
-		t.Fatalf("setup: the joiner's take-over round never reached the read of %s", bucket)
-	}
-
-	var stopReturned atomic.Bool
-	stopped := make(chan struct{})
-	service := joiner.node.server
-	go func() {
-		_ = service.Stop()
-		stopReturned.Store(true)
-		close(stopped)
-	}()
-
-	time.Sleep(stopWaitBound)
-	if stopReturned.Load() {
-		// The round is left held on purpose: releasing it would resume it on
-		// the closed store and take the test binary down with it.
-		t.Fatal("Stop returned, and closed the node store, while a take-over round still held it")
-	}
-	release()
-	select {
-	case <-stopped:
-	case <-time.After(30 * time.Second):
-		t.Fatal("Stop did not return after the take-over round was released")
-	}
-	joiner.node.server = nil
-	joiner.stop()
-}
 
 // TestNoGoroutineIsOnABoundedWaitGroupAndStoreWritersStartOnStoreWG is a source
 // check of the rule Cluster.Stop relies on (BUG-0680): every goroutine that

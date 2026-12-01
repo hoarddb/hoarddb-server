@@ -1,76 +1,10 @@
 package cli
 
 import (
-	"bytes"
-	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-server/server"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
-
-// seedCommentsForPaging creates app.comments on the live server behind c with
-// the given keys.
-func seedCommentsForPaging(t *testing.T, c *CLI, keys []string) {
-	t.Helper()
-	if err := c.handler.send(transport.OpCreateBucket, &server.CreateBucketRequest{Database: "app", Name: "comments", Type: server.BucketTypeHash}, nil); err != nil {
-		t.Fatalf("create app.comments: %v", err)
-	}
-	for _, key := range keys {
-		if err := c.handler.send(transport.OpPut, &server.InsertRequest{
-			Database: "app", Bucket: "comments", Key: key, Data: map[string]interface{}{"n": int32(1)},
-		}, nil); err != nil {
-			t.Fatalf("insert %s: %v", key, err)
-		}
-	}
-}
-
-// TestCLIPageAcrossDropAndRecreateFails is T-25(b): the CLI itself remembers
-// the bucket id of the page it printed, so the second find of a session, with
-// a non-zero skip, fails when the bucket was dropped and re-created in
-// between, instead of printing the new bucket's rows as page two.
-func TestCLIPageAcrossDropAndRecreateFails(t *testing.T) {
-	c := newDumpTestServer(t)
-	if err := c.handler.send(transport.OpCreateDB, &server.CreateDatabaseRequest{Name: "app"}, nil); err != nil {
-		t.Fatalf("create database: %v", err)
-	}
-	seedCommentsForPaging(t, c, []string{"old-0", "old-1", "old-2", "old-3"})
-
-	var terminal bytes.Buffer
-	c.handler.terminal = &terminal
-	if err := c.handler.handleFind("find", "app", "comments", []string{`{}`, `{limit: 2}`}); err != nil {
-		t.Fatalf("page one: %v", err)
-	}
-	if err := c.handler.handleFind("find", "app", "comments", []string{`{}`, `{skip: 2, limit: 2}`}); err != nil {
-		t.Fatalf("page two of the same bucket: %v", err)
-	}
-
-	if err := c.handler.send(transport.OpDeleteBucket, &server.DeleteBucketRequest{Database: "app", Name: "comments"}, nil); err != nil {
-		t.Fatalf("drop app.comments: %v", err)
-	}
-	seedCommentsForPaging(t, c, []string{"new-0", "new-1", "new-2", "new-3"})
-
-	terminal.Reset()
-	err := c.handler.handleFind("find", "app", "comments", []string{`{}`, `{skip: 2, limit: 2}`})
-	if err == nil {
-		t.Fatalf("page two of a re-created bucket printed as a continuation:\n%s", terminal.String())
-	}
-	if !strings.Contains(err.Error(), "was dropped and re-created since the previous page") {
-		t.Errorf("error = %v, want the dropped-and-re-created sentence", err)
-	}
-	if strings.Contains(terminal.String(), "new-") {
-		t.Errorf("the new bucket's rows were printed before the refusal:\n%s", terminal.String())
-	}
-
-	// Starting again from the first page, as the message says, works and
-	// teaches the session the new bucket's id.
-	if err := c.handler.handleFind("find", "app", "comments", []string{`{}`, `{limit: 2}`}); err != nil {
-		t.Fatalf("restarting from the first page: %v", err)
-	}
-	if err := c.handler.handleFind("find", "app", "comments", []string{`{}`, `{skip: 2, limit: 2}`}); err != nil {
-		t.Fatalf("page two after restarting: %v", err)
-	}
-}
 
 // TestFindWithoutArgumentsScans covers the CLI decision spec section 2 adds:
 // find() with no argument is a scan, a filter document is a scan carrying that

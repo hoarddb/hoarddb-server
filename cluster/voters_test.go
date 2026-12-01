@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -23,7 +24,7 @@ func c5JoinTimed(t *testing.T, leader *Raft, id string, tune func(*RaftConfig)) 
 		tune(&cfg)
 	}
 	joined := openOrFail(t, cfg)
-	if _, err := leader.Join(JoinRequest{Member: Member{ID: id, Incarnation: 1, DataAddr: cfg.Listener.Addr().String()},
+	if _, err := leader.Join(JoinRequest{Member: Member{ID: id, PublicKey: trustPublic(id), Incarnation: 1, DataAddr: cfg.Listener.Addr().String()},
 		RaftAddr: cfg.Listener.Addr().String(), PlacingSet: make([]byte, 1024)}); err != nil {
 		t.Fatalf("join %s: %v", id, err)
 	}
@@ -104,6 +105,13 @@ func TestC5ANewLeaderRepairsVotersLeftByADeadLeader(t *testing.T) {
 	first := openOrFail(t, quickRaft(t, t.TempDir(), "n1"))
 	second := c5Join(t, first, "n2")
 	third := c5Join(t, first, "n3")
+	// The voters ask each other to sign a leader's own vote, as the control channel does.
+	nodes := map[string]*Raft{"n1": first, "n2": second, "n3": third}
+	for id, r := range nodes {
+		r.cfg.AskVoteSignature = func(_ context.Context, voter string, position int) (LedgerSignature, error) {
+			return nodes[voter].SignVoteFor(id, position)
+		}
+	}
 	if _, err := first.Promote("n2"); err != nil {
 		t.Fatal(err)
 	}
@@ -162,6 +170,20 @@ func TestC5ANewLeaderRepairsVotersLeftByADeadLeader(t *testing.T) {
 	if got := leader.State().Voters; !slices.Equal(got, []string{"n1", "n2", "n3"}) {
 		t.Errorf("voters are %v, want n1 n2 n3", got)
 	}
+	// Owner ruling 2026-11-24: n3's vote is never signed by n3 alone, so the ledger stays pushable.
+	for _, e := range leader.State().Ledger {
+		if e.Kind == LedgerVoter && e.ID == "n3" {
+			for _, sig := range e.Signatures {
+				if sig.Signer == "n3" {
+					t.Errorf("n3's vote is signed by n3 itself: %+v", e.Signatures)
+				}
+			}
+		}
+	}
+	joiner := joinerAt(t, t.TempDir(), "n9", leader.State().AnchorKeyID())
+	if err := joiner.AcceptPushedLedger(leader.cfg.NodeID, KeyID(trustPublic(leader.cfg.NodeID)), leader.State().TrustLedger()); err != nil {
+		t.Errorf("a joiner refused the ledger after the repair: %v", err)
+	}
 }
 
 // TestC5ReconcileLeavesAWitnessVoterAlone: [GUARD a witness is a state voter by spec (it joins as a Raft non-voter and
@@ -171,11 +193,11 @@ func TestC5ReconcileLeavesAWitnessVoterAlone(t *testing.T) {
 	cfg := quickRaft(t, t.TempDir(), "w")
 	cfg.Bootstrap = false
 	openOrFail(t, cfg)
-	if _, err := leader.Join(JoinRequest{Member: Member{ID: "w", Incarnation: 1, DataAddr: cfg.Listener.Addr().String(), Witness: true},
+	if _, err := leader.Join(JoinRequest{Member: Member{ID: "w", PublicKey: trustPublic("w"), Incarnation: 1, DataAddr: cfg.Listener.Addr().String(), Witness: true},
 		RaftAddr: cfg.Listener.Addr().String(), PlacingSet: make([]byte, 1024)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := leader.propose(CommandSetVoters, SetVotersBody("w", true)); err != nil {
+	if _, err := leader.proposeVoter("w", true); err != nil {
 		t.Fatal(err)
 	}
 	seq := leader.State().StateSeq
@@ -197,7 +219,7 @@ func TestC5ReconcileReportsAVoterWithNoMemberRowOnce(t *testing.T) {
 	if _, err := leader.Promote("n2"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := leader.propose(CommandRemoveMember, fsmDoc(fsmStr("id", "n2"))); err != nil {
+	if _, err := proposeRemoval(leader, "n2"); err != nil {
 		t.Fatal(err)
 	}
 	_, err := leader.ReconcileVoters()

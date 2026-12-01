@@ -81,6 +81,10 @@ type Config struct {
 	// identity the channel admitted; the answer re-checks the asker's committed row itself. nil
 	// refuses the kind.
 	Pepper func(ctx context.Context, from transport.Handshake, req transport.PepperRequest) transport.PepperReply
+	// VoteSign answers a VOTE_SIGN_REQUEST: this node's signature on the entry that records the
+	// asker's own vote (cluster.Raft.SignVoteFor). from is the admitted, committed identity of the
+	// asker, whose vote it is. nil refuses the kind.
+	VoteSign func(ctx context.Context, from transport.Handshake, req transport.VoteSignRequest) transport.VoteSignReply
 }
 
 // Control is a node's control channel, client and server side.
@@ -387,6 +391,11 @@ func (c *Control) Handle(ctx context.Context, from transport.Handshake, req tran
 			return nil, errors.New("this node does not hand out the cluster's password key; ask another member")
 		}
 		reply = c.cfg.Pepper(ctx, from, m)
+	case transport.VoteSignRequest:
+		if c.cfg.VoteSign == nil {
+			return nil, errors.New("this node signs no votes; ask another voter")
+		}
+		reply = c.cfg.VoteSign(ctx, from, m)
 	default:
 		err = fmt.Errorf("%T is a reply, not a request", msg)
 	}

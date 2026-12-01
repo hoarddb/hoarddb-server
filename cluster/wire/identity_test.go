@@ -89,7 +89,7 @@ func TestTheIdentityRequestCodecRefusesUnknownFlagBits(t *testing.T) {
 			t.Fatalf("%x decodes as %+v", want, decoded)
 		}
 	}
-	for bit := 1; bit < 8; bit++ {
+	for bit := 2; bit < 8; bit++ {
 		body := append(bytes.Clone(nonce), byte(1)<<bit)
 		if _, err := DecodeIdentityRequest(body); err == nil {
 			t.Errorf("flag bit %d accepted: %x", bit, body)
@@ -99,6 +99,28 @@ func TestTheIdentityRequestCodecRefusesUnknownFlagBits(t *testing.T) {
 	}
 	if _, err := DecodeIdentityRequest(nonce); err == nil {
 		t.Error("the 8-byte request of the earlier build accepted")
+	}
+}
+
+// TestAnIdentityRequestCarriesTheLedgerItWasGiven: flags bit 1 carries the cluster's trust ledger
+// to the end of the body, and the body decodes back to the same ledger and re-encodes to the same
+// bytes; bit 1 with no ledger after it, and a ledger after a request without bit 1, are refused.
+func TestAnIdentityRequestCarriesTheLedgerItWasGiven(t *testing.T) {
+	ledger := cluster.Ledger{Genesis: []byte{1, 2, 3}, GenesisSig: bytes.Repeat([]byte{9}, 64)}
+	body := EncodeIdentityRequest(IdentityRequest{Nonce: 7, Admit: true, Ledger: &ledger})
+	decoded, err := DecodeIdentityRequest(body)
+	if err != nil {
+		t.Fatalf("a request with a ledger refused: %v", err)
+	}
+	if decoded.Ledger == nil || !bytes.Equal(decoded.Ledger.Genesis, ledger.Genesis) || !bytes.Equal(EncodeIdentityRequest(decoded), body) {
+		t.Fatalf("the ledger did not survive: %+v", decoded)
+	}
+	if _, err := DecodeIdentityRequest(body[:9]); err == nil {
+		t.Error("flag bit 1 with no ledger after it accepted")
+	}
+	plain := EncodeIdentityRequest(IdentityRequest{Nonce: 7})
+	if _, err := DecodeIdentityRequest(append(plain, body[9:]...)); err == nil {
+		t.Error("a ledger after a request without flag bit 1 accepted")
 	}
 }
 

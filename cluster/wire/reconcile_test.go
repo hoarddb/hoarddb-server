@@ -18,6 +18,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
+	"github.com/hoarddb/hoarddb-server/cluster/trusttest"
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
@@ -54,7 +55,7 @@ func bsonBin(k string, b []byte) []byte {
 
 func apply(t *testing.T, st *cluster.ClusterState, kind byte, body []byte) {
 	t.Helper()
-	if _, err := st.ApplyCommand(cluster.Command{Version: cluster.CommandVersion, Kind: kind, BaseSeq: uint64(st.StateSeq), Body: body}); err != nil {
+	if _, err := st.ApplyCommand(cluster.Command{Version: cluster.CommandVersion, Kind: kind, BaseSeq: uint64(st.StateSeq), Body: trusttest.Complete(*st, kind, body)}); err != nil {
 		t.Fatalf("command 0x%02x refused: %v", kind, err)
 	}
 }
@@ -83,6 +84,15 @@ func replace(t *testing.T, st *cluster.ClusterState, id string, inc int64) {
 // threeNodes is n1, n2, n3 active and voters, and database "app" (id 1) at RF 2.
 func threeNodes(t *testing.T) cluster.ClusterState {
 	t.Helper()
+	st := threeNodesNoDatabase(t)
+	apply(t, &st, cluster.CommandCreateDatabase, bsonDoc(bsonStr("name", "app"), bsonI64("id", int64(reconDB)),
+		bsonI32("rf", 2), bsonI64("schema_version", 1)))
+	return st
+}
+
+// threeNodesNoDatabase is threeNodes before its database is created.
+func threeNodesNoDatabase(t *testing.T) cluster.ClusterState {
+	t.Helper()
 	var st cluster.ClusterState
 	self := bsonDoc(bsonStr("id", "n1"), bsonI64("incarnation", 1), bsonStr("data_addr", "n1:1"))
 	apply(t, &st, cluster.CommandBootstrap, bsonDoc(bsonBin("cluster_id", bytes.Repeat([]byte{7}, 16)), bsonVersion(),
@@ -92,8 +102,6 @@ func threeNodes(t *testing.T) cluster.ClusterState {
 		setState(t, &st, id, "active")
 		apply(t, &st, cluster.CommandSetVoters, bsonDoc(bsonStr("id", id), bsonBool("voting", true)))
 	}
-	apply(t, &st, cluster.CommandCreateDatabase, bsonDoc(bsonStr("name", "app"), bsonI64("id", int64(reconDB)),
-		bsonI32("rf", 2), bsonI64("schema_version", 1)))
 	return st
 }
 
@@ -111,7 +119,7 @@ func withBit(t *testing.T, st *cluster.ClusterState, slot int) {
 	t.Helper()
 	bits := make([]byte, 1024)
 	bits[slot/8] |= 1 << (slot % 8)
-	apply(t, st, cluster.CommandSeeded, bsonDoc(bsonStr("node", testSelf), bsonI64("db_id", int64(reconDB)), bsonBin("bits", bits)))
+	apply(t, st, cluster.CommandSeeded, seedBodyOf(*st, testSelf, bits))
 }
 
 // slotsOf finds a slot where n2 is a non-owner copy, one where it owns, and
@@ -752,9 +760,23 @@ func TestARestartReRegistersOnTheSameCut(t *testing.T) {
 	}
 }
 
+// alterRF sets the replication factor of the fixture database directly, moving state_seq the way a
+// committed ALTER_DATABASE does and not the epoch. It does not send the command through the state
+// machine: the machine refuses a lowering (raise only), and these tests need both directions to put a
+// pair in or out of a copy set. The rule itself is tested in package cluster.
 func alterRF(t *testing.T, st *cluster.ClusterState, rf int32) {
 	t.Helper()
-	apply(t, st, cluster.CommandAlterDatabase, bsonDoc(bsonI64("id", int64(reconDB)), bsonI32("rf", rf)))
+	for i := range st.Databases {
+		if st.Databases[i].ID == int64(reconDB) {
+			// Databases is shared with earlier copies of the state: replace the slice, never write into it.
+			databases := slices.Clone(st.Databases)
+			databases[i].RF = rf
+			st.Databases = databases
+			st.StateSeq++
+			return
+		}
+	}
+	t.Fatalf("the fixture has no database %d", reconDB)
 }
 
 // TestAnRFChangeInsideOneEpochIsReconciled: an RF change bumps state_seq and

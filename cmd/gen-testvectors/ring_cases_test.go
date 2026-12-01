@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/hex"
+	"fmt"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -45,6 +46,9 @@ func refusalOpcode(name string) transport.Opcode {
 	return transport.OpRingTopology
 }
 
+// keyedRefusedWhole names the RING_KEYED exchanges whose request the server's decoder refuses: a list over the bound.
+var keyedRefusedWhole = map[string]bool{"ring store: push many refused, more than 1000 elements": true}
+
 // TestRingVectorsReplayThroughTheServersDecoders: [GUARD every committed ring request and reply is read by the
 // server's own strict decoder, every refusal vector is refused by it, and every ring opcode has a
 // request, a reply, an error and a refusal].
@@ -72,9 +76,11 @@ func TestRingVectorsReplayThroughTheServersDecoders(t *testing.T) {
 			}
 			// A RING_BATCH or RING_GET_MANY answered INVALID_ARGUMENT is the refusal of a whole frame that does not decode;
 			// every other exchange answers a request the decoder accepts.
-			refusedWhole := (op == transport.OpRingBatch || op == transport.OpRingGetMany) && v.Error != nil && v.Error.Code == int(hc.CodeInvalidArgument)
+			// The one RING_KEYED frame the edge refuses whole is a push many over the element bound (GAP-47 R1): the edge
+			// reads the list before it routes, so the request never decodes. Every other RING_KEYED row decodes.
+			refusedWhole := (op == transport.OpRingBatch || op == transport.OpRingGetMany || keyedRefusedWhole[v.Name]) && v.Error != nil && v.Error.Code == int(hc.CodeInvalidArgument)
 			if err := decoder.request(ringVectorBytes(t, v.Name, v.Request.PayloadHex)); (err != nil) != refusedWhole {
-				t.Errorf("vector %q: the request decodes with error %v, want it refused only for a RING_BATCH or RING_GET_MANY answered INVALID_ARGUMENT", v.Name, err)
+				t.Errorf("vector %q: the request decodes with error %v, want it refused only for a RING_BATCH, a RING_GET_MANY or a row of keyedRefusedWhole answered INVALID_ARGUMENT", v.Name, err)
 			}
 			if v.Response.RequestIDHex != v.Request.RequestIDHex {
 				t.Errorf("vector %q: the answer carries another request id", v.Name)
@@ -223,7 +229,18 @@ func TestClientsTreeImportsNoBSLPackage(t *testing.T) {
 			command.Dir = filepath.Dir(path)
 			deps, err := command.Output()
 			if err != nil {
-				t.Errorf("%s: go list -deps: %v", path, err)
+				// A module whose third-party requirements do not resolve on this host cannot be
+				// listed, so its own import declarations decide instead.
+				violations, scanErr := scanModuleImports(filepath.Dir(path))
+				if scanErr != nil {
+					t.Errorf("%s: go list -deps: %v; import scan: %v", path, err, scanErr)
+					return nil
+				}
+				for _, violation := range violations {
+					t.Errorf("%s: %s", path, violation)
+				}
+				t.Logf("%s: go list -deps failed (%v), checked its imports textually instead", path, err)
+				checked++
 				return nil
 			}
 			for _, dep := range strings.Fields(string(deps)) {
@@ -258,5 +275,87 @@ func TestDriverVectorsCarryTheExpandedPage(t *testing.T) {
 		if !found {
 			t.Errorf("the committed vectors have no %q: run make vectors", name)
 		}
+	}
+}
+
+// writeScanFixture writes one file of a fallback-scan fixture, creating its directory.
+func writeScanFixture(t *testing.T, dir, name, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// scanModuleImports parses the import declarations of every .go file under dir and returns one
+// violation for each import of the BSL server module. It fails when no .go file is found, because
+// a module with nothing to read has not been checked.
+func scanModuleImports(dir string) ([]string, error) {
+	const serverModule = "hoardDB"
+	var violations []string
+	parsedFiles := 0
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() || !strings.HasSuffix(path, ".go") {
+			return nil
+		}
+		parsed, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+		if err != nil {
+			return fmt.Errorf("parse imports of %s: %w", path, err)
+		}
+		parsedFiles++
+		for _, spec := range parsed.Imports {
+			imported := strings.Trim(spec.Path.Value, `"`)
+			if imported == serverModule || strings.HasPrefix(imported, serverModule+"/") {
+				violations = append(violations, fmt.Sprintf("%s imports %s: clients/ must never import the BSL server module", path, imported))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if parsedFiles == 0 {
+		return nil, fmt.Errorf("no Go files under %s to scan", dir)
+	}
+	return violations, nil
+}
+
+// TestClientsFallbackScanFlagsServerImport: a module whose go list -deps cannot run is still
+// checked by its import declarations, and an import of the BSL server module is reported.
+func TestClientsFallbackScanFlagsServerImport(t *testing.T) {
+	dir := t.TempDir()
+	writeScanFixture(t, dir, "go.mod", "module example.com/gin\n\ngo 1.22\n")
+	writeScanFixture(t, dir, "main.go", "package main\n\nimport _ \"github.com/hoarddb/hoarddb-server/transport\"\n\nfunc main() {}\n")
+	violations, err := scanModuleImports(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(violations) != 1 || !strings.Contains(violations[0], "github.com/hoarddb/hoarddb-server/transport") {
+		t.Fatalf("violations %q, want exactly one naming hoardDB/transport", violations)
+	}
+}
+
+// TestClientsFallbackScanPassesStdlibImports: a module that imports only the standard library is clean.
+func TestClientsFallbackScanPassesStdlibImports(t *testing.T) {
+	dir := t.TempDir()
+	writeScanFixture(t, dir, "go.mod", "module example.com/gin\n\ngo 1.22\n")
+	writeScanFixture(t, dir, "main.go", "package main\n\nimport (\n\t\"fmt\"\n\t\"net/http\"\n)\n\nfunc main() { fmt.Println(http.StatusOK) }\n")
+	violations, err := scanModuleImports(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(violations) != 0 {
+		t.Fatalf("violations %q, want none", violations)
+	}
+}
+
+// TestClientsFallbackScanFailsWithoutGoFiles: a module the fallback cannot scan is an error, not a pass.
+func TestClientsFallbackScanFailsWithoutGoFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeScanFixture(t, dir, "go.mod", "module example.com/gin\n\ngo 1.22\n")
+	if _, err := scanModuleImports(dir); err == nil {
+		t.Fatal("scan of a module with no Go files passed, want an error")
 	}
 }

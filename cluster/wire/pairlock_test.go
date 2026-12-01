@@ -183,8 +183,10 @@ func TestNoPendingWriteIsVisibleBeforeItsFlush(t *testing.T) {
 	}
 }
 
-// TestSameDocumentDrainsBeforeTheSecondWrite: [GUARD: no conflict rule]. Two concurrent inserts of one
-// document: exactly one applies and the other is DOCUMENT_EXISTS, whichever the pair orders first.
+// TestSameDocumentDrainsBeforeTheSecondWrite: [GUARD: no overlap rule]. Two concurrent inserts of one
+// document: exactly one applies and the other is DOCUMENT_EXISTS, whichever the pair orders first. The
+// second is judged on the pending first, is not admitted there, and so waits for it and is refused on the
+// committed store.
 func TestSameDocumentDrainsBeforeTheSecondWrite(t *testing.T) {
 	fx := newFixture(t)
 	fx.wal.SetFsyncHook(func() { time.Sleep(50 * time.Millisecond) })
@@ -209,10 +211,11 @@ func TestSameDocumentDrainsBeforeTheSecondWrite(t *testing.T) {
 	}
 }
 
-// TestSameRequestIDWhilePendingIsDeduped: [GUARD: no document key in the conflict rule; the retry carries
-// the original's document, so the document key drains it]. A retry of a request, sent while its original is
-// still waiting for its flush, is answered from the original and is never appended or applied a second time.
-// The dedupe key's own guard is TestSameRequestIDOnAnotherDocumentWhilePendingIsRefused.
+// TestSameRequestIDWhilePendingIsDeduped: [GUARD: no dedupe key in the overlap rule; the retry carries the
+// original's document, and a write to a pending document no longer waits on that alone, so only the dedupe
+// key makes it wait]. A retry of a request, sent while its original is still waiting for its flush, is
+// answered from the original and is never appended or applied a second time. The dedupe key's guard on
+// another document is TestSameRequestIDOnAnotherDocumentWhilePendingIsRefused.
 func TestSameRequestIDWhilePendingIsDeduped(t *testing.T) {
 	fx := newFixture(t)
 	fx.w = NewWriter(WriterConfig{

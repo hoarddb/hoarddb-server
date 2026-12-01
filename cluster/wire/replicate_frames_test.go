@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
+	"github.com/hoarddb/hoarddb-server/cluster/peer"
 )
 
 // writeBatchLink is a Link that can also take a frame of records: every WriteBatch call is kept
@@ -23,13 +25,19 @@ type writeBatchLink struct {
 	// failCall, when set, is the 1-based call that fails after being kept; its frames never reach
 	// the copy, as a frame lost on the wire.
 	failCall int
+	// failWith, when set, is the error every WriteBatch call answers with after keeping its frames.
+	failWith error
 }
 
 func (l *writeBatchLink) WriteBatch(_ context.Context, peer string, frames []WriteFrame) error {
 	l.batchMu.Lock()
 	l.calls = append(l.calls, slices.Clone(frames))
 	failing := len(l.calls) == l.failCall
+	failErr := l.failWith
 	l.batchMu.Unlock()
+	if failErr != nil {
+		return failErr
+	}
 	if failing {
 		return errors.New("the connection to the copy broke")
 	}
@@ -465,5 +473,26 @@ func TestALaneStuckInAFrameEndsOnClose(t *testing.T) {
 	case <-closed:
 	case <-time.After(time.Second):
 		t.Fatal("Close did not return within a second while a frame to a stuck copy was in flight")
+	}
+}
+
+// TestABatchRefusedForItsSizeIsReportedWithTheSlotAndPositionOfItsLargestRecord (BUG-0946):
+// production replication ships through WriteBatch, so the batched lane must say which record
+// can never be sent, as the per-record lane does.
+// [BREAK: sendShipments wraps the error without batchTooLargeError].
+func TestABatchRefusedForItsSizeIsReportedWithTheSlotAndPositionOfItsLargestRecord(t *testing.T) {
+	slots := batchSlots(2)
+	owner, link := batchOwner(t, slots, 1, nil)
+	link.batchMu.Lock()
+	link.failWith = fmt.Errorf("sending 17825792 bytes to copy: %w (limit 16777216)", peer.ErrTooLarge)
+	link.batchMu.Unlock()
+	err := owner.flush(context.Background())
+	if err == nil {
+		t.Fatal("a batch refused for its size was not reported")
+	}
+	for _, want := range []string{"never be sent", fmt.Sprintf("slot %d", slots[0]), fmt.Sprintf("%d:1", u32Epoch), "bytes"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the report does not contain %q: %v", want, err)
+		}
 	}
 }

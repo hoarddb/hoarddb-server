@@ -187,6 +187,11 @@ func TestOnDiskGoldenRecordsTheHiddenFormats(t *testing.T) {
 // bump; this table cannot be regenerated, which is the point.
 var ringFormatAtLevel = map[uint8]int{
 	1: 9,
+	2: 10,
+	3: 11,
+	4: 12,
+	5: 13,
+	6: 14,
 }
 
 // TestEveryStateLevelBumpBumpsTheRingFormat enforces that rule: the build's level has a row, the

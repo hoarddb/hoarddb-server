@@ -69,18 +69,36 @@ Do not put it in a script that talks to a server across a network.
 
 ### Nodes trusting each other
 
-Nodes use the same certificates between themselves. A node that is told to join
-a cluster must be given the fingerprints it should expect
-(`HOARDDB_SEED_FINGERPRINTS`) and refuses to start without them; a certificate
-that changes for a node it already knows is a hard failure, not a quiet
-re-trust. [Configuration](configuration.md#seed-pinning-required-for-every-join)
+Nodes use the same certificates between themselves. A node is not started with
+its peers' keys. The cluster records the key of every member, and a node joins when
+a member runs `join <node>@<host:port> --key-id <key id>` with the key id the new node
+printed on its start-up line. A certificate that changes for a node the cluster already
+knows is a hard failure, not a quiet re-trust. A node that joins can be told the
+cluster's identity (`HOARDDB_CLUSTER_IDENTITY`, `cluster.identity`, or
+`--cluster-identity`) so it refuses any other cluster; without it, it is bound to the
+first cluster that admits it, and whoever reaches its internode port first with a
+self-consistent ledger of their own binds it. On any network you do not fully control,
+start a joining node with `--cluster-identity`. [Configuration](configuration.md#cluster-trust)
 has the details.
 
 Both sides prove who they are with those keys. A node that opens a connection to
-another member checks that member's certificate against the key pinned under its
-node id. A node that accepts a connection asks for the caller's certificate and
-refuses, at the TLS handshake, a key that is not pinned. This release has no
-cluster token: members trust each other by pinned keys. Whoever holds a
+another member checks that member's certificate against the key the cluster
+recorded under its node id. A node that accepts a connection asks for the caller's
+certificate. A member that its cluster has reached refuses, at the TLS handshake, a
+key the cluster did not record. Three kinds of node take any key at the TLS handshake
+instead: a node waiting to be joined, a member that restarted and has not yet been
+reached by its leader, and any node whose cluster state is still opening. For those,
+what refuses an unknown key is the node's admission after the handshake. Every channel
+but the identity channel closes the connection without an answer. On the identity
+channel, while the node is still opening, a caller whose request does not carry a
+ledger of the node's cluster naming it under the key it presented is disconnected with
+no answer, and one whose request does is told only that the node is still opening.
+Once the node has opened (but its cluster has not joined or reached it yet), the
+identity channel answers such a caller with a refusal that says why: the node does not
+know its key, or the ledger it sent does not verify, names it under another key, or
+belongs to another cluster than the one the node is bound to.
+This release has no cluster token: members trust each other by the keys the
+cluster recorded. Whoever holds a
 member's TLS private key (`<data dir>/keys/server.key`) can act as that member,
 so keep that file on its node only, and keep the node-to-node ports on a private
 network.
@@ -323,7 +341,7 @@ changes nothing in `ring/`; the message names the file or the setting and the fi
 
 **Set encryption the same way on every node of a cluster. The cluster does not check
 it.** A mixed-setting cluster is not checked in this release. Each node seals what it stores under its own key. Records travel between nodes
-decoded, over the nodes' pinned TLS connections, and each receiving node seals what it
+decoded, over the nodes' mutually verified TLS connections, and each receiving node seals what it
 stores if, and only if, it runs with encryption on. So a node started with encryption
 off, or a node whose `ring/` was moved aside and that came back with encryption off,
 joins and serves without a refusal, and keeps **plaintext copies** of the records it
@@ -372,7 +390,7 @@ data cannot be given new keys (there is no re-key). To change a node's mode:
 - **A cluster member:** do not move `ring/` aside while the cluster runs: that can
   lose committed cluster state. Stop the node, keep its `ring/` (move it aside), start
   it again in the other mode on an empty ring directory with the same node id, keys
-  (`keys/`) and address, and run `replace-node <node> --with <node>@<addr>` on any
+  (`keys/`) and address, and run `replace-node <node> --with <node>@<addr> --key-id <key id>` (the key id the node prints at start-up) on any
   member ([Add a node to a cluster](cluster-add-a-node.md#if-a-member-lost-its-data)).
   It pulls its copies from the other members and seals them if its mode is on. The
   refusal a member gets for a mismatched mode says the same.
@@ -472,12 +490,13 @@ for it, not a port the node opens.
 
 - **A cluster across machines.** Start every node with `HOARDDB_CLUSTER_ENABLED=true` and
   set `HOARDDB_LISTEN` to the address the other nodes reach it on. The first node lists no
-  seeds; each later node lists the nodes already in the cluster as `<node-id>@<host:port>` and
-  pins each one's key. The second node:
+  seeds; each later node lists the nodes already in the cluster as `<node-id>@<host:port>`.
+  The second node, which a member then admits with `join node-b@192.0.2.2:4433 --key-id <key id>`,
+  using the key id node-b prints at start-up:
 
   ```bash
   HOARDDB_CLUSTER_ENABLED=true HOARDDB_NODE_ID=node-b HOARDDB_LISTEN=192.0.2.2:4433 \
-    HOARDDB_SEED_NODES=node-a@192.0.2.1:4433 HOARDDB_SEED_FINGERPRINTS=node-a=SHA256:<64 hex> ...
+    HOARDDB_SEED_NODES=node-a@192.0.2.1:4433 ...
   ```
 
   A node whose seeds are on another machine but which is still on the loopback
@@ -489,8 +508,8 @@ Two things follow:
 
 - On a host that is reachable from outside your network, bind to the interface
   your applications use rather than `0.0.0.0`, or put a firewall in front of the
-  client port and the node-to-node port. A member accepts a peer only on a pinned
-  key, but the port accepts a connection from anywhere it is reachable, so keep it
+  client port and the node-to-node port. A member accepts a peer only on a key the
+  cluster recorded, but the port accepts a connection from anywhere it is reachable, so keep it
   to the nodes of your cluster.
 - The client port is protected by login and TLS, not by obscurity. Anyone who can
   reach it can try passwords, which the failure delay slows down but does not
@@ -561,7 +580,7 @@ A short list, so that you do not assume otherwise:
 Please report a security problem **privately**, not in a public issue or a
 discussion.
 
-Send your report by email to admin@hoarddb.com. Include:
+Send your report by email to github@hoarddb.com. Include:
 
 - what you found and which version or commit it affects (`hoarddb-server -v`);
 - how to reproduce it, as short as you can make it;

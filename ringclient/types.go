@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
+
+	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
 // Options says where to connect, who to be and whom to trust.
@@ -27,6 +29,24 @@ type Options struct {
 	DialTimeout time.Duration
 	// RequestTimeout bounds a request whose context has no deadline; 0 means 30 seconds.
 	RequestTimeout time.Duration
+	// OnRetry, when set, is called when a repeating call (an admin read or create, a keyed
+	// call, a batch, a list) was refused NO_QUORUM or LEASE_LAPSED and is about to be sent
+	// again: once after the first refusal and then at most every five seconds while the
+	// refusals go on. A front end uses it to say what it is waiting for. It runs in the
+	// calling goroutine, so it must return quickly.
+	OnRetry func(RetryNotice)
+}
+
+// RetryNotice is what Options.OnRetry is told.
+type RetryNotice struct {
+	// Code is the refusal being waited out: NO_QUORUM or LEASE_LAPSED.
+	Code cluster.Code
+	// Attempt is how many sends were refused so far.
+	Attempt int
+	// Elapsed is the time since the first send.
+	Elapsed time.Duration
+	// Limit is how long the call will keep trying in all: its deadline from the first send.
+	Limit time.Duration
 }
 
 // Doc is the scalar fields of a document by declared field name. A value is marshalled as
@@ -177,6 +197,17 @@ type DatabaseDescription struct {
 	Buckets                     []BucketSummary
 	More                        bool
 	Cursor                      []byte
+	// CopiesReady and CopiesTotal count the slot copies of the database that hold their committed
+	// seed bit, out of every slot copy of its factor; CopiesTotal 0 means the server sent no progress.
+	CopiesReady, CopiesTotal int32
+}
+
+// DatabaseAlter is what a raise of a database's copies answered: the factor in force now and
+// before, and how many slot copies are ready. WasRF equals RF when the database already had it.
+type DatabaseAlter struct {
+	ID                       int64
+	RF, WasRF                int32
+	CopiesReady, CopiesTotal int32
 }
 
 // PageRequest asks for one page of a listing. Limit 0 takes the server's default.
@@ -307,6 +338,9 @@ type NodeDescription struct {
 	StateRange string
 	// RefusedPeers is one line per peer the node refused for a state range that does not overlap its own.
 	RefusedPeers []string
+	// KeyID is the node's own key id, what join --key-id takes; ClusterIdentity is the identity of
+	// the cluster it belongs to (what --cluster-identity takes), empty before it holds one.
+	KeyID, ClusterIdentity string
 	// ClusterVersion is the cluster version of the state the node has applied, 0 when it holds none.
 	ClusterVersion int32
 	// PasswordKey is a cluster member's password key status: "held", "fetching", "none_yet" or

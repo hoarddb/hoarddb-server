@@ -624,7 +624,7 @@ escrow_leg() {
 # --- three sealed nodes ---------------------------------------------------------
 
 # make_identity DIR: an ed25519 key and certificate in DIR/keys, as the server
-# would make on its first start; prints the fingerprint the others pin.
+# would make on its first start; prints its key id's hex, what join --key-id takes.
 make_identity() {
   mkdir -p "$1/keys"
   openssl req -x509 -newkey ed25519 -nodes -days 30 -subj "/O=hoardDB/CN=hoarddb-node" \
@@ -634,21 +634,20 @@ make_identity() {
 }
 
 cluster_leg() {
-  local n name pins="" out seeds tag=c
-  local -A dirs=() logs=() envs=()
+  local n name out seeds tag=c
+  local -A dirs=() logs=() envs=() keyids=()
   for n in 1 2 3; do
     name="node-$n"
     dirs[$n]="$scratch/$name"
     logs[$n]="$scratch/$name.log"
     new_key_file "$scratch/$name.kek"
-    pins="$pins,$name=SHA256:$(make_identity "${dirs[$n]}")"
+    keyids[$n]="SHA256:$(make_identity "${dirs[$n]}")"
   done
-  pins=${pins#,}
   cluster_env() {
     local n=$1 seeds="" m
     for ((m = 1; m < n; m++)); do seeds="$seeds,node-$m@127.0.0.1:$(ring_port "$m")"; done
+    # No node is given another's key: the join names each newcomer's with --key-id.
     printf '%s\n' "HOARDDB_NODE_ID=node-$n" HOARDDB_CLUSTER_ENABLED=true "HOARDDB_SEED_NODES=${seeds#,}" \
-      "HOARDDB_SEED_FINGERPRINTS=$pins" \
       HOARDDB_ENCRYPTION_MODE=on HOARDDB_ENCRYPTION_KEYSTORE=keyfile "HOARDDB_ENCRYPTION_KEY_FILE=$scratch/node-$n.kek"
     [ "$n" = 1 ] && printf '%s\n' "HOARDDB_ROOT_PASSWORD=$root_password"
     return 0
@@ -662,7 +661,7 @@ cluster_leg() {
   await_serving node-1 1 "${logs[1]}" || die cluster-form "node-1 serves" "it did not (${logs[1]})"
   for n in 2 3; do
     for _ in $(seq 1 60); do
-      out=$(printf 'join node-%s@127.0.0.1:%s\n' "$n" "$(ring_port "$n")" | hql 1)
+      out=$(printf 'join node-%s@127.0.0.1:%s --key-id %s\n' "$n" "$(ring_port "$n")" "${keyids[$n]}" | hql 1)
       grep -qE "^Added node-$n@" <<<"$out" && break
       sleep 1
     done

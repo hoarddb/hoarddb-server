@@ -365,3 +365,115 @@ func TestACopyThatLeavesTheCopySetIsForgotten(t *testing.T) {
 		t.Fatal("the departed copy's send state was kept")
 	}
 }
+
+// strandedCopyOwner is BUG-0972's observed sequence up to the point where ownership comes back:
+// the owner shipped records 1 to 3 to its copy, the copy answered not applied (it was still at
+// the older epoch), a dispatch ran while another node owned the pair (the restarted owner read
+// a committed state in which it was itself down), and the pair is this node's again. The clock
+// is moved past the longest backoff, so a copy left unshipped is not merely waiting out a
+// re-arm.
+func strandedCopyOwner(t *testing.T) *u32Node {
+	t.Helper()
+	var elapsed atomic.Int64
+	base := time.Unix(1_700_000_000, 0)
+	owner := newU32Node(t, "owner", func(cfg *ReplicatorConfig) {
+		cfg.Now = func() time.Time { return base.Add(time.Duration(elapsed.Load())) }
+	})
+	owner.copies = []string{"copy"}
+	owner.ownerID = "owner"
+	owner.ownRun(u32Epoch, 1, 3)
+	owner.rep.Push(u32Slot, u32DB, u32Pos(u32Epoch, 3))
+	if err := owner.flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(owner.link.sent("copy")); got != 3 {
+		t.Fatalf("first shipment sent %d frames, want 3", got)
+	}
+	owner.rep.OnWriteAck(WriteAck{From: "copy", Slot: u32Slot, DB: u32DB, Outcome: AckNotApplied})
+	owner.ownerID = "elsewhere"
+	owner.rep.Push(u32Slot, u32DB, u32Pos(u32Epoch, 3))
+	if err := owner.flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(owner.link.sent("copy")); got != 3 {
+		t.Fatalf("a node that did not own the pair sent %d more frames", got-3)
+	}
+	owner.ownerID = "owner"
+	elapsed.Add(int64(2 * retryCeiling))
+	return owner
+}
+
+// framesAfterTheFirstShipment ships what is queued (and anything Retry re-arms) and returns
+// the frames the copy was sent after strandedCopyOwner's first three.
+func framesAfterTheFirstShipment(t *testing.T, owner *u32Node) []WriteFrame {
+	t.Helper()
+	owner.rep.Retry()
+	if err := owner.flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return owner.link.sent("copy")[3:]
+}
+
+// TestACopyThatAnsweredNotAppliedIsShippedToAfterOwnershipLeftAndCameBack (BUG-0972, part A):
+// the dispatch that met the move dropped the copy from the retry set; the copy's send state
+// must not stay "behind" with nothing left to re-arm it, or the owner's next record (and every
+// one after it) never reaches the copy. [GUARD: ownershipMoved drops the retry entries and
+// leaves the send fields]
+func TestACopyThatAnsweredNotAppliedIsShippedToAfterOwnershipLeftAndCameBack(t *testing.T) {
+	owner := strandedCopyOwner(t)
+	owner.ownRun(u32Epoch, 4, 4)
+	owner.rep.Push(u32Slot, u32DB, u32Pos(u32Epoch, 4))
+	sent := framesAfterTheFirstShipment(t, owner)
+	if len(sent) == 0 || sent[len(sent)-1].Pos != u32Pos(u32Epoch, 4) {
+		t.Fatalf("after ownership came back the copy was sent %d frames (%v); want the records from its last acknowledgement through %s", len(sent), framePositions(sent), u32Pos(u32Epoch, 4))
+	}
+	if sent[0].Pos != u32Pos(u32Epoch, 1) {
+		t.Fatalf("the copy acknowledged nothing, so the shipment must start at %s; it started at %s", u32Pos(u32Epoch, 1), sent[0].Pos)
+	}
+}
+
+// TestACopyThatAnsweredNotAppliedIsShippedTheTailAfterOwnershipCameBack (BUG-0972, part A): the
+// handoff that gives the pair back ships its tail (Node.tailOpened → ShipTail) and no new write
+// comes; that frame must reach the copy. [GUARD: ownershipMoved drops the retry entries and
+// leaves the send fields]
+func TestACopyThatAnsweredNotAppliedIsShippedTheTailAfterOwnershipCameBack(t *testing.T) {
+	owner := strandedCopyOwner(t)
+	owner.rep.ShipTail(u32Slot, u32DB)
+	sent := framesAfterTheFirstShipment(t, owner)
+	if len(sent) == 0 || sent[len(sent)-1].Pos != u32Pos(u32Epoch, 3) {
+		t.Fatalf("after ownership came back the tail shipment sent the copy %d frames (%v); want frames through the tail %s", len(sent), framePositions(sent), u32Pos(u32Epoch, 3))
+	}
+}
+
+// TestAnExOwnerStillCountsTheNewOwnersAckAfterOwnershipMoved (BUG-0972, part A): an ex-owner's
+// write path answers from the new owner's acknowledgement (Covered, as DrainedOrAcked) and a
+// retried request from Acked, so the reset part A makes when ownership moves must keep the
+// acknowledgement fields. The applied ack itself dirties the pair, so the dispatch right after
+// it is the one that meets the move. [GUARD: part A clears ps.peers]
+func TestAnExOwnerStillCountsTheNewOwnersAckAfterOwnershipMoved(t *testing.T) {
+	old := newU32Node(t, "a", nil)
+	old.copies = []string{"b"}
+	old.ownerID = "a"
+	old.ownRun(u32Epoch, 1, 3)
+	old.rep.Push(u32Slot, u32DB, u32Pos(u32Epoch, 3))
+	if err := old.flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	old.ownerID = "b"
+	old.rep.OnWriteAck(WriteAck{From: "b", Slot: u32Slot, DB: u32DB, Pos: u32Pos(u32Epoch, 3), Outcome: AckApplied})
+	if err := old.flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	pos := u32Pos(u32Epoch, 3)
+	if covered, acked := old.rep.Covered(u32Slot, u32DB, pos), old.rep.Acked(u32Slot, u32DB, pos); !covered || acked != 1 {
+		t.Fatalf("after the new owner acknowledged %s: Covered %v, Acked %d; want true and 1", pos, covered, acked)
+	}
+}
+
+func framePositions(frames []WriteFrame) []cluster.Position {
+	positions := make([]cluster.Position, 0, len(frames))
+	for _, frame := range frames {
+		positions = append(positions, frame.Pos)
+	}
+	return positions
+}

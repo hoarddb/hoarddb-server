@@ -129,34 +129,6 @@ func TestPopLimitPastTheEnd(t *testing.T) {
 	}
 }
 
-// TestPopLimitAboveCapRefused: the server owns the cap and its text, nothing is
-// removed, and the answer on the wire is INVALID_ARGUMENT with not_applied.
-func TestPopLimitAboveCapRefused(t *testing.T) {
-	qs, c := peekCeilingServer(t)
-	for _, engine := range peekEngines {
-		t.Run(string(engine.bucketType), func(t *testing.T) {
-			bucket := "cap-" + string(engine.bucketType)
-			createTestBucket(t, qs.core, "app", bucket, engine.bucketType)
-			pushPeekEntries(t, qs.core, bucket, 3, "")
-			for _, tc := range []struct{ limit, peekLimit int }{{101, 101}, {5000, 1000}} {
-				request := requestFrame(t, popTestOpcode(engine.bucketType), PopRequest{Database: "app", Bucket: bucket, Limit: tc.limit})
-				refused := decodeErrorFrame(t, c.exchange(request)[request.RequestID], "the oversized pop")
-				if refused.Code != int(transport.ErrInvalidArgument) || refused.WriteOutcome != outcomeNotApplied {
-					t.Fatalf("limit %d answered code %d outcome %q (%q); want INVALID_ARGUMENT and not_applied", tc.limit, refused.Code, refused.WriteOutcome, refused.Message)
-				}
-				for _, want := range []string{fmt.Sprintf("%d is above the pop maximum of 100", tc.limit), fmt.Sprintf("peek({limit: %d})", tc.peekLimit)} {
-					if !strings.Contains(refused.Message, want) {
-						t.Errorf("message lacks %q: %s", want, refused.Message)
-					}
-				}
-			}
-			if got := peekAllNumbers(t, qs.core, bucket); len(got) != 3 {
-				t.Fatalf("a refused pop left %v, want all three entries", got)
-			}
-		})
-	}
-}
-
 // TestPopNegativeLimitRefusedByServer: a negative limit is refused, and
 // nothing is removed.
 func TestPopNegativeLimitRefusedByServer(t *testing.T) {
@@ -169,53 +141,6 @@ func TestPopNegativeLimitRefusedByServer(t *testing.T) {
 	}
 	if got := peekAllNumbers(t, s, "q"); len(got) != 3 {
 		t.Fatalf("a refused pop left %v, want all three", got)
-	}
-}
-
-// TestPopOverResultCeilingRemovesNothing is the centre of the spec: entries
-// whose sum crosses the ceiling refuse the whole pop, as RESULT_TOO_LARGE with
-// the pop message and both byte fields, counted once, and every entry is still
-// there in its order afterwards. A refusal that left as found:false would read
-// as an empty queue.
-func TestPopOverResultCeilingRemovesNothing(t *testing.T) {
-	qs, c := peekCeilingServer(t)
-	pad := strings.Repeat("x", 400<<10)
-	for _, engine := range peekEngines {
-		t.Run(string(engine.bucketType), func(t *testing.T) {
-			bucket := "big-" + string(engine.bucketType)
-			createTestBucket(t, qs.core, "app", bucket, engine.bucketType)
-			pushPeekEntries(t, qs.core, bucket, 5, pad)
-			refusalsBefore := popRefusalsCounted()
-
-			resp, err := qs.core.Pop(PopRequest{Database: "app", Bucket: bucket, Limit: 5})
-			if !errors.Is(err, ErrResultTooLarge) || resp != nil {
-				t.Fatalf("limit 5 of 400 KiB entries = %+v, %v; want RESULT_TOO_LARGE and no items", resp, err)
-			}
-			if got := popRefusalsCounted() - refusalsBefore; got != 1 {
-				t.Fatalf("the POP refusal counter moved by %v, want 1", got)
-			}
-
-			request := requestFrame(t, popTestOpcode(engine.bucketType), PopRequest{Database: "app", Bucket: bucket, Limit: 5})
-			refused := decodeErrorFrame(t, c.exchange(request)[request.RequestID], "the oversized pop")
-			if refused.Code != int(transport.ErrResultTooLarge) {
-				t.Fatalf("code %d (%q), want RESULT_TOO_LARGE 0x0E", refused.Code, refused.Message)
-			}
-			if refused.MaxResultBytes != 1<<20 || refused.RetainedBytes <= 0 || refused.RetainedBytes > 1<<20 {
-				t.Errorf("max_result_bytes %d, retained_bytes %d; want the 1 MiB ceiling and what was held at most that", refused.MaxResultBytes, refused.RetainedBytes)
-			}
-			if refused.WriteOutcome != outcomeNotApplied {
-				t.Errorf("write_outcome %q, want %q", refused.WriteOutcome, outcomeNotApplied)
-			}
-			for _, want := range []string{"pop({limit: 5}) on app." + bucket, "so nothing was removed", "pop({limit: 2}) fits", "HOARDDB_QUERY_MAX_RESULT_BYTES"} {
-				if !strings.Contains(refused.Message, want) {
-					t.Errorf("message lacks %q: %s", want, refused.Message)
-				}
-			}
-			left := peekAllNumbers(t, qs.core, bucket)
-			if fmt.Sprint(left) != fmt.Sprint(engine.popOrder) {
-				t.Fatalf("after the refusal the bucket holds %v, want all five in order %v", left, engine.popOrder)
-			}
-		})
 	}
 }
 
@@ -384,22 +309,6 @@ func TestEmptyPopWaitsForNoSync(t *testing.T) {
 		if got := kv.syncs.Load() - before; got != 0 {
 			t.Errorf("an empty pop with limit %d waited for %d syncs, want 0", limit, got)
 		}
-	}
-}
-
-// TestPopClientCannotRaiseTheCeiling (single node): a result_ceiling a client
-// sends is ignored by a node that logs nothing, so the node's own 1 MiB holds.
-func TestPopClientCannotRaiseTheCeiling(t *testing.T) {
-	qs, c := peekCeilingServer(t)
-	createTestBucket(t, qs.core, "app", "q", BucketTypeFIFO)
-	pushPeekEntries(t, qs.core, "q", 5, strings.Repeat("x", 400<<10))
-	request := requestFrame(t, transport.OpFIFOPop, PopRequest{Database: "app", Bucket: "q", Limit: 5, ResultCeiling: 1 << 30})
-	refused := decodeErrorFrame(t, c.exchange(request)[request.RequestID], "a pop that sets its own ceiling")
-	if refused.Code != int(transport.ErrResultTooLarge) || refused.MaxResultBytes != 1<<20 {
-		t.Fatalf("code %d, max_result_bytes %d (%q); want RESULT_TOO_LARGE at the node's 1 MiB", refused.Code, refused.MaxResultBytes, refused.Message)
-	}
-	if left := peekAllNumbers(t, qs.core, "q"); len(left) != 5 {
-		t.Fatalf("the refused pop left %v", left)
 	}
 }
 

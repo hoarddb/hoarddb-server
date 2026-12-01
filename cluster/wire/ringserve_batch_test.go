@@ -142,7 +142,14 @@ func TestARingBatchSharesOneGroupCommitAcrossPairs(t *testing.T) {
 	}
 }
 
-func TestARingBatchSpentDeadlineAnswersNotAppliedForTheRest(t *testing.T) {
+// TestARingBatchWritesQueuedInsideTheDeadlineAllApply: [GUARD the pipelined group]. Four writes of one document
+// with a 60 ms deadline and a 150 ms flush: each starts once the one before it is appended, so all four start
+// inside the deadline, share the slow flush and are applied once each. A write whose turn comes after the
+// deadline is still not attempted: TestARingBatchDeadlineBoundsAdmissionToo and
+// TestARingBatchPopThatWaitsPastTheDeadlineIsNotAttempted hold that rule. It needs the fixture's document b1 to
+// exist already: a write that creates the pair's record lets nothing queue behind it until it applies, so on a
+// fresh pair the writes after the first would wait past the deadline and answer not attempted.
+func TestARingBatchWritesQueuedInsideTheDeadlineAllApply(t *testing.T) {
 	env := u66Start(t)
 	c := env.login(t)
 	var requests []RingKeyedRequest
@@ -154,25 +161,11 @@ func TestARingBatchSpentDeadlineAnswersNotAppliedForTheRest(t *testing.T) {
 	t.Cleanup(func() { env.node.wal.SetFsyncHook(nil) })
 	reply := ringBatchReply(t, c.batch(RingBatchRequest{Prologue: RingPrologue{DeadlineMs: 60}, Ops: ringBatchOpsOf(requests...)}), 4)
 	env.node.wal.SetFsyncHook(nil)
-	if reply.Outcome != "partial" {
-		t.Fatalf("outcome %q, want partial", reply.Outcome)
+	if reply.Outcome != "ok" {
+		t.Fatalf("outcome %q, want ok: every write was appended inside the deadline: %+v", reply.Outcome, reply.Answers)
 	}
-	if first := reply.Answers[0]; first.Reply == nil || first.Reply.WriteOutcome != "applied" {
-		t.Fatalf("the first operation started inside the deadline and must be applied: %+v", first)
-	}
-	for i := 1; i < 4; i++ {
-		refusal := reply.Answers[i].Error
-		if refusal == nil || refusal.Code != cluster.CodeUnavailable {
-			t.Fatalf("operation %d = %+v, want the deadline refusal", i, reply.Answers[i])
-		}
-		for _, word := range []string{"not attempted", "not applied", "same request id"} {
-			if !bytes.Contains([]byte(refusal.Message), []byte(word)) {
-				t.Fatalf("operation %d message %q does not say %q", i, refusal.Message, word)
-			}
-		}
-	}
-	if count := u66Reply(t, c.keyed(env.read(t, RingClassStoreCount, "b1", "Queue", 0))); count.Count == nil || *count.Count != 1 {
-		t.Fatalf("the queue holds %v elements, want 1: an operation answered not applied must not have been written", count.Count)
+	if count := u66Reply(t, c.keyed(env.read(t, RingClassStoreCount, "b1", "Queue", 0))); count.Count == nil || *count.Count != 4 {
+		t.Fatalf("the queue holds %v elements, want 4: each applied write is written once", count.Count)
 	}
 }
 

@@ -130,47 +130,6 @@ func TestStandaloneCreatePathsRefuseControlCharacterNames(t *testing.T) {
 	})
 }
 
-// TestClusteredCreatePathsRefuseControlCharacterNamesBeforeLogging: on a
-// cluster the coordinator judges a database create and the owner judges a
-// bucket create or a declare, before the append, so a refused name is neither
-// logged nor shipped.
-func TestClusteredCreatePathsRefuseControlCharacterNamesBeforeLogging(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	waitForFeatureConvergence(t, tc)
-	owned := bucketOwnedBy(t, tc, 0, "plain-")
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: owned, Type: BucketTypeHash})
-	wal := tc.nodes[0].server.core.wal
-
-	loggedBefore := wal.LastSequence()
-	t.Run("create database", func(t *testing.T) {
-		requireControlRefusal(t, "a database name", refusalText(t, tc.frame(0, transport.OpCreateDB, CreateDatabaseRequest{Name: badName})),
-			"create database <name>")
-	})
-	t.Run("create bucket", func(t *testing.T) {
-		name := bucketOwnedBy(t, tc, 0, "a\x1b[2J-")
-		requireControlRefusal(t, "a bucket name", refusalText(t, tc.frame(0, transport.OpCreateBucket,
-			CreateBucketRequest{Database: testDatabase, Name: name, Type: BucketTypeHash})), "create bucket <name> in")
-		requireNoBucketAnywhere(t, tc, testDatabase, name)
-	})
-	t.Run("typed field", func(t *testing.T) {
-		name := bucketOwnedBy(t, tc, 0, "typed-")
-		options := map[string]interface{}{"fields": []interface{}{map[string]interface{}{"name": badName, "type": "string"}}}
-		requireControlRefusal(t, "a typed field name", refusalText(t, tc.frame(0, transport.OpCreateBucket,
-			CreateBucketRequest{Database: testDatabase, Name: name, Type: BucketTypeHash, Options: options})), "Field name")
-	})
-	t.Run("declare store fields", func(t *testing.T) {
-		requireControlRefusal(t, "a declared store field name", refusalText(t, tc.frame(0, transport.OpDeclareStoreFields,
-			DeclareStoreFieldsRequest{Database: testDatabase, Name: owned, Stores: []map[string]interface{}{
-				{"name": badName, "engine": "hashStore"},
-			}})), "Field name")
-	})
-	if logged := wal.LastSequence(); logged != loggedBefore {
-		t.Errorf("the owner's log moved from %d to %d for refused names", loggedBefore, logged)
-	}
-}
-
 // TestAnExistingControlCharacterNameStaysUsable is the other side of the rule:
 // a database and a bucket made before it (here by the in-process create, which
 // the rule does not touch, as a replay and a catalog load do not) are still

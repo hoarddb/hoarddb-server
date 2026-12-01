@@ -23,7 +23,7 @@ func quickRaft(t *testing.T, dir, id string) RaftConfig {
 		t.Fatal(err)
 	}
 	return RaftConfig{
-		NodeID: id, Dir: dir, Listener: listener, DataAddr: id + ":1", Incarnation: 1,
+		NodeID: id, Dir: dir, Listener: listener, DataAddr: id + ":1", Incarnation: 1, NodeKey: trustKey(id),
 		Bootstrap: true, Logger: hclog.NewNullLogger(),
 		HeartbeatTimeout: 50 * time.Millisecond, ElectionTimeout: 50 * time.Millisecond, LeaderLease: 50 * time.Millisecond,
 	}
@@ -186,7 +186,7 @@ func joinSecond(t *testing.T, leader *Raft) (*Raft, RaftConfig) {
 	cfg.Bootstrap = false
 	second := openOrFail(t, cfg)
 	if _, err := leader.Join(JoinRequest{
-		Member:     Member{ID: "n2", Incarnation: 1, DataAddr: cfg.Listener.Addr().String()},
+		Member:     Member{ID: "n2", PublicKey: trustPublic("n2"), Incarnation: 1, DataAddr: cfg.Listener.Addr().String()},
 		RaftAddr:   cfg.Listener.Addr().String(),
 		PlacingSet: make([]byte, 1024),
 	}); err != nil {

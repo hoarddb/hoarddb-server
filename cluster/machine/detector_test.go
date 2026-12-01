@@ -301,6 +301,17 @@ func TestDetectorDecisionTable(t *testing.T) {
 		{name: "15 ProbeTick at a node with no leader never proposes dead", cfg: quiet(noLeader),
 			pre: []DetectorEvent{DownApplied{Subject: "n2", At: 1000 * ms}},
 			ev:  ProbeTick{At: deadAt}, want: DetectorAction{}},
+		{name: "15 ext: DownCleared (member replaced) ends the timer, so a later tick proposes nothing", cfg: quiet(leaderCfg()),
+			pre: []DetectorEvent{DownApplied{Subject: "n2", At: 1000 * ms}, DownCleared{Subject: "n2"}},
+			ev:  ProbeTick{At: deadAt}, want: DetectorAction{},
+			check: func(t *testing.T, d *DetectorState) {
+				if _, ok := d.downSince["n2"]; ok {
+					t.Errorf("timer survived DownCleared")
+				}
+			}},
+		{name: "15 ext: DownCleared leaves another member's timer alone", cfg: quiet(leaderCfg()),
+			pre: []DetectorEvent{DownApplied{Subject: "n2", At: 1000 * ms}, DownApplied{Subject: "n3", At: 1000 * ms}, DownCleared{Subject: "n2"}},
+			ev:  ProbeTick{At: deadAt}, want: DetectorAction{ProposeDead: []string{"n3"}}},
 		{name: "15 ext: a probe answered after down means the committed state is not still down", cfg: quiet(leaderCfg()),
 			pre: []DetectorEvent{DownApplied{Subject: "n2", At: 1000 * ms}, answered("n2", 60000*ms)},
 			ev:  ProbeTick{At: deadAt}, want: DetectorAction{},

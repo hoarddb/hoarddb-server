@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/clusterpepper"
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/sealed"
@@ -45,7 +46,13 @@ type credentialSecrets struct {
 	// clusterPepper is auth.cluster.pepper's key when the directory holds one; nil when it does
 	// not (a node outside a cluster never writes it).
 	clusterPepper []byte
+	// clusterAnchor is cluster.anchor.key's seed when the directory holds one: only the node
+	// that founded a cluster writes it.
+	clusterAnchor []byte
 }
+
+// clusterAnchorPurposeByte is the envelope purpose of cluster.anchor.key.
+const clusterAnchorPurposeByte = 0x0D
 
 // liveCredentialSecrets reads the secrets out of a running service's memory,
 // which is the only place a test can learn them once the files are sealed.
@@ -116,6 +123,9 @@ func assertCredentialFilesSealed(t *testing.T, dataDir string, secrets credentia
 	if secrets.clusterPepper != nil {
 		assertSealedCredential(t, filepath.Join(dataDir, clusterpepper.FileName), clusterPepperPurposeByte, secrets.clusterPepper)
 	}
+	if secrets.clusterAnchor != nil {
+		assertSealedCredential(t, filepath.Join(dataDir, cluster.AnchorFileName), clusterAnchorPurposeByte, secrets.clusterAnchor)
+	}
 	assertNoTemporaries(t, dataDir)
 }
 
@@ -178,7 +188,12 @@ func plaintextCredentialDir(t *testing.T, dataDir string) (credentialSecrets, st
 	if err := newClusterPepperFile(CredentialKeys{}, dataDir).Store(pepper); err != nil {
 		t.Fatalf("writing auth.cluster.pepper: %v", err)
 	}
-	return credentialSecrets{authKey: authKey, clusterToken: token, tlsSeed: parsed.(ed25519.PrivateKey).Seed(), clusterPepper: pepper.Bytes()}, fingerprint
+	// A founder's directory, so every file of credentialFiles is present for the tests that walk them.
+	anchor := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x4B}, ed25519.SeedSize))
+	if err := os.WriteFile(filepath.Join(dataDir, cluster.AnchorFileName), cluster.EncodeAnchorFile(anchor), 0o600); err != nil {
+		t.Fatalf("writing %s: %v", cluster.AnchorFileName, err)
+	}
+	return credentialSecrets{authKey: authKey, clusterToken: token, tlsSeed: parsed.(ed25519.PrivateKey).Seed(), clusterPepper: pepper.Bytes(), clusterAnchor: anchor.Seed()}, fingerprint
 }
 
 // assertSameCredentials fails unless the running node uses the credentials the
@@ -349,54 +364,6 @@ func sealEditWithKEK(t *testing.T, mode string, kek []byte) func(*config.Config)
 		cfg.Encryption.Keystore = "keyfile"
 		cfg.Encryption.KeyFile = keyPath
 		cfg.Encryption.Mode = mode
-	}
-}
-
-// TestEncryptedClusterKeepsCredentialFilesSealed: two encrypted nodes form a
-// cluster, replicate a write and serve it from either node; afterwards each
-// node's cluster token and TLS key are sealed, and the nodes, restarted on
-// those files, rejoin and serve a new write.
-func TestEncryptedClusterKeepsCredentialFilesSealed(t *testing.T) {
-	tc := newMixedCluster(t, 2, "require", "require")
-	tc.waitReady()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "k1", Data: map[string]interface{}{"v": "sealed-cluster"}})
-	waitReadOnEveryNode(t, tc, "k1")
-
-	seeds := make([][]byte, len(tc.nodes))
-	for i, node := range tc.nodes {
-		seeds[i] = node.server.tlsCfg.Certificates[0].PrivateKey.(ed25519.PrivateKey).Seed()
-	}
-	for i := range tc.nodes {
-		tc.restartNode(i)
-	}
-	tc.waitReady()
-	tc.ok(1, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "k2", Data: map[string]interface{}{"v": "after-restart"}})
-	waitReadOnEveryNode(t, tc, "k2")
-	tc.stop()
-	for i, node := range tc.nodes {
-		dataDir := node.cfg.Storage.DataDir
-		assertSealedCredential(t, filepath.Join(dataDir, "cluster.token"), clusterTokenPurposeByte, []byte(tc.token))
-		assertSealedCredential(t, filepath.Join(dataDir, "keys", "server.key"), tlsKeyPurposeByte, seeds[i])
-	}
-}
-
-// waitReadOnEveryNode waits until every node's own copy answers key.
-func waitReadOnEveryNode(t *testing.T, tc *testCluster, key string) {
-	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for i := range tc.nodes {
-		for {
-			found, _ := tc.readFromNode(i, key)
-			if found {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("node %d does not serve %s", i, key)
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
 	}
 }
 

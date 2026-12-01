@@ -1,0 +1,371 @@
+{
+  "inputs": [
+    "source: sql; thresholds version 1",
+    "comments: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "page_views: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "post_tags: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "posts: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "tags: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "users: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "presence: a schema cannot measure it, so every field counts as present in every row and the sparse-field detector never fires",
+    "note: page_views has the composite key (id, seen_at): the bucket needs one text key; join them in the export",
+    "note: post_tags has the composite key (post_id, tag_id): the bucket needs one text key; join them in the export",
+    "note: users.avatar may hold large bytes; a schema does not say how large",
+    "note: 3 references are declared by a foreign key",
+    "note: references inferred from the column name, with no declared key: comments.post_id -> posts, page_views.post_id -> posts",
+    "note: columns named like a reference that name no table, so no reference is read: comments.author_id",
+    "note: post_tags is a link table of posts and tags",
+    "note: page_views has 1 partitions (page_views_2026_01), read as one kind page_views",
+    "note: 1 view is read but not planned as kinds: recent_posts",
+    "note: statements not read: create function x1",
+    "note: data in the dump was skipped unread: 152 bytes",
+    "trace: 0 lines"
+  ],
+  "scorecard": {
+    "rules": [
+      {
+        "number": 1,
+        "name": "dynamic filters",
+        "cell": "P",
+        "counts": "none found"
+      },
+      {
+        "number": 2,
+        "name": "client sorting",
+        "cell": "P",
+        "counts": "none found"
+      },
+      {
+        "number": 3,
+        "name": "non-reducible joins",
+        "cell": "P",
+        "counts": "none found"
+      },
+      {
+        "number": 4,
+        "name": "permissions in the query",
+        "cell": "P",
+        "counts": "none found"
+      },
+      {
+        "number": 5,
+        "name": "atomic multi-entity writes",
+        "cell": "P",
+        "counts": "none found"
+      }
+    ],
+    "verdict": "not decided: no query log, so no rule has anything to count. Add --log",
+    "decided_by": "No rule found a trace line to count against.",
+    "limits": [
+      "This verdict is built on what the inputs claim: the sample, the model and the trace. It does not see how often each read runs (only the `weight` you gave), which lines are on the admin surface (only the `surface` you gave), the counts and fans you supplied, or any query you left out. A line left out can only make the verdict kinder.",
+      "To change a verdict, change the design the trace describes and then update the trace. Editing a line to move a cell changes the claim, not the application.",
+      "No query log was read, so every cell above is empty, not passed: a P with nothing counted says nothing about the application."
+    ]
+  },
+  "reductions": [],
+  "suggestions": [
+    {
+      "name": "Comment",
+      "sources": [
+        "comments"
+      ],
+      "fields": [
+        {
+          "name": "post_id",
+          "type": "int",
+          "source": "post_id"
+        },
+        {
+          "name": "author_id",
+          "type": "int",
+          "source": "author_id"
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "source": "body"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "source": "created_at"
+        }
+      ],
+      "grade": "shape",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "comments",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "comments has a single-column key in the schema: the key"
+        },
+        {
+          "detector": "S5",
+          "kind": "comments",
+          "field": "post_id",
+          "pattern": "P9",
+          "other": "posts",
+          "note": "comments.post_id refers to posts (inferred from the column name)"
+        }
+      ]
+    },
+    {
+      "name": "PageView",
+      "sources": [
+        "page_views"
+      ],
+      "fields": [
+        {
+          "name": "id",
+          "type": "int",
+          "source": "id"
+        },
+        {
+          "name": "post_id",
+          "type": "int",
+          "source": "post_id"
+        },
+        {
+          "name": "seen_at",
+          "type": "datetime",
+          "source": "seen_at"
+        }
+      ],
+      "grade": "shape",
+      "evidence": [
+        {
+          "detector": "S5",
+          "kind": "page_views",
+          "field": "post_id",
+          "pattern": "P9",
+          "other": "posts",
+          "note": "page_views.post_id refers to posts (inferred from the column name)"
+        }
+      ]
+    },
+    {
+      "name": "PostTag",
+      "sources": [
+        "post_tags"
+      ],
+      "fields": [
+        {
+          "name": "post_id",
+          "type": "int",
+          "source": "post_id"
+        },
+        {
+          "name": "tag_id",
+          "type": "int",
+          "source": "tag_id"
+        }
+      ],
+      "grade": "shape",
+      "evidence": [
+        {
+          "detector": "S5",
+          "kind": "post_tags",
+          "field": "post_id",
+          "pattern": "P9",
+          "other": "posts",
+          "note": "post_tags.post_id refers to posts (declared by a foreign key)"
+        },
+        {
+          "detector": "S5",
+          "kind": "post_tags",
+          "field": "tag_id",
+          "pattern": "P9",
+          "other": "tags",
+          "note": "post_tags.tag_id refers to tags (declared by a foreign key)"
+        }
+      ]
+    },
+    {
+      "name": "Post",
+      "sources": [
+        "posts"
+      ],
+      "fields": [
+        {
+          "name": "author_id",
+          "type": "int",
+          "source": "author_id"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "source": "title"
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "source": "body"
+        },
+        {
+          "name": "tags",
+          "type": "array",
+          "source": "tags"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "source": "created_at"
+        }
+      ],
+      "grade": "shape",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "posts",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "posts has a single-column key in the schema: the key"
+        },
+        {
+          "detector": "S5",
+          "kind": "posts",
+          "field": "author_id",
+          "pattern": "P9",
+          "other": "users",
+          "note": "posts.author_id refers to users (declared by a foreign key)"
+        }
+      ]
+    },
+    {
+      "name": "Tag",
+      "sources": [
+        "tags"
+      ],
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "planned": "unique",
+          "source": "name"
+        }
+      ],
+      "grade": "shape",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "tags",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "tags has a single-column key in the schema: the key"
+        },
+        {
+          "detector": "S1",
+          "kind": "tags",
+          "field": "name",
+          "pattern": "P8",
+          "note": "tags.name has a UNIQUE key in the schema: unique"
+        }
+      ]
+    },
+    {
+      "name": "User",
+      "sources": [
+        "users"
+      ],
+      "fields": [
+        {
+          "name": "email",
+          "type": "string",
+          "planned": "unique",
+          "source": "email"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "source": "name"
+        },
+        {
+          "name": "avatar",
+          "type": "binary",
+          "source": "avatar"
+        },
+        {
+          "name": "active",
+          "type": "bool",
+          "source": "active"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "source": "created_at"
+        }
+      ],
+      "grade": "shape",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "users",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "users has a single-column key in the schema: the key"
+        },
+        {
+          "detector": "S1",
+          "kind": "users",
+          "field": "email",
+          "pattern": "P8",
+          "note": "users.email has a UNIQUE key in the schema: unique"
+        }
+      ]
+    }
+  ],
+  "wont_port": [],
+  "cost": [
+    {
+      "design": "Design A (as suggested)",
+      "buckets": 6,
+      "store_fields": 0,
+      "retired_fields": 0,
+      "declaration_bytes": 2616,
+      "documents": 0,
+      "approximate": false,
+      "store_elements": 0,
+      "keys_per_document": "Comment 1+4+0, PageView 1+3+0, PostTag 1+2+0, Post 1+5+0, Tag 1+1+0, User 1+5+0",
+      "counts_unknown": true
+    }
+  ],
+  "hql": [
+    {
+      "heading": "Comment",
+      "text": "create bucket Comment { post_id int, author_id int, body string, created_at datetime }",
+      "alternative": false
+    },
+    {
+      "heading": "PageView",
+      "text": "create bucket PageView { id int, post_id int, seen_at datetime }",
+      "alternative": false
+    },
+    {
+      "heading": "PostTag",
+      "text": "create bucket PostTag { post_id int, tag_id int }",
+      "alternative": false
+    },
+    {
+      "heading": "Post",
+      "text": "create bucket Post { author_id int, title string, body string, tags array, created_at datetime }",
+      "alternative": false
+    },
+    {
+      "heading": "Tag",
+      "text": "create bucket Tag { name string }",
+      "marks": [
+        "-- not available yet: unique name (a unique field cannot be declared at create)"
+      ],
+      "alternative": false
+    },
+    {
+      "heading": "User",
+      "text": "create bucket User { email string, name string, avatar binary, active bool, created_at datetime }",
+      "marks": [
+        "-- not available yet: unique email (a unique field cannot be declared at create)"
+      ],
+      "alternative": false
+    }
+  ]
+}

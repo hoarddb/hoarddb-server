@@ -1,5 +1,5 @@
-level 1
-ring_format 9
+level 6
+ring_format 14
 op_flags_known 0x1d
 declaration_fields 2 3 4 5 6 8 10 11 12 13
 store fieldTableFormat 1
@@ -29,7 +29,9 @@ cluster UpdateUnset 0x02
 cluster VerbInc 5
 cluster VerbPop 2
 cluster VerbPush 1
+cluster VerbPushMany 6
 cluster VerbPut 4
+cluster VerbPutMany 7
 cluster VerbTake 3
 cluster opFlagAggregates 0x10
 cluster opFlagExpire 0x08

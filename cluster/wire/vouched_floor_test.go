@@ -479,7 +479,7 @@ func checkReplayed(t *testing.T, node *Node, inv inversion, nodeLog *syncBuffer)
 func TestAFirstWriteAboveTheCutIsReplayedWithoutAnAnchor(t *testing.T) {
 	dir := t.TempDir()
 	node := openSingleNode(t, dir, true)
-	db, err := node.database(u30iDB)
+	db, err := node.database(context.Background(), u30iDB)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -628,7 +628,7 @@ func TestTheFloorSampleIsReadInOrder(t *testing.T) {
 	t.Run("(a) a first write between the synced sequence and the holds", func(t *testing.T) {
 		dir := t.TempDir()
 		node := openSingleNode(t, dir, true)
-		db, err := node.database(u30iDB)
+		db, err := node.database(context.Background(), u30iDB)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -664,7 +664,7 @@ func TestTheFloorSampleIsReadInOrder(t *testing.T) {
 	t.Run("(b) a first write whose commit returns after the version was read", func(t *testing.T) {
 		dir := t.TempDir()
 		node := openSingleNode(t, dir, true)
-		db, err := node.database(u30iDB)
+		db, err := node.database(context.Background(), u30iDB)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -740,7 +740,7 @@ func holdOf(f *logFloor, key pairKey) (uint64, bool) {
 func floorAboveUnsyncedEntries(t *testing.T) {
 	dir := t.TempDir()
 	node := openSingleNode(t, dir, true)
-	db, err := node.database(u30iDB)
+	db, err := node.database(context.Background(), u30iDB)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -892,7 +892,7 @@ func refusedFirstWritesLeaveNoHold(t *testing.T) {
 
 	t.Run("a stage that ends with errNothingStaged", func(t *testing.T) {
 		node := openSingleNode(t, t.TempDir(), true)
-		db, err := node.database(u30iDB)
+		db, err := node.database(context.Background(), u30iDB)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -942,7 +942,7 @@ func refusedFirstWritesLeaveNoHold(t *testing.T) {
 		// On a node: the fixture's applier builds no update. An update of a missing document is refused
 		// at planStage, after PrepareLocked took the hold and before anything is appended.
 		node := openSingleNode(t, t.TempDir(), true)
-		db, err := node.database(u30iDB)
+		db, err := node.database(context.Background(), u30iDB)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -988,7 +988,7 @@ func refusedFirstWritesLeaveNoHold(t *testing.T) {
 		// the pipelined path while this row was built). The hold matters exactly there: a step that
 		// appended nothing must release only a hold it added (store-vouched-cut-build.md §2).
 		node := openSingleNode(t, t.TempDir(), true)
-		db, err := node.database(u30iDB)
+		db, err := node.database(context.Background(), u30iDB)
 		if err != nil {
 			t.Fatal(err)
 		}

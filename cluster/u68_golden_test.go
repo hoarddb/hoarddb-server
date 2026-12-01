@@ -30,12 +30,21 @@ func TestU68BodiesGoldenBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The trust fields are signatures, and ed25519 signs deterministically, so their bytes are
+	// as fixed as the rest: the founder's genesis record under the test anchor, and node-a's
+	// signature over each ledger entry at position 0 of this cluster's ledger.
+	genesis, genesisSig := trustGenesisRecord(clusterID, self.ID, self.Incarnation, self.DataAddr)
+	witness.PublicKey = trustPublic(witness.ID)
+	sign := func(e LedgerEntry) []LedgerSignature {
+		return []LedgerSignature{SignLedgerEntry(trustKey("node-a"), "node-a", clusterID, 0, e)}
+	}
 	for _, c := range [][2]string{
-		raw("bootstrap", BootstrapBody(clusterID, self, 1)),
-		raw("bootstrap-witness", BootstrapBody(clusterID, witness, 1)),
-		raw("register", RegisterMemberBody(witness, placing, StateRange{Min: 1, Max: 1, Writes: 1})),
-		raw("voters-on", SetVotersBody("node-a", true)),
-		raw("voters-off", SetVotersBody("node-a", false)),
+		raw("bootstrap", BootstrapBody(clusterID, self, 1, genesis, genesisSig)),
+		raw("bootstrap-witness", BootstrapBody(clusterID, witness, 1, genesis, genesisSig)),
+		raw("register", RegisterMemberBody(witness, placing, StateRange{Min: 1, Max: 1, Writes: 1}, sign(LedgerEntry{Kind: LedgerAdmit, Row: witness.TrustRow()}))),
+		raw("voters-on", SetVotersBody("node-a", true, sign(LedgerEntry{Kind: LedgerVoter, ID: "node-a", Voting: true}))),
+		raw("voters-off", SetVotersBody("node-a", false, sign(LedgerEntry{Kind: LedgerVoter, ID: "node-a", Voting: false}))),
+		raw("remove", RemoveMemberBody("node-a", sign(LedgerEntry{Kind: LedgerRemove, ID: "node-a"}))),
 		raw("state-full", state),
 		raw("state-given-order", encodeClusterStateInGivenOrder(stateFull())),
 	} {
@@ -46,11 +55,12 @@ func TestU68BodiesGoldenBytes(t *testing.T) {
 }
 
 var u68Golden = map[string]string{
-	"bootstrap":         "83936f1b974a5ccfa16da15eaa67dc90366ace046b72ad2485538cbfd5455032",
-	"bootstrap-witness": "b967857c75b2170c07edc1158c5fa3a894c5a52257a3226b93c81e8556186cba",
-	"register":          "bc2a4eb41f9ef44be3eb4fce699d20cba1e28caa9333f7281a8ee7df09b23bce",
-	"voters-on":         "e8394d0009b8dfeb7a4147be3ba81f666a7c5727dc34a426885e5ad9ada3c803",
-	"voters-off":        "248c88b4964e7a2c3f02754109af0961362e71e5955db9889a1cf39220bcbc56",
+	"bootstrap":         "c3deb8e492f6c4952195e85efc332197deed805eb2e975de3c337fd30bab636d",
+	"bootstrap-witness": "db21ccb82ecc7bc71c63204bed05eec1f455987c6f6a94c9bd327b842a5da9f3",
+	"register":          "f84b603b022cc68666183639ab210a3f19d0b337563427c1f33109a3e3070fc0",
+	"voters-on":         "adeb5c11c402245ce1e9a688e5ef57f33175aa59fb017a682a89c00fba10eda9",
+	"voters-off":        "bd79637cdde845b0db517336e85fb3e34266cdad391de8547d83282a3e9bc5ca",
+	"remove":            "fc71cb129f7af6db065162fadd205df25d67f5c62980a6bb2e5ec8f0b2400dba",
 	"state-full":        "e555e515fe4d2cc4c017707195e5be7d36bf1a0fc14c3a4a60ea95a8bf4ac45d",
 	"state-given-order": "e555e515fe4d2cc4c017707195e5be7d36bf1a0fc14c3a4a60ea95a8bf4ac45d",
 }

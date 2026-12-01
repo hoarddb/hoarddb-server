@@ -16,15 +16,14 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// ringPeerPlan is what cluster.enabled comes to before anything is bound: the pinned trust,
-// the id-to-fingerprint map and whether this node starts a cluster or waits to be joined.
+// ringPeerPlan is what cluster.enabled comes to before anything is bound: the node's trust (its
+// own key) and whether this node starts a cluster or waits to be joined.
 // It is built first so a refusal leaves no port bound and no directory created.
 type ringPeerPlan struct {
-	trust        *ringpeer.Trust
-	fingerprints map[string]string
-	join         bool
-	listen       string
-	advertise    string
+	trust     *ringpeer.Trust
+	join      bool
+	listen    string
+	advertise string
 }
 
 // clusterListenAddr is the address the peer listener binds: cluster.listen, else server.listen.
@@ -74,58 +73,21 @@ func ClusterRootPromptAllowed(cfg *config.Config) (bool, error) {
 	return !state, nil
 }
 
-// planRingPeers reads hash_ring.seed_nodes and hash_ring.seed_fingerprints into the plan.
-// selfFingerprint is this node's own key, which is admitted without being listed: a node
-// must be able to admit itself.
+// planRingPeers reads hash_ring.seed_nodes into the plan. A node is started with its own key only:
+// what it believes of its peers comes from the cluster, through the ledger a leader pushes it and
+// then the committed member rows (replication admission spec 4.5). selfFingerprint is this node's
+// own key, which it admits without being told: a node must be able to admit itself.
 //
 // One rule decides bootstrap or join: a node bootstraps a new cluster when its seed list is
 // empty or names only itself, and joins when it names any other node. So the first node lists
 // nobody else, and every later node lists nodes that already exist.
-//
-// A seed_fingerprints entry is <node-id>=SHA256:<hex>, a bare SHA256:<hex> (trusted at the TLS
-// layer, bound to no id) or <host:port>=SHA256:<hex> (a pin for that address, which also binds
-// the seed listed at that address). Each seed other than this node needs an id@host:port form
-// and a pin; a missing one is refused with the exact fix.
 func planRingPeers(cfg *config.Config, selfFingerprint string, serverTLS *tls.Config) (*ringPeerPlan, error) {
-	selfID := cfg.Server.NodeID
 	selfFP, err := transport.ParseFingerprint(selfFingerprint)
 	if err != nil {
 		return nil, fmt.Errorf("reading this node's own fingerprint: %w", err)
 	}
-	plan := &ringPeerPlan{fingerprints: map[string]string{selfID: selfFP}, listen: clusterListenAddr(cfg), advertise: clusterAdvertiseAddr(cfg)}
-	owner := map[string]string{selfFP: selfID}
-	hostPins := map[string]string{}
-	pins := []string{selfFP}
-	for _, entry := range cfg.HashRing.SeedFingerprints {
-		entry = strings.TrimSpace(entry)
-		if entry == "" {
-			continue
-		}
-		key, value, mapped := strings.Cut(entry, "=")
-		if !mapped {
-			key, value = "", entry
-		}
-		fp, err := transport.ParseFingerprint(value)
-		if err != nil {
-			return nil, fmt.Errorf("hash_ring.seed_fingerprints entry %q: %w", entry, err)
-		}
-		key = strings.TrimSpace(key)
-		switch {
-		case mapped && key == "":
-			return nil, fmt.Errorf("hash_ring.seed_fingerprints entry %q has an empty node id before the '='. Write <node-id>=SHA256:<hex>, for example node-b=%s", entry, fp)
-		case strings.Contains(key, ":"):
-			hostPins[key] = fp
-			pins = append(pins, key+"="+fp)
-		case !mapped:
-			pins = append(pins, fp)
-		default:
-			if err := plan.pinID(key, fp, selfID, owner); err != nil {
-				return nil, err
-			}
-			pins = append(pins, fp)
-		}
-	}
-	others, err := plan.readSeeds(cfg, hostPins, owner)
+	plan := &ringPeerPlan{listen: clusterListenAddr(cfg), advertise: clusterAdvertiseAddr(cfg)}
+	others, err := plan.readSeeds(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -134,31 +96,16 @@ func planRingPeers(cfg *config.Config, selfFingerprint string, serverTLS *tls.Co
 		return nil, errors.New("cluster.witness is true but hash_ring.seed_nodes names no other node: a witness joins an existing cluster, it cannot start one. " +
 			"List the cluster's nodes as <node-id>@<address> in hash_ring.seed_nodes, or set cluster.witness to false")
 	}
-	plan.trust, err = ringpeer.NewTrust(serverTLS, pins)
+	plan.trust, err = ringpeer.NewTrust(serverTLS, []string{selfFP})
 	if err != nil {
-		return nil, fmt.Errorf("pin the peer fingerprints: %w", err)
+		return nil, fmt.Errorf("build this node's peer trust: %w", err)
 	}
 	return plan, nil
 }
 
-// pinID records fp as the key of node id, refusing a second key for the id and a key already
-// pinned under another id: two ids on one key would let its holder vote as both.
-func (plan *ringPeerPlan) pinID(id, fp, selfID string, owner map[string]string) error {
-	if prior, dup := plan.fingerprints[id]; dup && prior != fp {
-		return ringPinConflict(id, selfID, prior, fp)
-	}
-	if first, taken := owner[fp]; taken && first != id {
-		return fmt.Errorf("hash_ring.seed_fingerprints pins %s to both %s and %s. One key belongs to one node: "+
-			"keep the entry for the node that prints that fingerprint on its start-up line, then restart", fp, first, id)
-	}
-	plan.fingerprints[id] = fp
-	owner[fp] = id
-	return nil
-}
-
-// readSeeds classifies hash_ring.seed_nodes into this node and the others, binds each other
-// seed to a pin, and returns how many others there are.
-func (plan *ringPeerPlan) readSeeds(cfg *config.Config, hostPins map[string]string, owner map[string]string) (int, error) {
+// readSeeds classifies hash_ring.seed_nodes into this node and the others and returns how many
+// others there are.
+func (plan *ringPeerPlan) readSeeds(cfg *config.Config) (int, error) {
 	selfID := cfg.Server.NodeID
 	others := 0
 	for _, entry := range cfg.HashRing.SeedNodes {
@@ -177,39 +124,10 @@ func (plan *ringPeerPlan) readSeeds(cfg *config.Config, hostPins map[string]stri
 				"Correct the id or the address, then restart", member.ID, member.Addr, selfID)
 		case atSelf:
 			continue
-		case !hasID:
-			return 0, fmt.Errorf("seed %q names no node id, and the peer listener pins a key to a node id. "+
-				"Write it as <node-id>@%s in hash_ring.seed_nodes on every node, then restart this node", entry, member.Addr)
 		}
 		others++
-		if _, pinned := plan.fingerprints[member.ID]; pinned {
-			continue
-		}
-		fp, ok := hostPins[member.Addr]
-		if !ok {
-			return 0, ringMissingPin(member.ID)
-		}
-		if err := plan.pinID(member.ID, fp, selfID, owner); err != nil {
-			return 0, err
-		}
 	}
 	return others, nil
-}
-
-// ringMissingPin is the refusal for a configured seed that has no fingerprint under its id.
-func ringMissingPin(seedID string) error {
-	return fmt.Errorf("no fingerprint is pinned for seed %q, so the peer listener cannot tell its key from a stranger's. "+
-		"Add %s=SHA256:<%s's fingerprint> to hash_ring.seed_fingerprints (HOARDDB_SEED_FINGERPRINTS) on this node and on %s, then restart both. "+
-		"%s prints its fingerprint on its start-up line. If you pinned it by address, write the address exactly as hash_ring.seed_nodes lists it (host:port=SHA256:<hex>)", seedID, seedID, seedID, seedID, seedID)
-}
-
-// ringPinConflict is the refusal for one node id pinned to two keys.
-func ringPinConflict(id, selfID, first, second string) error {
-	if id == selfID {
-		return fmt.Errorf("hash_ring.seed_fingerprints pins %s to %s, but this node's own key is %s. "+
-			"Correct that entry (this node prints its fingerprint on its start-up line), then restart", id, second, first)
-	}
-	return fmt.Errorf("hash_ring.seed_fingerprints pins %s to two keys, %s and %s. Keep the one %s prints on its start-up line, then restart", id, first, second, id)
 }
 
 // clusterOptions binds the peer listener and returns the options the node opens with. The
@@ -220,13 +138,15 @@ func (plan *ringPeerPlan) clusterOptions(cfg *config.Config, onError func(error)
 		return nil, nil, fmt.Errorf("bind the peer listener on %s (cluster.listen, else server.listen): %w. "+
 			"Free that port or set cluster.listen to another address, then restart", plan.listen, err)
 	}
-	fingerprints := plan.fingerprints
-	plan.trust.BindIDs(func(id string) (string, bool) { fp, ok := fingerprints[id]; return fp, ok })
 	return &wire.ClusterOptions{
-		Listener:     plan.trust.Listener(listener),
-		TLS:          plan.trust.ClientConfigFor,
-		Fingerprints: func(id string) (string, bool) { fp, ok := fingerprints[id]; return fp, ok },
-		Join:         plan.join,
+		Listener: plan.trust.Listener(listener),
+		TLS:      plan.trust.ClientConfigFor,
+		TLSAny:   plan.trust.ClientConfigAny,
+		// Once the node's cluster state is open it says whose key is whose: the ledger a leader
+		// pushed, then the committed member rows. Before that a node knows its own key only.
+		BindTrust:       plan.trust.BindCommitted,
+		Join:            plan.join,
+		ClusterIdentity: cfg.Cluster.Identity,
 		// cluster.allow_membership false locks every membership statement on this node.
 		MembershipLocked: !cfg.Cluster.MembershipAllowed(),
 		WCTimeout:        time.Duration(cfg.Replication.WCTimeoutMS) * time.Millisecond,

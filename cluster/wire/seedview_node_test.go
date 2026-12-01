@@ -10,6 +10,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
+	"github.com/hoarddb/hoarddb-server/storage"
 )
 
 // s4vPair is one (slot, database) key of the fakes below.
@@ -617,5 +618,80 @@ func TestTheSeedingViewIsInstalledBeforeTheNodeServes(t *testing.T) {
 	}
 	if _, bare := atServing.(noSeeding); bare {
 		t.Errorf("the node began serving with %T as its seeding view, want the view over its seeding engine", atServing)
+	}
+}
+
+// othersReported is the joining-n2 state in which every other member has committed every bit, so the
+// only report the activation lacks is the joiner's own (no dropped copy waits for anyone).
+func othersReported(t *testing.T) cluster.ClusterState {
+	t.Helper()
+	st := joiningNodes(t)
+	all := make([]int, storage.SlotCount)
+	for slot := range all {
+		all[slot] = slot
+	}
+	for _, member := range st.Members {
+		if member.ID != testSelf {
+			withBitsOf(t, &st, member.ID, all...)
+		}
+	}
+	return st
+}
+
+// unreportedView is the view of a joining node n2 at RF 2 over the committed state st and the given
+// ready records of its database.
+func unreportedView(st *cluster.ClusterState, records map[uint16]uint8) *nodeSeedingView {
+	return newSeedingView(seedViewDeps{
+		Self:  testSelf,
+		State: func() cluster.ClusterState { return *st },
+		Records: func(visit func(slot uint16, db uint64, state uint8)) {
+			for slot, recordState := range records {
+				visit(slot, reconDB, recordState)
+			}
+		},
+		Record: func(slot uint16, db uint64) (SeedRecord, bool) {
+			recordState, held := records[slot]
+			return SeedRecord{SeedRecord: machine.SeedRecord{State: recordState}}, held
+		},
+		Pull:    func(uint16, uint64) (PullStatus, bool) { return PullStatus{}, false },
+		Waiting: func(uint16, uint64) []string { return nil },
+		Report:  func(error) {},
+	})
+}
+
+// TestAJoinerThatHoldsPairsReadyButHasNoCommittedReportSaysSo: with every pull done and no committed
+// bit the joiner has no unready record, so without a row of its own the wait for the report would
+// look like a hang. [BREAK: return rows from withUnreportedPairs]
+func TestAJoinerThatHoldsPairsReadyButHasNoCommittedReportSaysSo(t *testing.T) {
+	st := othersReported(t)
+	placing := placingSlots(st, testSelf)
+	ready := map[uint16]uint8{uint16(placing[0]): machine.SeedReady, uint16(placing[1]): machine.SeedReady}
+
+	rows := unreportedView(&st, ready).Status()
+	if len(rows) != 1 || rows[0].State != SeedReady || !strings.Contains(rows[0].Refusal, "committed report for only 0 of") {
+		t.Fatalf("a joiner with ready records and no committed bit: rows %+v, want one SeedReady row naming 'committed report for only 0 of'", rows)
+	}
+	if !strings.Contains(rows[0].Refusal, "run 'nodes' on the leader") {
+		t.Errorf("the row names no command to run:\n%s", rows[0].Refusal)
+	}
+
+	withBitsOf(t, &st, testSelf, placing...)
+	if rows := unreportedView(&st, ready).Status(); len(rows) != 0 {
+		t.Errorf("every bit committed: rows %+v, want none", rows)
+	}
+}
+
+func TestAJoinerWithAnUnreadyRecordOrNoRecordGetsNoUnreportedRow(t *testing.T) {
+	st := othersReported(t)
+	placing := placingSlots(st, testSelf)
+	// An unready record: Status already has its own row, and the unreported-pairs row is not added.
+	withUnready := map[uint16]uint8{uint16(placing[0]): machine.SeedReady, uint16(placing[1]): machine.SeedSeeding}
+	rows := unreportedView(&st, withUnready).Status()
+	if len(rows) != 1 || strings.Contains(rows[0].Refusal, "committed report") {
+		t.Errorf("a joiner with a seeding record: rows %+v, want only the seeding pair's own row", rows)
+	}
+	// No record at all: the first pass has not run, nothing was pulled, and nothing waits for a report.
+	if rows := unreportedView(&st, map[uint16]uint8{}).Status(); len(rows) != 0 {
+		t.Errorf("a joiner with no records: rows %+v, want none", rows)
 	}
 }

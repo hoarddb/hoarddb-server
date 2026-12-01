@@ -254,7 +254,7 @@ func TestCustomTLSModeIsRefusedOrServesTheConfiguredCertificate(t *testing.T) {
 			if err == nil {
 				t.Fatal("Load accepted a tls setting that nothing reads; the node would serve its own certificate and warn nobody")
 			}
-			for _, want := range []string{tc.refusalNames, "not available in this version", "HOARDDB_SEED_FINGERPRINTS"} {
+			for _, want := range []string{tc.refusalNames, "not available in this version", "--key-id"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("refusal %q does not contain %q", err.Error(), want)
 				}

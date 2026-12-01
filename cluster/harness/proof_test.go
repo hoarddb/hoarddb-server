@@ -2,12 +2,14 @@ package harness_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
+	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/harness"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
@@ -35,11 +37,31 @@ func proofSetup(t *testing.T, opts harness.Options) *harness.Cluster {
 		t.Fatalf("creating the RF=2 database: %v", err)
 	}
 	c.AwaitConverged(10 * time.Second)
-	if _, err := leader.CreateBucket(proofCtx(t), proofDB, proofBucket, wire.Field{Name: "name", Type: "string"}); err != nil {
+	if err := proofCreateBucket(t, c, leader); err != nil {
 		t.Fatalf("creating the bucket: %v", err)
 	}
 	c.AwaitLeases(30 * time.Second)
 	return c
+}
+
+// proofCreateBucket creates the proof bucket and repeats the create while the declaration is
+// refused UNAVAILABLE ("confirmed by 1 of 2 copies"). The declaration is ordered at majority
+// and waits replication.wc_timeout_ms for the copy; a test that runs a short knob (the
+// write-concern timeout test uses 250 ms) can see the copy answer late the first time it is
+// dialled on a loaded host. The refusal text says a retry is safe and repairs the copy, so the
+// test is about the knob and not about the first dial.
+func proofCreateBucket(t *testing.T, c *harness.Cluster, leader *wire.Node) error {
+	t.Helper()
+	var last error
+	for range 5 {
+		_, last = leader.CreateBucket(proofCtx(t), proofDB, proofBucket, wire.Field{Name: "name", Type: "string"})
+		var refusal *cluster.Error
+		if last == nil || !errors.As(last, &refusal) || refusal.Code != cluster.CodeUnavailable {
+			return last
+		}
+		c.AwaitLeases(30 * time.Second)
+	}
+	return last
 }
 
 // proofRetryTransient runs send until it succeeds or fails with something that is not a

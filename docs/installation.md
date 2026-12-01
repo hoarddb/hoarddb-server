@@ -69,12 +69,11 @@ older but recent enough to manage toolchains (Go 1.21 or later), the `go`
 command downloads the right one the first time you build; it needs network
 access once to do so.
 
-<!-- TODO(owner): the source repository is not public yet. Replace the
-     directory step below with the real `git clone` URL when it is. -->
-
-In the directory that holds `go.mod`:
+Clone the server repository and build in it:
 
 ```bash
+git clone https://github.com/hoarddb/hoarddb-server
+cd hoarddb-server
 make build
 ```
 
@@ -171,9 +170,11 @@ for the cluster listener, `4434` for the node-to-node port) stay unpublished unl
 one; then publish the one you use on an address you choose.
 
 The example three-node `docker-compose.yml` starts a ring: `node1` starts the
-cluster, `node2` and `node3` wait to be joined, and every key is already pinned.
-Run `join node2@node2:4433` and `join node3@node3:4433` on `node1` to form it
-([Configuration](configuration.md#cluster-mode)). This file has not been run under Docker; report what you see. It sets copies on the database, not with `HOARDDB_REPLICATION_FACTOR`, and follows the same rules. It publishes
+cluster, `node2` and `node3` wait to be joined, and every node's key is created before
+the first start. Read the key ids with `docker compose exec node1 cat /pki/fingerprints`,
+then run `join node2@node2:4433 --key-id SHA256:<node2's key id>` and
+`join node3@node3:4433 --key-id SHA256:<node3's key id>` on `node1` to form it
+([Configuration](configuration.md#cluster-mode)). It sets copies on the database, not with `HOARDDB_REPLICATION_FACTOR`, and follows the same rules. It publishes
 the client ports on `127.0.0.1` only (`7433`, `7434`, `7435`) and keeps the
 internode port on the compose network. It hands the root password to the nodes as
 a file (`HOARDDB_ROOT_PASSWORD_FILE`), not as an environment variable, so it does

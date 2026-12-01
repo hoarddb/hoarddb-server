@@ -42,10 +42,10 @@ func TestAUserCreatedThroughOneMemberLogsInOnAnother(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	rootA := ringUsersDial(t, nodes[0].driver, "root", "live-test-password", 10*time.Second)
-	if _, err := rootA.Join(ctx, nodes[1].id, nodes[1].listen, false); err != nil {
+	if _, err := rootA.Join(ctx, nodes[1].id, nodes[1].listen, nodes[1].fingerprint, false); err != nil {
 		t.Fatalf("join node-b: %v", err)
 	}
-	if _, err := rootA.Join(ctx, nodes[2].id, nodes[2].listen, true); err != nil {
+	if _, err := rootA.Join(ctx, nodes[2].id, nodes[2].listen, nodes[2].fingerprint, true); err != nil {
 		t.Fatalf("join the witness: %v", err)
 	}
 	list, err := rootA.ShowUsers(ctx)
@@ -93,7 +93,7 @@ func TestTheCLIUserStatementsWorkThroughAClusterMember(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	rootA := ringUsersDial(t, nodes[0].driver, "root", "live-test-password", 10*time.Second)
-	if _, err := rootA.Join(ctx, nodes[1].id, nodes[1].listen, false); err != nil {
+	if _, err := rootA.Join(ctx, nodes[1].id, nodes[1].listen, nodes[1].fingerprint, false); err != nil {
 		t.Fatalf("join node-b: %v", err)
 	}
 	create := NewRingSession(NewRingAPI(rootA), WithRingPasswordSource(u80Passwords(t, "dora-first-pw-1"), false, io.Discard))

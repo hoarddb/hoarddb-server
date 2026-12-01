@@ -435,6 +435,8 @@ func codeFor(err error) transport.ErrorCode {
 		errors.Is(err, errBatchChainStopped), errors.Is(err, errBatchShuttingDown), errors.Is(err, errReplayingLog),
 		errors.Is(err, ErrSpreadMarkShort), errors.Is(err, ErrSpreadPartLost), errors.Is(err, ErrSpreadDropping), errors.Is(err, ErrSpreadRecreated):
 		return transport.ErrUnavailable
+	case errors.Is(err, ErrLegacyOpcodeOnRingNode):
+		return transport.ErrInvalidArgument
 	case errors.Is(err, ErrDumpRequiresRoot), errors.Is(err, ErrDeadRestoreOnly):
 		return transport.ErrPermissionDenied
 	case errors.Is(err, ErrDumpAlreadyRunning):

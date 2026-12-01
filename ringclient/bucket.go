@@ -108,7 +108,8 @@ func (e undeclaredField) Error() string { return e.message }
 // declare also learns the header again, once, because an alter by another client may have
 // added the field since. An unknown-bucket-id refusal does the same once, but
 // only when the bucket's header really changed (a dropped bucket created again under the
-// same name); an unchanged header means the refusal is true and is returned.
+// same name); an unchanged header means the refusal is true and is returned. NO_QUORUM and
+// LEASE_LAPSED are sent again as callRepeating's rule allows.
 func (b *Bucket) keyed(ctx context.Context, options []CallOption, build func(BucketInfo) (wire.RingKeyedRequest, error)) (wire.RingReply, error) {
 	if b.batch != nil {
 		return b.batch.queue(ctx, b, options, build)
@@ -145,7 +146,7 @@ func (b *Bucket) keyed(ctx context.Context, options []CallOption, build func(Buc
 		if err != nil {
 			return wire.RingReply{}, fmt.Errorf("ringclient: encoding the request for %s: %w", b.where(), err)
 		}
-		payload, err := b.client.call(ctx, transport.OpRingKeyed, id, body)
+		payload, err := b.client.callRepeating(ctx, keyedRepeatKind(request), transport.OpRingKeyed, id, body)
 		var refusal *Error
 		if errors.As(err, &refusal) && refusal.Code == cluster.CodeSchemaNotCurrent && !refreshedSchema {
 			refreshedSchema = true

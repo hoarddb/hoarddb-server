@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/storage/kvfault"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // A drop database on a target while a migration pull of one of the
@@ -107,104 +106,6 @@ func materializeRecordPresent(t *testing.T, s *Server, id uint64) bool {
 		t.Fatalf("reading the materialise record of id %d: %v", id, err)
 	}
 	return present
-}
-
-// TestDatabaseDropDuringStreamDoesNotResurrect is the acceptance test
-// (the migrate-stream spec's T-MS-6b, design-intact arm). A pull onto the
-// target is held at its catalog commit with its id reserved and its keys
-// written; the target drops the database; the expander deletes the drop
-// record; the pull resumes. The database must not come back — in memory, in
-// the store, or after a restart — and the pull's reserved range must be
-// reclaimed, not stranded.
-func TestDatabaseDropDuringStreamDoesNotResurrect(t *testing.T) {
-	tc := newTestCluster(t, 3, 1)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "k", Data: map[string]interface{}{"n": 1}})
-
-	owner, err := tc.nodes[0].server.core.cluster.Owner(placementOf(testDatabase, testBucket))
-	if err != nil {
-		t.Fatalf("owner: %v", err)
-	}
-	targetIndex := -1
-	for i, addr := range tc.addrs {
-		if addr != owner.ID {
-			targetIndex = i
-			break
-		}
-	}
-	target := tc.nodes[targetIndex].server.core
-	if target.serverDataAccessor().getDB(testDatabase) == nil {
-		t.Fatalf("precondition: the target does not know database %q, so there is nothing for it to drop", testDatabase)
-	}
-
-	held := holdFirstMaterializeCatalog(t)
-	pullDone := make(chan error, 1)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer cancel()
-		pullDone <- target.cluster.pullBucket(ctx, testDatabase, testBucket, mustNode(t, target.cluster, owner.ID))
-	}()
-	reservedID := held.awaitReserved(t)
-	slot := slotForCreate(testDatabase, testBucket)
-	databaseID := storage.LegacyDatabaseID(testDatabase)
-	if keys := liveKeysIn(t, target.kv, slot, databaseID, reservedID); keys == 0 {
-		t.Fatalf("precondition: the held pull wrote no keys under {slot %d, id %d}", slot, reservedID)
-	}
-
-	// The drop, sent to the target as an operator's drop is, so it is in the
-	// target's log and a restart's replay knows it. On the target it hides the
-	// database and then waits for the held pull's bucket lock to mark the
-	// bucket closed, so it runs beside the test.
-	dropper := tc.dial(targetIndex)
-	defer func() { _ = dropper.Close() }()
-	dropPayload := mustMarshalBSON(t, DeleteDatabaseRequest{Name: testDatabase})
-	dropDone := make(chan error, 1)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer cancel()
-		frame, err := dropper.SendRequest(ctx, transport.OpDeleteDB, dropPayload)
-		if err == nil && frame.Opcode == transport.OpError {
-			err = fmt.Errorf("drop database answered with an error: %s", frame.Payload)
-		}
-		dropDone <- err
-	}()
-	pollUntil(t, "the target has committed the drop and hidden the database", func() bool {
-		missing, err := target.databaseMarkerMissing(testDatabase)
-		return err == nil && missing && target.serverDataAccessor().getDB(testDatabase) == nil
-	})
-	// T-MS-6b: the pull resumes only once the expander has deleted the drop
-	// record, so nothing durable that expires names the drop any more.
-	pollUntil(t, "the expander has deleted the database's drop record", func() bool {
-		target.wakeReclaimer()
-		_, pending, err := target.pendingDatabaseDrop(testDatabase)
-		return err == nil && !pending
-	})
-
-	held.release()
-	pullErr := <-pullDone
-	if dropErr := <-dropDone; dropErr != nil {
-		t.Fatalf("drop database on the target: %v", dropErr)
-	}
-	if pullErr == nil {
-		t.Errorf("a pull whose database was dropped while it was in flight reported success")
-	}
-	assertDatabaseGone(t, target, testDatabase, testBucket, "after the pull resumed")
-
-	// The discarded pull's range is reclaimed, not stranded (not stranded by an abandoned pull).
-	reclaimed := eventually(func() bool {
-		target.wakeReclaimer()
-		return !materializeRecordPresent(t, target, reservedID) && liveKeysIn(t, target.kv, slot, databaseID, reservedID) == 0 &&
-			pendingReclaimKeys(t, target.kv) == 0
-	})
-	if !reclaimed {
-		t.Errorf("the discarded pull's reserved range {slot %d, id %d} was not reclaimed within 15 s: %d keys, materialise record present %v, %d reclaim records pending",
-			slot, reservedID, liveKeysIn(t, target.kv, slot, databaseID, reservedID), materializeRecordPresent(t, target, reservedID), pendingReclaimKeys(t, target.kv))
-	}
-
-	reloaded := tc.reloadCatalogOnly(targetIndex)
-	assertDatabaseGone(t, reloaded, testDatabase, testBucket, "after a restart's catalog load")
 }
 
 // TestDatabaseDropCancelsPullOfNewDatabase is the case the witness

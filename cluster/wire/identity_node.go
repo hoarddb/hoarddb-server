@@ -2,6 +2,7 @@ package wire
 
 import (
 	"context"
+	"crypto/ed25519"
 	entropy "crypto/rand"
 	"encoding/binary"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
+	"github.com/hoarddb/hoarddb-server/cluster/peer"
 	"github.com/hoarddb/hoarddb-server/transport"
 	"github.com/hoarddb/hoarddb-server/version"
 )
@@ -37,16 +39,25 @@ type NodeIdentity struct {
 	Range cluster.StateRange
 	// Build is the node's build string, empty when it sent none.
 	Build string
+	// PublicKey is the ed25519 key the node's identity connection authenticated with: the key a
+	// join or a replace commits for it. Nil when the connection ran without TLS (a test).
+	PublicKey []byte
 }
 
-// serveIdentity answers IDENTITY_REQUEST (plan section 1.4): the facts only this node holds, to
-// any pinned key, member or not. The channel server closes the connection after the answer. A request
+// serveIdentity answers IDENTITY_REQUEST (plan section 1.4): the facts only this node holds, to a
+// caller whose key it holds. A caller it does not know reaches here only while the cluster has not
+// reached this node (cluster.Raft.AdmitIdentity), and is answered only when it pushed the cluster's
+// ledger and that ledger names it with the key it authenticated with (replication admission spec
+// 4.5); from then on this node believes the ledger's keys. The channel server closes the connection after the answer. A request
 // with the admit bit also ends the BUG-0870 guard's hold on a node that opened to join with no Raft
 // state (cluster.Raft.Admit): the asker is a pinned peer whose join, or retried join, is about to add
 // this node, and only that ask sets the bit. A plain ask changes nothing.
-func (n *Node) serveIdentity(_ context.Context, _ transport.Handshake, req transport.Message) (*transport.Message, error) {
-	if n.cl == nil || !n.cl.serving.Load() {
+func (n *Node) serveIdentity(_ context.Context, from transport.Handshake, req transport.Message) (*transport.Message, error) {
+	if n.cl == nil {
 		return nil, errStarting
+	}
+	if !n.cl.serving.Load() {
+		return nil, n.openingAnswer(from, req)
 	}
 	if req.Env.Kind != transport.KindIdentityRequest {
 		return nil, fmt.Errorf("%w: kind 0x%02x is not an IDENTITY_REQUEST", transport.ErrInvalidKind, req.Env.Kind)
@@ -55,11 +66,14 @@ func (n *Node) serveIdentity(_ context.Context, _ transport.Handshake, req trans
 	if err != nil {
 		return nil, err
 	}
+	if err := n.takePushedLedger(from, request.Ledger); err != nil {
+		return nil, err
+	}
 	nonce := request.Nonce
 	state := n.raft.State()
 	body, err := EncodeIdentityReply(IdentityReply{
 		Nonce: nonce, Incarnation: n.incarnation, Witness: n.cfg.Witness,
-		HoldsRaftState: n.raft.Restarted() || state.StateSeq > 0,
+		HoldsRaftState: n.raft.HoldsState(),
 		ClusterID:      state.ClusterID, DataAddr: n.dataAddr(), NodeID: n.cfg.NodeID, ClientAddr: n.cfg.ClientAddr,
 		Range: n.stateRange(), Build: version.Version,
 	})
@@ -75,28 +89,96 @@ func (n *Node) serveIdentity(_ context.Context, _ transport.Handshake, req trans
 	}, nil
 }
 
-// AskIdentity asks the node pinned as id at addr who it is, over the identity channel, and
-// applies the cross-checks of plan section 1.3. The dial is held to id's pinned key, so the
-// identity comes from the authenticated key and the reply's node id is a cross-check of it. It
-// changes nothing on either node. A node whose state range does not overlap this node's is
-// refused first, with the join text of mixed-build spec 9.3.
-func (n *Node) AskIdentity(ctx context.Context, id, addr string) (NodeIdentity, error) {
-	return n.askIdentity(ctx, id, addr, false, false)
+// openingAnswer is what a node that has not finished opening answers an identity request with:
+// "still opening; retry shortly" to a caller it can authenticate, and nothing at all (the connection
+// is dropped) to any other (BUG-0912). It authenticates a caller whose key its Raft already holds
+// for the id it claims (its own log's, once Raft is open), or one whose request pushes a ledger
+// that replays from the cluster this node expects (its --cluster-identity, else the identity it is
+// bound to, else the ledger's own genesis record) and names the caller with the key it
+// authenticated with. A node run without key checks (a test) answers every caller.
+func (n *Node) openingAnswer(from transport.Handshake, req transport.Message) error {
+	if n.cl.opts.InsecureTestOnly {
+		return errStarting
+	}
+	if rf := n.cl.rf.Load(); rf != nil && rf.IdentityVerified(from) {
+		return errStarting
+	}
+	request, err := DecodeIdentityRequest(req.Body)
+	if req.Env.Kind != transport.KindIdentityRequest || err != nil || request.Ledger == nil || from.PeerFingerprint == "" {
+		return transport.ErrDropConnection
+	}
+	expected := n.cl.opts.ClusterIdentity
+	if expected == "" {
+		if expected, err = cluster.ReadBoundIdentity(n.cfg.Dir); err != nil {
+			return transport.ErrDropConnection
+		}
+	}
+	if _, _, err := cluster.CheckPushedLedger(*request.Ledger, from.NodeID, from.PeerFingerprint, expected); err != nil {
+		return transport.ErrDropConnection
+	}
+	return errStarting
 }
 
-// askIdentity is AskIdentity; registered is true for a node that already holds a committed
-// joining row. That row proves the node is ours, so a node that holds Raft state and names no
-// cluster is not a cluster of its own but a registered joiner that restarted before applying the
-// bootstrap entry, and only the nonce, the id, the cluster it names, the address and the range
-// are judged.
-func (n *Node) askIdentity(ctx context.Context, id, addr string, registered, admit bool) (NodeIdentity, error) {
+// takePushedLedger holds a caller this node does not know to the ledger it pushed. A ledger from a
+// caller it does know is taken too while the cluster has not reached this node, so a joiner's
+// trust follows the latest ledger its leader sent.
+func (n *Node) takePushedLedger(from transport.Handshake, ledger *cluster.Ledger) error {
+	verified := n.raft.IdentityVerified(from)
+	if ledger == nil {
+		if verified {
+			return nil
+		}
+		return &cluster.Error{Code: cluster.CodeClusterMismatch, Message: fmt.Sprintf(
+			"refused the identity request of %q: node %s does not know its key %s, and the request carried no ledger that names it", from.NodeID, n.cfg.NodeID, from.PeerFingerprint)}
+	}
+	// A connection with no key is a node run without TLS (a test): there is no key to hold a ledger to.
+	if verified && (!n.raft.Receptive() || from.PeerFingerprint == "") {
+		return nil
+	}
+	return n.raft.AcceptPushedLedger(from.NodeID, from.PeerFingerprint, *ledger)
+}
+
+// AskIdentity asks the node id at addr who it is, over the identity channel, and applies the
+// cross-checks of plan section 1.3. A node the cluster holds a key for is dialled under that key,
+// so the identity comes from the authenticated key and the reply's node id is a cross-check of
+// it; a node it holds none for (one that is not a member yet) is dialled under no key, and the
+// answer carries the key it proved it holds. It changes nothing on either node. A node whose
+// state range does not overlap this node's is refused first, with the join text of mixed-build
+// spec 9.3.
+func (n *Node) AskIdentity(ctx context.Context, id, addr string) (NodeIdentity, error) {
+	_, known := n.raft.KeyOf(id)
+	// A node the cluster holds a key for is one of its members, which holds the cluster's state
+	// by right; only a node with no key is judged as a joiner.
+	return n.askIdentity(ctx, id, addr, identityAsk{unverified: !known, registered: known})
+}
+
+// identityAsk says how one identity request is made.
+type identityAsk struct {
+	// registered is true for a node that already holds a committed joining row. That row proves
+	// the node is ours, so a node that holds Raft state and names no cluster is not a cluster of
+	// its own but a registered joiner that restarted before applying the bootstrap entry, and
+	// only the nonce, the id, the cluster it names, the address and the range are judged.
+	registered bool
+	// vouched is true for a node with no row that this cluster itself sent its Raft state to: a
+	// leader added it and the registration was refused or cut (BUG-0971). It is judged as a
+	// registered node is, since the state it holds is the one this leader sent.
+	vouched bool
+	// admit sets the admit bit, which ends the BUG-0870 guard's hold on the node.
+	admit bool
+	// unverified dials under no key: the node is not a member yet, or it answers for a member
+	// that is down or dead and may be another machine with another key. Its key is then read
+	// from the connection and committed by the caller.
+	unverified bool
+	// keyID, with unverified, holds the dial to the key the operator named with --key-id: a node
+	// presenting another key fails the TLS handshake and is sent nothing, not even the ledger.
+	// statement names the statement for that refusal ("join" or "replace-node").
+	keyID, statement string
+}
+
+// askIdentity is AskIdentity, made the way ask says.
+func (n *Node) askIdentity(ctx context.Context, id, addr string, ask identityAsk) (NodeIdentity, error) {
 	if n.cl == nil {
 		return NodeIdentity{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: "this node is not in a cluster, so it has no peers to ask. Set cluster.enabled: true and restart it"}
-	}
-	if fingerprint := n.cl.opts.Fingerprints; fingerprint != nil {
-		if _, pinned := fingerprint(id); !pinned {
-			return NodeIdentity{}, identityMissingPin(id, addr)
-		}
 	}
 	var nonce [8]byte
 	if _, err := entropy.Read(nonce[:]); err != nil {
@@ -108,10 +190,23 @@ func (n *Node) askIdentity(ctx context.Context, id, addr string, registered, adm
 		defer cancel()
 	}
 	state := n.raft.State()
-	reply, err := n.cl.net.Ask(ctx, id, addr, transport.ChannelIdentity, transport.Message{
+	send := n.cl.net.Ask
+	if ask.unverified {
+		send = n.cl.net.AskUnverified
+		if ask.keyID != "" {
+			send = func(ctx context.Context, peerID, addr string, ch transport.Channel, msg transport.Message) (*transport.Message, ed25519.PublicKey, error) {
+				return n.cl.net.AskExpecting(ctx, peerID, addr, ask.keyID, ch, msg)
+			}
+		}
+	}
+	reply, answeredWith, err := send(ctx, id, addr, transport.ChannelIdentity, transport.Message{
 		Env:  transport.Envelope{Version: transport.EnvelopeVersion, Kind: transport.KindIdentityRequest, Epoch: uint64(state.Epoch), StateSeq: uint64(state.StateSeq)},
-		Body: EncodeIdentityRequest(IdentityRequest{Nonce: binary.BigEndian.Uint64(nonce[:]), Admit: admit}),
+		Body: EncodeIdentityRequest(IdentityRequest{Nonce: binary.BigEndian.Uint64(nonce[:]), Admit: ask.admit, Ledger: pushedLedger(state)}),
 	})
+	var mismatch *peer.KeyMismatchError
+	if errors.As(err, &mismatch) {
+		return NodeIdentity{}, keyIDRefusal(ask.statement, id, addr, ask.keyID, mismatch.Got)
+	}
 	if err != nil {
 		return NodeIdentity{}, identityUnreachable(id, addr, err)
 	}
@@ -127,12 +222,52 @@ func (n *Node) askIdentity(ctx context.Context, id, addr string, registered, adm
 	if !n.stateRange().Overlaps(answer.Range) {
 		return NodeIdentity{}, joinStateRangeRefused(id, addr, answer.Build, answer.Range, n.stateRange())
 	}
-	return verifyIdentityAs(answer, binary.BigEndian.Uint64(nonce[:]), id, addr, state.ClusterID, registered)
+	identity, err := verifyIdentityAs(answer, binary.BigEndian.Uint64(nonce[:]), id, addr, state.ClusterID, ask.registered || ask.vouched)
+	// The key is the one the connection authenticated with, never one the reply states: the TLS
+	// handshake proved the node holds it.
+	identity.PublicKey = answeredWith
+	return identity, err
+}
+
+// ledgerPushEvery bounds how often a leader pushes the ledger to one member it cannot reach.
+const ledgerPushEvery = 2 * time.Second
+
+// pushLedgerTo pushes the cluster's ledger to member id, which this leader's probe could not reach
+// (replication admission spec 3.2 and 4.5). A member that was down while a node joined, or while
+// a member's key changed, holds no key for this leader on its disk and refuses every connection
+// it makes, so the library could never catch it up. The push is an identity request under the
+// member's committed key; the member replays the ledger against its own genesis record's anchor
+// and from then on believes the keys it names, this leader's included. A member that already
+// believes this leader answers as it always does. At most once per ledgerPushEvery per member. A
+// failed push is not reported: a member that is simply down fails it every time, and the probe
+// that triggered it already drives what the operator sees (the member's down state).
+func (n *Node) pushLedgerTo(ctx context.Context, id string) {
+	now := time.Now()
+	if last, pushed := n.cl.ledgerPushed.Load(id); pushed && now.Sub(last.(time.Time)) < ledgerPushEvery {
+		return
+	}
+	n.cl.ledgerPushed.Store(id, now)
+	state := n.raft.State()
+	row, member := reconcileMember(state, id)
+	if !member || row.DataAddr == "" || len(state.Genesis) == 0 {
+		return
+	}
+	_, _ = n.askIdentity(ctx, id, row.DataAddr, identityAsk{registered: true}) //nolint:errcheck // see above: the probe reports an unreachable member
+}
+
+// pushedLedger is the ledger an identity request carries: the cluster's, so the node asked can
+// verify this node from it if it does not know its key yet; nil before the cluster has one.
+func pushedLedger(state cluster.ClusterState) *cluster.Ledger {
+	if len(state.Genesis) == 0 {
+		return nil
+	}
+	ledger := state.TrustLedger()
+	return &ledger
 }
 
 // verifyIdentity applies plan section 1.3 to a decoded reply, in the order the plan gives:
 // the nonce, the id (I1), the cluster (mismatch), a node that holds state and names no
-// cluster (I3), the address (I4), the client address (I6).
+// cluster (I3) or names this one with no row, the address (I4), the client address (I6).
 func verifyIdentity(reply IdentityReply, nonce uint64, id, addr string, ours [16]byte) (NodeIdentity, error) {
 	return verifyIdentityAs(reply, nonce, id, addr, ours, false)
 }
@@ -148,6 +283,11 @@ func verifyIdentityAs(reply IdentityReply, nonce uint64, id, addr string, ours [
 		return NodeIdentity{}, identityOtherCluster(id, addr, reply.ClusterID, ours)
 	case !registered && reply.HoldsRaftState && reply.ClusterID == [16]byte{}:
 		return NodeIdentity{}, identityHoldsOwnCluster(id, addr)
+	case !registered && reply.HoldsRaftState:
+		// No member gave a node with no row this cluster's state: a join that did not finish left
+		// it, or a removed member sent it at a term and state_seq of its own choosing, and adding it to the configuration would let
+		// that log unseat the leader or run the node on state nobody signed (fourth security pass).
+		return NodeIdentity{}, identityHoldsStateWithoutRow(id, addr)
 	case reply.DataAddr != addr:
 		return NodeIdentity{}, identityAddressDiffers(id, addr, reply.DataAddr)
 	}
@@ -164,4 +304,33 @@ func verifyIdentityAs(reply IdentityReply, nonce uint64, id, addr string, ours [
 		HoldsRaftState: reply.HoldsRaftState, ClusterID: reply.ClusterID, ClientAddr: reply.ClientAddr,
 		Range: reply.Range, Build: reply.Build,
 	}, nil
+}
+
+// serveVoteSign answers a voter's VOTE_SIGN_REQUEST: this node's signature on the entry that records
+// the asker's own vote, which cluster.Raft.SignVoteFor gives only when this node can see the vote
+// is a fact of its Raft configuration. The asker is the handshake's admitted, committed identity.
+func (n *Node) serveVoteSign(_ context.Context, from transport.Handshake, req transport.VoteSignRequest) transport.VoteSignReply {
+	sig, err := n.raft.SignVoteFor(from.NodeID, int(req.Position))
+	if err != nil {
+		return transport.VoteSignReply{Message: err.Error()}
+	}
+	reply := transport.VoteSignReply{Ok: true}
+	copy(reply.Signature[:], sig.Sig)
+	return reply
+}
+
+// askVoteSignature is cluster.RaftConfig.AskVoteSignature: voter's signature on this node's own vote,
+// asked over the control channel.
+func (n *Node) askVoteSignature(ctx context.Context, voter string, position int) (cluster.LedgerSignature, error) {
+	if n.cl == nil || n.cl.ctrl == nil {
+		return cluster.LedgerSignature{}, errStarting
+	}
+	reply, err := n.cl.ctrl.RequestVoteSign(ctx, voter, transport.VoteSignRequest{Position: uint64(position)})
+	if err != nil {
+		return cluster.LedgerSignature{}, err
+	}
+	if !reply.Ok {
+		return cluster.LedgerSignature{}, fmt.Errorf("%s did not sign this node's vote: %s", voter, reply.Message)
+	}
+	return cluster.LedgerSignature{Signer: voter, Sig: append([]byte(nil), reply.Signature[:]...)}, nil
 }

@@ -105,7 +105,15 @@ func (o *PairOwnership) Acquire(slot uint16, db uint64) {
 			return // fail closed: flags stay clear, so the gates hold; the next touch asks again
 		}
 		if held {
-			word.Or(bit)
+			// Under the pair lock, and only over the barrier's flags: between Hold and here READY
+			// may have closed the barrier and a fresh attempt reset the pair to zero flags and
+			// forgotten the bit, and a bit set over that would refuse the pair for good (BUG-0974).
+			// With zero flags the bit stays clear and the next touch decides again.
+			o.pairs.With(slot, db, func(pair *cluster.Pair) {
+				if pair.Flags != 0 {
+					word.Or(bit)
+				}
+			})
 			return
 		}
 	}
@@ -116,9 +124,23 @@ func (o *PairOwnership) Acquire(slot uint16, db uint64) {
 		if pair.Flags == 0 {
 			pair.Flags = flagReplayed | flagStopProved
 		}
+		// Under the pair lock. The reconciler's reset forgets the bit under the same lock, so it
+		// comes either after the bit and clears it, or before the mark and leaves flags this touch
+		// marks. A drop forgets after it lets go of the entry, and this With then runs on the fresh
+		// entry: flags marked and the bit perhaps cleared, which the next touch sets again. Set
+		// after the lock, a reset in between was overwritten and the bit stayed over cleared flags
+		// (review R2 on BUG-0974).
+		word.Or(bit)
 	})
-	word.Or(bit)
+	if hook := afterAcquireMark.Load(); hook != nil {
+		(*hook)()
+	}
 }
+
+// afterAcquireMark runs, when a test sets it, between Acquire's mark under the pair lock and the
+// rest of Acquire, where a concurrent reset of the pair can land. Nil outside tests; atomic
+// because another test's node may still be acquiring while a test sets it.
+var afterAcquireMark atomic.Pointer[func()]
 
 // Recovered marks a pair whose replay after a failed apply has completed: it may order
 // again.
@@ -127,6 +149,19 @@ func (o *PairOwnership) Recovered(slot uint16, db uint64) {
 		pair.Flags &^= flagReplayNeeded | flagFirstApplyFailed
 		pair.Flags |= flagReplayed
 	})
+}
+
+// Forget ends the pair's acquisition after its state was replaced (a reconciler reset installs
+// the zero Pair, PairSet.Drop forgets it): the bit would make Acquire return before it looked at
+// flags that are no longer there, and a rank-1 pair would refuse as not replayed until the node
+// restarted (BUG-0974). The next touch decides the pair afresh. It takes no lock, so it may run
+// under the pair's.
+func (o *PairOwnership) Forget(slot uint16, db uint64) {
+	loaded, ok := o.db.Load(db)
+	if !ok {
+		return
+	}
+	loaded.(*slotBits)[slot/64].And(^(uint64(1) << (slot % 64)))
 }
 
 // Defer marks a pair whose boot replay has not finished: Acquire does not decide it.

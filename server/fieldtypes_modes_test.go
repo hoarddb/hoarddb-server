@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/config"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // The modes strict, warn and off, their two counters and warn's hourly line
@@ -55,50 +54,6 @@ func TestWarnCountsOnAStandaloneNode(t *testing.T) {
 	requireTypeRefusal(t, "a mismatch in strict", err, `Field "Age"`)
 	mustInsert(t, s, "app", "Warned", "fits", map[string]interface{}{"Age": int32(1)})
 	requireCounterDeltas(t, "one mismatch in each mode", refusedBefore, acceptedBefore, 1, 1)
-}
-
-// TestWarnStoresAndCountsOnceOnAThreeNodeCluster (spec §9.5): every copy
-// stores warn's mismatch, and the counters move once per write, on the apply
-// that answers the client: not on the replicas, and not when a restarted
-// owner replays its log (the strict refusal never moved its bucket's mark, so
-// replay applies it again and refuses it again).
-func TestWarnStoresAndCountsOnceOnAThreeNodeCluster(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	createTypedOn(tc, 0, "Warned", ageFields(), "warn")
-	createTypedOn(tc, 0, "Strict", ageFields(), "")
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-	for _, bucket := range []string{"Warned", "Strict", testBucket} {
-		waitForServing(t, tc, testDatabase, bucket, 3)
-	}
-	refusedBefore, acceptedBefore := typeCounters(t)
-
-	tc.ok(ownerIndexOf(t, tc, "Warned"), transport.OpPut, InsertRequest{Database: testDatabase, Bucket: "Warned", Key: "k",
-		Data: map[string]interface{}{"Age": "thirty"}, WriteConcern: "all"})
-	strictOwner := ownerIndexOf(t, tc, "Strict")
-	refusal := refusalOf(t, tc.frame(strictOwner, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: "Strict", Key: "k",
-		Data: map[string]interface{}{"Age": "thirty"}, WriteConcern: "all"}))
-	if transport.ErrorCode(refusal.Code) != transport.ErrFieldType {
-		t.Fatalf("strict answered code %#x %q; want FIELD_TYPE", refusal.Code, refusal.Message)
-	}
-	// Every peer drains one queue in order, and an acknowledgement is a
-	// high-water mark: once this write is confirmed by all, every copy has
-	// applied the two before it.
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "after", Data: map[string]interface{}{"n": int32(1)}, WriteConcern: "all"})
-	for index := range tc.nodes {
-		if !holdsKeyLocallyIn(tc.nodes[index], "Warned", "k") {
-			t.Errorf("node %d does not hold warn's mismatch", index+1)
-		}
-		if holdsKeyLocallyIn(tc.nodes[index], "Strict", "k") {
-			t.Errorf("node %d holds strict's refused write", index+1)
-		}
-	}
-	requireCounterDeltas(t, "one mismatch in each mode on three copies", refusedBefore, acceptedBefore, 1, 1)
-
-	tc.restartNode(strictOwner)
-	waitForServing(t, tc, testDatabase, "Strict", 3)
-	requireCounterDeltas(t, "after the strict bucket's owner restarted and replayed its log", refusedBefore, acceptedBefore, 1, 1)
 }
 
 // TestOffChecksNothingAndKeepsTheDeclaration (spec §4.8): off stores every

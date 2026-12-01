@@ -42,6 +42,7 @@ func TestAFlushSendsEveryPendingBitOfADatabaseInOneCommand(t *testing.T) {
 			}
 			r := w.reporter()
 			r.Reconcile()
+			w.advance(reportInterval)
 			r.Flush(context.Background())
 			sent := w.proposals(tc.kind)
 			if len(sent) != 1 {
@@ -60,9 +61,9 @@ func TestAFlushSendsEveryPendingBitOfADatabaseInOneCommand(t *testing.T) {
 }
 
 // TestBitsArrivingOverTwoFlushesSendOneCommandEach: bits noted between two flushes go in
-// one command at the next flush, never one per 64, and what a flush sends is exactly what
-// was pending at it. A few bits below the early threshold still wait for reportInterval,
-// as before, and then go together.
+// one command at the next due flush, never one per 64, and what a flush sends is exactly
+// what was pending at it. Bits younger than reportInterval wait, however many they are,
+// and then go together.
 // [BREAK: drain at most 64 slots per command again]
 func TestBitsArrivingOverTwoFlushesSendOneCommandEach(t *testing.T) {
 	const db = 1
@@ -83,9 +84,9 @@ func TestBitsArrivingOverTwoFlushesSendOneCommandEach(t *testing.T) {
 		wait  bool // advance reportInterval before the flush
 		sends int  // SEEDED commands sent in all after the flush
 	}{
-		{"100 bits at the first flush", func() []uint16 { return note(0, 100) }, false, 1},
-		{"200 more at the second flush", func() []uint16 { return note(100, 300) }, false, 2},
-		{"10 more wait below the threshold", func() []uint16 { note(300, 310); return nil }, false, 2},
+		{"100 bits at the first due flush", func() []uint16 { return note(0, 100) }, true, 1},
+		{"200 more at the second", func() []uint16 { return note(100, 300) }, true, 2},
+		{"10 more wait while they are young", func() []uint16 { note(300, 310); return nil }, false, 2},
 		{"the 10 go once they are reportInterval old", func() []uint16 { return []uint16{300, 301, 302, 303, 304, 305, 306, 307, 308, 309} }, true, 3},
 	}
 	for _, step := range steps {

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/storage"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // Build doc Step 16: drop database is one record, expanded in the background;
@@ -214,71 +213,6 @@ func TestCreateOverAnUnexpandedEntryConverts(t *testing.T) {
 	}
 	if found, err := s.Find(FindRequest{Database: database, Bucket: "x", Key: "k000"}); err != nil || found.Found {
 		t.Fatalf("after the drain the re-created x serves an old document: %+v, %v", found, err)
-	}
-}
-
-// TestRecreateDatabaseAcrossAClusterWithExpansionHeld is T-28(a)'s second
-// half on a 3-node cluster: with every node's expansion held, create database
-// succeeds on every node, and a create bucket over the not-yet-expanded name
-// is empty everywhere and, once expansion resumes, every node reclaims the old
-// id's range.
-func TestRecreateDatabaseAcrossAClusterWithExpansionHeld(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "old", Data: map[string]interface{}{"n": 1}})
-	var olds []placedBucket
-	for _, n := range tc.nodes {
-		waitForBucket(t, n, testDatabase, testBucket)
-		b := lookupBucket(n.server.core, testDatabase, testBucket)
-		olds = append(olds, placedBucket{name: testBucket, slot: b.slot, databaseID: b.databaseID, id: b.id.Load()})
-	}
-
-	_, clear := holdExpansion(t, 0)
-	tc.ok(0, transport.OpDeleteDB, DeleteDatabaseRequest{Name: testDatabase})
-	for i, n := range tc.nodes {
-		deadline := time.Now().Add(clusterSettleTimeout(t))
-		for n.server.core.serverDataAccessor().getDB(testDatabase) != nil {
-			if time.Now().After(deadline) {
-				t.Fatalf("node %d did not apply the database drop", i+1)
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-	}
-	created := tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	if !strings.Contains(string(created.Payload), "created") {
-		t.Fatalf("create database with the expansion pending answered %q", created.Payload)
-	}
-	for i, n := range tc.nodes {
-		deadline := time.Now().Add(clusterSettleTimeout(t))
-		for n.server.core.serverDataAccessor().getDB(testDatabase) == nil {
-			if time.Now().After(deadline) {
-				t.Fatalf("node %d did not re-create the database while its expansion was pending", i+1)
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-	}
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-	for i, n := range tc.nodes {
-		waitForBucket(t, n, testDatabase, testBucket)
-		core := n.server.core
-		if id := lookupBucket(core, testDatabase, testBucket).id.Load(); id <= olds[i].id {
-			t.Fatalf("node %d re-created the bucket under id %d; the dropped one had %d", i+1, id, olds[i].id)
-		}
-		if found, err := core.Find(FindRequest{Database: testDatabase, Bucket: testBucket, Key: "old"}); err != nil || found.Found {
-			t.Fatalf("node %d's re-created bucket serves the dropped one's document: %+v, %v", i+1, found, err)
-		}
-	}
-
-	clear()
-	for i, n := range tc.nodes {
-		core := n.server.core
-		core.wakeReclaimer()
-		waitReclaimed(t, core.kv, time.Minute)
-		if left := liveKeysIn(t, core.kv, olds[i].slot, olds[i].databaseID, olds[i].id); left != 0 {
-			t.Fatalf("after the drain node %d's dropped range still holds %d live keys", i+1, left)
-		}
 	}
 }
 

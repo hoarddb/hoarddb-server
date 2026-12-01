@@ -115,6 +115,8 @@ names are random, so the shape is real and the figures are not.
 
 An account and its expenses, in key order.
 
+Where a transcript shows the cursor in a `more:` line (`<cursor>`), your run prints its own value: it differs every time, so the page shows a placeholder.
+
 ```
 [h]oardDB [scenarios_ledger]> use scenarios_ledger
 Switched to database 'scenarios_ledger'
@@ -167,7 +169,7 @@ The one read that crosses the kind, by an equality filter on a declared field.
 [h]oardDB [scenarios_ledger]> db.Account.list({filter: {Currency: "EUR"}, limit: 2})
 {"Currency": "EUR", "Expenses": "btreeStore (100 elements)", "Invoices": "hashStore (40 elements)", "Name": "qbuejd epeftsxdc", "_id_": "a3"}
 {"Currency": "EUR", "Expenses": "btreeStore (100 elements)", "Invoices": "hashStore (40 elements)", "Name": "iafh ulmco", "_id_": "a5"}
-more: db.Account.list({filter: {Currency: "EUR"}, limit: 2, cursor: "010000000000000001692872e991b7b9f80160055061350000f469ff7f"})
+more: db.Account.list({filter: {Currency: "EUR"}, limit: 2, cursor: "<cursor>"})
 [h]oardDB [scenarios_ledger]> db.Account.count()
 30
 ```

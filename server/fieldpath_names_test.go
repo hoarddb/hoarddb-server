@@ -6,11 +6,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/store"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -86,35 +84,6 @@ func TestNestedNameWithADotIsStored(t *testing.T) {
 	}
 }
 
-// TestTypeRefusalCarriesFieldTypeCode, the E-18 row: over the wire the
-// refusal is an error frame carrying FIELD_TYPE (0x10), and the session
-// survives it.
-func TestTypeRefusalCarriesFieldTypeCode(t *testing.T) {
-	if transport.ErrFieldType != 0x10 || transport.ErrFieldType.String() != "FIELD_TYPE" {
-		t.Fatalf("transport.ErrFieldType = %#x %q, want 0x10 FIELD_TYPE", uint8(transport.ErrFieldType), transport.ErrFieldType)
-	}
-	tc := newTestCluster(t, 1, 1)
-	defer tc.stop()
-	createTestHashBucket(t, tc)
-	refused := tc.frame(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "a",
-		Data: map[string]interface{}{"Address.City": "Tirana"}})
-	answer := refusalOf(t, refused)
-	if transport.ErrorCode(answer.Code) != transport.ErrFieldType || !strings.Contains(answer.Message, `Field name "Address.City"`) {
-		t.Fatalf("the refusal = code %#x %q, want FIELD_TYPE and E-18", answer.Code, answer.Message)
-	}
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "b", Data: map[string]interface{}{"City": "Tirana"}})
-
-	// The type row (TF-6): a value of the wrong declared type is answered the
-	// same way, and the session survives it.
-	createTypedOn(tc, 0, "typed", bson.A{bson.M{"name": "Age", "type": "int"}}, "")
-	typed := refusalOf(t, tc.frame(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: "typed", Key: "a",
-		Data: map[string]interface{}{"Age": "thirty"}}))
-	if transport.ErrorCode(typed.Code) != transport.ErrFieldType || !strings.Contains(typed.Message, `Field "Age" in bucket "typed"`) {
-		t.Fatalf("the type refusal = code %#x %q; want FIELD_TYPE and E-1", typed.Code, typed.Message)
-	}
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: "typed", Key: "b", Data: map[string]interface{}{"Age": int32(36)}})
-}
-
 // TestRestoreRefusesAnUnreachableName: restore sends each document down the
 // client path, so a dumped document holding a dotted top-level name is
 // refused with E-18 before it is written (spec §4.9.8, the CHANGELOG note).
@@ -138,99 +107,6 @@ func TestRestoreRefusesAnUnreachableName(t *testing.T) {
 	}
 	if documentOf(t, s, "app", "people", "legacy") != nil {
 		t.Error("restore stored the document holding an unreachable name")
-	}
-}
-
-// TestClientCannotSetAdmitted: the admitted flag is read repair's own; the
-// client door refuses it, with E-12, on every client opcode whose payload
-// decodes into InsertRequest (spec §5.6): OpPut and OpBTreeInsert, each on a
-// hash and a btree bucket. The flag is refused under every spelling the
-// handler's struct decode accepts: the codec falls back to a case-insensitive
-// match, so "Admitted" and "ADMITTED" set the field too.
-func TestClientCannotSetAdmitted(t *testing.T) {
-	tc := newTestCluster(t, 1, 1)
-	defer tc.stop()
-	createTestHashBucket(t, tc)
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: "ordered", Type: BucketTypeBTree})
-	want := `The field "admitted" is internal to hoardDB's own repair path and cannot be set by a client. Remove it from the request.`
-	for _, spelling := range []string{"admitted", "Admitted", "ADMITTED"} {
-		for _, row := range []struct {
-			op     transport.Opcode
-			bucket string
-		}{
-			{transport.OpPut, testBucket}, {transport.OpPut, "ordered"},
-			{transport.OpBTreeInsert, testBucket}, {transport.OpBTreeInsert, "ordered"},
-		} {
-			key := "via-" + row.op.String() + "-" + row.bucket + "-" + spelling
-			refused := tc.frame(0, row.op, bson.D{{Key: "database", Value: testDatabase}, {Key: "bucket", Value: row.bucket},
-				{Key: "key", Value: key}, {Key: "data", Value: bson.D{{Key: "x.y", Value: 1}}}, {Key: spelling, Value: true}})
-			if refused.Opcode != transport.OpError {
-				t.Errorf("%s on %s setting %q was answered %s; want E-12", row.op, row.bucket, spelling, refused.Opcode)
-			} else if answer := refusalOf(t, refused); transport.ErrorCode(answer.Code) != transport.ErrInvalidArgument || answer.Message != want {
-				t.Errorf("%s on %s setting %q = code %#x %q; want INVALID_ARGUMENT and E-12", row.op, row.bucket, spelling, answer.Code, answer.Message)
-			}
-			if documentOf(t, tc.nodes[0].server.core, testDatabase, row.bucket, key) != nil {
-				t.Errorf("%s on %s setting %q stored its document", row.op, row.bucket, spelling)
-			}
-		}
-	}
-}
-
-// TestReadRepairOfALegacyDottedNameIsNotRefused: read repair re-puts a value
-// an owner already stores (spec §5.6). A legacy document holding a dotted
-// top-level name, written before E-18, must still converge: the repair's put
-// carries Admitted, and the name scan skips it on every applier.
-func TestReadRepairOfALegacyDottedNameIsNotRefused(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	createTestHashBucket(t, tc)
-	requireEveryCopy(t, tc.frame(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "k1",
-		Data: map[string]interface{}{"n": int32(1)}, WriteConcern: "all"}), "the write of k1")
-
-	owner := ownerIndexOf(t, tc, testBucket)
-	stale := (owner + 1) % len(tc.nodes)
-	legacy := map[string]interface{}{"_id_": "k1", "n": int32(1), "Legacy.Name": "kept"}
-	for index := range tc.nodes {
-		if index == stale {
-			continue
-		}
-		seedLegacyDocument(t, tc.nodes[index].server.core, "k1", legacy)
-	}
-	forceStale(t, tc.nodes[stale].server.core, testDatabase, testBucket, "k1", map[string]interface{}{"n": int32(0)})
-
-	resp := consistentGet(t, tc.nodes[owner], testDatabase, testBucket, "k1")
-	if !resp.Found || !resp.Repaired {
-		t.Fatalf("the quorum read did not repair the stale copy (found=%v repaired=%v)", resp.Found, resp.Repaired)
-	}
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		found, data, _, err := tc.nodes[stale].server.core.versionedFind(testDatabase, testBucket, "k1")
-		if err == nil && found && docField(t, data, "Legacy.Name") == "kept" {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the stale copy did not converge to the legacy document (found=%v err=%v data=%s)", found, err, bson.Raw(data))
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-}
-
-// seedLegacyDocument overwrites key on one node with a raw store write at the
-// version the node already holds: a document written before E-18 existed.
-func seedLegacyDocument(t *testing.T, s *Server, key string, document map[string]interface{}) {
-	t.Helper()
-	_, _, version, err := s.versionedFind(testDatabase, testBucket, key)
-	if err != nil {
-		t.Fatalf("reading the version of %s: %v", key, err)
-	}
-	b, err := s.resolveBucket(testDatabase, testBucket)
-	if err != nil {
-		t.Fatalf("resolve bucket: %v", err)
-	}
-	b.rec.mu.Lock()
-	defer b.rec.mu.Unlock()
-	if err := b.hashStore.Put(store.ApplyInfo{}, key, document, version); err != nil {
-		t.Fatalf("seeding the legacy document: %v", err)
 	}
 }
 

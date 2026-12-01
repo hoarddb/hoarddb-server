@@ -122,9 +122,11 @@ func (r *Replicator) clearSuspect(peer, reason string) {
 // A transport backoff refusal (peer.ErrBackoff) is not an attempt: after one failed dial the
 // transport refuses every call for its backoff, so a burst of them reaches any threshold in
 // milliseconds for a peer that may be alive. Only real attempts count, and a dead peer's refused
-// redials still mark it within about 350 ms.
+// redials still mark it within about 350 ms. Nor is a body over the peer bound
+// (peer.ErrTooLarge) an attempt: it fails the same way on every retry, so counting it would
+// mark a healthy peer suspect for a document it never refused (BUG-0946).
 func (r *Replicator) noteSendFailure(ctx context.Context, peerID string, err error) {
-	if ctx.Err() != nil || errors.Is(err, peer.ErrBackoff) {
+	if ctx.Err() != nil || errors.Is(err, peer.ErrBackoff) || errors.Is(err, peer.ErrTooLarge) {
 		return
 	}
 	now := r.cfg.Now()

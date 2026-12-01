@@ -148,6 +148,26 @@ type KVSnapshot interface {
 	Discard()
 }
 
+// KVOverlay is a read view of the store with writes laid over it that are never committed:
+// Get and the iterators see the store as it was when the overlay was opened, with every Set
+// and Delete made on the overlay since applied on top. It lets a caller read the state a set
+// of batches will leave before any of them is committed. An iterator sees the writes made
+// before it was opened, and no Set or Delete may be made while one is open. Discard drops
+// the view and its writes; nothing of them ever reaches the store.
+type KVOverlay interface {
+	KVSnapshot
+	// Set lays value over key. The overlay keeps its own copy of both.
+	Set(key, value []byte) error
+	// Delete lays a delete over key, so the key reads as not found.
+	Delete(key []byte) error
+}
+
+// OverlayOpener is implemented by a KV that can open a KVOverlay.
+type OverlayOpener interface {
+	// NewOverlay opens an overlay on the store as it is now. Like NewSnapshot it does no I/O.
+	NewOverlay() KVOverlay
+}
+
 // IterOptions bounds an iterator to the half-open range [Lower, Upper). A nil
 // bound is unbounded on that side.
 type IterOptions struct {
@@ -173,6 +193,13 @@ type IterOptions struct {
 	// the prefix: an iterator that asked the filter must never be read
 	// outside it.
 	bloomPrefix []byte
+}
+
+// ValueSizer is implemented by an iterator that can tell the size of its current value without
+// copying it. A caller that only totals sizes asks for it and falls back to Value.
+type ValueSizer interface {
+	// ValueSize is the length of the current key's value, or the error Value would return.
+	ValueSize() (int64, error)
 }
 
 // PrefixEnd is the smallest key above every key that begins with prefix, or nil
@@ -266,6 +293,33 @@ type PrefixBloomStats struct {
 	Document PrefixBloomRuleStats
 	Store    PrefixBloomRuleStats
 	Refused  uint64
+}
+
+// CommitKey is the identity of one document a batch changes (DocumentIdentity): Hash is the
+// xxHash64 of the document's scope and encoded _id_, and Store is true for a key of one of the
+// document's store fields (NSFieldStore) and false for its header or a scalar (NSDocuments).
+type CommitKey struct {
+	Hash  uint64
+	Store bool
+}
+
+// CommitObserver is told about every change to the node store's document keys, so a cache of
+// documents can stay equal to the store (read-cache spec §3). BeginCommit runs before a batch
+// becomes visible to any snapshot and EndCommit after it is visible or has failed; BeginDrop
+// and EndDrop bracket a DropPrefixes the same way. The end of a bracket is always called once
+// its begin was, also when the commit fails or panics inside Badger: a begin left open would
+// keep the cache refusing fills for good. Every method may run concurrently with every other,
+// and none may call back into the store.
+type CommitObserver interface {
+	// BeginCommit is called with the identities of the batch's document keys before the batch
+	// becomes visible. keys is owned by the batch and must not be kept.
+	BeginCommit(keys []CommitKey)
+	// EndCommit is called with the same keys once the commit has returned, whatever it returned.
+	EndCommit(keys []CommitKey)
+	// BeginDrop is called before DropPrefixes removes any key.
+	BeginDrop()
+	// EndDrop is called once DropPrefixes has returned, whatever it returned.
+	EndDrop()
 }
 
 // KVIterator walks the live, newest version of each key in its range, in key

@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -119,15 +118,6 @@ func ringClusterRead(t *testing.T, addr string, keyDir string) error {
 	return err
 }
 
-func ringClusterFingerprint(t *testing.T, keyDir string) string {
-	t.Helper()
-	_, fingerprint, err := transport.MakeServerTLSConfig(keyDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return fingerprint
-}
-
 func ringClusterTimeout(err error) bool {
 	var netErr net.Error
 	return errors.As(err, &netErr) && netErr.Timeout()
@@ -152,14 +142,11 @@ func TestRingClusterZeroConfigBindsNoPeerListener(t *testing.T) {
 }
 
 // TestRingClusterEnabledBindsTheDefaultPeerAddress: [GUARD cluster.listen empty binds
-// server.listen, pinned: a stranger's key is refused, a pinned key is not; the legacy internode
-// listener stays at port+1; Stop closes the peer listener].
+// server.listen: a key no member holds is refused once the node has founded its cluster, its own
+// key is not; the legacy internode listener stays at port+1; Stop closes the peer listener].
 func TestRingClusterEnabledBindsTheDefaultPeerAddress(t *testing.T) {
 	listen := ringClusterPorts(t)
-	peerKeys := filepath.Join(t.TempDir(), "keys")
-	qs := ringClusterService(t, listen, nil, func(cfg *config.Config) {
-		cfg.HashRing.SeedFingerprints = []string{"node-b=" + ringClusterFingerprint(t, peerKeys)}
-	})
+	qs := ringClusterService(t, listen, nil, nil)
 	ringClusterStart(t, qs)
 	state := qs.ringNode.State()
 	if len(state.Members) != 1 || state.Members[0].ID != "node-a" || state.Members[0].DataAddr != listen {
@@ -168,14 +155,11 @@ func TestRingClusterEnabledBindsTheDefaultPeerAddress(t *testing.T) {
 	if len(state.Voters) != 1 {
 		t.Fatalf("voters %v, want node-a alone", state.Voters)
 	}
-	if err := ringClusterRead(t, listen, peerKeys); !ringClusterTimeout(err) {
-		t.Fatalf("a pinned key was refused at the peer listener: %v", err)
-	}
 	if err := ringClusterRead(t, listen, filepath.Join(qs.config.Storage.DataDir, "keys")); !ringClusterTimeout(err) {
 		t.Fatalf("the node's own key was refused at its own peer listener (a node must admit itself): %v", err)
 	}
 	if err := ringClusterRead(t, listen, filepath.Join(t.TempDir(), "stranger")); ringClusterTimeout(err) || err == nil {
-		t.Fatalf("a key nobody pinned got past the peer listener (read error %v)", err)
+		t.Fatalf("a key no member holds got past the peer listener (read error %v)", err)
 	}
 	internode := qs.internodeTCPLn.Addr().String()
 	host, port, _ := net.SplitHostPort(listen)
@@ -213,63 +197,18 @@ func TestRingClusterAdvertisesTheConfiguredAddress(t *testing.T) {
 	}
 }
 
-// TestRingClusterRefusesASeedWithNoPin: [GUARD a configured seed with no fingerprint under its id
-// stops the start with the exact fix, and leaves no peer port bound and no ring directory].
-func TestRingClusterRefusesASeedWithNoPin(t *testing.T) {
-	listen := ringClusterPorts(t)
-	other := "node-c=" + ringClusterFingerprint(t, filepath.Join(t.TempDir(), "keys"))
-	qs := ringClusterService(t, listen, nil, func(cfg *config.Config) {
-		cfg.HashRing.SeedNodes = []string{"node-b@127.0.0.1:1"}
-		cfg.HashRing.SeedFingerprints = []string{other}
-	})
-	err := qs.Start()
-	if err == nil {
-		_ = qs.Stop()
-		t.Fatal("Start accepted a seed with no pinned fingerprint")
-	}
-	for _, want := range []string{`"node-b"`, "node-b=SHA256:", "on this node and on node-b, then restart both"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal %q does not contain %q", err, want)
-		}
-	}
-	if conn, dialErr := net.DialTimeout("tcp", listen, time.Second); dialErr == nil {
-		_ = conn.Close()
-		t.Fatal("a refused start left the peer listener bound")
-	}
-	if _, statErr := os.Stat(filepath.Join(qs.config.Storage.DataDir, ringDirName)); statErr == nil {
-		t.Fatal("a refused start created the ring directory")
-	}
-}
-
-// TestRingClusterRefusesAPinThatContradictsThisNodesKey: [GUARD an entry for this node's own id
-// with another key is refused, not trusted].
-func TestRingClusterRefusesAPinThatContradictsThisNodesKey(t *testing.T) {
-	other := "node-a=" + ringClusterFingerprint(t, filepath.Join(t.TempDir(), "keys"))
-	qs := ringClusterService(t, ringClusterPorts(t), nil, func(cfg *config.Config) {
-		cfg.HashRing.SeedFingerprints = []string{other}
-	})
-	err := qs.Start()
-	if err == nil {
-		_ = qs.Stop()
-		t.Fatal("Start accepted a pin for this node's id under another key")
-	}
-	if !strings.Contains(err.Error(), "this node's own key") {
-		t.Fatalf("refusal %q does not name the conflict", err)
-	}
-}
-
 // TestRingClusterStartupLine: [GUARD the start-up line names id, data_addr, bootstrap or join,
-// and the fingerprint].
+// the node's key id (what join --key-id takes) and the cluster identity, or that it has none yet].
 func TestRingClusterStartupLine(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		mode string
-		edit func(*testing.T, *config.Config)
+		name     string
+		mode     string
+		identity string
+		edit     func(*testing.T, *config.Config)
 	}{
-		{"bootstrap", "mode=bootstrap", func(*testing.T, *config.Config) {}},
-		{"join", "mode=join", func(t *testing.T, cfg *config.Config) {
+		{"bootstrap", "mode=bootstrap", "cluster_identity=SHA256:", func(*testing.T, *config.Config) {}},
+		{"join", "mode=join", "none yet", func(t *testing.T, cfg *config.Config) {
 			cfg.HashRing.SeedNodes = []string{"node-b@127.0.0.1:1"}
-			cfg.HashRing.SeedFingerprints = []string{"node-b=" + ringClusterFingerprint(t, filepath.Join(t.TempDir(), "keys"))}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -286,7 +225,7 @@ func TestRingClusterStartupLine(t *testing.T) {
 			if joined := strings.Contains(tc.mode, "join"); joined != (len(qs.ringNode.State().Members) == 0) {
 				t.Errorf("mode %s but the node committed members %+v: only a joining node waits with none", tc.mode, qs.ringNode.State().Members)
 			}
-			for _, want := range []string{"id=node-a", "data_addr=" + listen, tc.mode, "fingerprint=SHA256:"} {
+			for _, want := range []string{"id=node-a", "data_addr=" + listen, tc.mode, "key_id=SHA256:", tc.identity} {
 				if !strings.Contains(line, want) {
 					t.Errorf("start-up line %q does not contain %q", line, want)
 				}

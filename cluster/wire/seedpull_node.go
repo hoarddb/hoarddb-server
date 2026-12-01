@@ -234,8 +234,9 @@ func positionState(state machine.SlotState) uint8 {
 	return PositionStateSeeding // seeding, and a joiner's pair with no record yet
 }
 
-// seedSink hands the Reconciler's actions to the puller, the bit report to the reporter and
-// the gate actions to the gate, which runs a pass when kicked. Catch-up is T5's seam.
+// seedSink hands the Reconciler's actions to the puller, the bit report to the reporter, the
+// gate actions to the gate, which runs a pass when kicked, and a catch-up (T5) to the copy
+// catch-up queue, which judges the pair and takes it only when it wants one (BUG-0972 part B).
 type seedSink struct{ node *Node }
 
 // Do implements ActionSink.
@@ -257,12 +258,12 @@ func (k seedSink) Do(action Action) error {
 		if reporter := k.node.cl.reporter; reporter != nil {
 			reporter.Note(action.DBID, action.Slot, false)
 		}
+	case machine.SlotCatchUp:
+		k.node.cl.catchUps.Offer(pairKey{action.Slot, action.DBID})
 	case machine.SlotRetire, machine.SlotGate, machine.SlotDeleteRange, machine.SlotDeleteRangeThenSeed, machine.SlotFinishDeleteFirst:
 		if gate := k.node.cl.gate; gate != nil {
 			gate.Kick()
 		}
-	default:
-		// T5: SlotCatchUp is not acted on here.
 	}
 	return nil
 }
@@ -278,6 +279,7 @@ func (n *Node) newSeedParts(applier Applier, window machine.WindowConfig) *seedP
 		NodeID: n.cfg.NodeID, Store: n.kv, Clock: wallClockNow{}, State: raftState{n: n}, Sink: seedSink{node: n}, Pairs: n.pairs,
 		Current:     func(slot uint16, db uint64) bool { return c.repl.IsCurrent(slot, db) },
 		Deferred:    func(slot uint16, db uint64) bool { return n.own.isDeferred(slot, db) }, // n.own is set after these parts are built
+		PairReset:   func(slot uint16, db uint64) { n.own.Forget(slot, db) },
 		WindowBytes: int64(opt.WindowBytes),
 		Diverged:    n.raft.IsDiverged,
 		Floor:       n.floor,
@@ -434,6 +436,9 @@ func (n *Node) driveSeeding(ctx context.Context) error {
 	if unchanged {
 		return nil
 	}
+	if hook := n.cl.opts.BeforeSeedPass; hook != nil {
+		hook(ctx)
+	}
 	var err error
 	switch seedPassFor(self, first, parts.recon.HasRecords()) {
 	case seedPassNone:
@@ -525,23 +530,57 @@ func seedPassFor(self cluster.Member, first, hasRecords bool) seedPass {
 	return seedPassStateSeq
 }
 
-// ErrStillSeeding is what Activate returns for a joiner that has pairs left to pull.
-var ErrStillSeeding = errors.New("the joiner is still seeding")
+// ErrStillSeeding is what Activate returns while the activation must wait for a pair to be
+// reported ready: one the joiner will hold, or one held by a copy the activation drops.
+var ErrStillSeeding = errors.New("the joiner cannot be activated yet")
 
 // seededFor checks that every pair a joiner will hold at its activation has its committed
-// SEEDED bit, and returns the state_seq it checked at. The bits are the reporter's (seedreport.go):
-// a pair's bit is set within about two seconds of its becoming ready, so a refused activation
-// names how many pairs the joiner has reported and the caller asks again.
+// SEEDED bit, and so does every copy the activation takes out of a copy set (BUG-0842), and
+// returns the state_seq it checked at. The bits are the reporter's (seedreport.go): a pair's bit
+// is set within about two seconds of its becoming ready, so a refused activation names what it
+// waits for and the caller asks again.
 func (n *Node) seededFor(id string) (int64, error) {
 	state := n.raft.State()
-	member, found := reconcileMember(state, id)
-	if !found || member.State != cluster.MemberJoining {
-		return state.StateSeq, nil
-	}
-	if gap := activationGap(state, id); gap.Missing > 0 {
-		return 0, fmt.Errorf("%w: %s has reported %d of the %d pairs it will hold as ready (database %q first). A pair it has pulled shows here within 2 seconds of being ready. Wait, then activate it again", ErrStillSeeding, id, gap.Total-gap.Missing, gap.Total, gap.Database)
+	if err := activationRefusal(state, id); err != nil {
+		return 0, err
 	}
 	return state.StateSeq, nil
+}
+
+// activationRefusal is the activation gate on one committed state: nil when id may be activated
+// at it, the refusal otherwise. Only a joining member is gated.
+func activationRefusal(state cluster.ClusterState, id string) error {
+	member, found := reconcileMember(state, id)
+	if !found || member.State != cluster.MemberJoining {
+		return nil
+	}
+	// First: it holds until a database's replication factor changes, while the two below clear
+	// by themselves within seconds.
+	if err := activationRefusedAtRF1(member, state.Databases); err != nil {
+		return err
+	}
+	if gap, found := droppedCopyGap(state, id); found {
+		return droppedCopyRefusal(id, gap)
+	}
+	if gap := activationGap(state, id); gap.Missing > 0 {
+		return fmt.Errorf("%w: %s has reported %d of the %d pairs it will hold as ready (database %q first). A pair it has pulled shows here within 2 seconds of being ready. Wait, then activate it again", ErrStillSeeding, id, gap.Total-gap.Missing, gap.Total, gap.Database)
+	}
+	return nil
+}
+
+// droppedCopyRefusal is the refusal of an activation that would drop a copy before its bit
+// commits (BUG-0842 path 1). It names the copy, the database and the slot, and what to do: a copy
+// committed down cannot report until it returns, and stops being a copy once it is declared dead.
+func droppedCopyRefusal(id string, gap droppedGap) error {
+	member := gap.Member.ID
+	why := fmt.Sprintf("%s is still seeding the pair, its seed is paused, or its report is not committed yet (that takes about 2 seconds). Run 'status seeding %s %d' on %s to see which; the activation is asked again until %s reports",
+		member, gap.Database, gap.Slot, member, member)
+	if gap.Member.State == cluster.MemberDown {
+		why = fmt.Sprintf("%s is down, so it cannot report: start %s again, or the activation waits until %s is declared dead (the cluster's dead_ms setting) and stops being a copy. Run 'nodes' to see its state",
+			member, member, member)
+	}
+	return fmt.Errorf("%w: activating %s would take %s out of the copies of slot %d of database %q before %s has reported that pair ready, and %s may already hold acknowledged writes of it that nothing would ask for after. %s",
+		ErrStillSeeding, id, member, gap.Slot, gap.Database, member, member, why)
 }
 
 func (s *seedParts) slotsView() SlotStates { return recordSlots{parts: s} }

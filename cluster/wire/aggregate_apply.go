@@ -179,7 +179,7 @@ func verbElements(snapshot storage.KVSnapshot, ref store.FieldRef, shape verbSha
 func (a *DocumentApplier) aggregateBatchRefusal(ref store.FieldRef, keys int) string {
 	prefix := len(ref.StorePrefix())
 	bytes := int64(keys) * aggregateKeyBytes(prefix)
-	room := a.kv.MaxBatchBytes() - insertBatchReserve
+	room := a.batchLimit() - insertBatchReserve
 	if bytes <= room {
 		return ""
 	}

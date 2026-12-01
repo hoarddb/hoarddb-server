@@ -196,7 +196,11 @@ func TestDumpReadsEachEntityOnceAndNeverRechecks(t *testing.T) {
 	// (the ring cli parity build spec, "Architecture decided by the coordinator"). A
 	// method added here is a call a dump may make, so a recheck cannot arrive without
 	// changing this list on purpose.
-	wantMethods := []string{"DescribeBucket", "DescribeDatabase", "ListDocuments", "ShowBuckets", "ShowDatabases", "StoreList"}
+	// DescribeServers is the source record's one describe_node per member, once per run
+	// (the ring dump-complete spec section 3.2); it reads no entity.
+	// GetDocument reads a document one key at a time when its list page is over the ceiling
+	// (spec 4.2). AckLease and StoreCount are --settle-queues' two calls (spec 4.1), made only with the flag.
+	wantMethods := []string{"AckLease", "DescribeBucket", "DescribeDatabase", "DescribeServers", "GetDocument", "ListDocuments", "ShowBuckets", "ShowDatabases", "StoreCount", "StoreList"}
 	sourceType := reflect.TypeOf((*ringDumpSource)(nil)).Elem()
 	gotMethods := make([]string, 0, sourceType.NumMethod())
 	for index := 0; index < sourceType.NumMethod(); index++ {
@@ -320,8 +324,8 @@ func TestDumpSaysQueueMessagesAreNotIncludedWhenItHoldsAQueueField(t *testing.T)
 	if doneAt < 0 {
 		t.Fatalf("the run printed no end line:\nstderr: %s", stderr)
 	}
-	if doneAt+1 >= len(lines) || lines[doneAt+1] != dumpQueueLeftOutLine {
-		t.Errorf("the queue sentence does not follow the end line (end line %d of %d):\nstderr: %s", doneAt, len(lines), stderr)
+	if doneAt+2 >= len(lines) || lines[doneAt+1] != leftOutHeading || !strings.HasPrefix(lines[doneAt+2], "  queue-messages: "+dumpQueueLeftOutLine) {
+		t.Errorf("the queue sentence is not the first entry of the list that follows the end line (end line %d of %d):\nstderr: %s", doneAt, len(lines), stderr)
 	}
 	object := decodeDumpJSON(t, stdout)
 	if left, isBool := object["queue_messages_left_out"].(bool); !isBool || !left {
@@ -644,7 +648,7 @@ func TestDumpJSONObjectIsOneObject(t *testing.T) {
 		t.Fatalf("dumping with --json: exit %d, want %d\nstdout: %s\nstderr: %s", code, ExitOK, stdout, stderr)
 	}
 	object := decodeDumpJSON(t, stdout)
-	wantKeys := []string{"buckets", "consistency", "databases", "elements", "entities", "file"}
+	wantKeys := []string{"buckets", "consistency", "databases", "elements", "entities", "file", "left_out", "users"}
 	if got := dumpJSONKeys(object); !reflect.DeepEqual(got, wantKeys) {
 		t.Errorf("the --json object has the members %v, want %v", got, wantKeys)
 	}

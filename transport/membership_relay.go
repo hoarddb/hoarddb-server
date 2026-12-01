@@ -63,12 +63,18 @@ type MembershipRelay struct {
 	AcceptLoss bool
 	NodeID     string
 	DataAddr   string
+	// KeyID is the --key-id of join and replace-node: the key id the operator says the node prints
+	// at start-up. The statement commits the node only when it authenticates with that key. Flags
+	// bit 2; only join and replace_node take it.
+	KeyID string
 }
 
 // The bits of MEMBERSHIP_RELAY's flags byte.
 const (
 	membershipFlagWitness    = 1 << 0
 	membershipFlagAcceptLoss = 1 << 1
+	// membershipFlagKeyID is bit 2: a length-prefixed key id follows the data address.
+	membershipFlagKeyID = 1 << 2
 )
 
 // MembershipRelayReply is MEMBERSHIP_RELAY_REPLY. Which fields are meaningful follows Status.
@@ -109,6 +115,14 @@ func checkMembershipRelay(m MembershipRelay) error {
 	if err := membershipText("node id", m.NodeID, 1); err != nil {
 		return err
 	}
+	if m.KeyID != "" {
+		if m.Cmd != MembershipJoin && m.Cmd != MembershipReplaceNode {
+			return fmt.Errorf("%w: MEMBERSHIP_RELAY command %d takes no key id, which only join and replace_node take", ErrControlBody, m.Cmd)
+		}
+		if err := membershipText("key id", m.KeyID, 1); err != nil {
+			return err
+		}
+	}
 	takesAddr := m.Cmd == MembershipJoin || m.Cmd == MembershipReplaceNode
 	if takesAddr {
 		return membershipText("data address", m.DataAddr, 1)
@@ -131,10 +145,18 @@ func (m MembershipRelay) appendBody(dst []byte) ([]byte, error) {
 	if m.AcceptLoss {
 		flags |= membershipFlagAcceptLoss
 	}
+	if m.KeyID != "" {
+		flags |= membershipFlagKeyID
+	}
 	dst = append(dst, m.Cmd, flags, byte(len(m.NodeID)))
 	dst = append(dst, m.NodeID...)
 	dst = append(dst, byte(len(m.DataAddr)))
-	return append(dst, m.DataAddr...), nil
+	dst = append(dst, m.DataAddr...)
+	if m.KeyID == "" {
+		return dst, nil
+	}
+	dst = append(dst, byte(len(m.KeyID)))
+	return append(dst, m.KeyID...), nil
 }
 
 func (m MembershipRelayReply) appendBody(dst []byte) ([]byte, error) {
@@ -178,20 +200,27 @@ func decodeMembershipRelay(body []byte) (MembershipRelay, error) {
 		return MembershipRelay{}, fmt.Errorf("%w: MEMBERSHIP_RELAY body is %d bytes, shorter than its fixed part", ErrControlBody, len(body))
 	}
 	flags := body[RelayRequestIDLen+1]
-	if flags&^(membershipFlagWitness|membershipFlagAcceptLoss) != 0 {
-		return MembershipRelay{}, fmt.Errorf("%w: MEMBERSHIP_RELAY flags byte is 0x%02x, and only bit 0 (witness) and bit 1 (accept_loss) are defined", ErrControlBody, flags)
+	if flags&^(membershipFlagWitness|membershipFlagAcceptLoss|membershipFlagKeyID) != 0 {
+		return MembershipRelay{}, fmt.Errorf("%w: MEMBERSHIP_RELAY flags byte is 0x%02x, and only bit 0 (witness), bit 1 (accept_loss) and bit 2 (key id) are defined", ErrControlBody, flags)
 	}
 	idLen := int(body[RelayRequestIDLen+2])
 	if len(body) < fixed+idLen+1 {
 		return MembershipRelay{}, fmt.Errorf("%w: MEMBERSHIP_RELAY announces a %d-byte node id the body does not hold", ErrControlBody, idLen)
 	}
 	addrLen := int(body[fixed+idLen])
-	if len(body) != fixed+idLen+1+addrLen {
+	addrEnd := fixed + idLen + 1 + addrLen
+	if len(body) < addrEnd || flags&membershipFlagKeyID == 0 && len(body) != addrEnd {
 		return MembershipRelay{}, fmt.Errorf("%w: MEMBERSHIP_RELAY says %d address bytes and the body holds %d", ErrControlBody, addrLen, len(body)-fixed-idLen-1)
 	}
 	msg := MembershipRelay{
 		Cmd: body[RelayRequestIDLen], Witness: flags&membershipFlagWitness != 0, AcceptLoss: flags&membershipFlagAcceptLoss != 0,
-		NodeID: string(body[fixed : fixed+idLen]), DataAddr: string(body[fixed+idLen+1:]),
+		NodeID: string(body[fixed : fixed+idLen]), DataAddr: string(body[fixed+idLen+1 : addrEnd]),
+	}
+	if flags&membershipFlagKeyID != 0 {
+		if len(body) < addrEnd+1 || len(body) != addrEnd+1+int(body[addrEnd]) || body[addrEnd] == 0 {
+			return MembershipRelay{}, fmt.Errorf("%w: MEMBERSHIP_RELAY sets the key id bit and the body does not hold one key id of 1 to %d bytes after the address", ErrControlBody, maxMembershipText)
+		}
+		msg.KeyID = string(body[addrEnd+1:])
 	}
 	copy(msg.RequestID[:], body)
 	if err := checkMembershipRelay(msg); err != nil {

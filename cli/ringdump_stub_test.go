@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hoarddb/hoarddb-bson/bson"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/ringclient"
@@ -49,6 +52,29 @@ type dumpStub struct {
 	// not hold the hundreds of megabytes it serves. A page it returns carries its own More
 	// and Cursor.
 	elementPageSource func(key string, after []byte) (ringclient.ElementPage, error)
+	// servers answers DescribeServers; nil answers one member, stubDumpServer.
+	servers []dumpServer
+	// storeCounts answers StoreCount per "<db>/<bucket>/<id>/<field>": the counts in order, the
+	// last one repeating, so a settle loop reads a scripted sequence.
+	storeCounts map[string][]int64
+	// unprojectedTooLarge answers a ListDocuments of a "<db>/<bucket>" that does not project
+	// exactly the id with the error, as a page whose first document is over the ceiling does.
+	unprojectedTooLarge map[string]error
+	// documents answers GetDocument by "<db>/<bucket>/<id>"; a missing one is NOT_FOUND.
+	documents map[string]bson.Raw
+	// beforeGetDocument runs with a GetDocument call's key before its answer.
+	beforeGetDocument func(key string)
+	// describeHook, when set, may answer DescribeBucket instead of the table: call is the
+	// 1-based count of calls for that bucket, and ok says the hook answered.
+	describeHook  func(database, bucket string, call int) (info ringclient.BucketInfo, err error, ok bool)
+	describeCalls map[string]int
+	// storeCountFailAt makes the nth (1-based) StoreCount of a "<db>/<bucket>/<id>/<field>" answer
+	// storeCountErr, and the others normally.
+	storeCountFailAt map[string]int
+	storeCountErr    error
+	storeCountCalls  map[string]int
+	// storeCountFn, when set, answers StoreCount instead of the table.
+	storeCountFn func(key string) int64
 	// mu guards calls and the logs in it: a dump with --parallel N reads N entities at
 	// once, so every counter and every log below is touched from several goroutines.
 	mu    sync.Mutex
@@ -70,15 +96,6 @@ type failFirst struct {
 	skip  int
 	count int
 	err   error
-}
-
-// failureOf is the error a listing or describe call of key answers with: its standing failure,
-// else the next of its scripted first refusals. The caller holds the stub's mutex.
-func (s *dumpStub) failureOf(key string) error {
-	if err := s.failures[key]; err != nil {
-		return err
-	}
-	return s.firstFailure(key)
 }
 
 // firstFailure is the error one call of key must answer with, and it consumes one of the
@@ -127,6 +144,23 @@ type dumpStubCalls struct {
 	storeListLimits []int
 	// storeListAfters is the cursor of every StoreList request, in order.
 	storeListAfters [][]byte
+	// documentGets is "<db>/<bucket>/<id>" of every GetDocument request, in order.
+	documentGets []string
+	// acks is "<db>/<bucket>/<id>/<field>" of every AckLease request, in order.
+	acks []string
+	// storeCounts is how many StoreCount requests were made.
+	storeCounts int
+}
+
+// acksFor is how many acks were sent to one store field.
+func (c dumpStubCalls) acksFor(key string) int {
+	count := 0
+	for _, asked := range c.acks {
+		if asked == key {
+			count++
+		}
+	}
+	return count
 }
 
 // storeListCallsFor is how many pages the dump asked the stub for one store field.
@@ -148,7 +182,7 @@ func (s *dumpStub) ShowDatabases(ctx context.Context, page ringclient.PageReques
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls.ShowDatabases++
-	if err := s.failureOf("ShowDatabases"); err != nil {
+	if err := s.failures["ShowDatabases"]; err != nil {
 		return ringclient.DatabasePage{}, err
 	}
 	if len(s.databasePages) == 0 {
@@ -161,6 +195,25 @@ func (s *dumpStub) ShowDatabases(ctx context.Context, page ringclient.PageReques
 	return s.databasePages[index], nil
 }
 
+// stubDumpServer is the member a stub with no scripted servers says the dump read.
+var stubDumpServer = dumpServer{ID: "stub-node", Version: "devel"}
+
+// DescribeServers answers the scripted members, or the one stub member.
+func (s *dumpStub) DescribeServers(ctx context.Context) ([]dumpServer, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.failures["DescribeServers"]; err != nil {
+		return nil, err
+	}
+	if s.servers == nil {
+		return []dumpServer{stubDumpServer}, nil
+	}
+	return s.servers, nil
+}
+
 // DescribeDatabase answers with the scripted description.
 func (s *dumpStub) DescribeDatabase(ctx context.Context, name string, _ ringclient.PageRequest) (ringclient.DatabaseDescription, error) {
 	if err := ctx.Err(); err != nil {
@@ -170,7 +223,7 @@ func (s *dumpStub) DescribeDatabase(ctx context.Context, name string, _ ringclie
 	defer s.mu.Unlock()
 	s.calls.DescribeDatabase++
 	s.calls.describedDatabases = append(s.calls.describedDatabases, name)
-	if err := s.failureOf("DescribeDatabase " + name); err != nil {
+	if err := s.failures["DescribeDatabase "+name]; err != nil {
 		return ringclient.DatabaseDescription{}, err
 	}
 	description, scripted := s.descriptions[name]
@@ -190,7 +243,7 @@ func (s *dumpStub) ShowBuckets(ctx context.Context, database string, page ringcl
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls.ShowBuckets++
-	if err := s.failureOf("ShowBuckets " + database); err != nil {
+	if err := s.failures["ShowBuckets "+database]; err != nil {
 		return ringclient.BucketPage{}, err
 	}
 	pages := s.bucketPages[database]
@@ -215,7 +268,16 @@ func (s *dumpStub) DescribeBucket(ctx context.Context, database, bucket string) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls.DescribeBucket++
-	if err := s.failureOf("DescribeBucket " + database + "/" + bucket); err != nil {
+	if s.describeHook != nil {
+		if s.describeCalls == nil {
+			s.describeCalls = map[string]int{}
+		}
+		s.describeCalls[database+"/"+bucket]++
+		if info, err, ok := s.describeHook(database, bucket, s.describeCalls[database+"/"+bucket]); ok {
+			return info, err
+		}
+	}
+	if err := s.failures["DescribeBucket "+database+"/"+bucket]; err != nil {
 		return ringclient.BucketInfo{}, err
 	}
 	declaration, scripted := s.declarations[database+"/"+bucket]
@@ -238,6 +300,9 @@ func (s *dumpStub) ListDocuments(ctx context.Context, database, bucket string, p
 	s.calls.documentFields = append(s.calls.documentFields, page.Fields)
 	s.calls.documentLimits = append(s.calls.documentLimits, page.Limit)
 	s.calls.documentAfters = append(s.calls.documentAfters, page.Cursor)
+	if tooLarge := s.unprojectedTooLarge[database+"/"+bucket]; tooLarge != nil && !slices.Equal(page.Fields, []string{"_id_"}) {
+		return ringclient.EntryPage{}, tooLarge
+	}
 	if err := s.failures["ListDocuments "+database+"/"+bucket]; err != nil {
 		return ringclient.EntryPage{}, err
 	}
@@ -412,4 +477,74 @@ func runStubDump(t *testing.T, stub *dumpStub, args ...string) (code int, stdout
 	defer cancel()
 	code = runRingDumpWithSource(ctx, args, ringDumpEnv{stdout: &out, stderr: &errOut}, stub, "root")
 	return code, out.String(), errOut.String()
+}
+
+// StoreCount answers the scripted counts of a field in order, the last repeating; a field with
+// none holds nothing.
+func (s *dumpStub) StoreCount(ctx context.Context, database, bucket, id, field string) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	key := database + "/" + bucket + "/" + id + "/" + field
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls.storeCounts++
+	if nth, scripted := s.storeCountFailAt[key]; scripted {
+		if s.storeCountCalls == nil {
+			s.storeCountCalls = map[string]int{}
+		}
+		s.storeCountCalls[key]++
+		if s.storeCountCalls[key] == nth {
+			return 0, s.storeCountErr
+		}
+	}
+	if err := s.failures["StoreCount "+key]; err != nil {
+		return 0, err
+	}
+	if s.storeCountFn != nil {
+		return s.storeCountFn(key), nil
+	}
+	counts := s.storeCounts[key]
+	if len(counts) == 0 {
+		return 0, nil
+	}
+	count := counts[0]
+	if len(counts) > 1 {
+		s.storeCounts[key] = counts[1:]
+	}
+	return count, nil
+}
+
+// AckLease records an ack of a lease id nobody issued, which the ring answers as unknown.
+func (s *dumpStub) AckLease(ctx context.Context, database, bucket, id, field string, _ [16]byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	key := database + "/" + bucket + "/" + id + "/" + field
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls.acks = append(s.calls.acks, key)
+	return s.failures["AckLease "+key]
+}
+
+// GetDocument answers the scripted document of the key, or NOT_FOUND.
+func (s *dumpStub) GetDocument(ctx context.Context, database, bucket, id string) (bson.Raw, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	key := database + "/" + bucket + "/" + id
+	if s.beforeGetDocument != nil {
+		s.beforeGetDocument(key)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls.documentGets = append(s.calls.documentGets, key)
+	if err := s.failures["GetDocument "+key]; err != nil {
+		return nil, err
+	}
+	body, scripted := s.documents[key]
+	if !scripted {
+		return nil, &ringclient.Error{Code: cluster.CodeNotFound, Message: "no such document"}
+	}
+	return body, nil
 }

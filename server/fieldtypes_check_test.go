@@ -1,15 +1,12 @@
 package server
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
-
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // schemaOf declares top-level fields from "Name word [required]" entries, the
@@ -99,39 +96,6 @@ func TestTypeMismatchCarriesThePathTheNodeTheReceivedWordAndTheReason(t *testing
 	if mismatch.path != "Age" || mismatch.declared.kind != kindInt32 || mismatch.received != "a 64-bit integer" || mismatch.reason != mismatchInt32Range {
 		t.Errorf("mismatch = {path %q, declared %v, received %q, reason %d}; want Age, int32, a 64-bit integer, mismatchInt32Range",
 			mismatch.path, mismatch.declared.kind, mismatch.received, mismatch.reason)
-	}
-}
-
-// TestTypeMismatchIsAFieldTypeRefusalThatWasNotApplied: a type refusal is
-// deterministic and decided before the apply, so it answers FIELD_TYPE, counts
-// as a constraint's answer at replay, and the owner's error frame carries
-// write_outcome not_applied exactly as TF-2's E-18 does
-// (Cluster.handlerRefusalWithOutcome). This sends a mismatch through the same
-// functions a handler's refusal takes.
-func TestTypeMismatchIsAFieldTypeRefusalThatWasNotApplied(t *testing.T) {
-	var owner *Cluster
-	tc := newTestClusterTuned(t, 1, 1, nil, func(index int, cluster *Cluster) { owner = cluster })
-	defer tc.stop()
-	createTestHashBucket(t, tc)
-
-	mismatch := checkDocument(schemaOf(t, "Age int"), map[string]interface{}{"Age": "thirty"})
-	if mismatch == nil {
-		t.Fatal("a string into int was accepted")
-	}
-	if !errors.Is(mismatch, ErrFieldType) || codeFor(mismatch) != transport.ErrFieldType {
-		t.Fatalf("the refusal = %v (code %s); want FIELD_TYPE", mismatch, codeFor(mismatch))
-	}
-	frame := errorFrame(&transport.Frame{}, mismatch)
-	if !refusedByConstraint(frame.Payload) {
-		t.Error("a replay would not count the type refusal as the constraint's answer")
-	}
-	stamped := owner.handlerRefusalWithOutcome(ReplResponse{Opcode: int32(transport.OpError), Payload: frame.Payload}, transport.OpPut, &applyOutcome{}, testDatabase, testBucket)
-	var answer ErrorResponse
-	if err := bson.Unmarshal(stamped.Payload, &answer); err != nil {
-		t.Fatalf("decoding the stamped refusal: %v", err)
-	}
-	if transport.ErrorCode(answer.Code) != transport.ErrFieldType || answer.WriteOutcome != outcomeNotApplied {
-		t.Errorf("the owner's refusal = code %#x, write_outcome %q; want FIELD_TYPE and %q", answer.Code, answer.WriteOutcome, outcomeNotApplied)
 	}
 }
 

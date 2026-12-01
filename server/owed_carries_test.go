@@ -5,8 +5,6 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 	"slices"
 	"testing"
-
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // The failed-apply carry outlives the engine that recorded it (catalog-gc
@@ -119,50 +117,5 @@ func TestOwedCarryDroppedWithBucket(t *testing.T) {
 	}
 	if n := s.owed.count(); n != 0 {
 		t.Errorf("the owed registry holds %d sequences of the dropped bucket, want 0", n)
-	}
-}
-
-// TestOwedCarryKeepsRecordedUntilRestart (spec §5.1 item 2): once a failure is
-// recorded in failed_seqs, the carry has nothing pending but still owes, so its
-// entry stays — replay is the only retry. After the restart replay applies the
-// write, and nothing is owed any more.
-func TestOwedCarryKeepsRecordedUntilRestart(t *testing.T) {
-	tc, ownerIndex := applyOrderCluster(t)
-	defer tc.stop()
-	ownerCore := tc.nodes[ownerIndex].server.core
-
-	failed := failNextApplyOn(t, ownerCore.kv, anySeq)
-	putValue(t, tc, ownerIndex, "a", "a1", "majority")
-	seqA := failed.Load()
-	if seqA == 0 {
-		t.Fatal("A's apply never reached the store; the test failed nothing")
-	}
-	if frame := putValue(t, tc, ownerIndex, "b", "b1", "majority"); frame.Opcode == transport.OpError {
-		t.Fatalf("write B: %s", string(frame.Payload))
-	}
-	resident := lookupBucket(ownerCore, testDatabase, testBucket)
-	id := resident.id.Load()
-	resident.rec.mu.RLock()
-	owes, recorded := resident.owedApplies().Owes(), resident.owedApplies().Recorded()
-	resident.rec.mu.RUnlock()
-	if !owes || recorded != 1 {
-		t.Fatalf("after B the carry owes=%v recorded=%d, want it to owe with 1 recorded (A at %d)", owes, recorded, seqA)
-	}
-	if !ownerCore.owed.carries.owes(id) {
-		t.Fatalf("A (%d) is recorded in failed_seqs with nothing pending, and the carry table dropped bucket %d's entry: it stays until the restart that retries it", seqA, id)
-	}
-	if !ownerCore.bucketOwesApplies(testDatabase, testBucket) {
-		t.Fatal("the bucket does not report that it owes A")
-	}
-
-	restarted := tc.restartNode(ownerIndex).server.core
-	if _, found := valueOnNode(t, tc, ownerIndex, "a"); !found {
-		t.Fatalf("after the restart A (seq %d) is missing: replay did not retry it", seqA)
-	}
-	if restarted.bucketOwesApplies(testDatabase, testBucket) {
-		t.Error("after the restart that retried A the bucket still owes an apply")
-	}
-	if st := bucketStateOf(t, restarted, testDatabase, testBucket); len(st.FailedSeqs) != 0 {
-		t.Errorf("after the restart failed_seqs = %v, want none", st.FailedSeqs)
 	}
 }

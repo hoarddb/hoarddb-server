@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/authrules"
+	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
@@ -452,7 +453,7 @@ func clipQuoted(name string) string {
 	if len(name) <= 64 {
 		return strconv.Quote(name)
 	}
-	return strconv.Quote(name[:64]) + "…"
+	return strconv.Quote(cluster.ClipOnRune(name, 64)) + "…"
 }
 
 // clipBare is a name for a statement a refusal quotes: at most 64 bytes, unquoted.
@@ -460,7 +461,7 @@ func clipBare(name string) string {
 	if len(name) <= 64 {
 		return name
 	}
-	return name[:64] + "…"
+	return cluster.ClipOnRune(name, 64) + "…"
 }
 
 // GrantRole adds one grant, idempotently. A role change bumps the epoch so a

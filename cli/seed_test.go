@@ -19,6 +19,17 @@ func seedLogin(addr string) []string {
 	return []string{"--address", addr, "--user", "root", "--password=live-test-password", "--insecure"}
 }
 
+// capSeedData makes the verb load every layout capped at two elements per store, so a live test takes
+// seconds; the unit tests of the generator pin the full data.
+func capSeedData(t *testing.T) {
+	t.Helper()
+	original := seedGenerator
+	seedGenerator = func(layout model.Layout) (*model.Generator, error) {
+		return model.NewWith(layout, seedDataSeed, 1, model.Options{ElementsPerStore: 2})
+	}
+	t.Cleanup(func() { seedGenerator = original })
+}
+
 // runSeedForTest runs the verb the way main does, with its own streams.
 func runSeedForTest(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
@@ -64,7 +75,7 @@ func TestSeedHelpShowsARealExample(t *testing.T) {
 // seededCounts is what the model says a layout holds, as the verb reports it.
 func seededCounts(t *testing.T, layout model.Layout) (entities, elements int64) {
 	t.Helper()
-	gen, err := model.New(layout, 1, 1)
+	gen, err := seedGenerator(layout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +90,7 @@ func seededCounts(t *testing.T, layout model.Layout) (entities, elements int64) 
 }
 
 func TestSeedLoadsALayoutAndRefusesASecondRunWithTheWayOut(t *testing.T) {
+	capSeedData(t)
 	addr, client := newRingTestHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -114,9 +126,10 @@ func TestSeedLoadsALayoutAndRefusesASecondRunWithTheWayOut(t *testing.T) {
 	}
 }
 
-// TestSeedAllWritesNothingWhenOneLayoutIsRefused is the pre-flight: a refusal found at the fifth
-// layout must not leave the first four half there.
+// TestSeedAllWritesNothingWhenOneLayoutIsRefused is the pre-flight: a refusal found at the last
+// layout (video) must not leave the layouts before it half there.
 func TestSeedAllWritesNothingWhenOneLayoutIsRefused(t *testing.T) {
+	capSeedData(t)
 	addr, client := newRingTestHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -135,6 +148,7 @@ func TestSeedAllWritesNothingWhenOneLayoutIsRefused(t *testing.T) {
 }
 
 func TestSeedDatabaseFlagNamesTheDatabaseAndRefusesWithoutCredentials(t *testing.T) {
+	capSeedData(t)
 	addr, client := newRingTestHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -149,5 +163,79 @@ func TestSeedDatabaseFlagNamesTheDatabaseAndRefusesWithoutCredentials(t *testing
 	code, _, stderr := runSeedForTest(t, "chat", "--database", "nopass", "--address", addr, "--insecure", "--user", "root")
 	if code != ExitUsage || !strings.Contains(strings.ToLower(stderr), "password") {
 		t.Errorf("seed without a password exited %d, want %d naming the password:\n%s", code, ExitUsage, stderr)
+	}
+}
+
+func TestSeedRejectsADatabaseBaseItCannotAddress(t *testing.T) {
+	for _, base := range []string{"", "bad name!", "2fast", "-dash", "a.b"} {
+		code, stdout, stderr := runSeedForTest(t, "agent", "--database", base, "--json", "--address", "127.0.0.1:1", "--insecure")
+		if code != ExitUsage || !strings.Contains(stderr, "--database") || !strings.Contains(stderr, "for example --database demo") {
+			t.Errorf("--database %q: exit %d, stderr %q; want a usage refusal that names the fix", base, code, stderr)
+		}
+		var failure seedFailure
+		if err := json.Unmarshal([]byte(strings.TrimSpace(stdout)), &failure); err != nil || failure.Exit != ExitUsage || failure.Error == "" {
+			t.Errorf("--database %q --json: stdout %q is not a failure object (%v)", base, stdout, err)
+		}
+	}
+	for _, base := range []string{"demo", "_x", "my-db_2"} {
+		if err := (&seedFlags{database: base}).validate(); err != nil {
+			t.Errorf("--database %q must be accepted: %v", base, err)
+		}
+	}
+}
+
+func TestSeedJSONPrintsAFailureObjectWhenTheRefusalComesFromTheServer(t *testing.T) {
+	capSeedData(t)
+	addr, _ := newRingTestHost(t)
+	if code, _, stderr := runSeedForTest(t, append([]string{"video"}, seedLogin(addr)...)...); code != ExitOK {
+		t.Fatalf("seed video exited %d:\n%s", code, stderr)
+	}
+	code, stdout, _ := runSeedForTest(t, append([]string{"video", "--json"}, seedLogin(addr)...)...)
+	var failure seedFailure
+	if err := json.Unmarshal([]byte(strings.TrimSpace(stdout)), &failure); err != nil || code != ExitRefused || failure.Exit != ExitRefused || !strings.Contains(failure.Error, "drop bucket") {
+		t.Errorf("exit %d, stdout %q: want one failure object naming the way out (%v)", code, stdout, err)
+	}
+	code, stdout, _ = runSeedForTest(t, "video", "--json", "--address", "127.0.0.1:1", "--user", "root", "--password=x", "--insecure")
+	if code == ExitOK || !strings.Contains(stdout, `"error"`) {
+		t.Errorf("a failed dial under --json exited %d with stdout %q, want a failure object", code, stdout)
+	}
+}
+
+// TestSeedAllNamesEveryCollision: two layouts are already there, so the one refusal names both.
+func TestSeedAllNamesEveryCollision(t *testing.T) {
+	capSeedData(t)
+	addr, _ := newRingTestHost(t)
+	for _, layout := range []string{"ledger", "video"} {
+		if code, _, stderr := runSeedForTest(t, append([]string{layout}, seedLogin(addr)...)...); code != ExitOK {
+			t.Fatalf("seed %s exited %d:\n%s", layout, code, stderr)
+		}
+	}
+	code, _, stderr := runSeedForTest(t, append([]string{"all"}, seedLogin(addr)...)...)
+	if code != ExitRefused {
+		t.Fatalf("seed all exited %d, want %d:\n%s", code, ExitRefused, stderr)
+	}
+	for _, want := range []string{`"scenarios_ledger"`, `"scenarios_video"`, "drop bucket Account in scenarios_ledger", "drop bucket Video in scenarios_video", "--database scenarios2"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("the refusal lacks %q:\n%s", want, stderr)
+		}
+	}
+}
+
+func TestSeedAllLoadsEveryLayout(t *testing.T) {
+	if testing.Short() {
+		t.Skip("seeds all five layouts; skipped by -short")
+	}
+	capSeedData(t)
+	addr, client := newRingTestHost(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	code, stdout, stderr := runSeedForTest(t, append([]string{"all", "--json"}, seedLogin(addr)...)...)
+	if code != ExitOK || strings.Count(stdout, "\n") != len(model.Layouts) {
+		t.Fatalf("seed all exited %d with %d report lines, want %d:\n%s", code, strings.Count(stdout, "\n"), len(model.Layouts), stderr)
+	}
+	for _, layout := range model.Layouts {
+		if _, err := client.DescribeDatabase(ctx, "scenarios_"+string(layout), ringclient.PageRequest{Limit: 1}); err != nil {
+			t.Errorf("scenarios_%s was not created: %v", layout, err)
+		}
 	}
 }

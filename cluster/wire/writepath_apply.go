@@ -68,6 +68,19 @@ func (a *DocumentApplier) WithResultCap(maxResult int) *DocumentApplier {
 	return a
 }
 
+// OverPending implements PendingApplier: a copy of the applier that reads through an overlay of
+// the store. The copy keeps no pair recorder, so a fill on it writes the operation's keys only.
+func (a *DocumentApplier) OverPending() (Applier, storage.KVOverlay, bool) {
+	opener, ok := a.kv.(storage.OverlayOpener)
+	if !ok {
+		return nil, nil, false
+	}
+	view := opener.NewOverlay()
+	over := *a
+	over.kv, over.pairs = pendingKV{KV: a.kv, view: view}, nil
+	return &over, view, true
+}
+
 // Handles reports whether this build applies the class.
 func (a *DocumentApplier) Handles(class byte) bool {
 	switch class {
@@ -123,6 +136,17 @@ func (a *DocumentApplier) Precondition(slot uint16, db uint64, op cluster.Op) (c
 		return a.leasePrecondition(slot, db, op)
 	}
 	return 0, nil
+}
+
+// PreconditionWorded implements RefusalWorder for push many and put many, whose refusal text is the
+// judging call's own (manyRefusal): Explain would judge the whole list a second time under the pair
+// lock. Every other class is Precondition, worded by Explain as before.
+func (a *DocumentApplier) PreconditionWorded(slot uint16, db uint64, op cluster.Op) (cluster.Code, string, error) {
+	if op.Class == cluster.OpStoreVerb && len(op.EncID) > 0 && len(op.WrittenFields()) == 1 && manyVerb(op.WrittenFields()[0].Verb) {
+		return a.manyRefusal(slot, db, op)
+	}
+	code, err := a.Precondition(slot, db, op)
+	return code, "", err
 }
 
 // insertBatchReserve is what an insert leaves in its batch for the dedupe entry, the pair
@@ -197,6 +221,16 @@ func (a *DocumentApplier) insertPrecondition(slot uint16, db uint64, op cluster.
 	switch {
 	case state == HeaderLive && !expired && op.Class == cluster.OpInsert:
 		return cluster.CodeDocumentExists, nil
+	case state == HeaderLive && !expired:
+		// An upsert over a live document rewrites only the fields it carries, so what it leaves
+		// is the stored document with those fields replaced.
+		reason, err := a.upsertGrowthRefusalOn(snapshot, slot, db, op)
+		if err != nil {
+			return 0, fmt.Errorf("sizing the document an upsert would leave: %w", err)
+		}
+		if reason != "" {
+			return cluster.CodeInvalidArgument, nil
+		}
 	case state == HeaderTombstone || expired:
 		// A document past its expire time is replaced as a tombstone is (expiry spec 3.2).
 		if err := checkCleanup(snapshot, a.insertPath(slot, db, op)); err != nil {
@@ -210,6 +244,28 @@ func (a *DocumentApplier) insertPrecondition(slot uint16, db uint64, op cluster.
 	return 0, nil
 }
 
+// upsertGrowthRefusalOn words why an upsert over a live document would leave it over the document
+// bound, or returns "".
+func (a *DocumentApplier) upsertGrowthRefusalOn(snapshot storage.KVSnapshot, slot uint16, db uint64, op cluster.Op) (string, error) {
+	next := make(map[uint16]int64, len(op.WrittenFields()))
+	for _, field := range op.WrittenFields() {
+		next[field.FieldID] = int64(len(field.Value))
+	}
+	prefix := store.DocumentPrefix(slot, db, op.BucketID, op.EncID)
+	return a.resultBoundRefusal(snapshot, prefix, op.EncID, next)
+}
+
+// upsertGrowthRefusal is upsertGrowthRefusalOn on a snapshot of its own, for the text Explain gives.
+func (a *DocumentApplier) upsertGrowthRefusal(slot uint16, db uint64, op cluster.Op) string {
+	snapshot := a.kv.NewSnapshot()
+	defer snapshot.Discard()
+	reason, err := a.upsertGrowthRefusalOn(snapshot, slot, db, op)
+	if err != nil {
+		return ""
+	}
+	return reason
+}
+
 func (a *DocumentApplier) verbPrecondition(slot uint16, db uint64, op cluster.Op) (cluster.Code, error) {
 	if len(op.WrittenFields()) != 1 {
 		return cluster.CodeInvalidArgument, nil
@@ -221,6 +277,10 @@ func (a *DocumentApplier) verbPrecondition(slot uint16, db uint64, op cluster.Op
 	}
 	if op.System && systemTakesPosition(field.Verb, engine) {
 		return a.systemTakePrecondition(slot, db, op, engine)
+	}
+	if manyVerb(field.Verb) {
+		code, _, err := a.manyRefusal(slot, db, op)
+		return code, err
 	}
 	shape, fits := verbShapeOf(field.Verb, engine)
 	if !fits {
@@ -462,6 +522,11 @@ func (a *DocumentApplier) Explain(code cluster.Code, slot uint16, db uint64, op 
 	case code != cluster.CodeInvalidArgument:
 		return "", false
 	case storeClass(op.Class):
+		if op.Class == cluster.OpStoreVerb && len(op.WrittenFields()) == 1 && manyVerb(op.WrittenFields()[0].Verb) {
+			if _, text, err := a.manyRefusal(slot, db, op); err == nil && text != "" {
+				return text, true
+			}
+		}
 		if text := a.explainInc(slot, db, op); text != "" {
 			return fmt.Sprintf("%s: %s", where, text), true
 		}
@@ -471,6 +536,8 @@ func (a *DocumentApplier) Explain(code cluster.Code, slot uint16, db uint64, op 
 		return a.explainStoreOp(slot, db, op, where), true
 	case (op.Class == cluster.OpInsert || op.Class == cluster.OpUpsert) && a.insertShapeRefusal(slot, db, op) != "":
 		return fmt.Sprintf("%s: %s", where, a.insertShapeRefusal(slot, db, op)), true
+	case op.Class == cluster.OpUpsert && a.upsertGrowthRefusal(slot, db, op) != "":
+		return fmt.Sprintf("%s: %s", where, a.upsertGrowthRefusal(slot, db, op)), true
 	case op.Class == cluster.OpInsert || op.Class == cluster.OpUpsert:
 		return fmt.Sprintf("%s was deleted and the keys it left are too many to remove in the same batch as this write. Nothing was written. Finish the delete with db.<bucket>.delete({_id_: \"<id>\"}), wait for it, then write again", where), true
 	}
@@ -729,7 +796,7 @@ func (a *DocumentApplier) insertPath(slot uint16, db uint64, op cluster.Op) Inse
 			Header: op.IDValue,
 			Fields: fields,
 		},
-		Limit: a.kv.MaxBatchBytes(),
+		Limit: a.batchLimit(),
 	}
 }
 
@@ -779,11 +846,13 @@ func (a *DocumentApplier) fillDelete(batch storage.KVBatch, rec AppliedRecord) e
 
 // verbTakes is what each store verb takes, by verb, in the words the refusal gives.
 var verbTakes = map[byte]struct{ name, takes string }{
-	cluster.VerbPush: {"push", "a fifoStore or lifoStore field with {v}, or a heapStore field with {p, e, v}"},
-	cluster.VerbPop:  {"pop", "a fifoStore, lifoStore or heapStore field with no arg or {n}"},
-	cluster.VerbPut:  {"put", "a hashStore or btreeStore field with {k, v}"},
-	cluster.VerbInc:  {"inc", "a hashStore or btreeStore field with {k, v[, r]}"},
-	cluster.VerbTake: {"take", "a hashStore or btreeStore field with {k}, or a heapStore field with {e}"},
+	cluster.VerbPush:     {"push", "a fifoStore or lifoStore field with {v}, or a heapStore field with {p, e, v}"},
+	cluster.VerbPop:      {"pop", "a fifoStore, lifoStore or heapStore field with no arg or {n}"},
+	cluster.VerbPut:      {"put", "a hashStore or btreeStore field with {k, v}"},
+	cluster.VerbInc:      {"inc", "a hashStore or btreeStore field with {k, v[, r]}"},
+	cluster.VerbTake:     {"take", "a hashStore or btreeStore field with {k}, or a heapStore field with {e}"},
+	cluster.VerbPushMany: {"push many", pushManyTakes},
+	cluster.VerbPutMany:  {"put many", putManyTakes},
 }
 
 // explainVerb words an INVALID_ARGUMENT of a store verb. The owner path holds ids, so it asks
@@ -820,7 +889,7 @@ func (a *DocumentApplier) explainVerb(db uint64, op cluster.Op, where string) st
 		where, target, verb.name, engine, verb.name, verb.takes, limits)
 }
 
-// fillVerb applies a push, put, pop or take; a pop or take returns the element it removed,
+// fillVerb applies a push, put, push many, put many, pop or take; a pop or take returns the element it removed,
 // which the dedupe entry records so a retry hands out the same one.
 func (a *DocumentApplier) fillVerb(batch storage.KVBatch, rec AppliedRecord) ([]byte, error) {
 	field := rec.Op.WrittenFields()[0]
@@ -838,7 +907,13 @@ func (a *DocumentApplier) fillVerb(batch storage.KVBatch, rec AppliedRecord) ([]
 	if !fits {
 		return nil, fmt.Errorf("position %s: store verb %d does not fit a %s field", rec.Pos, field.Verb, engine)
 	}
-	arg, err := decodeVerbArg(shape, field.Value)
+	var arg verbArg
+	var many manyArg
+	if manyVerb(field.Verb) {
+		many, err = decodeManyArg(shape, field.Value)
+	} else {
+		arg, err = decodeVerbArg(shape, field.Value)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("position %s: reading the arg of store verb %d: %w", rec.Pos, field.Verb, err)
 	}
@@ -850,8 +925,12 @@ func (a *DocumentApplier) fillVerb(batch storage.KVBatch, rec AppliedRecord) ([]
 	write := store.FieldWrite{Snap: snapshot, State: &discarded, Batch: batch}
 	ref := a.fieldRef(rec.Slot, rec.DB, rec.Op.BucketID, rec.Op.EncID, field.FieldID, engine)
 	agg := aggregateBatch(snapshot, batch, ref, rec.Op)
-	recorded, err := a.applyVerb(write, ref, shape, arg, agg, rec)
-	if err != nil {
+	var recorded []byte
+	if manyVerb(field.Verb) {
+		if err := a.applyMany(write, ref, shape, many, agg, rec); err != nil {
+			return nil, fmt.Errorf("writing the %s of position %s: %w", manyVerbName(shape), rec.Pos, err)
+		}
+	} else if recorded, err = a.applyVerb(write, ref, shape, arg, agg, rec); err != nil {
 		return nil, err
 	}
 	if err := agg.Flush(); err != nil {

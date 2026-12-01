@@ -166,7 +166,8 @@ func (a *restoreApplier) apply() error {
 			recordsBeforeSummary++
 		}
 		switch record := record.(type) {
-		case *dumpHeader:
+		case *dumpHeader, *dumpSource, *dumpTotals, *dumpDigestRecord:
+			// What the file says about itself: pass 1 read it, and it writes nothing here.
 		case *dumpDB:
 			err = a.applyDatabase(record)
 		case *dumpBucket:

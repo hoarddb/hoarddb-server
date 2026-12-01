@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -25,17 +28,17 @@ func TestJoinStatementPrintsTheServersResultLine(t *testing.T) {
 	session, fake := u52Session()
 	fake.membership = ringclient.MembershipResult{Epoch: 2, StateSeq: 9, Result: "Added node-b@127.0.0.1:4443 as a member: joining, then active when it holds the slots it will own (epoch 2)"}
 	ctx := context.Background()
-	for _, statement := range []string{"join node-b@127.0.0.1:4443", "promote node-b"} {
+	for _, statement := range []string{"join node-b@127.0.0.1:4443 --key-id SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a", "promote node-b"} {
 		output, err := session.Execute(ctx, statement)
 		if err != nil || strings.Join(output.Lines, "\n") != fake.membership.Result {
 			t.Errorf("%s printed %q, %v; want the server's line %q", statement, output.Lines, err, fake.membership.Result)
 		}
 	}
-	if got := strings.Join(fake.calls, " | "); got != "join node-b@127.0.0.1:4443 witness=false | Join | promote node-b | Promote" {
+	if got := strings.Join(fake.calls, " | "); got != "join node-b@127.0.0.1:4443 key=SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a witness=false | Join | promote node-b | Promote" {
 		t.Errorf("the session sent %s", got)
 	}
 	fake.failures = map[string]error{"Join": &ringclient.Error{Code: 0x1D, Message: "node node-b is already a member at 127.0.0.1:1, so it cannot be joined again"}}
-	_, err := session.Execute(ctx, "join node-b@127.0.0.1:4443")
+	_, err := session.Execute(ctx, "join node-b@127.0.0.1:4443 --key-id SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a")
 	if err == nil || !strings.Contains(err.Error(), "already a member") || ringFailure(err).Exit != 8 {
 		t.Errorf("a refusal came back as %v, want the server's text and exit 8", err)
 	}
@@ -73,6 +76,13 @@ type ringJoinNode struct {
 // node-a in their seed list, every key pinned on every node that must trust it, and returns them.
 func ringJoinCluster(t *testing.T) []*ringJoinNode {
 	t.Helper()
+	return ringJoinClusterOn(t, ringJoinPorts)
+}
+
+// ringJoinClusterOn is ringJoinCluster with the way a node's peer address is chosen given, so a
+// test can hand it an address that is already taken.
+func ringJoinClusterOn(t *testing.T, pickListen func(*testing.T) string) []*ringJoinNode {
+	t.Helper()
 	nodes := []*ringJoinNode{{id: "node-a"}, {id: "node-b"}, {id: "node-w"}, {id: "node-c"}}
 	dirs := map[string]string{}
 	for _, node := range nodes {
@@ -81,9 +91,25 @@ func ringJoinCluster(t *testing.T) []*ringJoinNode {
 		if err != nil {
 			t.Fatal(err)
 		}
-		node.fingerprint, node.listen = fingerprint, ringJoinPorts(t)
+		node.fingerprint = fingerprint
 	}
 	for _, node := range nodes {
+		node.service = startRingJoinNode(t, node, nodes[0], dirs[node.id], pickListen)
+	}
+	return nodes
+}
+
+// startRingJoinNode starts one node of the cluster, choosing its peer and driver addresses. A bind
+// that fails because the port was taken between choosing and binding starts the node again on
+// fresh addresses in an emptied data directory, the node's key apart. Start opens the ring node
+// before it binds the driver and internode listeners, so a first node whose later bind failed has
+// already founded its cluster under the peer address it was given; started again on that
+// directory it would listen on the new address while the cluster names the old one.
+func startRingJoinNode(t *testing.T, node, first *ringJoinNode, dir string, pickListen func(*testing.T) string) *server.Service {
+	t.Helper()
+	const attempts = 10
+	for range attempts {
+		node.listen = pickListen(t)
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -93,19 +119,15 @@ func ringJoinCluster(t *testing.T) []*ringJoinNode {
 			t.Fatal(err)
 		}
 		cfg := config.DefaultConfig()
-		cfg.Storage.DataDir = dirs[node.id]
+		cfg.Storage.DataDir = dir
 		cfg.Metrics.Enabled, cfg.Audit.Enabled = false, false
 		cfg.Server.NodeID, cfg.Server.Listen, cfg.TCP.Listen = node.id, node.listen, node.driver
 		cfg.Cluster.Enabled = true
 		cfg.Cluster.Witness = node.id == "node-w"
-		if node.id == "node-a" {
-			// The first node lists nobody and pins the three keys it will be asked to join.
-			for _, other := range nodes[1:] {
-				cfg.HashRing.SeedFingerprints = append(cfg.HashRing.SeedFingerprints, other.id+"="+other.fingerprint)
-			}
-		} else {
-			cfg.HashRing.SeedNodes = []string{"node-a@" + nodes[0].listen}
-			cfg.HashRing.SeedFingerprints = []string{"node-a=" + nodes[0].fingerprint}
+		// The first node lists nobody; the others list it and wait to be joined. No node is given
+		// another's key: join --key-id names each joiner's.
+		if node != first {
+			cfg.HashRing.SeedNodes = []string{"node-a@" + first.listen}
 			if _, _, err := (server.CredentialKeys{}).InitClusterToken(cfg.Storage.DataDir); err != nil {
 				t.Fatal(err)
 			}
@@ -114,19 +136,114 @@ func ringJoinCluster(t *testing.T) []*ringJoinNode {
 		if err != nil {
 			t.Fatalf("%s: %v", node.id, err)
 		}
-		if node.id == "node-a" {
+		if node == first {
 			// The cluster's first administrator comes from the root task, as cmd/server arms it.
 			if err := service.BootstrapUsersFrom("root", "live-test-password", true, "HOARDDB_ROOT_PASSWORD"); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if err := service.Start(); err != nil {
+		err = service.Start()
+		if errors.Is(err, syscall.EADDRINUSE) {
+			_ = service.Stop()
+			emptyRingJoinDir(t, dir)
+			continue
+		}
+		if err != nil {
 			t.Fatalf("starting %s: %v", node.id, err)
 		}
 		t.Cleanup(func() { _ = service.Stop() })
-		node.service = service
+		return service
 	}
-	return nodes
+	t.Fatalf("no free loopback ports for %s in %d attempts", node.id, attempts)
+	return nil
+}
+
+// emptyRingJoinDir removes everything a failed start left in dir except keys, the node's TLS key:
+// its fingerprint was read before the first start and is what join --key-id names.
+func emptyRingJoinDir(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Name() == "keys" {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestARingJoinNodeWhosePeerPortIsTakenStartsOnAnother: the port a test picks is released before
+// the server binds it, so another process can take it in between (the gate's parallel packages
+// did, twice). The peer address of node-b is taken here when it is handed out; the cluster must
+// still come up.
+func TestARingJoinNodeWhosePeerPortIsTakenStartsOnAnother(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = taken.Close() })
+	calls := 0
+	pick := func(t *testing.T) string {
+		calls++
+		if calls == 2 {
+			return taken.Addr().String()
+		}
+		return ringJoinPorts(t)
+	}
+	nodes := ringJoinClusterOn(t, pick)
+	if len(nodes) != 4 || nodes[1].listen == taken.Addr().String() {
+		t.Fatalf("node-b listens on %s, the address that was taken", nodes[1].listen)
+	}
+}
+
+// TestARingJoinFirstNodeWhoseStartFailedAfterItsRingOpenedIsReachedAtItsSecondAddress: node-a's
+// first start opens its ring node on its peer address, which founds the cluster under that
+// address, and then fails to bind the internode listener (the port after it, held here). The
+// fixture starts node-a again on fresh addresses; the cluster must name node-a at the address it
+// listens on, or a joined member dials the first one for the password key and is refused there
+// (the gate's public-tree run, 2026-11-30: "dial control peer ...: connection refused" until the
+// login wait of TestTheCLIUserStatementsWorkThroughAClusterMember ran out).
+func TestARingJoinFirstNodeWhoseStartFailedAfterItsRingOpenedIsReachedAtItsSecondAddress(t *testing.T) {
+	calls := 0
+	firstListen := ""
+	pick := func(t *testing.T) string {
+		calls++
+		listen := ringJoinPorts(t)
+		if calls != 1 {
+			return listen
+		}
+		firstListen = listen
+		addr, err := net.ResolveTCPAddr("tcp", listen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", fmt.Sprint(addr.Port+1)))
+		if err != nil {
+			t.Fatalf("SCENARIO NOT REACHED: holding the internode port of node-a's first address: %v", err)
+		}
+		t.Cleanup(func() { _ = held.Close() })
+		return listen
+	}
+	nodes := ringJoinClusterOn(t, pick)
+	if nodes[0].listen == firstListen {
+		t.Fatalf("SCENARIO NOT REACHED: node-a started on its first address %s, whose internode port was held", firstListen)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	t.Cleanup(cancel)
+	rootA := ringUsersDial(t, nodes[0].driver, "root", "live-test-password", 30*time.Second)
+	if _, err := rootA.Join(ctx, nodes[1].id, nodes[1].listen, nodes[1].fingerprint, false); err != nil {
+		t.Fatalf("join node-b: %v", err)
+	}
+	listing := ringRecord(ctx, NewRingSession(NewRingAPI(rootA)), []string{"nodes"})
+	if strings.Contains(listing, firstListen) || !strings.Contains(listing, nodes[0].listen) {
+		t.Errorf("the cluster names node-a at its first address %s and not at %s, where it listens:\n%s", firstListen, nodes[0].listen, listing)
+	}
+	// node-b fetches the password key from node-a at the address the cluster names.
+	ringUsersDial(t, nodes[1].driver, "root", "live-test-password", 30*time.Second)
 }
 
 // TestRingJoinTranscript is queries section 8: three joins and nodes on real servers, with real
@@ -138,11 +255,13 @@ func TestRingJoinTranscript(t *testing.T) {
 	t.Cleanup(cancel)
 	client := ringUsersDial(t, nodes[0].driver, "root", "live-test-password", 30*time.Second)
 	session := NewRingSession(NewRingAPI(client))
-	statements := []string{"join node-b@" + nodes[1].listen, "join node-w@" + nodes[2].listen, "join node-c@" + nodes[3].listen, "nodes"}
+	statements := []string{"join node-b@" + nodes[1].listen + " --key-id " + nodes[1].fingerprint, "join node-w@" + nodes[2].listen + " --key-id " + nodes[2].fingerprint,
+		"join node-c@" + nodes[3].listen + " --key-id " + nodes[3].fingerprint, "nodes"}
 	transcript := ringRecord(ctx, session, statements)
 	for _, node := range nodes[1:] {
 		// The addresses are real and different on every run; the golden holds <ADDR>.
 		transcript = strings.ReplaceAll(transcript, node.listen, "<ADDR>")
+		transcript = strings.ReplaceAll(transcript, node.fingerprint, "<KEY>")
 	}
 	normal := ringNormalise(transcript, nodes[0].listen)
 	assertRingGolden(t, "join-promote", normal)

@@ -1,0 +1,1883 @@
+/usr/sbin/mysqld, Version: 8.4.3 (MySQL Community Server - GPL). started with:
+Tcp port: 3306  Unix socket: /var/run/mysqld/mysqld.sock
+Time                 Id Command    Argument
+# Time: 2026-11-23T11:00:01.100001Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895601;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:00:02.100002Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895602;
+BEGIN;
+# Time: 2026-11-23T11:00:03.100003Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895603;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:00:04.100004Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895604;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:00:05.100005Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895605;
+COMMIT;
+# Time: 2026-11-23T11:00:06.100006Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895606;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:00:07.100007Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895607;
+BEGIN;
+# Time: 2026-11-23T11:00:08.100008Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895608;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:00:09.100009Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895609;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:00:10.100010Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895610;
+COMMIT;
+# Time: 2026-11-23T11:00:11.100011Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895611;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:00:12.100012Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895612;
+BEGIN;
+# Time: 2026-11-23T11:00:13.100013Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895613;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:00:14.100014Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895614;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:00:15.100015Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895615;
+COMMIT;
+# Time: 2026-11-23T11:00:16.100016Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895616;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:00:17.100017Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895617;
+BEGIN;
+# Time: 2026-11-23T11:00:18.100018Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895618;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:00:19.100019Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895619;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:00:20.100020Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895620;
+COMMIT;
+# Time: 2026-11-23T11:00:21.100021Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895621;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:00:22.100022Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895622;
+BEGIN;
+# Time: 2026-11-23T11:00:23.100023Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895623;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:00:24.100024Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895624;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:00:25.100025Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895625;
+COMMIT;
+# Time: 2026-11-23T11:00:26.100026Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895626;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:00:27.100027Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895627;
+BEGIN;
+# Time: 2026-11-23T11:00:28.100028Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895628;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:00:29.100029Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895629;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:00:30.100030Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895630;
+COMMIT;
+# Time: 2026-11-23T11:00:31.100031Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895631;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:00:32.100032Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895632;
+BEGIN;
+# Time: 2026-11-23T11:00:33.100033Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895633;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:00:34.100034Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895634;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:00:35.100035Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895635;
+COMMIT;
+# Time: 2026-11-23T11:00:36.100036Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895636;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:00:37.100037Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895637;
+BEGIN;
+# Time: 2026-11-23T11:00:38.100038Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895638;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:00:39.100039Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895639;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:00:40.100040Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895640;
+COMMIT;
+# Time: 2026-11-23T11:00:41.100041Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895641;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:00:42.100042Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895642;
+BEGIN;
+# Time: 2026-11-23T11:00:43.100043Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895643;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:00:44.100044Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895644;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:00:45.100045Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895645;
+COMMIT;
+# Time: 2026-11-23T11:00:46.100046Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895646;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:00:47.100047Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895647;
+BEGIN;
+# Time: 2026-11-23T11:00:48.100048Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895648;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:00:49.100049Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895649;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:00:50.100050Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895650;
+COMMIT;
+# Time: 2026-11-23T11:00:51.100051Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895651;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:00:52.100052Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895652;
+BEGIN;
+# Time: 2026-11-23T11:00:53.100053Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895653;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:00:54.100054Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895654;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:00:55.100055Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895655;
+COMMIT;
+# Time: 2026-11-23T11:00:56.100056Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895656;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:00:57.100057Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895657;
+BEGIN;
+# Time: 2026-11-23T11:00:58.100058Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895658;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:00:59.100059Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895659;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:01:00.100060Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895660;
+COMMIT;
+# Time: 2026-11-23T11:01:01.100061Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895661;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:01:02.100062Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895662;
+BEGIN;
+# Time: 2026-11-23T11:01:03.100063Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895663;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:01:04.100064Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895664;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:01:05.100065Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895665;
+COMMIT;
+# Time: 2026-11-23T11:01:06.100066Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895666;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:01:07.100067Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895667;
+BEGIN;
+# Time: 2026-11-23T11:01:08.100068Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895668;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:01:09.100069Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895669;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:01:10.100070Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895670;
+COMMIT;
+# Time: 2026-11-23T11:01:11.100071Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895671;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:01:12.100072Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895672;
+BEGIN;
+# Time: 2026-11-23T11:01:13.100073Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895673;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:01:14.100074Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895674;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:01:15.100075Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895675;
+COMMIT;
+# Time: 2026-11-23T11:01:16.100076Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895676;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:01:17.100077Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895677;
+BEGIN;
+# Time: 2026-11-23T11:01:18.100078Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895678;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:01:19.100079Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895679;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:01:20.100080Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895680;
+COMMIT;
+# Time: 2026-11-23T11:01:21.100081Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895681;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:01:22.100082Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895682;
+BEGIN;
+# Time: 2026-11-23T11:01:23.100083Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895683;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:01:24.100084Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895684;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:01:25.100085Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895685;
+COMMIT;
+# Time: 2026-11-23T11:01:26.100086Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895686;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:01:27.100087Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895687;
+BEGIN;
+# Time: 2026-11-23T11:01:28.100088Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895688;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:01:29.100089Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895689;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:01:30.100090Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895690;
+COMMIT;
+# Time: 2026-11-23T11:01:31.100091Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895691;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:01:32.100092Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895692;
+BEGIN;
+# Time: 2026-11-23T11:01:33.100093Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895693;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:01:34.100094Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895694;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:01:35.100095Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895695;
+COMMIT;
+# Time: 2026-11-23T11:01:36.100096Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895696;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:01:37.100097Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895697;
+BEGIN;
+# Time: 2026-11-23T11:01:38.100098Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895698;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:01:39.100099Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895699;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:01:40.100100Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895700;
+COMMIT;
+# Time: 2026-11-23T11:01:41.100101Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895701;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:01:42.100102Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895702;
+BEGIN;
+# Time: 2026-11-23T11:01:43.100103Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895703;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:01:44.100104Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895704;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:01:45.100105Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895705;
+COMMIT;
+# Time: 2026-11-23T11:01:46.100106Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895706;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:01:47.100107Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895707;
+BEGIN;
+# Time: 2026-11-23T11:01:48.100108Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895708;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:01:49.100109Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895709;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:01:50.100110Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895710;
+COMMIT;
+# Time: 2026-11-23T11:01:51.100111Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895711;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:01:52.100112Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895712;
+BEGIN;
+# Time: 2026-11-23T11:01:53.100113Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895713;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:01:54.100114Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895714;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:01:55.100115Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895715;
+COMMIT;
+# Time: 2026-11-23T11:01:56.100116Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895716;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:01:57.100117Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895717;
+BEGIN;
+# Time: 2026-11-23T11:01:58.100118Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895718;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:01:59.100119Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895719;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:02:00.100120Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895720;
+COMMIT;
+# Time: 2026-11-23T11:02:01.100121Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895721;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:02:02.100122Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895722;
+BEGIN;
+# Time: 2026-11-23T11:02:03.100123Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895723;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:02:04.100124Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895724;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:02:05.100125Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895725;
+COMMIT;
+# Time: 2026-11-23T11:02:06.100126Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895726;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:02:07.100127Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895727;
+BEGIN;
+# Time: 2026-11-23T11:02:08.100128Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895728;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:02:09.100129Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895729;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:02:10.100130Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895730;
+COMMIT;
+# Time: 2026-11-23T11:02:11.100131Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895731;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:02:12.100132Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895732;
+BEGIN;
+# Time: 2026-11-23T11:02:13.100133Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895733;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:02:14.100134Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895734;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:02:15.100135Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895735;
+COMMIT;
+# Time: 2026-11-23T11:02:16.100136Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895736;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:02:17.100137Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895737;
+BEGIN;
+# Time: 2026-11-23T11:02:18.100138Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895738;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:02:19.100139Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895739;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:02:20.100140Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895740;
+COMMIT;
+# Time: 2026-11-23T11:02:21.100141Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895741;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:02:22.100142Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895742;
+BEGIN;
+# Time: 2026-11-23T11:02:23.100143Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895743;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:02:24.100144Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895744;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:02:25.100145Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895745;
+COMMIT;
+# Time: 2026-11-23T11:02:26.100146Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895746;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:02:27.100147Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895747;
+BEGIN;
+# Time: 2026-11-23T11:02:28.100148Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895748;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:02:29.100149Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895749;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:02:30.100150Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895750;
+COMMIT;
+# Time: 2026-11-23T11:02:31.100151Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895751;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:02:32.100152Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895752;
+BEGIN;
+# Time: 2026-11-23T11:02:33.100153Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895753;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:02:34.100154Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895754;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:02:35.100155Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895755;
+COMMIT;
+# Time: 2026-11-23T11:02:36.100156Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895756;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:02:37.100157Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895757;
+BEGIN;
+# Time: 2026-11-23T11:02:38.100158Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895758;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:02:39.100159Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895759;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:02:40.100160Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895760;
+COMMIT;
+# Time: 2026-11-23T11:02:41.100161Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895761;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:02:42.100162Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895762;
+BEGIN;
+# Time: 2026-11-23T11:02:43.100163Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895763;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:02:44.100164Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895764;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:02:45.100165Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895765;
+COMMIT;
+# Time: 2026-11-23T11:02:46.100166Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895766;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:02:47.100167Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895767;
+BEGIN;
+# Time: 2026-11-23T11:02:48.100168Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895768;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:02:49.100169Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895769;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:02:50.100170Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895770;
+COMMIT;
+# Time: 2026-11-23T11:02:51.100171Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895771;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:02:52.100172Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895772;
+BEGIN;
+# Time: 2026-11-23T11:02:53.100173Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895773;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:02:54.100174Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895774;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:02:55.100175Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895775;
+COMMIT;
+# Time: 2026-11-23T11:02:56.100176Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895776;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:02:57.100177Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895777;
+BEGIN;
+# Time: 2026-11-23T11:02:58.100178Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895778;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:02:59.100179Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895779;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:03:00.100180Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895780;
+COMMIT;
+# Time: 2026-11-23T11:03:01.100181Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895781;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:03:02.100182Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895782;
+BEGIN;
+# Time: 2026-11-23T11:03:03.100183Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895783;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:03:04.100184Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895784;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:03:05.100185Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895785;
+COMMIT;
+# Time: 2026-11-23T11:03:06.100186Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895786;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:03:07.100187Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895787;
+BEGIN;
+# Time: 2026-11-23T11:03:08.100188Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895788;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:03:09.100189Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895789;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:03:10.100190Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895790;
+COMMIT;
+# Time: 2026-11-23T11:03:11.100191Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895791;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:03:12.100192Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895792;
+BEGIN;
+# Time: 2026-11-23T11:03:13.100193Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895793;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:03:14.100194Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895794;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:03:15.100195Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895795;
+COMMIT;
+# Time: 2026-11-23T11:03:16.100196Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895796;
+SELECT id, payload FROM jobs WHERE queue_id = 7 AND status = 'ready' AND run_at <= NOW()
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+# Time: 2026-11-23T11:03:17.100197Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895797;
+BEGIN;
+# Time: 2026-11-23T11:03:18.100198Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895798;
+UPDATE jobs SET status = 'running', locked_by = 3, attempts = attempts + 1 WHERE id = 55 AND status = 'ready';
+# Time: 2026-11-23T11:03:19.100199Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895799;
+INSERT INTO job_events (job_id, kind, at) VALUES (55, 'claimed', NOW());
+# Time: 2026-11-23T11:03:20.100200Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895800;
+COMMIT;
+# Time: 2026-11-23T11:03:21.100201Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895801;
+BEGIN;
+# Time: 2026-11-23T11:03:22.100202Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895802;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:03:23.100203Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895803;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:03:24.100204Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895804;
+COMMIT;
+# Time: 2026-11-23T11:03:25.100205Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895805;
+BEGIN;
+# Time: 2026-11-23T11:03:26.100206Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895806;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:03:27.100207Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895807;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:03:28.100208Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895808;
+COMMIT;
+# Time: 2026-11-23T11:03:29.100209Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895809;
+BEGIN;
+# Time: 2026-11-23T11:03:30.100210Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895810;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:03:31.100211Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895811;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:03:32.100212Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895812;
+COMMIT;
+# Time: 2026-11-23T11:03:33.100213Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895813;
+BEGIN;
+# Time: 2026-11-23T11:03:34.100214Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895814;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:03:35.100215Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895815;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:03:36.100216Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895816;
+COMMIT;
+# Time: 2026-11-23T11:03:37.100217Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895817;
+BEGIN;
+# Time: 2026-11-23T11:03:38.100218Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895818;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:03:39.100219Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895819;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:03:40.100220Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895820;
+COMMIT;
+# Time: 2026-11-23T11:03:41.100221Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895821;
+BEGIN;
+# Time: 2026-11-23T11:03:42.100222Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895822;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:03:43.100223Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895823;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:03:44.100224Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895824;
+COMMIT;
+# Time: 2026-11-23T11:03:45.100225Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895825;
+BEGIN;
+# Time: 2026-11-23T11:03:46.100226Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895826;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:03:47.100227Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895827;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:03:48.100228Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895828;
+COMMIT;
+# Time: 2026-11-23T11:03:49.100229Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895829;
+BEGIN;
+# Time: 2026-11-23T11:03:50.100230Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895830;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:03:51.100231Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895831;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:03:52.100232Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895832;
+COMMIT;
+# Time: 2026-11-23T11:03:53.100233Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895833;
+BEGIN;
+# Time: 2026-11-23T11:03:54.100234Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895834;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:03:55.100235Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895835;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:03:56.100236Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895836;
+COMMIT;
+# Time: 2026-11-23T11:03:57.100237Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895837;
+BEGIN;
+# Time: 2026-11-23T11:03:58.100238Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895838;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:03:59.100239Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895839;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:04:00.100240Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895840;
+COMMIT;
+# Time: 2026-11-23T11:04:01.100241Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895841;
+BEGIN;
+# Time: 2026-11-23T11:04:02.100242Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895842;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:04:03.100243Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895843;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:04:04.100244Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895844;
+COMMIT;
+# Time: 2026-11-23T11:04:05.100245Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895845;
+BEGIN;
+# Time: 2026-11-23T11:04:06.100246Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895846;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:04:07.100247Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895847;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:04:08.100248Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895848;
+COMMIT;
+# Time: 2026-11-23T11:04:09.100249Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895849;
+BEGIN;
+# Time: 2026-11-23T11:04:10.100250Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895850;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:04:11.100251Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895851;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:04:12.100252Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895852;
+COMMIT;
+# Time: 2026-11-23T11:04:13.100253Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895853;
+BEGIN;
+# Time: 2026-11-23T11:04:14.100254Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895854;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:04:15.100255Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895855;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:04:16.100256Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895856;
+COMMIT;
+# Time: 2026-11-23T11:04:17.100257Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895857;
+BEGIN;
+# Time: 2026-11-23T11:04:18.100258Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895858;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:04:19.100259Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895859;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:04:20.100260Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895860;
+COMMIT;
+# Time: 2026-11-23T11:04:21.100261Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895861;
+BEGIN;
+# Time: 2026-11-23T11:04:22.100262Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895862;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:04:23.100263Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895863;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:04:24.100264Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895864;
+COMMIT;
+# Time: 2026-11-23T11:04:25.100265Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895865;
+BEGIN;
+# Time: 2026-11-23T11:04:26.100266Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895866;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:04:27.100267Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895867;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:04:28.100268Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895868;
+COMMIT;
+# Time: 2026-11-23T11:04:29.100269Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895869;
+BEGIN;
+# Time: 2026-11-23T11:04:30.100270Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895870;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:04:31.100271Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895871;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:04:32.100272Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895872;
+COMMIT;
+# Time: 2026-11-23T11:04:33.100273Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895873;
+BEGIN;
+# Time: 2026-11-23T11:04:34.100274Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895874;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:04:35.100275Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895875;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:04:36.100276Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895876;
+COMMIT;
+# Time: 2026-11-23T11:04:37.100277Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895877;
+BEGIN;
+# Time: 2026-11-23T11:04:38.100278Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895878;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:04:39.100279Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895879;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:04:40.100280Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895880;
+COMMIT;
+# Time: 2026-11-23T11:04:41.100281Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895881;
+BEGIN;
+# Time: 2026-11-23T11:04:42.100282Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895882;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:04:43.100283Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895883;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:04:44.100284Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895884;
+COMMIT;
+# Time: 2026-11-23T11:04:45.100285Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895885;
+BEGIN;
+# Time: 2026-11-23T11:04:46.100286Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895886;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:04:47.100287Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895887;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:04:48.100288Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895888;
+COMMIT;
+# Time: 2026-11-23T11:04:49.100289Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895889;
+BEGIN;
+# Time: 2026-11-23T11:04:50.100290Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895890;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:04:51.100291Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895891;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:04:52.100292Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895892;
+COMMIT;
+# Time: 2026-11-23T11:04:53.100293Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895893;
+BEGIN;
+# Time: 2026-11-23T11:04:54.100294Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895894;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:04:55.100295Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895895;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:04:56.100296Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895896;
+COMMIT;
+# Time: 2026-11-23T11:04:57.100297Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895897;
+BEGIN;
+# Time: 2026-11-23T11:04:58.100298Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895898;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:04:59.100299Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895899;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:05:00.100300Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895900;
+COMMIT;
+# Time: 2026-11-23T11:05:01.100301Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895901;
+BEGIN;
+# Time: 2026-11-23T11:05:02.100302Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895902;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:05:03.100303Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895903;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:05:04.100304Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895904;
+COMMIT;
+# Time: 2026-11-23T11:05:05.100305Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895905;
+BEGIN;
+# Time: 2026-11-23T11:05:06.100306Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895906;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:05:07.100307Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895907;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:05:08.100308Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895908;
+COMMIT;
+# Time: 2026-11-23T11:05:09.100309Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895909;
+BEGIN;
+# Time: 2026-11-23T11:05:10.100310Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895910;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:05:11.100311Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895911;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:05:12.100312Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895912;
+COMMIT;
+# Time: 2026-11-23T11:05:13.100313Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895913;
+BEGIN;
+# Time: 2026-11-23T11:05:14.100314Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895914;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:05:15.100315Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895915;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:05:16.100316Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895916;
+COMMIT;
+# Time: 2026-11-23T11:05:17.100317Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895917;
+BEGIN;
+# Time: 2026-11-23T11:05:18.100318Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895918;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:05:19.100319Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895919;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:05:20.100320Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895920;
+COMMIT;
+# Time: 2026-11-23T11:05:21.100321Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895921;
+BEGIN;
+# Time: 2026-11-23T11:05:22.100322Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895922;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:05:23.100323Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895923;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:05:24.100324Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895924;
+COMMIT;
+# Time: 2026-11-23T11:05:25.100325Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895925;
+BEGIN;
+# Time: 2026-11-23T11:05:26.100326Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895926;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:05:27.100327Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895927;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:05:28.100328Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895928;
+COMMIT;
+# Time: 2026-11-23T11:05:29.100329Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895929;
+BEGIN;
+# Time: 2026-11-23T11:05:30.100330Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895930;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:05:31.100331Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895931;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:05:32.100332Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895932;
+COMMIT;
+# Time: 2026-11-23T11:05:33.100333Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895933;
+BEGIN;
+# Time: 2026-11-23T11:05:34.100334Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895934;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:05:35.100335Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895935;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:05:36.100336Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895936;
+COMMIT;
+# Time: 2026-11-23T11:05:37.100337Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895937;
+BEGIN;
+# Time: 2026-11-23T11:05:38.100338Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895938;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:05:39.100339Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895939;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:05:40.100340Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895940;
+COMMIT;
+# Time: 2026-11-23T11:05:41.100341Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895941;
+BEGIN;
+# Time: 2026-11-23T11:05:42.100342Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895942;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:05:43.100343Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895943;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:05:44.100344Z
+# User@Host: worker[worker] @ localhost []  Id:    23
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895944;
+COMMIT;
+# Time: 2026-11-23T11:05:45.100345Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895945;
+BEGIN;
+# Time: 2026-11-23T11:05:46.100346Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895946;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:05:47.100347Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895947;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:05:48.100348Z
+# User@Host: worker[worker] @ localhost []  Id:    21
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895948;
+COMMIT;
+# Time: 2026-11-23T11:05:49.100349Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895949;
+BEGIN;
+# Time: 2026-11-23T11:05:50.100350Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895950;
+UPDATE jobs SET status = 'done' WHERE id = 56 AND status = 'running';
+# Time: 2026-11-23T11:05:51.100351Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895951;
+INSERT INTO job_events (job_id, kind, at) VALUES (56, 'done', NOW());
+# Time: 2026-11-23T11:05:52.100352Z
+# User@Host: worker[worker] @ localhost []  Id:    22
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895952;
+COMMIT;
+# Time: 2026-11-23T11:05:53.100353Z
+# User@Host: worker[worker] @ localhost []  Id:    24
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895953;
+SELECT COUNT(*) FROM jobs WHERE queue_id = 7 AND status = 'ready';
+# Time: 2026-11-23T11:05:54.100354Z
+# User@Host: worker[worker] @ localhost []  Id:    24
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895954;
+SELECT COUNT(*) FROM jobs WHERE queue_id = 7 AND status = 'ready';
+# Time: 2026-11-23T11:05:55.100355Z
+# User@Host: worker[worker] @ localhost []  Id:    24
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895955;
+SELECT COUNT(*) FROM jobs WHERE queue_id = 7 AND status = 'ready';
+# Time: 2026-11-23T11:05:56.100356Z
+# User@Host: worker[worker] @ localhost []  Id:    24
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895956;
+SELECT COUNT(*) FROM jobs WHERE queue_id = 7 AND status = 'ready';
+# Time: 2026-11-23T11:05:57.100357Z
+# User@Host: worker[worker] @ localhost []  Id:    24
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895957;
+SELECT COUNT(*) FROM jobs WHERE queue_id = 7 AND status = 'ready';
+# Time: 2026-11-23T11:05:58.100358Z
+# User@Host: worker[worker] @ localhost []  Id:    24
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895958;
+SELECT COUNT(*) FROM jobs WHERE queue_id = 7 AND status = 'ready';
+# Time: 2026-11-23T11:05:59.100359Z
+# User@Host: worker[worker] @ localhost []  Id:    24
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895959;
+SELECT COUNT(*) FROM jobs WHERE queue_id = 7 AND status = 'ready';
+# Time: 2026-11-23T11:06:00.100360Z
+# User@Host: worker[worker] @ localhost []  Id:    24
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895960;
+SELECT COUNT(*) FROM jobs WHERE queue_id = 7 AND status = 'ready';
+# Time: 2026-11-23T11:06:01.100361Z
+# User@Host: worker[worker] @ localhost []  Id:    24
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895961;
+SELECT COUNT(*) FROM jobs WHERE queue_id = 7 AND status = 'ready';
+# Time: 2026-11-23T11:06:02.100362Z
+# User@Host: worker[worker] @ localhost []  Id:    24
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895962;
+SELECT COUNT(*) FROM jobs WHERE queue_id = 7 AND status = 'ready';
+# Time: 2026-11-23T11:06:03.100363Z
+# User@Host: worker[worker] @ localhost []  Id:    24
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895963;
+SELECT * FROM queues WHERE name = 'canary-queue';
+# Time: 2026-11-23T11:06:04.100364Z
+# User@Host: worker[worker] @ localhost []  Id:    24
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895964;
+SELECT * FROM queues WHERE name = 'canary-queue';
+# Time: 2026-11-23T11:06:05.100365Z
+# User@Host: worker[worker] @ localhost []  Id:    24
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895965;
+SELECT * FROM queues WHERE name = 'canary-queue';
+# Time: 2026-11-23T11:06:06.100366Z
+# User@Host: worker[worker] @ localhost []  Id:    24
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895966;
+SELECT * FROM queues WHERE name = 'canary-queue';
+# Time: 2026-11-23T11:06:07.100367Z
+# User@Host: worker[worker] @ localhost []  Id:    24
+# Query_time: 0.000214  Lock_time: 0.000050 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1763895967;
+SELECT * FROM queues WHERE name = 'canary-queue';
+# Time: 2026-11-23T11:59:59.000000Z
+# User@Host: worker[worker] @ localhost []  Id:    24
+# Query_time: 0.000010  Lock_time: 0.000000 Rows_sent: 0  Rows_examined: 0
+SET timestamp=1763899199;
+# administrator command: Close stmt;

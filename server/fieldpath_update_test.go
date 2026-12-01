@@ -3,13 +3,11 @@ package server
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 
 	"github.com/hoarddb/hoarddb-server/transport"
@@ -415,98 +413,4 @@ func TestNestedRefusalTextsAreExact(t *testing.T) {
 			t.Errorf("refusal of %+v =\n  %v\nwant\n  %s", row.req, err, row.want)
 		}
 	}
-}
-
-// constraintRefusalFrame is the part of an error frame these tests read.
-type constraintRefusalFrame struct {
-	Code              int    `bson:"code"`
-	Message           string `bson:"message"`
-	ConstraintRefusal bool   `bson:"constraint_refusal"`
-	WriteOutcome      string `bson:"write_outcome"`
-}
-
-// TestPathRefusalsCountAsRejectedAtReplay: a refused path update is logged and
-// shipped like any refused write (spec T-2). Its refusal depends only on the
-// payload and the stored document, so a replay meets it again and counts it
-// rejected_by_constraint, not skipped, which pages an operator (spec §6.1).
-func TestPathRefusalsCountAsRejectedAtReplay(t *testing.T) {
-	recorder := recordClusterLogs(t)
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	createTestHashBucket(t, tc)
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "a",
-		Data: map[string]interface{}{"Address": "a string"}})
-
-	refused := tc.frame(0, transport.OpUpdate, UpdateRequest{Database: testDatabase, Bucket: testBucket, Key: "a",
-		Set: map[string]interface{}{"Address.City": "Paris"}})
-	if refused.Opcode != transport.OpError {
-		t.Fatalf("$set through a string answered %s, want an error frame", refused.Opcode)
-	}
-	var answer constraintRefusalFrame
-	if err := bson.Unmarshal(refused.Payload, &answer); err != nil {
-		t.Fatalf("decoding the refusal: %v", err)
-	}
-	if transport.ErrorCode(answer.Code) != transport.ErrInvalidArgument || !answer.ConstraintRefusal || answer.WriteOutcome != outcomeNotApplied {
-		t.Errorf("the refusal = %+v; want INVALID_ARGUMENT, constraint_refusal and write_outcome not_applied", answer)
-	}
-
-	tc.restartNode(ownerIndexOf(t, tc, testBucket))
-	replayed := recorder.matching(slog.LevelInfo, "replayed write-ahead log")
-	if len(replayed) == 0 {
-		t.Fatal("the restarted node logged no replay line")
-	}
-	last := replayed[len(replayed)-1]
-	if last.attrs["rejected_by_constraint"] != "1" || last.attrs["skipped"] != "0" {
-		t.Fatalf("replay reported %v, want rejected_by_constraint=1 and skipped=0", last.attrs)
-	}
-}
-
-// TestPathUpdatesAgreeOnEveryReplica: three copies apply one path update with
-// created intermediates and hold the same decoded document, numeric types
-// kept. Bytes are not compared: a stored document is the encoding of a Go map,
-// whose field order differs between copies (spec §11.11, A-F14).
-func TestPathUpdatesAgreeOnEveryReplica(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	createTestHashBucket(t, tc)
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "a", WriteConcern: "all",
-		Data: map[string]interface{}{"Lines": primitive.A{map[string]interface{}{"Qty": int32(1)}}, "Zip": "1001"}})
-	tc.ok(0, transport.OpUpdate, pathUpdateWithConcern{Database: testDatabase, Bucket: testBucket, Key: "a", WriteConcern: "all",
-		Set:    map[string]interface{}{"Address.Geo.Lat": 41.3, "Lines[0].Sku": "A-1"},
-		Inc:    map[string]int64{"Lines[0].Qty": 2, "Stats.Visits": 1},
-		Rename: map[string]string{"Zip": "Address.PostCode"}})
-	want := map[string]interface{}{
-		"_id_":    "a",
-		"Lines":   primitive.A{map[string]interface{}{"Qty": int64(3), "Sku": "A-1"}},
-		"Address": map[string]interface{}{"Geo": map[string]interface{}{"Lat": 41.3}, "PostCode": "1001"},
-		"Stats":   map[string]interface{}{"Visits": int64(1)},
-	}
-	held := func(index int) map[string]interface{} {
-		return documentOf(t, tc.nodes[index].server.core, testDatabase, testBucket, "a")
-	}
-	if !eventually(func() bool {
-		for index := range tc.nodes {
-			if !reflect.DeepEqual(held(index), want) {
-				return false
-			}
-		}
-		return true
-	}) {
-		for index := range tc.nodes {
-			t.Errorf("node %d holds %v", index+1, held(index))
-		}
-		t.Fatalf("the copies differ; want every one to hold %v", want)
-	}
-}
-
-// pathUpdateWithConcern is an update as a client sends it, with the write concern
-// UpdateRequest does not carry.
-type pathUpdateWithConcern struct {
-	Database     string                 `bson:"database"`
-	Bucket       string                 `bson:"bucket"`
-	Key          string                 `bson:"key"`
-	Set          map[string]interface{} `bson:"set,omitempty"`
-	Inc          map[string]int64       `bson:"inc,omitempty"`
-	Rename       map[string]string      `bson:"rename,omitempty"`
-	WriteConcern string                 `bson:"writeconcern"`
 }

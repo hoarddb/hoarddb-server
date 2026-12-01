@@ -1,0 +1,568 @@
+{
+  "inputs": [
+    "source: sql; thresholds version 1",
+    "comments: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "page_views: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "post_tags: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "posts: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "tags: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "users: documents not counted (a schema holds no rows; pass --counts for estimates)",
+    "presence: a schema cannot measure it, so every field counts as present in every row and the sparse-field detector never fires",
+    "note: 2 tables of one shape (page_views_001, page_views_002) are read as one kind page_views",
+    "note: post_tags has the composite key (post_id, tag_id): the bucket needs one text key; join them in the export",
+    "note: posts.body may hold large bytes; a schema does not say how large",
+    "note: users.avatar may hold large bytes; a schema does not say how large",
+    "note: bigint unsigned columns can hold a value above 9223372036854775807, which does not fit the int type, and ingest refuses that row: comments.id, comments.post_id, comments.author_id, page_views_001.post_id, post_tags.post_id, posts.id, posts.author_id, users.id",
+    "note: 3 references are declared by a foreign key",
+    "note: references inferred from the column name, with no declared key: comments.post_id -> posts, page_views_001.post_id -> posts",
+    "note: columns named like a reference that name no table, so no reference is read: comments.author_id",
+    "note: post_tags is a link table of posts and tags",
+    "note: 1 view is read but not planned as kinds: recent_posts",
+    "note: statements not read: create trigger x1",
+    "note: data in the dump was skipped unread: 177 bytes",
+    "note: query log (MySQL general log): 123 statements read, 0 not understood (0.0 %), 4 housekeeping statements set aside",
+    "note: capture window: 2026-11-23 10:00:02 to 2026-11-23 10:02:18",
+    "trace: 8 lines"
+  ],
+  "scorecard": {
+    "rules": [
+      {
+        "number": 1,
+        "name": "dynamic filters",
+        "cell": "P",
+        "counts": "none found"
+      },
+      {
+        "number": 2,
+        "name": "client sorting",
+        "cell": "P",
+        "counts": "none found"
+      },
+      {
+        "number": 3,
+        "name": "non-reducible joins",
+        "cell": "P",
+        "counts": "none found"
+      },
+      {
+        "number": 4,
+        "name": "permissions in the query",
+        "cell": "P",
+        "counts": "none found"
+      },
+      {
+        "number": 5,
+        "name": "atomic multi-entity writes",
+        "cell": "P",
+        "counts": "none found"
+      }
+    ],
+    "verdict": "yes",
+    "decided_by": "No rule found a trace line to count against.",
+    "limits": [
+      "This verdict is built on what the inputs claim: the schema, and the statements in the log with how often each ran. It does not see which statements are on the admin surface (every shape counts as primary; mark an admin line in the saved model), the fans you supplied, or any query the log did not capture. A line left out can only make the verdict kinder.",
+      "To change a verdict, change the design the trace describes and then update the trace. Editing a line to move a cell changes the claim, not the application.",
+      "The log covers 2026-11-23 10:00:02 to 2026-11-23 10:02:18: a report that runs monthly, or a screen nobody opened in that window, is not in it, so its reads are missing and the verdict can only be kinder."
+    ]
+  },
+  "workload": {
+    "understood_executions": 123,
+    "seek_or_keyed_batch": 93,
+    "merge_or_scatter": 0,
+    "scan": 18,
+    "will_not_port": 0,
+    "writes_set_aside": 12,
+    "not_understood": 0,
+    "text": "Workload: of 111 understood statement executions in the log, 83.7 % are seeks or keyed batches, 0 % are merges or scatters, 16.2 % are scans and 0 % will not port (12 writes are set aside: they have no read to serve)."
+  },
+  "reductions": [
+    {
+      "shape": "child rows by parent key, ordered",
+      "source": "list comments by post_id sort created_at:asc",
+      "replacement": "db.Post[\"<id>\"].Comments.list()  (fifoStore)",
+      "cost_class": "seek",
+      "lines": [
+        2
+      ]
+    },
+    {
+      "shape": "read across owners",
+      "source": "list posts by author_id sort created_at:desc",
+      "replacement": "db.Post.list({filter: {author_id: ...}})",
+      "cost_class": "scan",
+      "needs": "indexes (not available yet)",
+      "lines": [
+        3
+      ]
+    },
+    {
+      "shape": "key read",
+      "source": "get posts by _id",
+      "replacement": "db.Post[\"<id>\"].get()",
+      "cost_class": "seek",
+      "lines": [
+        4
+      ]
+    },
+    {
+      "shape": "read across owners",
+      "source": "get users by email",
+      "replacement": "db.User.list({filter: {email: ...}})",
+      "cost_class": "scan",
+      "needs": "indexes (not available yet)",
+      "lines": [
+        5
+      ]
+    },
+    {
+      "shape": "child rows by parent key, ordered",
+      "source": "list post_tags by post_id",
+      "replacement": "db.Post[\"<id>\"].PostTags.list()  (<store>)",
+      "cost_class": "seek",
+      "lines": [
+        6
+      ]
+    },
+    {
+      "shape": "join to a row by its primary key",
+      "source": "join post_tags to tags on tag_id",
+      "replacement": "keep the id; db.<Bucket>[\"<id>\"].<Field>.list({expand: true})",
+      "cost_class": "keyed batch",
+      "needs": "F6 (not available yet)",
+      "lines": [
+        7
+      ]
+    }
+  ],
+  "suggestions": [
+    {
+      "name": "PageView",
+      "sources": [
+        "page_views"
+      ],
+      "fields": [
+        {
+          "name": "post_id",
+          "type": "int",
+          "source": "post_id"
+        },
+        {
+          "name": "seen_at",
+          "type": "datetime",
+          "source": "seen_at"
+        }
+      ],
+      "grade": "shape",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "page_views",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "page_views has a single-column key in the schema: the key"
+        },
+        {
+          "detector": "S5",
+          "kind": "page_views",
+          "field": "post_id",
+          "pattern": "P9",
+          "other": "posts",
+          "note": "page_views.post_id refers to posts (inferred from the column name)"
+        }
+      ]
+    },
+    {
+      "name": "Post",
+      "sources": [
+        "posts"
+      ],
+      "fields": [
+        {
+          "name": "author_id",
+          "type": "int",
+          "source": "author_id"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "source": "title"
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "source": "body"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "source": "created_at"
+        }
+      ],
+      "store_fields": [
+        {
+          "name": "Comments",
+          "store": "fifoStore",
+          "source": "comments",
+          "grade": "trace",
+          "evidence": [
+            {
+              "detector": "S1",
+              "kind": "comments",
+              "field": "_id",
+              "pattern": "P1",
+              "note": "comments has a single-column key in the schema: the key"
+            },
+            {
+              "detector": "S5",
+              "kind": "comments",
+              "field": "post_id",
+              "pattern": "P9",
+              "other": "posts",
+              "note": "comments.post_id refers to posts (inferred from the column name)"
+            },
+            {
+              "detector": "T2",
+              "kind": "comments",
+              "field": "post_id",
+              "pattern": "P2",
+              "other": "posts",
+              "lines": [
+                2
+              ],
+              "note": "trace line 2 lists comments within one document of posts sorted created_at:asc"
+            }
+          ]
+        },
+        {
+          "name": "PostTags",
+          "source": "post_tags",
+          "order_open": true,
+          "alternatives": [
+            "fifoStore",
+            "lifoStore",
+            "hashStore",
+            "btreeStore"
+          ],
+          "grade": "trace",
+          "evidence": [
+            {
+              "detector": "S5",
+              "kind": "post_tags",
+              "field": "post_id",
+              "pattern": "P9",
+              "other": "posts",
+              "note": "post_tags.post_id refers to posts (declared by a foreign key)"
+            },
+            {
+              "detector": "T2",
+              "kind": "post_tags",
+              "field": "post_id",
+              "pattern": "P2/P3",
+              "other": "posts",
+              "lines": [
+                6
+              ],
+              "note": "trace line 6 lists post_tags within one document of posts, order not stated"
+            },
+            {
+              "detector": "S5",
+              "kind": "post_tags",
+              "field": "tag_id",
+              "pattern": "P9",
+              "other": "tags",
+              "note": "post_tags.tag_id refers to tags (declared by a foreign key)"
+            }
+          ]
+        }
+      ],
+      "grade": "trace",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "posts",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "posts has a single-column key in the schema: the key"
+        },
+        {
+          "detector": "T1",
+          "kind": "posts",
+          "field": "_id",
+          "pattern": "P1",
+          "lines": [
+            4
+          ],
+          "note": "trace line 4 reads posts by _id"
+        },
+        {
+          "detector": "S5",
+          "kind": "posts",
+          "field": "author_id",
+          "pattern": "P9",
+          "other": "users",
+          "note": "posts.author_id refers to users (declared by a foreign key)"
+        },
+        {
+          "detector": "T6",
+          "kind": "posts",
+          "field": "author_id",
+          "pattern": "P8",
+          "lines": [
+            3
+          ],
+          "note": "trace line 3 reads posts by author_id: a read across owners, so a bucket"
+        }
+      ],
+      "open": [
+        "post_tags.order"
+      ]
+    },
+    {
+      "name": "Tag",
+      "sources": [
+        "tags"
+      ],
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "planned": "unique",
+          "source": "name"
+        }
+      ],
+      "grade": "shape",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "tags",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "tags has a single-column key in the schema: the key"
+        },
+        {
+          "detector": "S1",
+          "kind": "tags",
+          "field": "name",
+          "pattern": "P8",
+          "note": "tags.name has a UNIQUE key in the schema: unique"
+        }
+      ]
+    },
+    {
+      "name": "User",
+      "sources": [
+        "users"
+      ],
+      "fields": [
+        {
+          "name": "email",
+          "type": "string",
+          "planned": "unique",
+          "source": "email"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "source": "name"
+        },
+        {
+          "name": "avatar",
+          "type": "binary",
+          "source": "avatar"
+        },
+        {
+          "name": "active",
+          "type": "bool",
+          "source": "active"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "source": "created_at"
+        }
+      ],
+      "grade": "trace",
+      "evidence": [
+        {
+          "detector": "S1",
+          "kind": "users",
+          "field": "_id",
+          "pattern": "P1",
+          "note": "users has a single-column key in the schema: the key"
+        },
+        {
+          "detector": "S1",
+          "kind": "users",
+          "field": "email",
+          "pattern": "P8",
+          "note": "users.email has a UNIQUE key in the schema: unique"
+        },
+        {
+          "detector": "T6",
+          "kind": "users",
+          "field": "email",
+          "pattern": "P8",
+          "lines": [
+            5
+          ],
+          "note": "trace line 5 reads users by email: a read across owners, so a bucket"
+        }
+      ]
+    }
+  ],
+  "source_map": {
+    "buckets": [
+      {
+        "bucket": "PageView",
+        "tables": [
+          "page_views_001",
+          "page_views_002"
+        ],
+        "entries": [
+          {
+            "decision": "key (_id)",
+            "from": "page_views_001, page_views_002.id"
+          }
+        ]
+      },
+      {
+        "bucket": "Post",
+        "tables": [
+          "posts"
+        ],
+        "entries": [
+          {
+            "decision": "key (_id)",
+            "from": "posts.id"
+          },
+          {
+            "decision": "Comments (store field)",
+            "from": "comments (post_id → posts)",
+            "statement": "select * from comments where post_id = ? order by created_at asc limit ?",
+            "executions": 60
+          },
+          {
+            "decision": "PostTags (store field)",
+            "from": "post_tags (post_id → posts)",
+            "statement": "select t.name from post_tags pt join tags t on t.id = pt.tag_id where pt.post_id = ?",
+            "executions": 8
+          },
+          {
+            "decision": "key reads",
+            "statement": "select * from posts where id = ?",
+            "executions": 25
+          },
+          {
+            "decision": "reads across owners",
+            "statement": "select * from posts where author_id = ? order by created_at desc limit ?",
+            "executions": 12
+          }
+        ]
+      },
+      {
+        "bucket": "Tag",
+        "tables": [
+          "tags"
+        ],
+        "entries": [
+          {
+            "decision": "key (_id)",
+            "from": "tags.id"
+          }
+        ]
+      },
+      {
+        "bucket": "User",
+        "tables": [
+          "users"
+        ],
+        "entries": [
+          {
+            "decision": "key (_id)",
+            "from": "users.id"
+          },
+          {
+            "decision": "reads across owners",
+            "statement": "select * from users where email = ?",
+            "executions": 6
+          }
+        ]
+      }
+    ]
+  },
+  "wont_port": [],
+  "cost": [
+    {
+      "design": "Design A (as suggested)",
+      "buckets": 4,
+      "store_fields": 2,
+      "retired_fields": 0,
+      "declaration_bytes": 1796,
+      "documents": 0,
+      "approximate": false,
+      "store_elements": 0,
+      "keys_per_document": "PageView 1+2+0, Post 1+4+0, Tag 1+1+0, User 1+5+0",
+      "scans_today": [
+        "scan: get users by email (weight 6)",
+        "scan: list posts by author_id sort created_at:desc (weight 12)"
+      ],
+      "counts_unknown": true
+    }
+  ],
+  "hql": [
+    {
+      "heading": "PageView",
+      "text": "create bucket PageView { post_id int, seen_at datetime }",
+      "alternative": false
+    },
+    {
+      "heading": "Post",
+      "text": "create bucket Post { author_id int, title string, body string, created_at datetime, Comments fifoStore, PostTags fifoStore }",
+      "marks": [
+        "-- not available yet: index Post.author_id (list filters scan)"
+      ],
+      "alternative": false
+    },
+    {
+      "heading": "Post (PostTags as lifoStore)",
+      "text": "create bucket Post { author_id int, title string, body string, created_at datetime, Comments fifoStore, PostTags lifoStore }",
+      "marks": [
+        "-- not available yet: index Post.author_id (list filters scan)"
+      ],
+      "alternative": true
+    },
+    {
+      "heading": "Post (PostTags as hashStore)",
+      "text": "create bucket Post { author_id int, title string, body string, created_at datetime, Comments fifoStore, PostTags hashStore }",
+      "marks": [
+        "-- not available yet: index Post.author_id (list filters scan)"
+      ],
+      "alternative": true
+    },
+    {
+      "heading": "Post (PostTags as btreeStore)",
+      "text": "create bucket Post { author_id int, title string, body string, created_at datetime, Comments fifoStore, PostTags btreeStore }",
+      "marks": [
+        "-- not available yet: index Post.author_id (list filters scan)"
+      ],
+      "alternative": true
+    },
+    {
+      "heading": "Tag",
+      "text": "create bucket Tag { name string }",
+      "marks": [
+        "-- not available yet: unique name (a unique field cannot be declared at create)"
+      ],
+      "alternative": false
+    },
+    {
+      "heading": "User",
+      "text": "create bucket User { email string, name string, avatar binary, active bool, created_at datetime }",
+      "marks": [
+        "-- not available yet: index User.email (list filters scan)",
+        "-- not available yet: unique email (a unique field cannot be declared at create)"
+      ],
+      "alternative": false
+    }
+  ]
+}

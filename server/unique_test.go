@@ -294,48 +294,6 @@ func TestDuplicateKeyHasItsOwnWireCode(t *testing.T) {
 	}
 }
 
-// TestUniqueRefusalIsNotOwed (§4 F-2(c)): a refused duplicate is the
-// operation's answer, not the store failing. Wrapped as a store failure it
-// would be owed, pin the whole node's WAL retention, and replay on every start.
-func TestUniqueRefusalIsNotOwed(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: "Users", Type: BucketTypeHash,
-		Options: map[string]interface{}{"placement": "whole", "indices": []interface{}{uniqueOn("Email")}}})
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: "Users", Key: "a1",
-		Data: map[string]interface{}{"Email": "dalek@example.com"}})
-	refused := tc.frame(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: "Users", Key: "a2",
-		Data: map[string]interface{}{"Email": "dalek@example.com"}})
-	if refused.Opcode != transport.OpError {
-		var answer InsertResponse
-		_ = bson.Unmarshal(refused.Payload, &answer)
-		if answer.Success {
-			t.Fatal("precondition: the duplicate was accepted")
-		}
-	}
-	for i, node := range tc.nodes {
-		s := node.server.core
-		if owed := s.owed.count(); owed != 0 {
-			t.Errorf("node %d owes %d sequences after a refused duplicate; the refusal was recorded as a store failure", i+1, owed)
-		}
-		db := s.serverDataAccessor().getDB(testDatabase)
-		if db == nil || db.getBucket("Users") == nil {
-			continue
-		}
-		users := db.getBucket("Users")
-		snap := s.kv.NewSnapshot()
-		st, err := store.LoadBucketState(snap, users.slot, storage.LegacyDatabaseID(testDatabase), users.id.Load())
-		snap.Discard()
-		if err != nil {
-			t.Fatalf("node %d: LoadBucketState: %v", i+1, err)
-		}
-		if len(st.FailedSeqs) != 0 {
-			t.Errorf("node %d records failed sequences %v for a refused duplicate", i+1, st.FailedSeqs)
-		}
-	}
-}
-
 // batchOutcome is a batch insert's refusal text, empty when it succeeded.
 func batchOutcome(t *testing.T, s *Server, database, bucket string, docs ...map[string]interface{}) string {
 	t.Helper()

@@ -168,8 +168,8 @@ func ringClassRefusal(class byte) error {
 }
 
 func ringCheckEncID(encID []byte) error {
-	if len(encID) == 0 || len(encID) > maxEncodedID {
-		return ringRefusal("document id encoding is %d bytes, want 1 to %d", len(encID), maxEncodedID)
+	if len(encID) == 0 || len(encID) > MaxEncodedID {
+		return ringRefusal("document id encoding is %d bytes, want 1 to %d", len(encID), MaxEncodedID)
 	}
 	width, err := storage.EncodedComponentLen(encID)
 	if err != nil {
@@ -186,11 +186,20 @@ func ringCheckEncID(encID []byte) error {
 // re-encodes to the same bytes. The layout per verb and store type is
 // decodeVerbArg's, run by the owner once it has resolved the field's type.
 func ringCheckVerbArg(verb byte, arg []byte) error {
+	return ringCheckVerbArgOf(verb, arg, manyEdgeTarget{})
+}
+
+// ringCheckVerbArgOf is ringCheckVerbArg with the field a many-element refusal names.
+func ringCheckVerbArgOf(verb byte, arg []byte, target manyEdgeTarget) error {
 	if verb == cluster.VerbPop && len(arg) == 0 {
 		return nil
 	}
 	if len(arg) == 0 {
 		return ringRefusal("store verb %d needs a BSON arg and this one is empty. Send the document of conventions section 9.1", verb)
+	}
+	if manyVerb(verb) {
+		// A list of up to 1,000 elements: walked in place, never round-tripped (GAP-47 §5.1).
+		return ringCheckManyArg(verb, arg, target)
 	}
 	if len(arg) > maxVerbArgBytes {
 		return ringRefusal("the arg is %d bytes and at most %d bytes are taken", len(arg), maxVerbArgBytes)
@@ -214,7 +223,8 @@ func ringCheckWrite(op cluster.Op) error {
 		return ringRefusal("a client request carries prevEnd %s; only the ordering node sets it. Send 0:0", op.PrevEnd)
 	}
 	if op.Class == cluster.OpStoreVerb && len(op.Fields) == 1 {
-		return ringCheckVerbArg(op.Fields[0].Verb, op.Fields[0].Value)
+		field := op.Fields[0]
+		return ringCheckVerbArgOf(field.Verb, field.Value, manyEdgeTarget{fieldID: field.FieldID, bucketID: op.BucketID, known: true})
 	}
 	return nil
 }

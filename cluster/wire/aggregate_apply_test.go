@@ -433,7 +433,7 @@ func TestADeadLetteredEntryLeavesTheSum(t *testing.T) {
 // declAggregateSets is the number of aggregate sets in the stored declaration of Ledger.
 func declAggregateSets(t *testing.T, node *Node) int {
 	t.Helper()
-	dbID, err := node.database(u30iDB)
+	dbID, err := node.database(context.Background(), u30iDB)
 	if err != nil {
 		t.Fatal(err)
 	}

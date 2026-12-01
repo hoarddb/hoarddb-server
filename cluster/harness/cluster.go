@@ -12,6 +12,7 @@ package harness
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -37,6 +38,11 @@ import (
 
 // Options configure NewCluster.
 type Options struct {
+	// BeforeReverseRepair runs at the start of every node's reverse-index repair pass and may wait.
+	BeforeReverseRepair func(ctx context.Context)
+	// BeforeSeedPass runs before a node's seeding driver reconciles a new state_seq, with the node's id,
+	// and may wait: it holds one node's records from appearing while the others carry on.
+	BeforeSeedPass func(ctx context.Context, id string)
 	// FastDetection commits short probe settings (100 ms interval, 2 failures) so a dead
 	// node is marked down within about a second; false keeps the committed defaults
 	// (1 s interval, 3 failures).
@@ -79,6 +85,9 @@ type Options struct {
 	// ready, as a server does. Off by default, so a test that holds a joiner joining keeps it
 	// joining.
 	JoinerActivation bool
+	// HoldPromotionRetry stops the leader's retry of a joiner's promotion, so only the promotion the
+	// activation makes is seen.
+	HoldPromotionRetry bool
 	// HoldSeedReports stops every node's seed reporter from sending SEEDED and RETIRE, so
 	// state_seq moves only when the test moves it. A test that builds a command on an exact
 	// state_seq, or counts the steps state_seq took, sets it; a test about the reporter
@@ -116,6 +125,13 @@ type Options struct {
 	// BeforePepperFetch, when set, runs before each PEPPER_REQUEST node id sends to member; an
 	// error stops that ask. A test holds a joiner without the key with it.
 	BeforePepperFetch func(id, member string) error
+	// DocumentCacheMB is storage.document_cache_mb on every node; 0 builds no cache. The read
+	// cache harness tests set it.
+	DocumentCacheMB int
+	// MemTableMB is storage.memtable_mb by node id; a node absent from it takes the node's default.
+	// A test gives members different memtables, so their own batch bounds differ, as nothing in a
+	// ring makes them agree.
+	MemTableMB map[string]int
 }
 
 // Cluster is N nodes in one process.
@@ -124,11 +140,19 @@ type Cluster struct {
 	root   string
 	opts   Options
 	faults *Faults
+	// promotionFailures is how many more promotions of an active joiner fail (FailPromotions).
+	promotionFailures atomic.Int32
+	// registrationFailures is how many more registrations of a joiner fail after the leader added
+	// it to the Raft configuration (FailRegistrations).
+	registrationFailures atomic.Int32
 
 	mu      sync.Mutex
 	ids     []string
 	members map[string]*member
 	errs    []string
+	// errWatch counts, per watched text, every background error that contains it, with no cap: errs
+	// stops at 200, and a loaded host's leadership noise can fill it before a test's error arrives.
+	errWatch map[string]int
 	// spare holds the keys of identities that are in the id=fingerprint map but are not
 	// cluster members (a decommissioned node, a joiner not yet registered).
 	spare map[string]string
@@ -142,10 +166,12 @@ type Cluster struct {
 }
 
 type member struct {
-	id     string
-	dir    string
-	addr   string
-	trust  *peer.Trust
+	id    string
+	dir   string
+	addr  string
+	trust *peer.Trust
+	// key is the node's own key, the one its certificate carries.
+	key    ed25519.PrivateKey
 	fp     string
 	disk   *diskFault
 	acks   *ackFault
@@ -174,7 +200,6 @@ func NewCluster(tb testing.TB, n int, opts Options) *Cluster {
 	c := &Cluster{tb: tb, root: tb.TempDir(), opts: opts, faults: newFaults(), members: map[string]*member{}, spare: map[string]string{}}
 	tb.Cleanup(c.close)
 	listeners := map[string]net.Listener{}
-	var pins []string
 	identities := map[string]string{}
 	c.lateLsnr = map[string]net.Listener{}
 	for i := 1; i <= n+opts.Late; i++ {
@@ -193,7 +218,6 @@ func NewCluster(tb testing.TB, n int, opts Options) *Cluster {
 		}
 		listeners[id], identities[id] = listener, fp
 		_ = identities
-		pins = append(pins, fp)
 		if i > n {
 			c.late = append(c.late, id)
 			c.lateLsnr[id] = listener
@@ -208,11 +232,15 @@ func NewCluster(tb testing.TB, n int, opts Options) *Cluster {
 		if err != nil {
 			tb.Fatalf("loading the key of %s: %v", id, err)
 		}
-		trust, err := peer.NewTrust(serverCfg, pins)
+		// A node is started knowing its own key only, as a production node is: what it believes of
+		// its peers comes from the cluster, through a leader's pushed ledger and then the
+		// committed rows (replication admission spec 4.5).
+		trust, err := peer.NewTrust(serverCfg, []string{c.members[id].fp})
 		if err != nil {
 			tb.Fatalf("pinning for %s: %v", id, err)
 		}
 		c.members[id].trust = trust
+		c.members[id].key = serverCfg.Certificates[0].PrivateKey.(ed25519.PrivateKey)
 	}
 	for i, id := range c.ids {
 		c.open(id, listeners[id], i > 0)
@@ -228,10 +256,12 @@ func NewCluster(tb testing.TB, n int, opts Options) *Cluster {
 			cancel()
 			continue
 		}
-		if err := leader.Promote(ctx, id); err != nil {
+		promoter, err := c.promoteForming(ctx, leader, id)
+		if err != nil {
 			cancel()
 			tb.Fatalf("harness: promoting %s: %v", id, err)
 		}
+		leader = promoter
 		if err := activateForming(ctx, leader, id); err != nil {
 			cancel()
 			tb.Fatalf("harness: activating %s: %v", id, err)
@@ -270,6 +300,43 @@ func NewCluster(tb testing.TB, n int, opts Options) *Cluster {
 	c.AwaitConverged(30 * time.Second)
 	c.AwaitLeases(30 * time.Second)
 	return c
+}
+
+// promoteForming promotes id through leader while the cluster forms. Going from one voter to
+// two, the leader needs the new voter's acknowledgement for every commit, and on a slow disk
+// (under -race, on a test VM) it can lose the leadership between the library's AddVoter and
+// SET_VOTERS. The promotion then answers a not-leader error that says the node already votes
+// (BUG-0900); the harness waits for the next leader and promotes again through it, which
+// records the voter or finds it recorded. It returns the node that leads afterwards.
+func (c *Cluster) promoteForming(ctx context.Context, leader *wire.Node, id string) (*wire.Node, error) {
+	for {
+		err := leader.Promote(ctx, id)
+		var notLeader *cluster.NotLeaderError
+		if err == nil || !errors.As(err, &notLeader) {
+			return leader, err
+		}
+		next, waitErr := c.formingLeader(ctx)
+		if waitErr != nil {
+			return leader, errors.Join(err, waitErr)
+		}
+		leader = next
+	}
+}
+
+// formingLeader waits for one of the opened members to lead.
+func (c *Cluster) formingLeader(ctx context.Context) (*wire.Node, error) {
+	for {
+		for _, id := range c.ids {
+			if node := c.members[id].node; node != nil && node.IsLeader() {
+				return node, nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("waiting for a leader while the cluster forms: %w", ctx.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }
 
 // AddNode opens the next late identity and registers it with the leader as a joining,
@@ -504,20 +571,23 @@ func (c *Cluster) openErr(id string, listener net.Listener, join bool) error {
 		}
 	}
 	node, err := wire.OpenNode(context.Background(), wire.NodeConfig{
-		Dir: filepath.Join(m.dir, "data"), NodeID: id, ClientAddr: c.clientAddrOf(id, m.addr), Voters: c.opts.Voters, Witness: slices.Contains(c.opts.Witnesses, id),
-		ReclaimKeysPerSecond: c.opts.ReclaimKeysPerSecond, AtRest: c.atRestOf(id),
+		Dir: filepath.Join(m.dir, "data"), NodeID: id, NodeKey: m.key, Anchor: cluster.AnchorFile{Path: filepath.Join(m.dir, cluster.AnchorFileName)}, ClientAddr: c.clientAddrOf(id, m.addr), Voters: c.opts.Voters, Witness: slices.Contains(c.opts.Witnesses, id),
+		ReclaimKeysPerSecond: c.opts.ReclaimKeysPerSecond, AtRest: c.atRestOf(id), DocumentCacheMB: c.opts.DocumentCacheMB, MemTableMB: c.opts.MemTableMB[id],
 		Cluster: &wire.ClusterOptions{
 			MembershipLocked: slices.Contains(c.opts.LockMembership, id), HoldActivation: !c.opts.JoinerActivation, HoldSeedReports: c.opts.HoldSeedReports,
 			UngatedDeferredPairsTestOnly: c.opts.NoDeferredGate,
 			StateRange:                   c.stateRangeOf(id),
-			Listener:                     m.trust.Listener(listener), TLS: func(_, addr string) (*tls.Config, error) { return m.trust.ClientConfig(addr) }, Fingerprints: c.fingerprintOf, Dial: c.faults.dialer(id, m.trust), Join: join,
+			Listener:                     m.trust.Listener(listener), TLS: func(_, addr string) (*tls.Config, error) { return m.trust.ClientConfig(addr) }, TLSAny: m.trust.ClientConfigAny, BindTrust: m.trust.BindCommitted, Dial: c.faults.dialer(id, m.trust), Join: join,
 			WCTimeout: c.opts.WCTimeout, RaftTimeout: c.raftTimeout(), RaftLogger: c.raftLogger(),
 			WrapLog:  func(log wire.Log) wire.Log { return faultyLog{Log: log, fault: m.disk} },
 			WrapLink: func(link wire.Link) wire.Link { return ackFaultLink{Link: link, fault: m.acks} },
 			OnError:  c.recordError, Seed: c.opts.Seed, ProposalBudget: c.opts.ProposalBudget, CatchUpChunkRecords: c.opts.CatchUpChunkRecords,
-			BeforeSupervisorWork: m.waitSlowStep,
-			Pepper:               c.pepperFileOf(id),
-			BeforePepperFetch:    c.beforePepperFetchOf(id),
+			BeforeSupervisorWork:  m.waitSlowStep,
+			BeforeReverseRepair:   c.opts.BeforeReverseRepair,
+			BeforeSeedPass:        c.beforeSeedPassOf(id),
+			BeforeJoinerPromotion: c.failPromotion, BeforeJoinerRegistration: c.failRegistration, HoldPromotionRetry: c.opts.HoldPromotionRetry,
+			Pepper:            c.pepperFileOf(id),
+			BeforePepperFetch: c.beforePepperFetchOf(id),
 		},
 	})
 	if err != nil {
@@ -587,7 +657,17 @@ func (c *Cluster) clientAddrOf(id, dataAddr string) string {
 	return c.opts.ClientAddr(id, dataAddr)
 }
 
-// fingerprintOf is the id=fingerprint map every node is configured with.
+// KeyID is node id's key id: what the node prints on its start-up line, and what join --key-id takes.
+func (c *Cluster) KeyID(id string) string {
+	c.tb.Helper()
+	keyID, ok := c.fingerprintOf(id)
+	if !ok {
+		c.tb.Fatalf("harness: no key for %s", id)
+	}
+	return keyID
+}
+
+// fingerprintOf is node id's key id.
 func (c *Cluster) fingerprintOf(id string) (string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -608,9 +688,32 @@ func (c *Cluster) raftTimeout() time.Duration {
 func (c *Cluster) recordError(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.errs) < 200 {
-		c.errs = append(c.errs, err.Error())
+	text := err.Error()
+	for watched := range c.errWatch {
+		if strings.Contains(text, watched) {
+			c.errWatch[watched]++
+		}
 	}
+	if len(c.errs) < 200 {
+		c.errs = append(c.errs, text)
+	}
+}
+
+// WatchErrors starts counting the background errors that contain text, from now on.
+func (c *Cluster) WatchErrors(text string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.errWatch == nil {
+		c.errWatch = map[string]int{}
+	}
+	c.errWatch[text] = 0
+}
+
+// ErrorsSeen is how many background errors containing text arrived since WatchErrors(text).
+func (c *Cluster) ErrorsSeen(text string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.errWatch[text]
 }
 
 // BackgroundErrors are the errors nodes reported from background work, for a failing test
@@ -836,6 +939,62 @@ func (c *Cluster) CatchUpRequests(id, source string) int64 {
 // the network and the node's quorum rounds stay as fast as ever (BUG-0808).
 func (c *Cluster) SlowSupervisor(id string, d time.Duration) { c.members[id].slowStep.Store(int64(d)) }
 
+// SetVoters changes cluster.voters for the nodes opened from now on, as an operator does by editing the
+// setting and restarting each node in turn.
+func (c *Cluster) SetVoters(voters int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.opts.Voters = voters
+}
+
+// FailPromotions makes the next count promotions of an active joiner (the vote a joiner waited for)
+// fail on whichever node leads, as PromoteWithin is refused on a slow disk; the leader retries on its
+// own. PromotionFailuresLeft says how many have not yet been used.
+func (c *Cluster) FailPromotions(count int) { c.promotionFailures.Store(int32(count)) }
+
+// PromotionFailuresLeft is how many of the failures FailPromotions set are still to come.
+func (c *Cluster) PromotionFailuresLeft() int { return int(c.promotionFailures.Load()) }
+
+// FailRegistrations makes the next count registrations of a joining node fail after the leader
+// added it to the Raft configuration, the way a leader change or three STATE_MOVED answers cut a
+// join between its two commits (BUG-0971).
+func (c *Cluster) FailRegistrations(count int) { c.registrationFailures.Store(int32(count)) }
+
+// failRegistration is the nodes' BeforeJoinerRegistration: it fails while FailRegistrations has
+// failures left.
+func (c *Cluster) failRegistration(id string) error {
+	for {
+		left := c.registrationFailures.Load()
+		if left <= 0 {
+			return nil
+		}
+		if c.registrationFailures.CompareAndSwap(left, left-1) {
+			// The cut that matters is the one after the leader sent the joiner its state, so the
+			// failure waits (bounded) until the joiner names this cluster.
+			if joiner, running := c.nodeIfRunning(id); running {
+				deadline := time.Now().Add(10 * time.Second)
+				for joiner.State().ClusterID == ([16]byte{}) && time.Now().Before(deadline) {
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+			return fmt.Errorf("harness: registration of %s failed on purpose (%d failures left)", id, left-1)
+		}
+	}
+}
+
+// failPromotion is the nodes' BeforeJoinerPromotion: it fails while FailPromotions has failures left.
+func (c *Cluster) failPromotion(id string) error {
+	for {
+		left := c.promotionFailures.Load()
+		if left <= 0 {
+			return nil
+		}
+		if c.promotionFailures.CompareAndSwap(left, left-1) {
+			return fmt.Errorf("harness: promotion of %s failed on purpose (%d failures left)", id, left-1)
+		}
+	}
+}
+
 // waitSlowStep is the node's BeforeSupervisorWork: it waits the configured delay, or until
 // the node closes.
 func (m *member) waitSlowStep(ctx context.Context) {
@@ -916,6 +1075,36 @@ func (c *Cluster) TryRestart(id string) error {
 	return c.openErr(id, nil, true)
 }
 
+// NewKey gives the killed node id a fresh key (its keys directory is made again) and keeps its
+// directory, Raft state and address: the node comes back as another machine on the same address
+// holding the old log. RestartUnsynced starts it again (BUG-0971).
+func (c *Cluster) NewKey(id string) {
+	c.tb.Helper()
+	c.mu.Lock()
+	m := c.members[id]
+	killed := m != nil && m.killed
+	c.mu.Unlock()
+	if !killed {
+		c.tb.Fatalf("harness: node %q must be killed before NewKey", id)
+	}
+	keys := filepath.Join(m.dir, "keys")
+	if err := os.RemoveAll(keys); err != nil {
+		c.tb.Fatalf("harness: removing the keys of %s: %v", id, err)
+	}
+	serverCfg, fp, err := transport.MakeServerTLSConfig(keys)
+	if err != nil {
+		c.tb.Fatalf("harness: making a new key for %s: %v", id, err)
+	}
+	trust, err := peer.NewTrust(serverCfg, []string{fp})
+	if err != nil {
+		c.tb.Fatalf("harness: pinning the new key of %s: %v", id, err)
+	}
+	c.mu.Lock()
+	m.fp, m.trust = fp, trust
+	m.key = serverCfg.Certificates[0].PrivateKey.(ed25519.PrivateKey)
+	c.mu.Unlock()
+}
+
 // WipeRing kills node id and removes its ring directory (its Badger store, its log and its Raft
 // state) while keeping its key, its pin on every member and its address: the start the vouched-cut
 // and encryption refusals once advised ("move the ring directory aside, keep keys/"). The node stays
@@ -994,4 +1183,12 @@ func (c *Cluster) LogLines() []string {
 	c.logs.mu.Lock()
 	defer c.logs.mu.Unlock()
 	return slices.Clone(c.logs.lines)
+}
+
+// beforeSeedPassOf is the node's BeforeSeedPass: the option with the node's id, or nil.
+func (c *Cluster) beforeSeedPassOf(id string) func(ctx context.Context) {
+	if c.opts.BeforeSeedPass == nil {
+		return nil
+	}
+	return func(ctx context.Context) { c.opts.BeforeSeedPass(ctx, id) }
 }

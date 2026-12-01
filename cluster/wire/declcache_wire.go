@@ -26,6 +26,26 @@ func refetchCode(err error) cluster.Code {
 	return cluster.CodeDeclUnavailable
 }
 
+// codedLookupError is a failed bucket lookup on the entry node: the text names the fix, the code
+// (refetchCode) is the class a driver retries or reports by, and Unwrap keeps the sentinel
+// (ErrBucketNotFound, ErrDeclUnavailable) matchable by errors.Is.
+type codedLookupError struct {
+	refusal *cluster.Error
+	cause   error
+}
+
+func (e *codedLookupError) Error() string { return e.refusal.Message }
+
+// Unwrap exposes the refusal (for errors.As) and the cause (for errors.Is).
+func (e *codedLookupError) Unwrap() []error { return []error{e.refusal, e.cause} }
+
+// codedLookup gives a failed declaration read or lookup the code refetchCode names, keeping its
+// text. Without it the ring wire answers the bare sentinel as UNAVAILABLE, and a driver cannot
+// tell an unreachable declaration from any other failure.
+func codedLookup(failed error) error {
+	return &codedLookupError{refusal: &cluster.Error{Code: refetchCode(failed), Message: failed.Error()}, cause: failed}
+}
+
 // CacheSchema is the Schema the owner path reads: the declaration cache behind a Fetcher. The
 // owner's section calls View, which does no I/O; the one transparent re-admission calls
 // Refetch outside the section, which is the fill that makes a cold owner fetch instead of
@@ -70,7 +90,7 @@ func (s *CacheSchema) Refetch(ctx context.Context, db, bucketID uint64) error {
 		if name, found, err = s.fetcher.readName(ctx, db, bucketID); err != nil {
 			return fmt.Errorf("refetching bucket id %d: %w", bucketID, err)
 		} else if !found {
-			return fmt.Errorf("bucket id %d is not declared in database %d: %w", bucketID, db, ErrBucketNotFound)
+			return fmt.Errorf("bucket id %d is not declared in database %d: %w: %w", bucketID, db, ErrReverseMissing, ErrBucketNotFound)
 		}
 	}
 	entry, err := s.fetcher.Lookup(ctx, db, name, published)

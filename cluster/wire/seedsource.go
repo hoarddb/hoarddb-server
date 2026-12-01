@@ -80,7 +80,10 @@ type SeedOptions struct {
 	DiskHighWaterPct int
 	// IncomingMax is replication.incoming_seeds_max: the pins a source holds at once.
 	IncomingMax int
-	// BusyRetryAfter is the retryAfterMs of SEED_BUSY. The spec gives no number (SPEC-GAP T2-4).
+	// BusyRetryAfter is how often a pull asks a busy source again. SEED_BUSY's retryAfterMs
+	// carries the longest wait (the time left of the oldest place), not the next chance: a
+	// place may free sooner. The source falls back on it only when no place has time left to
+	// report. The spec gives no number (SPEC-GAP T2-4).
 	BusyRetryAfter time.Duration
 	// MaxConns is the connection cap of the seed channel's server; 0 takes the transport's.
 	MaxConns int
@@ -119,10 +122,13 @@ const (
 	seedDefaultHighWaterPct = 85
 	seedDefaultIncomingMax  = 4
 	seedDefaultBusyRetry    = time.Second
-	seedDefaultSlots        = 2
-	seedDefaultSyncBytes    = 67108864
-	seedDefaultBufferBytes  = 268435456
-	seedDefaultRetry        = 500 * time.Millisecond
+	// seedBusyAskFloor is the shortest a pull waits before asking a busy source again, so a
+	// hint of a few milliseconds left does not become a tight loop of registrations.
+	seedBusyAskFloor       = 100 * time.Millisecond
+	seedDefaultSlots       = 2
+	seedDefaultSyncBytes   = 67108864
+	seedDefaultBufferBytes = 268435456
+	seedDefaultRetry       = 500 * time.Millisecond
 )
 
 func (o SeedOptions) withDefaults() SeedOptions {
@@ -356,6 +362,34 @@ func (p *seedPin) release() {
 			p.snapshot.Discard()
 		}
 	}
+}
+
+// pinsLeftLocked is how long until the oldest place of the table frees if its holder stays
+// silent: the longest a refused copier can wait. s.mu must be held.
+func (s *SeedSource) pinsLeftLocked(now time.Time) time.Duration {
+	var oldest time.Time
+	for _, pin := range s.pins {
+		if oldest.IsZero() || pin.touched.Before(oldest) {
+			oldest = pin.touched
+		}
+	}
+	if oldest.IsZero() {
+		return 0
+	}
+	return oldest.Add(s.opt.ResumeHold).Sub(now)
+}
+
+// busyRetryMs is a wait as the wire's uint32 milliseconds: at least 1 (0 would tell the pull
+// to use its own backoff) and never wrapped by a hold longer than 49 days.
+func busyRetryMs(wait time.Duration) uint32 {
+	ms := wait.Milliseconds()
+	if ms < 1 {
+		return 1
+	}
+	if ms > 1<<32-1 {
+		return 1<<32 - 1
+	}
+	return uint32(ms)
 }
 
 // sweep drops every pin whose receiver has been silent for the hold.
@@ -604,8 +638,15 @@ func (s *SeedSource) pinFor(from string, env transport.Envelope, reg transport.S
 		}
 	}
 	if len(s.pins) >= s.opt.IncomingMax {
+		// The hint is the wait a refused copier must plan for: the time left of the oldest
+		// place, so the operator learns the hold's cost instead of a fixed interval that says
+		// nothing about when a place is due (BUG-0942).
+		retryAfter := s.pinsLeftLocked(s.opt.Now())
 		s.mu.Unlock()
-		payload := transport.EncodeSeedBusy(transport.SeedBusy{Header: s.header(env), SeedID: reg.SeedID, RetryAfterMs: uint32(s.opt.BusyRetryAfter.Milliseconds())})
+		if retryAfter <= 0 {
+			retryAfter = s.opt.BusyRetryAfter
+		}
+		payload := transport.EncodeSeedBusy(transport.SeedBusy{Header: s.header(env), SeedID: reg.SeedID, RetryAfterMs: busyRetryMs(retryAfter)})
 		return messageOf(payload)
 	}
 	if used, err := s.diskUsedPct(); err != nil || used >= s.opt.DiskHighWaterPct {

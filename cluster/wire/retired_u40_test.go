@@ -86,7 +86,7 @@ func TestADropWhileAStoreWriteIsInFlightWedgesNoPair(t *testing.T) {
 	if err := func() error { _, err := node.Insert(ctx, u30iDB, "User", u30iUser(id, "Ada", 36)); return err }(); err != nil {
 		t.Fatal(err)
 	}
-	dbID, _ := node.database(u30iDB)
+	dbID, _ := node.database(context.Background(), u30iDB)
 	gate := &u40GateLog{class: cluster.OpStoreVerb, inner: node.writer.cfg.Log, reached: make(chan struct{}), release: make(chan struct{})}
 	node.writer.cfg.Log = gate
 
@@ -209,7 +209,7 @@ func TestADropWhileAnUpdateIsInFlightWedgesNoPair(t *testing.T) {
 	if _, err := node.Insert(ctx, u30iDB, "User", u30iUser(id, "Ada", 36)); err != nil {
 		t.Fatal(err)
 	}
-	dbID, _ := node.database(u30iDB)
+	dbID, _ := node.database(context.Background(), u30iDB)
 	gate := &u40GateLog{class: cluster.OpUpdate, inner: node.writer.cfg.Log, reached: make(chan struct{}), release: make(chan struct{})}
 	node.writer.cfg.Log = gate
 

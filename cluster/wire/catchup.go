@@ -17,8 +17,11 @@ import (
 // readBatchBytes bounds the log read per batch while a pair's records are collected.
 const readBatchBytes = 1 << 20
 
-// pairRead bounds one collection of a pair's records. upTo, when not zero, stops the
-// read at the first record past it.
+// pairRead bounds one collection of a pair's records. upTo, when not zero, is the last position
+// the read collects: a record past it is skipped, and raises the order check, so a later record of
+// the pair at or below it is an error. The read stops at the record at upTo only when its log
+// sequence is upToCursor, the one the source knows for that position: a record that a reset
+// discarded can sit at the same position earlier in the log (BUG-0980 review, F1).
 type pairRead struct {
 	// from is the log sequence the read starts at, and after the position the read
 	// skips up to.
@@ -26,6 +29,7 @@ type pairRead struct {
 	after          cluster.Position
 	records, bytes int
 	upTo           cluster.Position
+	upToCursor     uint64
 	// through, when not zero, is the log sequence of the pair's last record the sender knows of:
 	// the read does not look past it, because the log is shared by every pair and only a read
 	// to its end could find that the pair has nothing later (BUG-0865). A record appended after
@@ -152,7 +156,13 @@ func readPairRecords(ctx context.Context, log cluster.LogReader, key pairKey, li
 				continue
 			}
 			if !lim.upTo.Zero() && lim.upTo.Less(pos) {
-				return out, nil
+				// Past what the source has appended, so not the requester's: a later record of the pair
+				// at or below it would be out of order, and stopping here would hide that.
+				if !last.Less(pos) {
+					return out, fmt.Errorf("log sequence %d holds position %s of slot %d after %s: the pair's records are out of order", entry.Seq, pos, slot, last)
+				}
+				out.next, last = entry.Seq+1, pos
+				continue
 			}
 			if !last.Less(pos) {
 				return out, fmt.Errorf("log sequence %d holds position %s of slot %d after %s: the pair's records are out of order", entry.Seq, pos, slot, last)
@@ -165,6 +175,14 @@ func readPairRecords(ctx context.Context, log cluster.LogReader, key pairKey, li
 			out.next, last = entry.Seq+1, pos
 			size += storage.WALRecordHeaderLen + len(record.Body) + 16
 			if len(out.records) >= lim.records || size >= lim.bytes {
+				return out, nil
+			}
+			if pos == lim.upTo && entry.Seq == lim.upToCursor {
+				// The source's own record at upTo: in a log whose records are in order nothing of the
+				// pair at or below it follows, so every later entry would be read for nothing, and a
+				// catch-up answer used to cost the rest of the log behind the record it returned
+				// (BUG-0980). A record at upTo that is not this one reads on, so a discarded record at
+				// that position meets the order check and is never answered as caught up.
 				return out, nil
 			}
 		}
@@ -284,9 +302,9 @@ func (r *Replicator) PinnedFloors() []PinnedFloor {
 	return floors
 }
 
-// pinFloor pins the log from the sequence a request starts at for the life of the
-// request, and returns that sequence. The pin is taken, then the floor is read again,
-// so a truncation between the two is seen and the pin is moved up.
+// pinFloor pins the log from its first retained sequence for the life of the request, and
+// returns that sequence: no window of the read can be truncated under it. The pin is taken,
+// then the floor is read again, so a truncation between the two is seen and the pin is moved up.
 func (r *Replicator) pinFloor(req CatchUpRequest) (start uint64, release func(), err error) {
 	r.mu.Lock()
 	r.pinID++
@@ -304,9 +322,6 @@ func (r *Replicator) pinFloor(req CatchUpRequest) (start uint64, release func(),
 			return 0, nil, fmt.Errorf("reading the first retained sequence: %w", err)
 		}
 		start = first
-		if r.cfg.Seek != nil {
-			start = max(first, r.cfg.Seek(req))
-		}
 		r.mu.Lock()
 		r.pins[id] = PinnedFloor{Kind: PinCatchUp, Slot: req.Slot, DB: req.DB, Floor: start}
 		r.mu.Unlock()
@@ -348,7 +363,10 @@ func (r *Replicator) belowHorizon(req CatchUpRequest, oldest cluster.Position) e
 // ServeCatchUp answers one CATCHUP_REQ. The floor is pinned for the life of the call.
 // A request whose first record is not the one right after the requester's position is
 // LOG_BELOW_HORIZON, never a short range; a read that raced a truncation answers a
-// chunk that is not caught up, so the requester asks again and gets the horizon.
+// chunk that is not caught up, so the requester asks again and gets the horizon. A requester
+// at the source's appended position or past it is answered from the pair's record, with no
+// pin and no read; one behind it is answered by a read back from the pair's tail that costs the
+// distance it is behind, not the log (BUG-0980, readBack).
 func (r *Replicator) ServeCatchUp(ctx context.Context, req CatchUpRequest) (CatchUpChunk, error) {
 	return r.serveCatchUp(ctx, req, false)
 }
@@ -372,82 +390,224 @@ func (r *Replicator) serveCatchUp(ctx context.Context, req CatchUpRequest, pinHo
 		return CatchUpChunk{}, pairReplayingError(r.cfg.Self, req.Slot, req.DB)
 	}
 	key := pairKey{req.Slot, req.DB}
+	chunk := CatchUpChunk{SourceAppended: r.appendedPos(key)}
+	held := before(req.From)
+	if !held.Less(chunk.SourceAppended) {
+		// The requester is at the source's tail or past it, so the source holds no record for it:
+		// the read below skips every record at or before held and stops at the first one past
+		// SourceAppended. The log is shared by every pair and that read walks it from its first
+		// retained record to its end to return nothing, which made a join cost pairs times log
+		// entries (BUG-0980). Nothing is read, so nothing is pinned.
+		return answerAtOrPastTail(chunk, held, pinHolder), nil
+	}
 	start, release, err := r.pinFloor(req)
 	if err != nil {
 		return CatchUpChunk{}, fmt.Errorf("pinning the log for a catch-up of slot %d: %w", req.Slot, err)
 	}
 	defer release()
 
-	chunk := CatchUpChunk{SourceAppended: r.appendedPos(key)}
 	if r.catchUpHook != nil {
 		r.catchUpHook()
 	}
-	held := before(req.From)
-	read, err := readPairRecords(ctx, r.cfg.Log, key, pairRead{from: start, after: held, records: r.cfg.ChunkRecords, bytes: r.cfg.ChunkBytes, upTo: chunk.SourceAppended})
-	chunk.Records = read.records
-	if len(read.records) > 0 {
-		chunk.LastPosition = read.records[len(read.records)-1].Pos
+	records, divergent, err := r.readBack(ctx, req, key, held, chunk.SourceAppended, r.appendedCursor(key, chunk.SourceAppended), start)
+	if errors.Is(err, storage.ErrBelowHorizon) {
+		// A read that raced a truncation: a chunk that is not caught up, so the requester asks again
+		// and gets the horizon. The pin makes this a backstop: no window starts below it.
+		return chunk, nil
 	}
 	if err != nil {
-		if errors.Is(err, storage.ErrBelowHorizon) {
-			return chunk, nil
+		var refusal *cluster.Error
+		if errors.As(err, &refusal) && refusal.Code == cluster.CodeLogBelowHorizon {
+			return CatchUpChunk{}, err
 		}
 		return CatchUpChunk{}, fmt.Errorf("serving a catch-up of slot %d from %s: %w", req.Slot, req.From, err)
-	}
-	if len(read.records) == 0 {
-		switch {
-		case pinHolder && held.Seq == 0 && chunk.SourceAppended.Epoch < held.Epoch:
-			// The receiver asked from the opener of an epoch the source has not written in:
-			// its snapshot's cut is in an earlier epoch, at or below the source's tail, so
-			// nothing is missing. This is what the cut of a pair that is empty or quiet in
-			// the committed epoch looks like.
-			chunk.CaughtUp, chunk.LastPosition = true, chunk.SourceAppended
-			return chunk, nil
-		case chunk.SourceAppended.Less(held):
-			// The requester holds a position the source never ordered: a tail nobody owns.
-			chunk.Divergent = true
-			return chunk, nil
-		case held == chunk.SourceAppended:
-			chunk.CaughtUp, chunk.LastPosition = true, chunk.SourceAppended
-			return chunk, nil
-		}
-		return CatchUpChunk{}, r.belowHorizon(req, chunk.SourceAppended)
-	}
-	divergent, err := r.firstRecordFollows(req, held, read.records[0])
-	if err != nil {
-		return CatchUpChunk{}, err
 	}
 	if divergent {
 		return CatchUpChunk{SourceAppended: chunk.SourceAppended, Divergent: true}, nil
 	}
+	chunk.Records = records
+	chunk.LastPosition = records[len(records)-1].Pos
 	chunk.CaughtUp = chunk.LastPosition == chunk.SourceAppended
 	return chunk, nil
 }
 
-// firstRecordFollows checks the front of a range: the first record must be the one
-// right after the requester's position, or the opener of the next epoch whose prevEnd
-// is that position. An opener whose prevEnd is below the requester's position means the
-// requester holds a tail nobody owns. Anything else means records the requester needs are
-// no longer in the log.
-func (r *Replicator) firstRecordFollows(req CatchUpRequest, held cluster.Position, first PairRecord) (divergent bool, err error) {
+// catchUpWindowEntries is the first window a served catch-up reads back from the pair's tail; each
+// window after it is four times the one before, so an answer examines at most about 5.4 times the
+// entries between the requester's next record and the pair's tail, plus this (BUG-0980).
+const catchUpWindowEntries = 4096
+
+// catchUpAnchor is where a served catch-up starts looking back from: the log sequence of the
+// pair's newest record this node knows of, or the log's fsynced end when it knows of none (a pair
+// seeded and not written since). It is only a starting point: the first window reads on to the end
+// of the log, and no answer is given until its front is proved.
+func (r *Replicator) catchUpAnchor(key pairKey) uint64 {
+	anchor := r.cfg.Pairs.ReadView(key.slot, key.db).TailCursor
+	r.mu.Lock()
+	if ps := r.pairs[key]; ps != nil {
+		anchor = max(anchor, ps.lastCursor)
+	}
+	r.mu.Unlock()
+	if anchor == 0 {
+		anchor = r.cfg.Log.SyncedSequence()
+	}
+	return anchor
+}
+
+// appendedCursor is the log sequence of the source's own record at its appended position upTo, 0
+// when it does not know it: the pair's tail cursor when its applied position is upTo, or the newest
+// record the owner queued when that is upTo. A read stops at the record at upTo only when it is
+// this one (pairRead.upToCursor).
+func (r *Replicator) appendedCursor(key pairKey, upTo cluster.Position) uint64 {
+	if p := r.cfg.Pairs.Snapshot(key.slot, key.db); p.AppliedPos == upTo && p.TailCursor != 0 {
+		return p.TailCursor
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if ps := r.pairs[key]; ps != nil && ps.lastPos == upTo {
+		return ps.lastCursor
+	}
+	return 0
+}
+
+// readBack collects the records a requester at held lacks, up to upTo, reading the log backward
+// from the pair's tail in widening windows, so the answer costs the distance the requester is
+// behind and not the log (BUG-0980, R-1). Window 1 runs from a window before the anchor to the end
+// of the log; each later window is the four-times-wider range just before the previous one, down to
+// first. After each window the run so far is the new window's records followed by the earlier
+// windows', in log order, and its first record decides:
+//   - it follows held (the next position, or an opener whose PrevEnd is held): the run is the answer,
+//     cut to the chunk's caps from the end, exactly what a capped forward read returns;
+//   - it is an opener whose PrevEnd is below held: divergent, whichever window it came from, since a
+//     record between held and that opener would sit at or below PrevEnd, which is below held;
+//   - otherwise, or no record above held yet: the next window, and LOG_BELOW_HORIZON once the
+//     window that started at first has been read, as the full read answered.
+//
+// Two windows join only when the new one's last record is below the run's first, the check one read
+// makes of its own records. A window that stopped at a cap left out records at its end; the run then
+// holds at least a cap's worth from that window, and cutting the run to the caps drops everything
+// after them. A window stops at the record at upTo only when it is the source's own (upToCursor), and
+// a record past upTo is skipped under the order check, so a discarded record at or past upTo is never
+// the end of an answer. Every answer is therefore a run of consecutive records of the pair in the
+// log, from a proved front.
+func (r *Replicator) readBack(ctx context.Context, req CatchUpRequest, key pairKey, held, upTo cluster.Position, upToCursor, first uint64) (records []PairRecord, divergent bool, err error) {
+	size := uint64(catchUpWindowEntries)
+	if r.catchUpWindow != 0 {
+		size = r.catchUpWindow
+	}
+	anchor := r.catchUpAnchor(key)
+	from := first
+	if anchor > first+size-1 {
+		from = anchor - (size - 1)
+	}
+	var run []PairRecord
+	for through := uint64(0); ; {
+		read, err := readPairRecords(ctx, r.cfg.Log, key, pairRead{from: from, through: through, after: held, upTo: upTo, upToCursor: upToCursor, records: r.cfg.ChunkRecords, bytes: r.cfg.ChunkBytes})
+		if err != nil {
+			return nil, false, err
+		}
+		if len(read.records) > 0 {
+			if last := read.records[len(read.records)-1]; len(run) > 0 && !last.Pos.Less(run[0].Pos) {
+				return nil, false, fmt.Errorf("log sequence %d holds position %s of slot %d after %s at sequence %d: the pair's records are out of order", run[0].Cursor, run[0].Pos, key.slot, last.Pos, last.Cursor)
+			}
+			run = append(read.records, run...)
+		}
+		if len(run) > 0 {
+			front, err := r.firstRecordFollows(req, held, run[0])
+			if err != nil {
+				return nil, false, err
+			}
+			switch front {
+			case frontFollows:
+				return r.capRun(run), false, nil
+			case frontDivergent:
+				return nil, true, nil
+			}
+		}
+		if from <= first {
+			if len(run) == 0 {
+				// The requester is behind the source's tail and the log holds none of the records between.
+				return nil, false, r.belowHorizon(req, upTo)
+			}
+			return nil, false, r.belowHorizon(req, run[0].Pos)
+		}
+		through, size = from-1, size*4
+		if from > first+size {
+			from -= size
+		} else {
+			from = first
+		}
+	}
+}
+
+// capRun cuts a run to the chunk's caps from its end, by the rule readPairRecords stops at: the
+// record that reaches a cap is the last one kept.
+func (r *Replicator) capRun(run []PairRecord) []PairRecord {
+	size := 0
+	for i, record := range run {
+		size += storage.WALRecordHeaderLen + len(record.Record.Body) + 16
+		if i+1 >= r.cfg.ChunkRecords || size >= r.cfg.ChunkBytes {
+			return run[:i+1]
+		}
+	}
+	return run
+}
+
+// answerAtOrPastTail is the answer to a requester that holds the source's appended position or
+// one past it: held is not below chunk.SourceAppended. It is decided from the pair's record
+// alone, in the order the empty read decided it.
+func answerAtOrPastTail(chunk CatchUpChunk, held cluster.Position, pinHolder bool) CatchUpChunk {
+	switch {
+	case pinHolder && held.Seq == 0 && chunk.SourceAppended.Epoch < held.Epoch:
+		// The receiver asked from the opener of an epoch the source has not written in:
+		// its snapshot's cut is in an earlier epoch, at or below the source's tail, so
+		// nothing is missing. This is what the cut of a pair that is empty or quiet in
+		// the committed epoch looks like.
+		chunk.CaughtUp, chunk.LastPosition = true, chunk.SourceAppended
+	case chunk.SourceAppended.Less(held):
+		// The requester holds a position the source never ordered: a tail nobody owns.
+		chunk.Divergent = true
+	default:
+		chunk.CaughtUp, chunk.LastPosition = true, chunk.SourceAppended
+	}
+	return chunk
+}
+
+// front is what the first record of a range says about it.
+type front uint8
+
+const (
+	// frontUnproved: the record is not the one right after the requester's position, so records
+	// the requester needs may lie before it.
+	frontUnproved front = iota
+	// frontFollows: the record is the one right after the requester's position, or the opener of
+	// the next epoch whose prevEnd is that position.
+	frontFollows
+	// frontDivergent: the record is an opener whose prevEnd is below the requester's position, so
+	// the requester holds a tail nobody owns.
+	frontDivergent
+)
+
+// firstRecordFollows checks the front of a range against the requester's position: whether its first
+// record follows it, says the requester holds a tail nobody owns, or proves nothing.
+func (r *Replicator) firstRecordFollows(req CatchUpRequest, held cluster.Position, first PairRecord) (front, error) {
 	if first.Pos == (cluster.Position{Epoch: held.Epoch, Seq: held.Seq + 1}) {
-		return false, nil
+		return frontFollows, nil
 	}
 	if first.Pos.Seq == 1 {
 		op, err := cluster.DecodeOp(first.Record.Body)
 		if err != nil {
-			return false, fmt.Errorf("decoding the opener %s of slot %d: %w", first.Pos, req.Slot, err)
+			return frontUnproved, fmt.Errorf("decoding the opener %s of slot %d: %w", first.Pos, req.Slot, err)
 		}
 		switch {
 		case op.PrevEnd == held:
-			return false, nil
+			return frontFollows, nil
 		case op.PrevEnd.Less(held):
 			// The source's epoch began before the requester's position: the requester
 			// holds records past the boundary that nobody owns.
-			return true, nil
+			return frontDivergent, nil
 		}
 	}
-	return false, r.belowHorizon(req, first.Pos)
+	return frontUnproved, nil
 }
 
 // maxCatchUpStalls is how many requests in a row may move the copy nowhere before the

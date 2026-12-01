@@ -210,6 +210,11 @@ type gateLink struct {
 	old   *gateNode
 }
 
+// QueryPositions answers a batch through this link's own single query.
+func (l gateLink) QueryPositions(ctx context.Context, peer string, db uint64, slots []uint16) ([]PositionBatchEntry, error) {
+	return batchOneByOne(ctx, l.QueryPosition, peer, db, slots)
+}
+
 func (l gateLink) QueryPosition(ctx context.Context, peer string, query PositionQuery) (PositionReply, error) {
 	if peer != l.oldID {
 		return l.u33Link.QueryPosition(ctx, peer, query)
@@ -342,7 +347,7 @@ func TestHandoffTargetHoldsOverItsOwnDeferredPair(t *testing.T) {
 	node.catch.mu.Unlock()
 	for _, readyToo := range []bool{true, false} {
 		node.h.cfg.Ready = func(uint16, uint64) bool { return readyToo }
-		_, _, err := node.h.positionOf(context.Background(), "C", slot, u33DB)
+		_, _, err := node.h.positionOf(context.Background(), nil, nil, 0, "C", slot, u33DB)
 		wantReplayRefusal(t, "this node's own position of its deferred pair", err, "C", slot, u33DB)
 		if errors.Is(err, errCopyNotReady) {
 			t.Fatalf("this node's own deferred pair (record ready: %v) answered errCopyNotReady: Target accounts for such a copy and leaves it out, which opens the pair without it", readyToo)
@@ -597,13 +602,13 @@ func TestTheNodeHandsItsDeferredSetToTheHandoff(t *testing.T) {
 	if !hook(g.slot, g.db) || hook(g.calmSlot, g.calmDB) {
 		t.Fatalf("the Handoff sees deferred = %v for the deferred pair and %v for the pair beside it, want true and false", hook(g.slot, g.db), hook(g.calmSlot, g.calmDB))
 	}
-	_, _, err := g.node.handoff.positionOf(context.Background(), g.node.cfg.NodeID, g.slot, g.db)
+	_, _, err := g.node.handoff.positionOf(context.Background(), nil, nil, 0, g.node.cfg.NodeID, g.slot, g.db)
 	wantReplayRefusal(t, "the node's own position of its deferred pair", err, g.node.cfg.NodeID, g.slot, g.db)
 	g.release()
 	if hook(g.slot, g.db) {
 		t.Fatal("the Handoff still sees the pair deferred after its release")
 	}
-	if own, _, err := g.node.handoff.positionOf(context.Background(), g.node.cfg.NodeID, g.slot, g.db); err != nil || own != g.tail {
+	if own, _, err := g.node.handoff.positionOf(context.Background(), nil, nil, 0, g.node.cfg.NodeID, g.slot, g.db); err != nil || own != g.tail {
 		t.Fatalf("after the release the node's own position is %s, %v; want %s", own, err, g.tail)
 	}
 }

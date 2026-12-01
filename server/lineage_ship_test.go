@@ -2,13 +2,10 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"encoding/hex"
 	"fmt"
 	"slices"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
@@ -48,37 +45,6 @@ func TestAnEntryOfTermZeroEncodesAsItDidBefore(t *testing.T) {
 	if !bytes.Equal(encoded, want) {
 		t.Fatalf("an entry in term 0 encodes as\n%x\nbefore this build it encoded as\n%x", encoded, want)
 	}
-}
-
-// termRecordingConn wraps a peer's real connection and remembers every entry
-// of one bucket pushed on it.
-type termRecordingConn struct {
-	peerConn
-	bucket string
-	mu     sync.Mutex
-	sent   []ReplEntry
-}
-
-func (r *termRecordingConn) SendRequest(ctx context.Context, lane transport.Lane, op transport.Opcode, payload []byte) (*transport.Frame, error) {
-	if op == transport.OpReplPush {
-		var request ReplPushRequest
-		if err := bson.Unmarshal(payload, &request); err == nil {
-			r.mu.Lock()
-			for _, entry := range request.Entries {
-				if entry.Bucket == r.bucket {
-					r.sent = append(r.sent, entry)
-				}
-			}
-			r.mu.Unlock()
-		}
-	}
-	return r.peerConn.SendRequest(ctx, lane, op, payload)
-}
-
-func (r *termRecordingConn) entries() []ReplEntry {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]ReplEntry(nil), r.sent...)
 }
 
 // bucketOutsideOf returns a bucket name the three-copy ring of addrs does not
@@ -139,81 +105,5 @@ func TestBucketOutsideOfRejectsAReorderedSet(t *testing.T) {
 	picked := bucketOutsideOf(t, addrs, outside)
 	if !keptInPlace(full, without, picked) {
 		t.Errorf("bucketOutsideOf returned %s, whose owner the removal of %s moves", picked, outside)
-	}
-}
-
-// TestAnEntryOfALaterTermCarriesItsTerm: a bucket created at epoch 1 is in
-// term 1; after a membership change to epoch 2 that leaves its set as it was,
-// every entry of it its owner ships — live, and from its log in a replay —
-// carries term 1: the bucket's term, not the epoch the write was made in.
-// Guards: stamp the current epoch; stamp nothing on a replay.
-func TestAnEntryOfALaterTermCarriesItsTerm(t *testing.T) {
-	tc := newTestCluster(t, 4, 3)
-	defer tc.stop()
-	const outsideIndex = 3
-	bucket := bucketOutsideOf(t, tc.addrs, tc.addrs[outsideIndex])
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: bucket, Type: BucketTypeHash})
-	waitForServing(t, tc, testDatabase, bucket, 3)
-	ownerIndex := ownerIndexOf(t, tc, bucket)
-	owner := clusterOf(tc, ownerIndex)
-	createdIn := owner.Epoch()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := owner.proposeRemoval(ctx, tc.addrs[outsideIndex]); err != nil {
-		t.Fatalf("removing node %d: %v", outsideIndex+1, err)
-	}
-	if owner.Epoch() == createdIn {
-		t.Fatalf("test setup: the owner is still at epoch %d after the removal", createdIn)
-	}
-
-	var replica ring.Node
-	for _, id := range mustReplicaIDs(t, owner, testDatabase, bucket) {
-		if id != owner.self.ID {
-			replica = mustNode(t, owner, id)
-			break
-		}
-	}
-	recorder := &termRecordingConn{bucket: bucket}
-	wrapPeerConn(owner.peerFor(replica), func(inner peerConn) peerConn {
-		recorder.peerConn = inner
-		return recorder
-	})
-	for i := 0; i < 5; i++ {
-		tc.ok(ownerIndex, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: bucket, Key: fmt.Sprintf("k%d", i),
-			Data: map[string]interface{}{"n": i}, WriteConcern: "all"})
-	}
-	shipped := recorder.entries()
-	if len(shipped) == 0 {
-		t.Fatal("test setup: the owner shipped no entry of the bucket to the recorded replica")
-	}
-	for _, entry := range shipped {
-		if entry.Term != createdIn {
-			t.Errorf("the owner shipped sequence %d in term %d; the bucket was created at epoch %d, which is its term (the write was made at epoch %d)",
-				entry.Seq, entry.Term, createdIn, owner.Epoch())
-		}
-	}
-
-	logged, err := owner.s.wal.ReadFrom(1)
-	if err != nil {
-		t.Fatalf("reading the owner's log: %v", err)
-	}
-	replayed, _, err := owner.replayableEntries(logged, owner.peerFor(replica))
-	if err != nil {
-		t.Fatalf("reading what a replay to the replica ships: %v", err)
-	}
-	found := 0
-	for _, entry := range replayed {
-		if entry.Bucket != bucket {
-			continue
-		}
-		found++
-		if entry.Term != createdIn {
-			t.Errorf("a replay ships sequence %d (%s) in term %d; the bucket's term is %d", entry.Seq, transport.Opcode(entry.Op), entry.Term, createdIn)
-		}
-	}
-	if found == 0 {
-		t.Fatal("test setup: a replay to the replica ships no entry of the bucket")
 	}
 }

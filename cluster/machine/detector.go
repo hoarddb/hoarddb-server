@@ -81,6 +81,13 @@ type DownApplied struct {
 	At      time.Duration
 }
 
+// DownCleared says this node applied a commit after which Subject is no longer shown down
+// (replaced, restored, declared dead or removed). The stage-2 timer belongs to the down row
+// it was started for, so it ends with that row: a timer that outlived it would commit a
+// member's next incarnation dead (BUG-0936).
+type DownCleared struct{ Subject string }
+
+func (DownCleared) isDetectorEvent()    {}
 func (ProbeTick) isDetectorEvent()      {}
 func (ProbeResult) isDetectorEvent()    {}
 func (ReportReceived) isDetectorEvent() {}
@@ -139,6 +146,8 @@ func (d *DetectorState) Apply(ev DetectorEvent, cfg DetectorConfig) DetectorActi
 		clear(d.observers)
 	case DownApplied:
 		d.downSince[e.Subject] = e.At
+	case DownCleared:
+		delete(d.downSince, e.Subject)
 	}
 	return DetectorAction{}
 }

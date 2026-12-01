@@ -39,6 +39,9 @@ func (s *Server) HealthCheck() (*HealthResponse, error) {
 	if passwordKey := s.ringPasswordKey.Load(); passwordKey != nil {
 		health.PasswordKey = (*passwordKey)()
 	}
+	if facts := s.ringMembershipFacts.Load(); facts != nil {
+		health.MembershipFacts = (*facts)()
+	}
 	health.Reasons = healthReasons(health)
 	if loading := s.ringLoading.Load(); loading != nil {
 		if reason := (*loading)(); reason != "" {

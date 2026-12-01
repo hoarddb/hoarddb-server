@@ -62,6 +62,11 @@ const (
 	KindWriteAckBatch byte = 0x2B
 	// KindWriteBatch is WRITE_BATCH: a lane sends the records of several pairs to a copy in one call.
 	KindWriteBatch byte = 0x2C
+	// KindPositionBatchQuery is POSITION_BATCH_QUERY: one database's positions for the slots a
+	// bitmap names, asked in one call by a node proving its restart-held pairs.
+	KindPositionBatchQuery byte = 0x2F
+	// KindPositionBatchReply is the answer to POSITION_BATCH_QUERY, one entry per slot asked.
+	KindPositionBatchReply byte = 0x30
 )
 
 // kindChannels is the closed registry of section 6.1, one channel per kind.
@@ -81,7 +86,9 @@ var kindChannels = map[byte]Channel{
 	0x20: ChannelSeed, 0x21: ChannelSeed, 0x22: ChannelSeed, 0x23: ChannelSeed,
 	0x24: ChannelSeed, 0x25: ChannelSeed, 0x26: ChannelSeed, 0x27: ChannelSeed,
 	KindPepperRequest: ChannelControl, KindPepperReply: ChannelControl,
+	KindVoteSignRequest: ChannelControl, KindVoteSignReply: ChannelControl,
 	KindWriteAckBatch: ChannelData, KindWriteBatch: ChannelData,
+	KindPositionBatchQuery: ChannelData, KindPositionBatchReply: ChannelData,
 }
 
 // KindChannel returns the one channel a kind is valid on, and false for a kind

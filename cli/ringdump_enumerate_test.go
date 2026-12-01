@@ -141,8 +141,8 @@ func TestDumpWritesDatabaseAndBucketRecordsInOrder(t *testing.T) {
 	if !reflect.DeepEqual(user.Fields, wantUserFields) {
 		t.Errorf("app.User's fields are %+v, want the declared order without _id_: %+v", user.Fields, wantUserFields)
 	}
-	if want := []string{"Data"}; !reflect.DeepEqual(user.Unsupported, want) {
-		t.Errorf("app.User's unsupported is %v, want %v (every blobStore field)", user.Unsupported, want)
+	if len(user.Unsupported) != 0 {
+		t.Errorf("app.User's unsupported is %v, want empty: a format 2 dump leaves nothing of a blob field out, because the ring holds no blob payload", user.Unsupported)
 	}
 	if user.ExpireField != "" {
 		t.Errorf("app.User's expire_field is %q, and the bucket declares no expire field", user.ExpireField)
@@ -287,24 +287,28 @@ func TestDumpSkipsADroppingBucketWithAWarning(t *testing.T) {
 		t.Errorf("DescribeDatabase was called for %v, want %v (--db names the only database to describe)", stub.calls.describedDatabases, want)
 	}
 	records := readDumpRecords(t, outPath)
-	if len(records) != 5 {
-		t.Fatalf("the file holds %d records, want header, db, the one active bucket, summary and footer", len(records))
+	if len(records) != 7 {
+		t.Fatalf("the file holds %d records, want header, source, db, the one active bucket, totals, summary and footer", len(records))
 	}
 	if _, isHeader := records[0].(*dumpHeader); !isHeader {
 		t.Errorf("the first record is a %T, want the header", records[0])
 	}
+	if totals, isTotals := records[4].(*dumpTotals); !isTotals || len(totals.LeftOut) != 1 || totals.LeftOut[0].What != leftOutDroppedBucket {
+		t.Errorf("the fifth record is %T %+v, want totals naming the dropping bucket", records[4], records[4])
+	}
+	records = records[1:]
 	if database, isDB := records[1].(*dumpDB); !isDB || database.Name != "app" {
-		t.Errorf("the second record is %T %+v, want the db record of app", records[1], records[1])
+		t.Errorf("the record after the source is %T %+v, want the db record of app", records[1], records[1])
 	}
 	bucket, isBucket := records[2].(*dumpBucket)
 	if !isBucket || bucket.Name != "User" {
 		t.Fatalf("the third record is %T, want the one bucket record of User", records[2])
 	}
-	if _, isSummary := records[3].(*dumpSummaryRecord); !isSummary {
-		t.Errorf("the fourth record is a %T, want the summary", records[3])
+	if _, isSummary := records[4].(*dumpSummaryRecord); !isSummary {
+		t.Errorf("the record after totals is a %T, want the summary", records[4])
 	}
-	if _, isFooter := records[4].(*dumpFooter); !isFooter {
-		t.Errorf("the fifth record is a %T, want the footer", records[4])
+	if _, isFooter := records[5].(*dumpFooter); !isFooter {
+		t.Errorf("the last record is a %T, want the footer", records[5])
 	}
 }
 

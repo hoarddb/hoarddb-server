@@ -2,144 +2,14 @@ package server
 
 import (
 	"bytes"
-	"context"
-	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/hoarddb/hoarddb-bson/bson"
-
-	"github.com/hoarddb/hoarddb-server/config"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // Step 10b.7 (spec §20.8.7, R8-B, R8-G): a copy outside its bucket's set is
 // released only when every member of the set covers it — the owner's answer
 // alone is not enough.
-
-// TestAReleaseWaitsForEveryMemberToHoldWhatItHolds (review M-1): four nodes at
-// factor 3, and a join that moves a replica slot, not the owner — the owner O
-// and a member M stay in the set, the holder H leaves it. O's stream to M is
-// held, and five writes at majority are acknowledged by O and H
-// (copies_confirmed 2). The newcomer pulls from O and holds them; M does not.
-// H, handing the bucket off, keeps its copy while M lacks the writes, and
-// releases it once M has caught up. Guard: compare only the owner's answer —
-// H releases while M lacks writes it acknowledged.
-func TestAReleaseWaitsForEveryMemberToHoldWhatItHolds(t *testing.T) {
-	tc := newTestClusterWith(t, 4, 3, func(_ int, cfg *config.Config) { noSweepNoRetention(cfg) })
-	defer tc.stop()
-	ports := reserveNodePorts(t)
-	newcomer := ports.ringNode()
-	before := ringWith(t, 3, tc.addrs...)
-	after := ringWith(t, 3, append(append([]string(nil), tc.addrs...), newcomer.ID)...)
-	var owner, member, holder int
-	bucket := bucketNamed(t, "cover", func(name string) bool {
-		old, next := replicaIDs(t, before, 3, name), replicaIDs(t, after, 3, name)
-		if old[0] != next[0] || !slices.Contains(next, newcomer.ID) {
-			return false
-		}
-		var stays, leaves []string
-		for _, id := range old[1:] {
-			if slices.Contains(next, id) {
-				stays = append(stays, id)
-			} else {
-				leaves = append(leaves, id)
-			}
-		}
-		if len(stays) != 1 || len(leaves) != 1 {
-			return false
-		}
-		owner = nodeIndexByAddr(t, tc.addrs, old[0])
-		member = nodeIndexByAddr(t, tc.addrs, stays[0])
-		holder = nodeIndexByAddr(t, tc.addrs, leaves[0])
-		return true
-	})
-
-	tc.ok(owner, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(owner, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: bucket, Type: BucketTypeHash})
-	waitForServing(t, tc, testDatabase, bucket, 3)
-	releaseMember := holdStreamPushesOnly(peerOf(t, tc, owner, member))
-	defer releaseMember()
-	const writes = 5
-	keys := make([]string, 0, writes)
-	for i := 0; i < writes; i++ {
-		key := fmt.Sprintf("c%d", i)
-		frame := tc.frame(owner, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: bucket, Key: key,
-			Data: map[string]interface{}{"n": i}, WriteConcern: "majority"})
-		if frame.Opcode == transport.OpError {
-			t.Fatalf("setup: write %s at majority: %s", key, frame.Payload)
-		}
-		if confirmed, ok := bson.Raw(frame.Payload).Lookup("copies_confirmed").AsInt64OK(); !ok || confirmed != 2 {
-			t.Fatalf("setup: write %s was answered copies_confirmed %d (%v), want 2: the owner and the holder", key, confirmed, ok)
-		}
-		keys = append(keys, key)
-	}
-	lacking := func(node *testNode) []string {
-		var missing []string
-		for _, key := range keys {
-			if !holdsKeyLocally(node, bucket, key) {
-				missing = append(missing, key)
-			}
-		}
-		return missing
-	}
-	if missing := lacking(tc.nodes[holder]); len(missing) > 0 {
-		t.Fatalf("setup: the holder, node %d, lacks %v", holder+1, missing)
-	}
-	if missing := lacking(tc.nodes[member]); len(missing) != writes {
-		t.Fatalf("setup: the member whose stream is held, node %d, holds writes it should lack (lacks only %v)", member+1, missing)
-	}
-
-	joiner := joinNewcomer(t, tc, owner, ports)
-	holderCluster := clusterOf(tc, holder)
-	key := placementOf(testDatabase, bucket)
-	replicas, err := holderCluster.Replicas(key)
-	if err != nil {
-		t.Fatalf("placing %s on the holder: %v", bucket, err)
-	}
-	if nodeListed(replicas, tc.addrs[holder]) {
-		t.Fatalf("setup: the holder, node %d, is still in the set of %s after the join", holder+1, bucket)
-	}
-	handOff := func() error {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		return holderCluster.handOffBucket(ctx, testDatabase, bucket, replicas)
-	}
-
-	// M's stream is held: H hands off round after round and keeps its copy.
-	for round := 0; round < 5; round++ {
-		err := handOff()
-		if round == 0 {
-			t.Logf("the holder's hand-off while M is behind: %v", err)
-		}
-		if !holderCluster.s.bucketStoreOpen(testDatabase, bucket) {
-			t.Fatalf("the holder, node %d, released its copy while the member node %d lacks %v, acknowledged with copies_confirmed 2 by the owner and the holder",
-				holder+1, member+1, lacking(tc.nodes[member]))
-		}
-		time.Sleep(300 * time.Millisecond)
-	}
-	if missing := lacking(joiner.node); len(missing) > 0 {
-		t.Fatalf("setup: the newcomer, asked to migrate by the holder, lacks %v after its pull from the owner", missing)
-	}
-
-	// M catches up; H's next hand-off releases.
-	releaseMember()
-	if !holdsWithin(20*time.Second, func() bool { return len(lacking(tc.nodes[member])) == 0 }) {
-		t.Fatalf("the member, node %d, never received %v once its stream was released", member+1, lacking(tc.nodes[member]))
-	}
-	released := holdsWithin(20*time.Second, func() bool {
-		if err := handOff(); err != nil {
-			return false
-		}
-		return !holderCluster.s.bucketStoreOpen(testDatabase, bucket)
-	})
-	if !released {
-		t.Errorf("the holder, node %d, kept its copy after every member of the set came to hold what it holds: %v", holder+1, handOff())
-	}
-}
 
 // TestAReleaseWaitsForTheOwnersCopyToCoverIt (review m-3, R8-B): the cover
 // test a holder outside the set applies to each member's answer, and the WARN

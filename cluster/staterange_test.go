@@ -296,3 +296,47 @@ func TestTheRaftAcceptorLogsARangeRefusalOncePerMinute(t *testing.T) {
 		t.Fatalf("the WARN line is not spec 9.4 text 1, want %q in:\n%s", want, logs.String())
 	}
 }
+
+// TestTheRangeRefusalDropsTheFirstReleaseSentenceAfterIt: "Builds that differ are never mixed
+// before the first release" was true while a build acted at one level. hoardDB has released since
+// (1.1), so no refusal of a released build says it, whatever the build's Min is.
+func TestTheRangeRefusalDropsTheFirstReleaseSentenceAfterIt(t *testing.T) {
+	own := BuildStateRange()
+	for name, peer := range map[string]StateRange{
+		"a peer that sends no range":    {},
+		"a peer below the cluster":      {Min: 1, Max: 1, Writes: 1},
+		"a peer whose range is invalid": {Min: 3, Max: 2, Writes: 2},
+	} {
+		if text := StateRangeRefusal("data", "n9", own, peer); strings.Contains(text, "before the first release") {
+			t.Errorf("%s: the refusal still says builds are never mixed before the first release: %s", name, text)
+		}
+	}
+}
+
+// TestAV11NodeIsRefusedWithTheFixInTheText: a build that acts at level 1 (v1.1) is refused by this
+// build, and the text says what the refusal is for and the next step: this build runs only its own
+// version, so the node starts on a build whose state_range includes it, or its data is moved with
+// dump and restore (a v1.2 build opens no v1.1 directory).
+func TestAV11NodeIsRefusedWithTheFixInTheText(t *testing.T) {
+	own := BuildStateRange()
+	v11 := StateRange{Min: 1, Max: 1, Writes: 1}
+	if own.Overlaps(v11) {
+		t.Fatalf("%+v overlaps a v1.1 node %+v", own, v11)
+	}
+	text := StateRangeRefusal("data", "n2", own, v11)
+	want := fmt.Sprintf("a build whose state_range includes %d", own.Writes)
+	if !strings.Contains(text, want) || !strings.Contains(text, "dump and restore") {
+		t.Errorf("the refusal of a v1.1 node lacks %q and the dump-and-restore step: %s", want, text)
+	}
+}
+
+// TestABuildThatStillWritesTheV11LevelIsRefused: a node declaring {1, 6, 1} (reads up to this
+// level, writes level 1) overlapped the range this build declared while its Min was 1, and so
+// would have been admitted to a cluster whose directories no v1.2 build can open at level 1.
+func TestABuildThatStillWritesTheV11LevelIsRefused(t *testing.T) {
+	own := BuildStateRange()
+	peer := StateRange{Min: 1, Max: StateLevel, Writes: 1}
+	if own.Overlaps(peer) || peer.Overlaps(own) {
+		t.Fatalf("this build %+v and a node %+v that writes level 1 accept each other", own, peer)
+	}
+}

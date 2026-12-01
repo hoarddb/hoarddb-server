@@ -36,8 +36,8 @@ func TestRestoreVerifyPrintsTheSummary(t *testing.T) {
 	}
 	lines := splitRestoreVerifyLines(stdout)
 	want := "Verified " + path + ": databases 1, buckets 1, entities 2, elements 3"
-	if len(lines) != 2 || lines[1] != want {
-		t.Fatalf("stdout lines = %q, want the consistency statement and then %q", lines, want)
+	if len(lines) != 3 || lines[1] != restoreFormatOneLine || lines[2] != want {
+		t.Fatalf("stdout lines = %q, want the consistency statement, the format 1 line and then %q", lines, want)
 	}
 }
 
@@ -91,8 +91,8 @@ func TestRestoreVerifySaysQueueMessagesAreNotInTheFile(t *testing.T) {
 		t.Fatalf("exit %d, want %d\nstderr: %s", code, ExitOK, stderr)
 	}
 	lines := splitRestoreVerifyLines(stdout)
-	if len(lines) != 3 || lines[1] != restoreQueueLeftOutLine || !strings.HasPrefix(lines[2], "Verified ") {
-		t.Fatalf("stdout lines = %q, want the statement, the queue line and the summary", lines)
+	if len(lines) != 4 || lines[1] != restoreFormatOneLine || lines[2] != restoreQueueLeftOutLine || !strings.HasPrefix(lines[3], "Verified ") {
+		t.Fatalf("stdout lines = %q, want the statement, the format 1 line, the queue line and the summary", lines)
 	}
 
 	plain := writeVerifyTestDump(t, dumpVerifyTestRecords(t, "hashStore"), dumpVerifyTestCounts)

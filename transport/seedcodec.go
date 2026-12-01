@@ -125,8 +125,10 @@ type SeedRefused struct {
 
 // SeedBusy is SEED_BUSY.
 type SeedBusy struct {
-	Header       Envelope
-	SeedID       [seedIDLen]byte
+	Header Envelope
+	SeedID [seedIDLen]byte
+	// RetryAfterMs is the longest wait: the time left of the source's oldest place, not the
+	// next chance, since a place may free sooner. 0 means the source gave no figure.
 	RetryAfterMs uint32
 }
 

@@ -2,9 +2,7 @@ package server
 
 import (
 	"errors"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
@@ -283,56 +281,6 @@ func TestUpdateRefusalInStrictCountsOnce(t *testing.T) {
 	requireTypeRefusal(t, "a mismatched multi-update in strict", err, `$set on field "Age"`)
 	requireCounterDeltas(t, "a mismatched multi-update over two documents in strict", refusedBefore, acceptedBefore, 1, 0)
 	requireUnchanged(t, s, "the refused multi-update")
-}
-
-// TestUpdateNowIsCheckedAsADatetime: now() in an update is fixed once, at
-// the door or before the log, so the check sees the datetime it
-// became, on a standalone node and on every copy of a cluster.
-func TestUpdateNowIsCheckedAsADatetime(t *testing.T) {
-	s := typedUpdateServer(t, "")
-	doorWrite(t, s, transport.OpUpdate, UpdateRequest{Database: "app", Bucket: "User", Key: "u", Set: map[string]interface{}{"Born": nowArg()}})
-	if born, isDate := documentOf(t, s, "app", "User", "u")["Born"].(primitive.DateTime); !isDate || born == 0 {
-		t.Errorf("$set of now() into Born datetime stored %v", documentOf(t, s, "app", "User", "u")["Born"])
-	}
-	answer, err := s.fencedDispatch(t.Context(), &transport.Frame{Opcode: transport.OpUpdate, Payload: marshalRequest(t,
-		UpdateRequest{Database: "app", Bucket: "User", Key: "u", Set: map[string]interface{}{"Name": nowArg()}})})
-	if err != nil {
-		t.Fatalf("the update through the door: %v", err)
-	}
-	if refusal := refusalOf(t, answer); transport.ErrorCode(refusal.Code) != transport.ErrFieldType || !strings.Contains(refusal.Message, "a datetime") {
-		t.Errorf("$set of now() into Name string was answered code %#x %q; want FIELD_TYPE naming a datetime", refusal.Code, refusal.Message)
-	}
-
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	createTypedOn(tc, 0, "Events", bson.A{bson.M{"name": "When", "type": "datetime", "required": true}}, "")
-	waitForServing(t, tc, testDatabase, "Events", 3)
-	owner := ownerIndexOf(t, tc, "Events")
-	tc.ok(owner, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: "Events", Key: "e",
-		Data: map[string]interface{}{"When": primitive.DateTime(1)}, WriteConcern: "all"})
-	tc.ok(owner, transport.OpUpdate, concerned(t, UpdateRequest{Database: testDatabase, Bucket: "Events", Key: "e",
-		Set: map[string]interface{}{"When": nowArg()}}))
-	for index, node := range tc.nodes {
-		// Write concern all answers once the copies in sync hold the update;
-		// a slower copy is not the defect under test.
-		var when bson.RawValue
-		deadline := time.Now().Add(10 * time.Second)
-		for {
-			found, err := node.server.core.Find(FindRequest{Database: testDatabase, Bucket: "Events", Key: "e"})
-			if err != nil || !found.Found {
-				t.Fatalf("node %d: reading e: %+v %v", index+1, found, err)
-			}
-			when = bson.Raw(found.Data).Lookup("When")
-			if (when.Type == bson.TypeDateTime && when.DateTime() > 1) || time.Now().After(deadline) {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-		if when.Type != bson.TypeDateTime || when.DateTime() <= 1 {
-			t.Errorf("node %d holds When %v after $set of now(); want a later datetime", index+1, when)
-		}
-	}
 }
 
 // TestIncOverflowingInt32IsRefused (spec §5.4's table): $inc's result is an

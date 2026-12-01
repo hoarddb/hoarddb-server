@@ -29,6 +29,13 @@ func seedRow(state cluster.ClusterState, node string, dbID int64) []byte {
 	return make([]byte, 1024)
 }
 
+// seedBody is a SEEDED or RETIRE body for node, stamped with the incarnation the committed row
+// of node holds in state, as the reporter stamps it.
+func seedBody(state cluster.ClusterState, node string, dbID int64, bits []byte) []byte {
+	member, _ := memberOf(state, node)
+	return cluster.SeedBitmapBody(node, member.Incarnation, dbID, bits)
+}
+
 // seedRowHas reports whether the row holds every named slot.
 func seedRowHas(state cluster.ClusterState, node string, dbID int64, slots ...int) bool {
 	bits := seedRow(state, node, dbID)
@@ -50,7 +57,7 @@ func TestARelayedSeededForAnotherNodeIsDenied(t *testing.T) {
 	leader, followers := relayLeaderAndFollowers(t, c)
 	before := c.AwaitConverged(5 * time.Second)
 	db := before.Databases[0]
-	body := cluster.SeedBitmapBody(followers[1], db.ID, seedBits(7))
+	body := seedBody(before, followers[1], db.ID, seedBits(7))
 	answer := relayCall(t, c, followers[0], leader, transport.ChannelControl, relayMessage(t, 60, cluster.CommandSeeded, body))
 	relayRefused(t, "a SEEDED naming another member", answer, cluster.CodePermissionDenied)
 	if after := c.AwaitConverged(5 * time.Second); after.StateSeq != before.StateSeq {
@@ -79,7 +86,7 @@ func TestAJoinerMayRelayItsBits(t *testing.T) {
 		t.Fatalf("creating the database the report names: %v", err)
 	}
 	c.AwaitConverged(10 * time.Second)
-	body := cluster.SeedBitmapBody(joiner, int64(id), seedBits(9))
+	body := seedBody(c.AwaitConverged(10*time.Second), joiner, int64(id), seedBits(9))
 	answer := relayCall(t, c, joiner, leader, transport.ChannelControl, relayMessage(t, 61, cluster.CommandSeeded, body))
 	if answer.Status != transport.RelayApplied {
 		t.Fatalf("a joining member's own SEEDED answered %+v, want APPLIED", answer)
@@ -107,7 +114,7 @@ func TestAWitnessMayNotRelayBits(t *testing.T) {
 		t.Fatalf("creating the database the report names: %v", err)
 	}
 	converged := c.AwaitConverged(10 * time.Second)
-	body := cluster.SeedBitmapBody(witness, int64(id), seedBits(11))
+	body := seedBody(converged, witness, int64(id), seedBits(11))
 	answer := relayCall(t, c, witness, leader, transport.ChannelControl, relayMessage(t, 62, cluster.CommandSeeded, body))
 	relayRefused(t, "a witness's own SEEDED", answer, cluster.CodePermissionDenied)
 	if after := c.AwaitConverged(5 * time.Second); after.StateSeq != converged.StateSeq {
@@ -124,7 +131,7 @@ func TestARelayedSeededIsAnsweredFromTheLedgerOnRetry(t *testing.T) {
 	leader, followers := relayLeaderAndFollowers(t, c)
 	before := c.AwaitConverged(5 * time.Second)
 	db := before.Databases[0]
-	msg := relayMessage(t, 63, cluster.CommandSeeded, cluster.SeedBitmapBody(followers[0], db.ID, seedBits(13)))
+	msg := relayMessage(t, 63, cluster.CommandSeeded, seedBody(before, followers[0], db.ID, seedBits(13)))
 	first := relayCall(t, c, followers[0], leader, transport.ChannelControl, msg)
 	if first.Status != transport.RelayApplied {
 		t.Fatalf("the first SEEDED answered %+v, want APPLIED", first)
@@ -152,7 +159,7 @@ func TestANonLeaderIsAnsweredNotLeaderOnce(t *testing.T) {
 	leader, followers := relayLeaderAndFollowers(t, c)
 	before := c.AwaitConverged(5 * time.Second)
 	db := before.Databases[0]
-	body := cluster.SeedBitmapBody(followers[0], db.ID, seedBits(15))
+	body := seedBody(before, followers[0], db.ID, seedBits(15))
 	answer := relayCall(t, c, followers[0], followers[1], transport.ChannelControl, relayMessage(t, 64, cluster.CommandSeeded, body))
 	if answer.Status != transport.RelayNotLeader || answer.Leader != leader {
 		t.Fatalf("a follower answered a SEEDED with %+v, want NOT_LEADER naming %s", answer, leader)

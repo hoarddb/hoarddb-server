@@ -18,6 +18,7 @@ func TestMemberStateBytesAreFrozen(t *testing.T) {
 		{MemberDown, 3, "down"},
 		{MemberLeaving, 4, "leaving"},
 		{MemberDead, 5, "dead"},
+		{MemberRemoved, 6, "removed"},
 	}
 	for _, row := range frozen {
 		if byte(row.state) != row.b {
@@ -33,9 +34,9 @@ func TestMemberStateBytesAreFrozen(t *testing.T) {
 	}
 }
 
-// TestSixthMemberStateIsRefused: any byte outside 1..5 is INVALID_ARGUMENT.
-func TestSixthMemberStateIsRefused(t *testing.T) {
-	for _, b := range []byte{0, 6, 7, 255} {
+// TestSeventhMemberStateIsRefused: any byte outside 1..6 is INVALID_ARGUMENT.
+func TestSeventhMemberStateIsRefused(t *testing.T) {
+	for _, b := range []byte{0, 7, 8, 255} {
 		_, err := DecodeMemberState(b)
 		var coded *Error
 		if !errors.As(err, &coded) || coded.Code != CodeInvalidArgument {

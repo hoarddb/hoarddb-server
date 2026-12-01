@@ -14,7 +14,9 @@ import (
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/harness"
+	"github.com/hoarddb/hoarddb-server/cluster/machine"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
+	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // BUG-0834: a joiner that pulled its pairs while the database was empty, and was activated
@@ -226,6 +228,44 @@ func TestAJoinerThatBecomesASecondCopyOfAnUnmovedPairIsCaughtUpWithoutANewWrite(
 		t.Fatalf("the joiner reached %s, but %d of the %d acknowledged pushes are not held exactly once", pos, notOnce, len(w.acked))
 	}
 	t.Logf("the joiner reached %s %.1fs after the activation, holding each acknowledged push once", pos, time.Since(start).Seconds())
+}
+
+// TestAGainedCopyTheOwnerCannotReachCatchesItselfUp (BUG-0972 part B): the owner's dials to the
+// joiner on the data channel are refused from before the activation, so no tail frame and no
+// write can reach the joiner's copy. The joiner's own dials (its catch-up, its position queries
+// and its acks) still go through. After the activation, with no further write, the joiner must
+// bring its copy to the owner's position by itself, from the reconcile pass's SlotCatchUp, hold
+// each push once, and the retired copy's record must then leave.
+// [BREAK: seedSink.Do drops SlotCatchUp again]
+func TestAGainedCopyTheOwnerCannotReachCatchesItselfUp(t *testing.T) {
+	w := bug0834SetupWith(t, harness.Options{NoDetection: true, WCTimeout: 5 * time.Second}, func(w *bug0834World) {
+		w.c.DropChannel(w.owner, w.joiner, transport.ChannelData, 1<<20)
+		t.Cleanup(func() { w.c.DropChannel(w.owner, w.joiner, transport.ChannelData, 0) })
+	})
+	start := time.Now()
+	var pos cluster.Position
+	var notOnce int
+	w.c.AwaitWhileSeedingMoves(fmt.Sprintf("the joiner %s to reach the owner %s's %s on slot %d with the owner's dials refused", w.joiner, w.owner, w.ownerPos, w.slot),
+		60*time.Second, 120*time.Second, func() bool {
+			got, entries, err := w.c.Node(w.joiner).PairDump(w.slot, w.dbID)
+			if err != nil || got.Less(w.ownerPos) {
+				pos = got
+				return false
+			}
+			var joined []byte
+			for _, entry := range entries {
+				joined = append(joined, entry.Value...)
+			}
+			pos, notOnce = got, w.heldOnce(joined)
+			return true
+		})
+	if notOnce != 0 {
+		t.Fatalf("the joiner reached %s, but %d of the %d acknowledged pushes are not held exactly once", pos, notOnce, len(w.acked))
+	}
+	t.Logf("the joiner reached %s %.1fs after the activation with no frame from the owner", pos, time.Since(start).Seconds())
+	w.c.AwaitWhileSeedingMoves(fmt.Sprintf("the retired copy %s of slot %d to leave", w.oldCopy, w.slot), 60*time.Second, 120*time.Second, func() bool {
+		return w.c.Node(w.oldCopy).SlotRecordState(w.slot, w.dbID) == machine.SlotAbsent
+	})
 }
 
 // TestAnOwnerKilledAfterAJoinersActivationKeepsEveryAcknowledgedPush (BUG-0834, the failover

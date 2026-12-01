@@ -357,8 +357,12 @@ func TestAnActivationDecidedOnAnOlderStateIsRefusedWhateverMoved(t *testing.T) {
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
 
 	seq := leader.State().StateSeq
-	if err := leader.AlterDatabaseRF(proofCtx(t), proofDB, 3); err != nil {
-		t.Fatalf("raising the copy count: %v", err)
+	// Any committed command moves state_seq. An RF change also moves copy sets without moving the
+	// epoch, but the state machine refuses a raise while the joiner holds pairs, and a lowering always,
+	// so the RF-specific case is proved at the state-machine level (cluster/alterrf_test.go) and here
+	// a setting stands for it.
+	if err := leader.SetSetting(proofCtx(t), "probe_interval_ms", 1000); err != nil {
+		t.Fatalf("committing a command: %v", err)
 	}
 	if err := leader.ActivateAtStateSeq(proofCtx(t), added, seq); !t3MovedRefusal(err) {
 		t.Fatalf("an activation decided before an RF change got %v, want STATE_MOVED", err)

@@ -8,6 +8,13 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
+// seedBodyOf is a SEEDED or RETIRE body of reconDB for node, stamped with the incarnation of
+// node's committed row, as the reporter stamps it.
+func seedBodyOf(st cluster.ClusterState, node string, bits []byte) []byte {
+	row, _ := reconcileMember(st, node)
+	return cluster.SeedBitmapBody(node, row.Incarnation, int64(reconDB), bits)
+}
+
 // withBitsOf ORs node's committed SEEDED bits for the given slots of reconDB into the
 // state, in one command, the way the reporter's CommandSeeded does.
 func withBitsOf(t *testing.T, st *cluster.ClusterState, node string, slots ...int) {
@@ -16,7 +23,7 @@ func withBitsOf(t *testing.T, st *cluster.ClusterState, node string, slots ...in
 	for _, slot := range slots {
 		bits[slot/8] |= 1 << (slot % 8)
 	}
-	apply(t, st, cluster.CommandSeeded, bsonDoc(bsonStr("node", node), bsonI64("db_id", int64(reconDB)), bsonBin("bits", bits)))
+	apply(t, st, cluster.CommandSeeded, seedBodyOf(*st, node, bits))
 }
 
 // withBitOf sets node's committed SEEDED bit for one slot of reconDB.
@@ -31,7 +38,7 @@ func clearBitOf(t *testing.T, st *cluster.ClusterState, node string, slot int) {
 	t.Helper()
 	bits := make([]byte, machine.BitmapBytes)
 	bits[slot/8] |= 1 << (slot % 8)
-	apply(t, st, cluster.CommandRetire, bsonDoc(bsonStr("node", node), bsonI64("db_id", int64(reconDB)), bsonBin("bits", bits)))
+	apply(t, st, cluster.CommandRetire, seedBodyOf(*st, node, bits))
 }
 
 // placingSlots lists the slots of reconDB where node is a copy in its placing set (a

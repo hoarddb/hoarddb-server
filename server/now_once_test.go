@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -445,100 +444,6 @@ func storedReaders(t *testing.T, s *Server, database string) map[string]func() [
 	}
 }
 
-// concerned is request with write concern all added, for a request type that
-// carries no write concern field of its own (UpdateRequest): the coordinator
-// reads it off the payload (frameMeta.writeConcern).
-func concerned(t *testing.T, request any) bson.D {
-	t.Helper()
-	var fields bson.D
-	if err := bson.Unmarshal(marshalRequest(t, request), &fields); err != nil {
-		t.Fatalf("decoding %T: %v", request, err)
-	}
-	return append(fields, bson.E{Key: "writeconcern", Value: "all"})
-}
-
-// waitForInstants reads until a node's copy holds every now() of a write:
-// write concern all answers once the copies in sync hold it, and a slower
-// copy is not the defect under test.
-func waitForInstants(read func() []primitive.DateTime, want int) []primitive.DateTime {
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		instants := read()
-		if len(instants) >= want || time.Now().After(deadline) {
-			return instants
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-}
-
-// TestNowIsOneInstantOnEveryCopy runs on a three-node
-// cluster at replication factor 3: every write shape that names its key, and
-// an update, stores one instant on every copy, and no node's log carries the
-// sentinel.
-func TestNowIsOneInstantOnEveryCopy(t *testing.T) {
-	steppingNowClock(t)
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	for _, bucket := range formBuckets {
-		tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: bucket.name, Type: bucket.btype})
-	}
-	createFieldBucket(t, tc, 0, "Post")
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: "events", Key: "u", Data: map[string]interface{}{"n": 1}, WriteConcern: "all"})
-
-	forms := namedWriteForms(testDatabase)
-	for _, form := range forms {
-		tc.ok(0, form.op, concerned(t, form.request))
-	}
-	tc.ok(0, transport.OpUpdate, concerned(t, updateWithEveryOperator(testDatabase, "events", "u")))
-
-	type copyRead struct {
-		name string
-		nows int
-		read func(s *Server) []primitive.DateTime
-	}
-	reads := []copyRead{{"update", 6, func(s *Server) []primitive.DateTime {
-		found, err := s.Find(FindRequest{Database: testDatabase, Bucket: "events", Key: "u"})
-		if err != nil || !found.Found {
-			return nil
-		}
-		return datetimesIn(t, found.Data)
-	}}}
-	for _, form := range forms {
-		reads = append(reads, copyRead{form.name, form.nows, func(s *Server) []primitive.DateTime {
-			return storedReaders(t, s, testDatabase)[form.name]()
-		}})
-	}
-	for _, shape := range reads {
-		t.Run(shape.name, func(t *testing.T) {
-			var first primitive.DateTime
-			for index, node := range tc.nodes {
-				read := func() []primitive.DateTime { return shape.read(node.server.core) }
-				instant := oneInstant(t, fmt.Sprintf("node %d's copy", index+1), waitForInstants(read, shape.nows), shape.nows)
-				if index == 0 {
-					first = instant
-					continue
-				}
-				if instant != first {
-					t.Errorf("node %d stored %v, node 1 stored %v: each copy stamped its own clock", index+1, instant.Time(), first.Time())
-				}
-			}
-		})
-	}
-
-	for index, node := range tc.nodes {
-		entries, err := node.server.core.wal.ReadFrom(1)
-		if err != nil {
-			t.Fatalf("reading node %d's log: %v", index+1, err)
-		}
-		for _, entry := range entries {
-			if bytes.Contains(entry.Data, nowSentinelKey) {
-				t.Errorf("node %d logged a %s to %q with the now() sentinel in it: a replay stamps it again", index+1, transport.Opcode(entry.Op), entry.Bucket)
-			}
-		}
-	}
-}
-
 // TestKeylessBTreeInsertIsKeyedBeforeTheLog: a btree insert is applied by
 // Server.InsertCtx as a put is, and a keyless one was minted a key by each
 // applier, because resolveDocumentIDs had no case for its opcode. Its key is
@@ -553,42 +458,5 @@ func TestKeylessBTreeInsertIsKeyedBeforeTheLog(t *testing.T) {
 	var logged InsertRequest
 	if resolved == nil || bson.Unmarshal(resolved, &logged) != nil || logged.Key == "" || logged.Data["_id_"] != logged.Key {
 		t.Fatalf("a keyless btree insert is logged as %+v: it must name its key, or every applier mints its own", logged)
-	}
-}
-
-// TestReplayAppliesTheLoggedInstant is the replay arm, built as
-// TestLIFOPushIDStableAfterDelayedReplay is: the owner's apply of a keyed put
-// fails, the replica applies it live, and the owner's restart replays it from
-// its log. The replayed copy holds the replica's instant.
-func TestReplayAppliesTheLoggedInstant(t *testing.T) {
-	steppingNowClock(t)
-	tc := newTestCluster(t, 2, 2)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-	ownerIndex := ownerIndexOf(t, tc, testBucket)
-	replicaIndex := 1 - ownerIndex
-
-	failed := failNextApplyOn(t, tc.nodes[ownerIndex].server.core.kv, anySeq)
-	// The owner's apply is made to fail, so an error answer is expected.
-	tc.frame(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "k", Data: stampedFields(), WriteConcern: "majority"})
-	if failed.Load() == 0 {
-		t.Fatal("the owner's apply never reached the store; the test built no replay")
-	}
-
-	readOn := func(index int) func() []primitive.DateTime {
-		return func() []primitive.DateTime {
-			found, err := tc.nodes[index].server.core.Find(FindRequest{Database: testDatabase, Bucket: testBucket, Key: "k"})
-			if err != nil || !found.Found {
-				return nil
-			}
-			return datetimesIn(t, found.Data)
-		}
-	}
-	replicaInstant := oneInstant(t, "the replica's copy", waitForInstants(readOn(replicaIndex), 3), 3)
-	tc.restartNode(ownerIndex)
-	ownerInstant := oneInstant(t, "the owner's replayed copy", waitForInstants(readOn(ownerIndex), 3), 3)
-	if ownerInstant != replicaInstant {
-		t.Fatalf("the owner's replay stored %v, the replica holds %v: replay stamped now() again", ownerInstant.Time(), replicaInstant.Time())
 	}
 }

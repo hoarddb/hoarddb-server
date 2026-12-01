@@ -203,7 +203,7 @@ func TestOpcodecRefusesFieldsAClassDoesNotUse(t *testing.T) {
 		"until on claim":    opcodecHeader(Op{Class: OpClaim, Fields: []FieldOp{{FieldID: 1}}, Until: 1}),
 		"value on ack":      opcodecHeader(Op{Class: OpAck, Fields: []FieldOp{{FieldID: 1, Value: []byte{1}}}}),
 		"two fields on ack": opcodecHeader(Op{Class: OpAck, Fields: []FieldOp{{FieldID: 1}, {FieldID: 2}}}),
-		"bad verb":          opcodecHeader(Op{Class: OpStoreVerb, Fields: []FieldOp{{FieldID: 1, Verb: VerbInc + 1}}}),
+		"bad verb":          opcodecHeader(Op{Class: OpStoreVerb, Fields: []FieldOp{{FieldID: 1, Verb: VerbPutMany + 1}}}),
 		"bad opcode":        opcodecHeader(Op{Class: OpUpdate, Fields: []FieldOp{{FieldID: 1, OpCode: 0x0A}}}),
 		"empty id":          opcodecHeader(Op{Class: OpInsert}),
 		"empty encID":       {Class: OpDelete},

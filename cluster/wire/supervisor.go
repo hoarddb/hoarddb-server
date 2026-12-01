@@ -2,7 +2,9 @@ package wire
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
@@ -22,6 +24,19 @@ import (
 type supervisor struct {
 	n     *Node
 	clock bootclock.Clock
+	// retrying is set while a promotion retry runs (spawnPromotionRetry).
+	retrying atomic.Bool
+	// repairing is set while the reverse-index repair runs (requestReverseRepair); repairAgain asks it
+	// for another pass.
+	repairing, repairAgain atomic.Bool
+	// repairFn replaces the repair pass in a test; nil runs Node.repairReverseIndex.
+	repairFn func(context.Context)
+	// beforeRepairExit runs in the repair worker after its last look at repairAgain and before it
+	// clears repairing; a test makes a request there. Nil in production.
+	beforeRepairExit func()
+	// ensureJobs feeds the one worker of ensureReverseForCatchUp; ensureFn replaces its work in a test.
+	ensureJobs chan ensureJob
+	ensureFn   func(context.Context, ensureJob)
 
 	mu      sync.Mutex
 	det     machine.DetectorState
@@ -55,7 +70,7 @@ type supervisor struct {
 }
 
 func newSupervisor(n *Node) *supervisor {
-	return &supervisor{n: n, clock: bootclock.New(), probing: map[string]bool{}, reachable: map[string]bool{}, downSeen: map[string]bool{}, unsent: map[string]bool{}, reporting: map[string]bool{}, seenSeq: -1,
+	return &supervisor{n: n, ensureJobs: make(chan ensureJob, ensureQueueDepth), clock: bootclock.New(), probing: map[string]bool{}, reachable: map[string]bool{}, downSeen: map[string]bool{}, unsent: map[string]bool{}, reporting: map[string]bool{}, seenSeq: -1,
 		ledger: newFailureLedger(), proposed: map[string]bool{}}
 }
 
@@ -74,6 +89,7 @@ func (s *supervisor) run(ctx context.Context) {
 	renew := s.n.newRenewer()
 	s.spawn(ctx, renew.freeze.runTimer)
 	s.spawn(ctx, renew.run)
+	s.spawn(ctx, s.runEnsureWorker)
 	for {
 		s.step(ctx)
 		select {
@@ -129,6 +145,7 @@ func (s *supervisor) step(ctx context.Context) {
 	if _, err := n.raft.ReconcileVoters(); err != nil && ctx.Err() == nil {
 		n.cl.report(err)
 	}
+	s.spawnPromotionRetry(ctx)
 	n.askActivation(ctx)
 	s.mu.Lock()
 	members := len(s.state.Members)
@@ -137,6 +154,7 @@ func (s *supervisor) step(ctx context.Context) {
 		s.detect(ctx)
 		s.resendReports(ctx)
 		n.cl.repl.Retry()
+		n.cl.catchUps.Step()
 		if returned := s.copyReturned(); !s.tailsShipped || returned {
 			// What a restarted owner had sent to its copies is gone: ship the owned tails once the
 			// committed state is settled, and again when a member becomes active: a copy committed
@@ -168,7 +186,13 @@ func (s *supervisor) onState(state cluster.ClusterState) {
 	n.cl.leaseCfg.Store(&cfg)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	before := s.state
 	s.state, s.seenSeq = state, state.StateSeq
+	// The trigger is in memory: a node that starts inside a replace sees it only as joining, so
+	// its first state starts the repair too.
+	if reverseRepairWanted(before, state) {
+		s.requestReverseRepair()
+	}
 	s.ledger.noteState(state)
 	s.ledger.forgetDown(state)
 	det := machine.DetectorConfig{
@@ -177,7 +201,7 @@ func (s *supervisor) onState(state cluster.ClusterState) {
 		Failover: time.Duration(state.Settings.FailoverMs) * time.Millisecond, Dead: time.Duration(state.Settings.DeadMs) * time.Millisecond,
 	}
 	for _, m := range state.Members {
-		if m.State == cluster.MemberDead || m.State == cluster.MemberJoining {
+		if m.State == cluster.MemberDead || m.State == cluster.MemberRemoved || m.State == cluster.MemberJoining {
 			continue
 		}
 		det.MemberIDs = append(det.MemberIDs, m.ID)
@@ -196,6 +220,13 @@ func (s *supervisor) onState(state cluster.ClusterState) {
 		seen[m.ID] = true
 		if !s.downSeen[m.ID] {
 			s.det.Apply(machine.DownApplied{Subject: m.ID, At: s.ledger.noteDown(m.ID, now)}, s.cfg)
+		}
+	}
+	for id := range s.downSeen {
+		if !seen[id] {
+			// The row this node's stage-2 timer was started for is gone; a leader holding it
+			// would commit the member's next incarnation (joining after a replace) dead.
+			s.det.Apply(machine.DownCleared{Subject: id}, s.cfg)
 		}
 	}
 	if wentActive(s.downSeen, state) {
@@ -435,7 +466,19 @@ func (s *supervisor) proposeState(ctx context.Context, subject, state string) {
 	if ctx.Err() != nil || !s.n.raft.IsLeader() {
 		return
 	}
-	if err := s.n.setMemberState(ctx, subject, state); err != nil && ctx.Err() == nil {
+	var err error
+	if state == "dead" {
+		// Stamped from the down row in one read, so apply refuses it once the row moved on
+		// (a replace made it joining): BUG-0936.
+		_, err = s.n.setMemberDead(ctx, subject)
+	} else {
+		err = s.n.setMemberState(ctx, subject, state)
+	}
+	var refused *cluster.Error
+	if errors.As(err, &refused) && refused.Code == cluster.CodeConflict && state == "dead" {
+		return // the row moved on after the timer fired; there is no down run left to end
+	}
+	if err != nil && ctx.Err() == nil {
 		if state == "dead" {
 			// The detector proposes dead once and forgets the timer: put it back, or the
 			// member is never declared dead (membership section 5, U27).
@@ -505,7 +548,23 @@ func (s *supervisor) probe(ctx context.Context, subject string, cfg machine.Dete
 		// The member is back: whatever was queued for it while it was away goes now.
 		s.n.cl.repl.Resync(subject)
 	}
+	if !result.Answered && s.n.raft.IsLeader() && ctx.Err() == nil {
+		s.n.pushLedgerTo(ctx, subject)
+	}
 	if ctx.Err() == nil {
 		s.perform(ctx, act, current)
 	}
+}
+
+// spawnPromotionRetry runs the leader's promotion retry on a goroutine of its own, never two at once:
+// AddVoter and the barrier before it can take seconds on a slow disk, which must not stall the step's
+// failure detection. The goroutine ends with the node's context.
+func (s *supervisor) spawnPromotionRetry(ctx context.Context) {
+	if !s.n.raft.IsLeader() || !s.retrying.CompareAndSwap(false, true) {
+		return
+	}
+	s.spawn(ctx, func(ctx context.Context) {
+		defer s.retrying.Store(false)
+		s.n.retryJoinerPromotions(ctx)
+	})
 }

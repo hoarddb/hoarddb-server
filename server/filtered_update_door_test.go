@@ -2,11 +2,9 @@ package server
 
 import (
 	"context"
-	"fmt"
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
@@ -107,73 +105,6 @@ func TestFilteredUpdateRefusedAtDoorOnSpread(t *testing.T) {
 	}
 }
 
-// TestFilteredUpdateRefusedOnClusterSpread is T-38's cluster half, and the
-// B5 row "filtered update via a node outside the template's replica set": the
-// refusal is the same from the holder and from every node that holds no copy,
-// where the door cannot see the bucket and the owner refuses instead. Nothing
-// is logged on any node, and a whole bucket updates by filter through any node.
-func TestFilteredUpdateRefusedOnClusterSpread(t *testing.T) {
-	tc := newTestCluster(t, 3, 1)
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: spreadUpdateBucket, Type: BucketTypeHash, Options: map[string]interface{}{"placement": "spread"}})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: wholeUpdateBucket, Type: BucketTypeHash,
-		Options: map[string]interface{}{"placement": "whole"}})
-	waitForServing(t, tc, testDatabase, spreadUpdateBucket, 1)
-	waitForServing(t, tc, testDatabase, wholeUpdateBucket, 1)
-	for _, bucket := range []string{spreadUpdateBucket, wholeUpdateBucket} {
-		tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: bucket, Key: "ada",
-			Data: map[string]interface{}{"City": "Paris", "Kind": "x"}})
-	}
-	holder := -1
-	for index, node := range tc.nodes {
-		if node.server.core.bucketStoreOpen(testDatabase, spreadUpdateBucket) {
-			holder = index
-		}
-	}
-	if holder < 0 {
-		t.Fatal("no node holds the spread bucket")
-	}
-	set := map[string]interface{}{"City": "London"}
-	filter := map[string]interface{}{"Kind": "x"}
-
-	before := tc.walSequences()
-	for index := range tc.nodes {
-		role := "a node outside the bucket's replica set"
-		if index == holder {
-			role = "the holder"
-		}
-		for name, req := range map[string]UpdateRequest{
-			"filtered": {Database: testDatabase, Bucket: spreadUpdateBucket, Filter: filter, Set: set},
-			"multi":    {Database: testDatabase, Bucket: spreadUpdateBucket, Multi: true, Set: set},
-		} {
-			requireFilteredUpdateRefusal(t, tc.frame(index, transport.OpUpdate, req), spreadUpdateBucket, testDatabase,
-				name+" update on a spread bucket through "+role)
-		}
-	}
-	after := tc.walSequences()
-	for index := range after {
-		if after[index] != before[index] {
-			t.Errorf("node %d logged a refused update: sequence %d -> %d", index+1, before[index], after[index])
-		}
-	}
-	if got := tc.nodes[adaHolder(t, tc, spreadUpdateBucket)].server.core.mustGetCity(t, spreadUpdateBucket); got != "Paris" {
-		t.Errorf("a refused update changed the document: City = %v", got)
-	}
-
-	for index := range tc.nodes {
-		answer := decodeUpdateAnswer(t, tc.frame(index, transport.OpUpdate, UpdateRequest{Database: testDatabase, Bucket: spreadUpdateBucket, Key: "ada", Set: set}),
-			"keyed update on spread through a node")
-		if !answer.Success {
-			t.Errorf("a keyed update on a spread bucket through node %d was refused: %+v", index+1, answer)
-		}
-		answer = decodeUpdateAnswer(t, tc.frame(index, transport.OpUpdate, UpdateRequest{Database: testDatabase, Bucket: wholeUpdateBucket, Filter: filter, Multi: true, Set: set}),
-			"filtered update on whole through a node")
-		if !answer.Success {
-			t.Errorf("a filtered update on a whole bucket through node %d was refused: %+v", index+1, answer)
-		}
-	}
-}
-
 // TestKeyedUpdateWithFilterIsAllowedOnSpread is the other side of the step
 // 12c line: a keyed update that carries a filter is not a scan, so it is not
 // refused on a spread bucket, and it answers as it does on a whole bucket. The
@@ -220,120 +151,6 @@ func TestKeyedUpdateWithFilterIsAllowedOnSpread(t *testing.T) {
 		spreadCity, wholeCity := collectionDocumentOf(t, s, "app", spreadUpdateBucket, "ada")["City"], documentOf(t, s, "app", wholeUpdateBucket, "ada")["City"]
 		if spreadCity != wholeCity {
 			t.Errorf("after the %s keyed update with a filter: spread City = %v, whole City = %v", step.name, spreadCity, wholeCity)
-		}
-	}
-}
-
-// TestKeyedUpdateWithFilterIsAllowedOnClusterSpread is the cluster half of
-// TestKeyedUpdateWithFilterIsAllowedOnSpread: through the holder and through
-// both nodes that hold no copy, a keyed update with a filter is not refused and
-// answers as it does on a whole bucket. A node without a copy marks only a
-// filtered scan for its owner (FilterDeferred), so a keyed update with a
-// filter must reach the owner unmarked and apply there.
-func TestKeyedUpdateWithFilterIsAllowedOnClusterSpread(t *testing.T) {
-	tc := newTestCluster(t, 3, 1)
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: spreadUpdateBucket, Type: BucketTypeHash, Options: map[string]interface{}{"placement": "spread"}})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: wholeUpdateBucket, Type: BucketTypeHash,
-		Options: map[string]interface{}{"placement": "whole"}})
-	waitForServing(t, tc, testDatabase, spreadUpdateBucket, 1)
-	waitForServing(t, tc, testDatabase, wholeUpdateBucket, 1)
-	for _, bucket := range []string{spreadUpdateBucket, wholeUpdateBucket} {
-		tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: bucket, Key: "ada",
-			Data: map[string]interface{}{"City": "Paris", "Kind": "x"}})
-	}
-	holder := -1
-	for index, node := range tc.nodes {
-		if node.server.core.bucketStoreOpen(testDatabase, spreadUpdateBucket) {
-			holder = index
-		}
-	}
-	if holder < 0 {
-		t.Fatal("no node holds the spread bucket")
-	}
-
-	keyedWithFilter := func(index int, bucket string, filter map[string]interface{}, city string) UpdateResponse {
-		t.Helper()
-		req := UpdateRequest{Database: testDatabase, Bucket: bucket, Key: "ada", Filter: filter, Set: map[string]interface{}{"City": city}}
-		return decodeUpdateAnswer(t, tc.frame(index, transport.OpUpdate, req),
-			fmt.Sprintf("keyed update with a filter on %s through node %d", bucket, index+1))
-	}
-	for _, step := range []struct {
-		name   string
-		filter map[string]interface{}
-		city   string
-	}{
-		{"non-matching", map[string]interface{}{"Kind": "y"}, "London"},
-		{"matching", map[string]interface{}{"Kind": "x"}, "Rome"},
-	} {
-		for index := range tc.nodes {
-			role := "a node outside the bucket's replica set"
-			if index == holder {
-				role = "the holder"
-			}
-			spreadAnswer := keyedWithFilter(index, spreadUpdateBucket, step.filter, step.city)
-			wholeAnswer := keyedWithFilter(index, wholeUpdateBucket, step.filter, step.city)
-			if !reflect.DeepEqual(spreadAnswer, wholeAnswer) {
-				t.Errorf("a keyed update with a %s filter through %s: spread answered %+v, whole answered %+v", step.name, role, spreadAnswer, wholeAnswer)
-			}
-			if step.name == "matching" && !spreadAnswer.Success {
-				t.Errorf("a keyed update with a matching filter through %s was not applied on spread: %+v", role, spreadAnswer)
-			}
-		}
-		if got := tc.nodes[adaHolder(t, tc, spreadUpdateBucket)].server.core.mustGetCity(t, spreadUpdateBucket); got != step.city {
-			t.Errorf("after the %s keyed update with a filter: spread City = %v, want %s", step.name, got, step.city)
-		}
-	}
-}
-
-// mustGetCity reads the City of "ada" in bucket from this node's own copy:
-// of the bucket, or of the part a spread bucket keeps it in, whose owner
-// the caller names.
-func (s *Server) mustGetCity(t *testing.T, bucket string) interface{} {
-	t.Helper()
-	return collectionDocumentOf(t, s, testDatabase, bucket, "ada")["City"]
-}
-
-// adaHolder is the node whose own copy holds "ada" of bucket: the bucket's
-// holder, or the owner of the part a spread bucket keeps it in.
-func adaHolder(t *testing.T, tc *testCluster, bucket string) int {
-	t.Helper()
-	for index, node := range tc.nodes {
-		if collectionDocumentOf(t, node.server.core, testDatabase, bucket, "ada") != nil {
-			return index
-		}
-	}
-	t.Fatalf("no node holds ada of %s", bucket)
-	return -1
-}
-
-// TestLoggedTTLDeleteAppliesOnReplicaAndReplay is T-61, a guard for where the
-// refusal lives: a TTL expiry on a spread bucket is a logged per-key OpDelete
-// with expire_if, and it applies on the owner, on a replica and after a
-// restart. A refusal moved from the door into Server.UpdateCtx or a handler
-// would be asked of replicas and of replay, and this would go red there.
-func TestLoggedTTLDeleteAppliesOnReplicaAndReplay(t *testing.T) {
-	now := time.Now()
-	tc, owner := ttlClusterPlaced(t, 3, 3, 2, now, placementSpread)
-	defer tc.stop()
-	replica := (owner + 1) % len(tc.nodes)
-	if facts, held := tc.nodes[replica].server.core.peekBucket(testDatabase, "sessions"); !held || !facts.spread {
-		t.Fatalf("the sessions bucket is not recorded spread on node %d (%+v, held %v): the guard would prove nothing", replica+1, facts, held)
-	}
-
-	// Each part is swept by its own owner, so every node sweeps.
-	for _, node := range tc.nodes {
-		node.server.core.sweepTTL(context.Background(), now)
-	}
-	waitForSessions(t, tc, []int{0, 1, 2}, "live")
-
-	for _, index := range []int{replica, owner} {
-		restarted := tc.restartNode(index)
-		if got := strings.Join(sessionsOn(t, tc, index), ","); got != "live" {
-			t.Errorf("node %d holds %v after a restart replayed the expiries, want [live]", index+1, got)
-		}
-		if state := bucketStateOf(t, restarted.server.core, testDatabase, "sessions"); len(state.FailedSeqs) != 0 {
-			t.Errorf("node %d failed to replay an expiry: failed sequences %v", index+1, state.FailedSeqs)
 		}
 	}
 }

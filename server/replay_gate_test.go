@@ -17,6 +17,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
+	"github.com/hoarddb/hoarddb-server/cluster/trusttest"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/transport"
@@ -51,7 +52,7 @@ func divergedRingDirectory(t *testing.T, dataDir, nodeID string) {
 		t.Fatal(err)
 	}
 	raft, err := cluster.OpenRaft(cluster.RaftConfig{
-		NodeID: nodeID, Dir: dataDir + "/ring", Listener: listener, DataAddr: listener.Addr().String(),
+		NodeID: nodeID, Dir: dataDir + "/ring", Listener: listener, DataAddr: listener.Addr().String(), NodeKey: trusttest.Key(nodeID),
 		Bootstrap: true, Logger: hclog.NewNullLogger(), Incarnation: time.Now().UnixNano(),
 		HeartbeatTimeout: 100 * time.Millisecond, ElectionTimeout: 100 * time.Millisecond, LeaderLease: 50 * time.Millisecond,
 	})

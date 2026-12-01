@@ -26,7 +26,7 @@ func joinSecondHiding(t *testing.T, leader *Raft, hide func(string) bool) *Raft 
 	second := openOrFail(t, cfg)
 	second.fsm.hideField = hide
 	if _, err := leader.Join(JoinRequest{
-		Member:     Member{ID: "n2", Incarnation: 1, DataAddr: cfg.Listener.Addr().String()},
+		Member:     Member{ID: "n2", PublicKey: trustPublic("n2"), Incarnation: 1, DataAddr: cfg.Listener.Addr().String()},
 		RaftAddr:   cfg.Listener.Addr().String(),
 		PlacingSet: make([]byte, 1024),
 	}); err != nil {
@@ -101,19 +101,25 @@ func TestADivergedNodeElectedLeaderProposesNothingAndNoHealthyNodeExits(t *testi
 		t.Fatal(err)
 	}
 	waitDiverged(t, diverging)
-	// The library gives a transfer a short election-scaled window and answers "leadership
-	// transfer timeout" when a loaded host misses it. The transfer is not what this test checks, so
-	// it is asked again a few times, and a refusal that is not a timeout still fails at once.
-	var transferErr error
-	for attempt := 0; attempt < 5; attempt++ {
-		transferErr = healthy.raft.LeadershipTransferToServer(hraft.ServerID("n2"), hraft.ServerAddress(diverging.cfg.Listener.Addr().String())).Error()
-		if transferErr == nil || !errors.Is(transferErr, hraft.ErrLeadershipTransferInProgress) && !strings.Contains(transferErr.Error(), "timeout") {
-			break
+	// The library answers "leadership transfer timeout" when the hand-over finishes just after its
+	// election-scaled window (the 50 ms of quickRaft, missed on a loaded host or under -race): the
+	// diverged node then wins anyway and the healthy node steps down, so the next ask answers "node
+	// is not the leader". That is the transfer having worked, not failed (BUG-0820). The test asks
+	// again only while the healthy node still leads, treats a timeout, an in-progress transfer and a
+	// lost leadership as "look again", and fails at once on any other refusal. The contract it
+	// asserts is unchanged: the diverged node becomes leader through a real transfer.
+	transferDeadline := time.Now().Add(20 * time.Second)
+	for !diverging.IsLeader() {
+		if time.Now().After(transferDeadline) {
+			t.Fatal("the diverged node was not handed leadership in 20 s")
 		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	if transferErr != nil {
-		t.Fatalf("transfer leadership to the diverged node: %v", transferErr)
+		if healthy.IsLeader() {
+			err := healthy.raft.LeadershipTransferToServer(hraft.ServerID("n2"), hraft.ServerAddress(diverging.cfg.Listener.Addr().String())).Error()
+			if err != nil && !errors.Is(err, hraft.ErrLeadershipTransferInProgress) && !errors.Is(err, hraft.ErrNotLeader) && !strings.Contains(err.Error(), "timeout") {
+				t.Fatalf("transfer leadership to the diverged node: %v", err)
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for !diverging.IsLeader() && time.Now().Before(deadline) {
@@ -122,6 +128,10 @@ func TestADivergedNodeElectedLeaderProposesNothingAndNoHealthyNodeExits(t *testi
 	if !diverging.IsLeader() {
 		t.Fatal("the diverged node was not elected")
 	}
+	// A node that wins an election appends the library's own no-op entry a moment after it reports
+	// itself leader (seen under -race: "log 9 to 10" with no proposal). That entry is not a
+	// proposal, so the baseline is taken once it is in the log; every later append is the node's.
+	waitLeaderNoop(t, diverging)
 	before := lastLogIndex(t, diverging)
 	_, err := diverging.Propose(Command{Version: CommandVersion, Kind: CommandCreateDatabase, BaseSeq: uint64(diverging.State().StateSeq), Body: fsmCreateDatabaseBody("fine", 2, 1)})
 	var refusal *Error
@@ -134,6 +144,22 @@ func TestADivergedNodeElectedLeaderProposesNothingAndNoHealthyNodeExits(t *testi
 	if healthy.IsDiverged() {
 		t.Fatal("a healthy node recorded a divergence")
 	}
+}
+
+// waitLeaderNoop waits until the last entry of r's log is the library's no-op, which a new leader
+// appends to commit its term, so a test can tell that entry from one the node proposed.
+func waitLeaderNoop(t *testing.T, r *Raft) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		last := lastLogIndex(t, r)
+		var entry hraft.Log
+		if err := r.store.GetLog(last, &entry); err == nil && entry.Type == hraft.LogNoop {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("the elected node never appended its leader no-op")
 }
 
 // TestAnyRefusalExceptStateMovedIsATrigger covers the refusals the hide hook and the value

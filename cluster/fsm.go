@@ -1,11 +1,14 @@
 package cluster
 
 import (
+	"bytes"
 	"cmp"
+	"crypto/ed25519"
 	"encoding/binary"
 	"fmt"
 	"slices"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-bson/bson/bsontype"
@@ -394,10 +397,11 @@ func (f *commandFields) nonEmpty(key string) (string, error) {
 	return text, nil
 }
 
-// clone copies every slice but the user table and the request list, so a command that fails half
-// way leaves the original untouched. Users and UserRequests are shared: they are replaced whole by
-// a user applier, which builds new slices and never writes into the shared ones (ring user store
-// spec 4.1, F9), so a non-user command costs nothing per user.
+// clone copies every slice but the user table, the request list and the ledger, so a command that
+// fails half way leaves the original untouched. Users and UserRequests are shared: they are
+// replaced whole by a user applier, which builds new slices and never writes into the shared ones
+// (ring user store spec 4.1, F9), so a non-user command costs nothing per user. The ledger is
+// shared the same way: appendLedger appends to a copy.
 func (s ClusterState) clone() ClusterState {
 	next := s
 	next.Voters = slices.Clone(s.Voters)
@@ -412,8 +416,8 @@ func (s ClusterState) clone() ClusterState {
 
 // ringEntry is what the slot table sees of a ranked member: rank 1 is
 // ranked but skipped as owner (down), 2 is an owner candidate (active,
-// leaving). Members that are not ranked (joining, dead, witness) have no
-// entry.
+// leaving). Members that are not ranked (joining, dead, removed, witness) have
+// no entry.
 type ringEntry struct {
 	id   string
 	rank uint8
@@ -642,6 +646,21 @@ func (s *ClusterState) applyBootstrap(f *commandFields, levels StateRange) error
 	if version > levels.Max {
 		return &ClusterVersionError{Version: version, Range: levels, Bootstrapped: true}
 	}
+	genesis, err := f.varBinary("genesis")
+	if err != nil {
+		return err
+	}
+	genesisSig, err := f.sizedBinary("genesis_sig", ed25519.SignatureSize, "the anchor's signature")
+	if err != nil {
+		return err
+	}
+	// The founder's key comes from the record the anchor signed, never from beside it: the row and
+	// the record cannot disagree.
+	founderKey, err := applyGenesis(genesis, genesisSig, idBytes, TrustRow{ID: id, Incarnation: incarnation, DataAddr: addr})
+	if err != nil {
+		return err
+	}
+	s.Genesis, s.GenesisSig = genesis, genesisSig
 	s.ClusterVersion = version
 	copy(s.ClusterID[:], idBytes)
 	s.NextDatabaseID = 1
@@ -651,7 +670,7 @@ func (s *ClusterState) applyBootstrap(f *commandFields, levels StateRange) error
 	// minimal state of membership Formats 2 carries it. The row is registered by this commit, whose
 	// state_seq is the one after the apply.
 	s.Voters = []string{id}
-	s.Members = []Member{{ID: id, Incarnation: incarnation, DataAddr: addr, ClientAddr: clientAddr, State: MemberActive, Suffrage: "voter", Witness: witness, JoinedStateSeq: s.StateSeq + 1}}
+	s.Members = []Member{{ID: id, Incarnation: incarnation, DataAddr: addr, ClientAddr: clientAddr, State: MemberActive, Suffrage: "voter", Witness: witness, JoinedStateSeq: s.StateSeq + 1, PublicKey: founderKey}}
 	return nil
 }
 
@@ -685,6 +704,19 @@ func (s *ClusterState) applySetMemberState(f *commandFields) error {
 		return unknownMember(id)
 	}
 	m := &s.Members[i]
+	// A removed member is out for good under that incarnation: nothing moves its row but a new
+	// registration (a join), which brings its own key and signatures.
+	if m.State == MemberRemoved {
+		return conflict("node %q was removed from this cluster, so its state does not change. Run 'join %s@<host:port>' to add it again", id, id)
+	}
+	if to == MemberRemoved {
+		if err := memberStateNeedsVersion(to, s.ClusterVersion); err != nil {
+			return err
+		}
+		if m.State != MemberDown && m.State != MemberDead {
+			return conflict("node %q is %s, and only a member that is down or dead is removed. Run 'nodes' to see its state", id, m.State)
+		}
+	}
 	// expect_state makes the command a compare-and-set: a replay of it after the member moved
 	// on (a replace, a later activation) finds another state and changes nothing, so a retried
 	// proposal cannot undo a newer one or clear the seed bits of a re-seed.
@@ -697,16 +729,39 @@ func (s *ClusterState) applySetMemberState(f *commandFields) error {
 			return conflict("node %q is %s now, not the %s this change was built on, so it was not applied. Run 'nodes' to see its state and run the change again if it is still wanted", id, m.State, want)
 		}
 	}
+	if hasIncarnation && incarnation == m.Incarnation && m.State == MemberJoining && to == MemberJoining && clearBits {
+		// A resumed replace names a newer life than the row's. The same incarnation is a repeat of the
+		// one that moved the row (or a command built from a stale read), and it clears nothing again.
+		return conflict("node %q is already at incarnation %d, so this resumed replace names no newer life and changed nothing. Run 'nodes' to see its incarnation", id, m.Incarnation)
+	}
 	if hasIncarnation && incarnation != m.Incarnation {
 		if incarnation < m.Incarnation {
 			return conflict("node %q is at incarnation %d and this command carries the older %d, so it is a stale replace. Run 'nodes' and replace from the incarnation it prints", id, m.Incarnation, incarnation)
 		}
-		if (m.State != MemberDown && m.State != MemberDead) || to != MemberJoining {
+		// The one other move: a joiner whose ring directory was lost again while it seeded (a resumed
+		// replace) comes back at a newer incarnation with its bits cleared, from joining to joining. Only
+		// that: it must clear the bits and name the state it was built from, and a repeat at the same
+		// incarnation is refused above. The row then names the new life, and
+		// a report built for the previous one is refused by applySeeded.
+		_, expects := f.vals["expect_state"]
+		resumed := m.State == MemberJoining && to == MemberJoining && clearBits && expects
+		if ((m.State != MemberDown && m.State != MemberDead) || to != MemberJoining) && !resumed {
 			return commandRefusal(CodeConflict, "%s", CodeConflict.Text(CondConflict, map[string]string{
 				"node": id, "state": m.State.String(), "e": strconv.FormatInt(s.Epoch, 10), "addr": "<host:port>",
 			}))
 		}
-		m.Incarnation = incarnation
+		// The identity returns, possibly on another machine with another key: the row it returns
+		// with is an admission like the first one, signed and entered in the ledger.
+		key, err := f.publicKey()
+		if err != nil {
+			return err
+		}
+		entry, err := s.signedEntry(f, LedgerEntry{Kind: LedgerAdmit, Row: TrustRow{ID: id, PublicKey: key, Incarnation: incarnation, DataAddr: m.DataAddr}})
+		if err != nil {
+			return err
+		}
+		s.appendLedger(entry)
+		m.Incarnation, m.PublicKey = incarnation, key
 		m.JoinedStateSeq = s.StateSeq + 1
 	}
 	m.State = to
@@ -770,21 +825,40 @@ func (s *ClusterState) applyRegisterMember(f *commandFields) error {
 			return commandRefusal(CodeConflict, "member %q already lives at %s, so %q cannot register there: two ids on one address would be dialled with one key. Check the address of the join command", held.ID, addr, id)
 		}
 	}
+	key, err := f.publicKey()
+	if err != nil {
+		return err
+	}
+	// Every registration is signed, whether or not it changes the row: one rule for the command.
+	// The entry is appended only when the row an admission signs (id, key, incarnation, address)
+	// changes, so a retried join adds nothing to the ledger.
+	entry, err := s.signedEntry(f, LedgerEntry{Kind: LedgerAdmit, Row: TrustRow{ID: id, PublicKey: key, Incarnation: incarnation, DataAddr: addr}})
+	if err != nil {
+		return err
+	}
 	i, exists := s.memberIndex(id)
 	if !exists {
-		fresh := Member{ID: id, Incarnation: incarnation, DataAddr: addr, ClientAddr: clientAddr, State: MemberJoining, Suffrage: "nonvoter", Witness: witness, JoinedStateSeq: s.StateSeq + 1}
+		fresh := Member{ID: id, Incarnation: incarnation, DataAddr: addr, ClientAddr: clientAddr, State: MemberJoining, Suffrage: "nonvoter", Witness: witness, JoinedStateSeq: s.StateSeq + 1, PublicKey: key}
 		s.Members = slices.Insert(s.Members, i, fresh)
+		s.appendLedger(entry)
 		return nil
 	}
 	m := &s.Members[i]
 	switch {
+	case incarnation == m.Incarnation && !bytes.Equal(key, m.PublicKey):
+		return conflict("node %q is a member at incarnation %d with key %s, and this registration carries key %s at the same incarnation. A node that comes back with another key comes back under a higher incarnation: run 'replace-node %s --with %s@<host:port>' with its address",
+			id, m.Incarnation, KeyID(m.PublicKey), KeyID(key), id, id)
 	case incarnation == m.Incarnation:
+		if m.DataAddr != addr {
+			s.appendLedger(entry)
+		}
 		m.DataAddr, m.ClientAddr, m.Witness = addr, clientAddr, witness
-	case incarnation > m.Incarnation && m.State == MemberDead:
-		// A return after stage 2: a reused identity holds nothing.
-		m.Incarnation, m.DataAddr, m.ClientAddr, m.Witness, m.State = incarnation, addr, clientAddr, witness, MemberJoining
+	case incarnation > m.Incarnation && (m.State == MemberDead || m.State == MemberRemoved):
+		// A return after stage 2, or after a removal: a reused identity holds nothing.
+		m.Incarnation, m.DataAddr, m.ClientAddr, m.Witness, m.State, m.PublicKey = incarnation, addr, clientAddr, witness, MemberJoining, key
 		m.JoinedStateSeq = s.StateSeq + 1
 		s.clearSeedBits(id)
+		s.appendLedger(entry)
 	default:
 		return commandRefusal(CodeConflict, "%s", CodeConflict.Text(CondConflict, map[string]string{
 			"node": id, "state": m.State.String(), "e": strconv.FormatInt(s.Epoch, 10), "addr": addr,
@@ -900,6 +974,13 @@ func (s *ClusterState) applyRemoveMember(f *commandFields) error {
 	if !ok {
 		return unknownMember(id)
 	}
+	// A deleted row leaves the ledger too, signed like the admission that made it: a joiner's
+	// replay must end with the members the state holds.
+	entry, err := s.signedEntry(f, LedgerEntry{Kind: LedgerRemove, ID: id})
+	if err != nil {
+		return err
+	}
+	s.appendLedger(entry)
 	s.Members = slices.Delete(s.Members, i, i+1)
 	s.clearSeedBits(id)
 	return nil
@@ -968,6 +1049,9 @@ func (s *ClusterState) applyCreateDatabase(f *commandFields) error {
 	if version != 1 {
 		return commandRefusal(CodeInvalidArgument, "a new database starts at schema_version 1, not %d", version)
 	}
+	if err := CheckCreateRF1(*s, name, int(rf), storage); err != nil {
+		return err
+	}
 	if id != s.NextDatabaseID {
 		return conflict("database id %d is not the next free id %d: another database was created first. Re-run 'create database %s' to take the next id", id, s.NextDatabaseID, name)
 	}
@@ -986,7 +1070,21 @@ func echoClipped(name string) string {
 	if len(name) <= 64 {
 		return strconv.Quote(name)
 	}
-	return strconv.Quote(name[:64]) + "…"
+	return strconv.Quote(ClipOnRune(name, 64)) + "…"
+}
+
+// ClipOnRune is at most limit bytes of text, cut on a rune boundary: a name a refusal repeats must not be cut inside
+// a multi-byte rune, because the error message the server sends would then hold invalid UTF-8. The result carries no
+// ellipsis; a caller that clipped appends its own.
+func ClipOnRune(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut]
 }
 
 // databaseNamePolicy applies the rules of package namepolicy that do not depend on the node's
@@ -1021,8 +1119,10 @@ func (s *ClusterState) applyAlterDatabase(f *commandFields) error {
 	if !ok {
 		return unknownDatabaseID(id)
 	}
-	if s.Databases[i].Storage == StorageMemory && rf > 1 {
-		return commandRefusal(CodeInvalidArgument, "%s", MemoryRFRefusal)
+	// The rule is the state machine's, so a command applied at any state is checked at that state
+	// (owner ruling 2026-11-23): a proposer that skips the node's pre-check changes nothing.
+	if err := CheckAlterRF(*s, s.Databases[i], int(rf)); err != nil {
+		return err
 	}
 	s.Databases[i].RF = rf
 	return nil
@@ -1130,6 +1230,10 @@ func (s *ClusterState) applySeeded(f *commandFields, set bool) error {
 	if err != nil {
 		return err
 	}
+	incarnation, err := f.int64("incarnation")
+	if err != nil {
+		return err
+	}
 	dbID, err := f.int64("db_id")
 	if err != nil {
 		return err
@@ -1138,8 +1242,17 @@ func (s *ClusterState) applySeeded(f *commandFields, set bool) error {
 	if err != nil {
 		return err
 	}
-	if _, ok := s.memberIndex(node); !ok {
+	memberAt, ok := s.memberIndex(node)
+	if !ok {
 		return unknownMember(node)
+	}
+	// A report names the life it was built for. A replace and the return of a dead or removed
+	// identity each clear the bits the member held, and the relay stamps BaseSeq again on
+	// STATE_MOVED, so only the incarnation tells a report built before that clear from a current one.
+	if row := s.Members[memberAt]; incarnation != row.Incarnation {
+		return commandRefusal(CodeConflict, "%s", CodeConflict.Text(CondStaleSeedReport, map[string]string{
+			"node": echoClipped(node), "got": strconv.FormatInt(incarnation, 10), "committed": strconv.FormatInt(row.Incarnation, 10),
+		}))
 	}
 	if _, ok := s.databaseByID(dbID); !ok {
 		return unknownDatabaseID(dbID)
@@ -1274,12 +1387,20 @@ func (s *ClusterState) applySetVoters(f *commandFields) error {
 	if voting && !isMember {
 		return unknownMember(id)
 	}
+	// Signed by voters in force before the change, and entered in the ledger when it changes the
+	// list: who votes decides whose signature the next entry needs.
+	entry, err := s.signedEntry(f, LedgerEntry{Kind: LedgerVoter, ID: id, Voting: voting})
+	if err != nil {
+		return err
+	}
 	at, listed := slices.BinarySearch(s.Voters, id)
 	switch {
 	case voting && !listed:
 		s.Voters = slices.Insert(s.Voters, at, id)
+		s.appendLedger(entry)
 	case !voting && listed:
 		s.Voters = slices.Delete(s.Voters, at, at+1)
+		s.appendLedger(entry)
 	}
 	if isMember {
 		s.Members[i].Suffrage = map[bool]string{true: "voter", false: "nonvoter"}[voting]

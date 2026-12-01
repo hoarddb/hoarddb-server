@@ -374,6 +374,12 @@ func TestBackupRestorePageExamplesRun(t *testing.T) {
 func TestPlanPageLoadLineRuns(t *testing.T) {
 	page := string(repofile.Read(t, "docs/user/plan.md"))
 	host := newPageHost(t, usersFixtureFiles(t))
+	// The page runs the plan's statements first, so the bucket exists when the load line runs.
+	for _, statement := range []string{"create database app", "use app", "create bucket User { name string }"} {
+		if _, err := host.session.Execute(host.ctx, statement); err != nil {
+			t.Fatalf("seeding the page's host with %q: %v", statement, err)
+		}
+	}
 	runPageExamples(t, page, "Run what you picked", host)
 }
 

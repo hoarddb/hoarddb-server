@@ -12,6 +12,7 @@ import (
 
 // seedViewDeps is everything the view reads and drives from its node; tests fill it with fakes.
 type seedViewDeps struct {
+	Self      string                                                           // this node's id
 	State     func() cluster.ClusterState                                      // Node.State
 	Records   func(visit func(slot uint16, db uint64, state uint8))            // Reconciler.Records
 	Record    func(slot uint16, db uint64) (SeedRecord, bool)                  // Reconciler.Record
@@ -76,7 +77,63 @@ func (v *nodeSeedingView) Status() []SeedRow {
 		}
 		rows = append(rows, row)
 	}
-	return rows
+	return v.withActivationWait(rows)
+}
+
+// withActivationWait adds, on a joining node, one row for the pair whose dropped copy its
+// activation waits for (droppedCopyGap): the leader's refusal is not shown on this node, and
+// with every pull done there would be no row at all, so the wait would look like a hang. The
+// gap is computed on demand from committed state, so it costs nothing at rest.
+func (v *nodeSeedingView) withActivationWait(rows []SeedRow) []SeedRow {
+	state := v.deps.State()
+	self, member := reconcileMember(state, v.deps.Self)
+	if !member || self.State != cluster.MemberJoining {
+		return rows
+	}
+	gap, found := droppedCopyGap(state, v.deps.Self)
+	if !found {
+		return v.withUnreportedPairs(rows, state)
+	}
+	return append(rows, SeedRow{
+		Database: gap.Database, Slot: int(gap.Slot), State: SeedReady,
+		Refusal: fmt.Sprintf("the activation of %s waits for %s, which it takes out of this slot's copies, to report the slot ready; run 'status seeding %s %d' on %s",
+			v.deps.Self, gap.Member.ID, gap.Database, gap.Slot, gap.Member.ID),
+	})
+}
+
+// withUnreportedPairs adds one row to a joining node that has pulled at least one pair of a known
+// database, has no pair left to pull and still lacks committed bits: the leader refuses its
+// activation until they commit, and with every pull done there would be no row, so the wait would
+// look like a hang. A joiner whose first pass has not written any record has pulled nothing and is
+// not waiting for a report, so it gets no row. On demand from committed state, so it costs nothing
+// at rest.
+func (v *nodeSeedingView) withUnreportedPairs(rows []SeedRow, state cluster.ClusterState) []SeedRow {
+	if len(rows) > 0 {
+		return rows
+	}
+	known := make(map[uint64]struct{}, len(state.Databases))
+	for _, database := range state.Databases {
+		known[uint64(database.ID)] = struct{}{}
+	}
+	holdsReady := false
+	// The visit only records: it runs under the Reconciler's mutex and must not call back in.
+	v.deps.Records(func(_ uint16, db uint64, recordState uint8) {
+		if _, named := known[db]; named && recordState == machine.SeedReady {
+			holdsReady = true
+		}
+	})
+	if !holdsReady {
+		return rows
+	}
+	gap := activationGap(state, v.deps.Self)
+	if gap.Missing == 0 {
+		return rows
+	}
+	return append(rows, SeedRow{
+		Database: gap.Database, Slot: int(gap.Slot), State: SeedReady,
+		Refusal: fmt.Sprintf("%s holds the pairs it has pulled as ready, but the cluster has a committed report for only %d of its %d pairs: it reports again at each activation ask (every %v) and is activated once they commit. If this stays, run 'nodes' on the leader to see whether the cluster has one",
+			v.deps.Self, gap.Total-gap.Missing, gap.Total, activationAskEvery),
+	})
 }
 
 // seedRowState is the word for a held record and its pull. It returns false for a record state
@@ -209,6 +266,7 @@ func (v *nodeSeedingView) databaseID(name string) (uint64, bool) {
 func newNodeSeedingView(n *Node) *nodeSeedingView {
 	parts := n.cl.seeding.Load()
 	return newSeedingView(seedViewDeps{
+		Self:    n.cfg.NodeID,
 		State:   n.raft.State,
 		Records: parts.recon.Records,
 		Record:  parts.recon.Record,

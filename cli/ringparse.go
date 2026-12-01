@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -252,6 +253,8 @@ func (m *ringMatcher) parseArg(element ringElem, pos int) (int, bool) {
 		return pos + 1, true
 	case kAddr:
 		return m.parseAddr(pos, push)
+	case kKeyID:
+		return m.parseKeyID(pos, push)
 	case kChoice:
 		t, ok := tok()
 		if ok && t.kind == tokWord {
@@ -390,6 +393,38 @@ func (m *ringMatcher) parseAddr(pos int, push func(Arg)) (int, bool) {
 		return 0, false
 	}
 	push(Arg{Kind: ArgText, Text: text.String(), Span: [2]int{m.toks[pos].start, m.toks[end-1].end}})
+	return end, true
+}
+
+// parseKeyID reads a key id, SHA256: and 64 hex digits, as one run of adjacent tokens.
+func (m *ringMatcher) parseKeyID(pos int, push func(Arg)) (int, bool) {
+	const hint = "a key id such as SHA256:3b1f…, the one the node printed on its start-up line"
+	end := pos
+	for end < len(m.toks) {
+		t := m.toks[end]
+		if end > pos && t.start != m.toks[end-1].end {
+			break
+		}
+		if t.kind == tokString || (t.kind == tokPunct && t.text != ":") {
+			break
+		}
+		end++
+	}
+	if end == pos {
+		m.expect(pos, ringExpect{hint: hint})
+		return 0, false
+	}
+	var text strings.Builder
+	for _, t := range m.toks[pos:end] {
+		text.WriteString(t.text)
+	}
+	digits, found := strings.CutPrefix(text.String(), "SHA256:")
+	if _, err := hex.DecodeString(digits); !found || err != nil || len(digits) != 64 {
+		m.refuse(pos, fmt.Sprintf("%q is not a key id: write SHA256: and the 64 hex digits the node printed on its start-up line", text.String()))
+		m.expect(pos, ringExpect{hint: hint})
+		return 0, false
+	}
+	push(Arg{Kind: ArgText, Text: "SHA256:" + strings.ToLower(digits), Span: [2]int{m.toks[pos].start, m.toks[end-1].end}})
 	return end, true
 }
 

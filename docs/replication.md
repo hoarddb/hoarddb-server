@@ -29,16 +29,19 @@ and [Configuration](configuration.md#replication-factor) names the settings that
 
 ## What does not work yet
 
-A cluster cannot grow or shrink while it holds data, and a database with more
+A cluster cannot shrink while it holds data, and a database with more
 than one copy is not yet a promise that every copy is written and readable.
 
-- `join` is refused once any database exists, so a node cannot be added to a
-  cluster that holds data.
+- `join` on a cluster that holds data copies the node's pairs to it and then
+  activates it, and has no cancel. Only a cluster of 3 or more nodes whose
+  databases were created at a factor of 2 or more can take one; with a one-copy
+  database `join` refuses ([Add a node](cluster-add-a-node.md)).
 - `leave` and `remove-node` parse and are refused, so a member cannot be taken
   out. `show replication` and `show placement` are refused too.
-- `replace-node <node> --with <node>@<addr>` brings back a member that lost its
-  data, under its own id and at its own address, while the cluster holds data
-  ([Add a node to a cluster](cluster-add-a-node.md#if-a-member-lost-its-data)).
+- `replace-node <node> --with <node>@<addr> --key-id <key id>` brings back a member that lost its
+  data, under its own id and at its own address, while the cluster holds data; a
+  bucket whose declaration was on that member is not recovered
+  ([If a member lost its data](cluster-add-a-node.md#if-a-member-lost-its-data)).
 - `status seeding`, `seeding retry` and `seeding forget` run on a node that
   belongs to a cluster.
 

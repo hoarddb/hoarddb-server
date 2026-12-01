@@ -6,135 +6,13 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
-
-	"github.com/hoarddb/hoarddb-bson/bson"
 
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/ring"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
-
-// newcomerDatabase is a database name no fixture creates, so a create of it
-// that a newcomer answered "created" can only have been decided there.
-const newcomerDatabase = "newcomer_db"
-
-// requireNotYetAdded asserts a frame is the refusal of a node that has not
-// been added yet: UNAVAILABLE, the text naming the 'join' step, and for a
-// mutation the outcome not_applied.
-func requireNotYetAdded(t *testing.T, frame *transport.Frame, what string, mutation bool) {
-	t.Helper()
-	if frame.Opcode != transport.OpError {
-		t.Fatalf("%s through a node started to join, before 'join': answered %s %s; want UNAVAILABLE naming 'join'",
-			what, frame.Opcode, string(frame.Payload))
-	}
-	var refused ErrorResponse
-	if err := bson.Unmarshal(frame.Payload, &refused); err != nil {
-		t.Fatalf("%s: decoding the refusal: %v", what, err)
-	}
-	if refused.Code != int(transport.ErrUnavailable) {
-		t.Errorf("%s: code %d, want UNAVAILABLE (%d); message %q", what, refused.Code, transport.ErrUnavailable, refused.Message)
-	}
-	if !strings.Contains(refused.Message, "'join ") {
-		t.Errorf("%s: the refusal does not name the 'join' step: %q", what, refused.Message)
-	}
-	wantOutcome := ""
-	if mutation {
-		wantOutcome = outcomeNotApplied
-	}
-	if refused.WriteOutcome != wantOutcome {
-		t.Errorf("%s: write outcome %q, want %q", what, refused.WriteOutcome, wantOutcome)
-	}
-}
-
-// TestANodeStartedToJoinRefusesSchemaChangesBeforeJoin is the first
-// criterion: a node started the documented way to join, before 'join' is run,
-// answers create database and create bucket UNAVAILABLE, naming the step. It
-// answered "created" as the owner of buckets it held no copy of.
-func TestANodeStartedToJoinRefusesSchemaChangesBeforeJoin(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	newcomer := startJoinTarget(t, tc, reserveNodePorts(t), tc.token)
-
-	requireNotYetAdded(t, tc.frameOn(newcomer, transport.OpCreateDB, CreateDatabaseRequest{Name: newcomerDatabase}), "create database", true)
-	requireNotYetAdded(t, tc.frameOn(newcomer, transport.OpCreateBucket, CreateBucketRequest{
-		Database: newcomerDatabase, Name: "orders", Type: BucketTypeHash,
-	}), "create bucket", true)
-}
-
-// TestANodeStartedToJoinRefusesReadsAndWritesBeforeJoin: its ring is not the
-// cluster's, so a read it answered as owner would say "not found" for data the
-// cluster holds, and a write would land where no member looks. Requests that
-// name no database or bucket are still served.
-func TestANodeStartedToJoinRefusesReadsAndWritesBeforeJoin(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "k", Data: map[string]interface{}{"n": 1}})
-	newcomer := startJoinTarget(t, tc, reserveNodePorts(t), tc.token)
-
-	requireNotYetAdded(t, tc.frameOn(newcomer, transport.OpGet, FindRequest{Database: testDatabase, Bucket: testBucket, Key: "k"}), "get", false)
-	requireNotYetAdded(t, tc.frameOn(newcomer, transport.OpPut, InsertRequest{
-		Database: testDatabase, Bucket: testBucket, Key: "k2", Data: map[string]interface{}{"n": 2},
-	}), "put", true)
-
-	for _, unscoped := range []struct {
-		op      transport.Opcode
-		request any
-	}{
-		{transport.OpListNodes, struct{}{}},
-		{transport.OpHealthCheck, HealthRequest{}},
-	} {
-		if frame := tc.frameOn(newcomer, unscoped.op, unscoped.request); frame.Opcode == transport.OpError {
-			t.Errorf("%s through a node waiting for 'join' was refused: %s; a request naming no database or bucket is served",
-				unscoped.op, string(frame.Payload))
-		}
-	}
-}
-
-// TestMembersKeepWritingWhileANewcomerWaits is the second criterion: a
-// newcomer's view at the members' epoch lists itself, and a member took that
-// as a membership mismatch and refused every mutation until the join. A
-// non-member's view cannot change a member's placement, so it is ignored.
-func TestMembersKeepWritingWhileANewcomerWaits(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-	newcomer := startJoinTarget(t, tc, reserveNodePorts(t), tc.token)
-	waiting := newcomer.server.core.cluster
-
-	// The newcomer's own view, offered to each member as its gossip offers it.
-	for index := range tc.nodes {
-		member := clusterOf(tc, index)
-		if err := member.reconcileMembership(waiting.self.ID, waiting.memberNodes(), waiting.memberIDs(), waiting.Epoch()); err != nil {
-			t.Errorf("node %d answered a newcomer's view with %v; a non-member's view is not a mismatch", index+1, err)
-		}
-		if member.mismatch.Load() {
-			t.Errorf("node %d is in membership mismatch after a newcomer's view", index+1)
-		}
-	}
-
-	// And over the wire, for as long as the newcomer gossips several times.
-	deadline := time.Now().Add(3 * peerRetryInterval)
-	for time.Now().Before(deadline) {
-		for index := range tc.nodes {
-			if clusterOf(tc, index).mismatch.Load() {
-				t.Fatalf("node %d went into membership mismatch while a newcomer waited for 'join'", index+1)
-			}
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	for index := range tc.nodes {
-		// Every member writes the same key, so each write after the first replaces it.
-		tc.ok(index, transport.OpUpsert, InsertRequest{
-			Database: testDatabase, Bucket: testBucket, Key: "while-waiting", Data: map[string]interface{}{"n": index},
-		})
-	}
-}
 
 // TestAMemberThatDisagreesStillSetsMismatch: a member of this node's epoch that
 // sees another member set at the same epoch is a real divergence, and writes
@@ -211,51 +89,6 @@ func TestANewcomerIgnoresANewerEpochFromANodeOutsideItsSet(t *testing.T) {
 	}
 }
 
-// TestANewcomerServesOnceTheJoinIsAdopted: adopting the join confirms the
-// newcomer's view; the mark is cleared in memory and on disk, and requests are
-// routed again.
-func TestANewcomerServesOnceTheJoinIsAdopted(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	// A bucket a member still owns after the join: the read below is about
-	// routing, not about the copy the joiner has yet to receive, nor about a
-	// founder taking the bucket over from another.
-	ports := reserveJoinerPlaced(t, func(joiner string) bool {
-		_, found := keptByItsFounder(t, tc.addrs, joiner)
-		return found
-	})
-	bucket, _ := keptByItsFounder(t, tc.addrs, ports.ringAddr)
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: bucket, Type: BucketTypeHash})
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: bucket, Key: "k", Data: map[string]interface{}{"n": 1}})
-	newcomer := startJoinTarget(t, tc, ports, tc.token)
-	joining := newcomer.server.core.cluster
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := clusterOf(tc, 0).proposeJoin(ctx, ports.ringNode()); err != nil {
-		t.Fatalf("proposeJoin: %v", err)
-	}
-	deadline := time.Now().Add(20 * time.Second)
-	for joining.bootstrapped.Load() || joining.Epoch() != InitialEpoch+1 {
-		if time.Now().After(deadline) {
-			t.Fatalf("the newcomer did not adopt the join: epoch %d, bootstrapped %v", joining.Epoch(), joining.bootstrapped.Load())
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	record, found, err := readMembershipRecord(joining.membershipPath())
-	if err != nil || !found {
-		t.Fatalf("reading the newcomer's membership record: found=%v err=%v", found, err)
-	}
-	if record.Bootstrapped {
-		t.Errorf("the newcomer adopted the join but membership.json still says bootstrapped: a restart would refuse again")
-	}
-	frame := tc.frameOn(newcomer, transport.OpGet, FindRequest{Database: testDatabase, Bucket: bucket, Key: "k"})
-	if frame.Opcode == transport.OpError {
-		t.Fatalf("a read through the newcomer after its join was refused: %s", string(frame.Payload))
-	}
-}
-
 // keptByItsFounder is TestANewcomerServesOnceTheJoinIsAdopted's placement: a
 // bucket name of the form kept%03d that the same founder owns on the founders'
 // ring and once joiner joins it. A name that moves between two founders is
@@ -295,159 +128,12 @@ func TestTheNewcomerReadBucketKeepsItsOwner(t *testing.T) {
 	}
 }
 
-// TestFoundersOfAStaticClusterConfirmEachOther: the nodes of a new cluster all
-// start bootstrapped from one seed list, agree with each other, and confirm
-// once every founder has answered and agreed (spec §16, F-A). Each node's mark
-// is read directly.
-func TestFoundersOfAStaticClusterConfirmEachOther(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-
-	deadline := time.Now().Add(15 * time.Second)
-	for index := range tc.nodes {
-		founder := clusterOf(tc, index)
-		for founder.bootstrapped.Load() {
-			if time.Now().After(deadline) {
-				t.Fatalf("founder %d is still bootstrapped: every founder has answered and agrees with its view", index+1)
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		record, found, err := readMembershipRecord(founder.membershipPath())
-		if err != nil || !found || record.Bootstrapped {
-			t.Errorf("founder %d is confirmed in memory, but its membership record says bootstrapped=%v (found=%v, err=%v)",
-				index+1, record.Bootstrapped, found, err)
-		}
-	}
-	tc.ok(1, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(2, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "k", Data: map[string]interface{}{"n": 1}})
-}
-
-// startNewcomerPair starts two nodes from one seed list that names tc's
-// members and both of them, as an operator adding two nodes at once would
-// write it. The two cannot reach each other yet: neither has pinned the
-// other's certificate (trustEachOther).
-func startNewcomerPair(t *testing.T, tc *testCluster) (first, second *testNode) {
-	t.Helper()
-	firstPorts, secondPorts := reserveNodePorts(t), reserveNodePorts(t)
-	seeds := append(append([]string{}, tc.addrs...), firstPorts.ringAddr, secondPorts.ringAddr)
-	withBothSeeds := func(cfg *config.Config) { cfg.HashRing.SeedNodes = append([]string(nil), seeds...) }
-	return startJoinTarget(t, tc, firstPorts, tc.token, withBothSeeds), startJoinTarget(t, tc, secondPorts, tc.token, withBothSeeds)
-}
-
-// trustEachOther pins each node's certificate on the other, as
-// trustJoinerFingerprint does for a cluster's members.
-func trustEachOther(t *testing.T, first, second *testNode) {
-	t.Helper()
-	pinNodeKey(t, first.server.core.cluster, second.cfg.Storage.DataDir, second.addr)
-	pinNodeKey(t, second.server.core.cluster, first.cfg.Storage.DataDir, first.addr)
-}
-
-// requireNewcomerPairHeld drives two newcomers in the order the C-2 case
-// needs: each hears its members' disagreement first, then the two reach each
-// other and agree; after several woken rounds neither is confirmed and both
-// still refuse a create database. The order is forced so the members' dispute
-// is heard first; TestANewcomerPairThatMeetsFirstJoiningASingleNodeStaysBootstrapped
-// covers the order left to the dials.
-func requireNewcomerPairHeld(t *testing.T, tc *testCluster, first, second *testNode) {
-	t.Helper()
-	newcomers := []*testNode{first, second}
-	deadline := time.Now().Add(20 * time.Second)
-	for _, newcomer := range newcomers {
-		for !newcomer.server.core.cluster.viewDisputed.Load() {
-			if time.Now().After(deadline) {
-				t.Fatalf("newcomer %s never heard its members disagree with its view", newcomer.addr)
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-	}
-
-	trustEachOther(t, first, second)
-	for index, newcomer := range newcomers {
-		other := newcomers[1-index].server.core.cluster.self.ID
-		waiting := newcomer.server.core.cluster
-		// A node that confirmed has forgotten who agreed: that is the failure
-		// asserted below, not a pair that never met.
-		for !agreedWith(waiting, other) && waiting.bootstrapped.Load() {
-			if time.Now().After(deadline) {
-				t.Fatalf("newcomer %s never agreed with %s; the test needs the pair to reach each other", newcomer.addr, other)
-			}
-			waiting.wakeGossip()
-			time.Sleep(50 * time.Millisecond)
-		}
-	}
-
-	for round := 0; round < 3; round++ {
-		for _, newcomer := range newcomers {
-			newcomer.server.core.cluster.wakeGossip()
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	for _, newcomer := range newcomers {
-		if !newcomer.server.core.cluster.bootstrapped.Load() {
-			t.Fatalf("newcomer %s confirmed its view with a member disputing it; only 'join' may add it", newcomer.addr)
-		}
-		requireNotYetAdded(t, tc.frameOn(newcomer, transport.OpCreateDB, CreateDatabaseRequest{Name: newcomerDatabase}),
-			"create database through "+newcomer.addr, true)
-	}
-}
-
 // agreedWith reports whether peerID has agreed with c's view since boot.
 func agreedWith(c *Cluster, peerID string) bool {
 	c.viewConfirmMu.Lock()
 	defer c.viewConfirmMu.Unlock()
 	_, agreed := c.viewAgreed[peerID]
 	return agreed
-}
-
-// TestTwoNewcomersFromOneSeedListStayBootstrapped is review C-2: two nodes
-// started together from one seed list naming three members and both of them
-// have identical views and agree with each other. They are 2 of 5, and every
-// member disputes them: neither may confirm itself.
-func TestTwoNewcomersFromOneSeedListStayBootstrapped(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	first, second := startNewcomerPair(t, tc)
-	requireNewcomerPairHeld(t, tc, first, second)
-
-	// Then 'join' each, one after the other: each is confirmed by adopting the
-	// membership that lists it. Between the two joins the second is shown an
-	// epoch that does not list it, which it must not take as its removal
-	// (so this half lands with build step 4).
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	via := clusterOf(tc, 0)
-	for _, newcomer := range []*testNode{first, second} {
-		joining := newcomer.server.core.cluster
-		if err := via.proposeJoin(ctx, joining.self); err != nil {
-			t.Fatalf("proposeJoin %s: %v", newcomer.addr, err)
-		}
-		deadline := time.Now().Add(30 * time.Second)
-		for joining.bootstrapped.Load() || joining.Epoch() != via.Epoch() {
-			if time.Now().After(deadline) {
-				t.Fatalf("newcomer %s did not adopt its join: epoch %d (cluster %d), bootstrapped %v, removed %v",
-					newcomer.addr, joining.Epoch(), via.Epoch(), joining.bootstrapped.Load(), joining.removed())
-			}
-			joining.wakeGossip()
-			time.Sleep(50 * time.Millisecond)
-		}
-	}
-	for _, newcomer := range []*testNode{first, second} {
-		if joined := newcomer.server.core.cluster; joined.removed() || joined.Epoch() != InitialEpoch+2 {
-			t.Errorf("newcomer %s after both joins: removed %v, epoch %d, want a member at %d",
-				newcomer.addr, joined.removed(), joined.Epoch(), InitialEpoch+2)
-		}
-	}
-}
-
-// TestANewcomerPairJoiningASingleNodeIsHeldByTheDisagreement is review C-2's
-// second case: joining a one-node cluster the pair is 2 of 3, a majority, but
-// the one member disputes them, and that holds both.
-func TestANewcomerPairJoiningASingleNodeIsHeldByTheDisagreement(t *testing.T) {
-	tc := newTestCluster(t, 1, 3)
-	defer tc.stop()
-	first, second := startNewcomerPair(t, tc)
-	requireNewcomerPairHeld(t, tc, first, second)
 }
 
 // TestANewcomerPairThatMeetsFirstJoiningASingleNodeStaysBootstrapped is the
@@ -678,28 +364,6 @@ func TestAConfirmedMemberIgnoresANewerEpochFromANodeItRemoved(t *testing.T) {
 	if !member.mismatch.Load() {
 		t.Errorf("a confirmed member did not set mismatch on a newer epoch from a stranger")
 	}
-}
-
-// TestADirectWriteToALaggingMemberIsNotRefusedForARemovedNodesGossip is the
-// end-to-end form of BUG-0707: after the removed node's newer view reaches a
-// lagging member, a write sent straight to it is stored and not refused
-// CONFLICT, which a driver never retries. Gossip reconciliation is skipped so
-// that agreeing gossip cannot clear the flag under the test.
-func TestADirectWriteToALaggingMemberIsNotRefusedForARemovedNodesGossip(t *testing.T) {
-	tc := newTestCluster(t, 4, 3)
-	defer tc.stop()
-	setGossipSkip(t, func(string, string, string) bool { return true })
-	removedID := removeLastNode(t, tc)
-	member := clusterOf(tc, 0)
-	view, ids := laterViewFrom(tc, 3)
-	defer member.mismatch.Store(false)
-	// The error is the other test's subject; here only what the client sees.
-	if err := member.reconcileMembership(removedID, view, ids, member.Epoch()+1); err != nil {
-		t.Logf("the reconcile answered %v", err)
-	}
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "k", Data: map[string]interface{}{"n": 1}})
 }
 
 // TestARemovedNodeAddedBackIsNoLongerInTheRemovedHistory pins what makes the

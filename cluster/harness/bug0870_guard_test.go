@@ -284,7 +284,7 @@ func TestARetriedJoinDoesNotAdmitANodeTheLibraryCountsAsAVoterBeforeSetVoters(t 
 	// join runs aside and the admission is judged on the node, not on the join's answer.
 	joined := make(chan error, 1)
 	go func() {
-		_, err := c.Membership(leader).Join(ctx, victim, c.Addr(victim), false)
+		_, err := c.Membership(leader).Join(ctx, victim, c.Addr(victim), c.KeyID(victim), false)
 		joined <- err
 	}()
 	select {

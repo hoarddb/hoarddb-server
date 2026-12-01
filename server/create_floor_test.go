@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/hoarddb/hoarddb-server/store"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // bucketStateOf reads a served bucket's state document through its recorded
@@ -25,61 +24,6 @@ func bucketStateOf(t *testing.T, s *Server, database, bucket string) store.Bucke
 		t.Fatalf("LoadBucketState(%s/%s): %v", database, bucket, err)
 	}
 	return st
-}
-
-// loggedSequence is the sequence this node's WAL gave the one entry of op on
-// bucket. The log's last sequence will not do: a broadcast entry can land on
-// this node after the entry of interest.
-func loggedSequence(t *testing.T, s *Server, op transport.Opcode, bucket string) uint64 {
-	t.Helper()
-	entries, err := s.wal.ReadFrom(1)
-	if err != nil {
-		t.Fatalf("reading the WAL: %v", err)
-	}
-	var seq uint64
-	for _, e := range entries {
-		if transport.Opcode(e.Op) == op && e.Bucket == bucket {
-			if seq != 0 {
-				t.Fatalf("the WAL holds two %s entries for %q", op, bucket)
-			}
-			seq = e.Seq
-		}
-	}
-	if seq == 0 {
-		t.Fatalf("the WAL holds no %s entry for %q", op, bucket)
-	}
-	return seq
-}
-
-// TestCreateWritesTheCreateFloor is spec §5.2.2's create floor: a created
-// bucket's applied_seq starts at the sequence of its own create, so replayed
-// entries of an earlier bucket of the same name are at or below it and are
-// skipped. On a standalone node there is no sequence and the floor is 0.
-func TestCreateWritesTheCreateFloor(t *testing.T) {
-	t.Run("cluster owner", func(t *testing.T) {
-		tc := newTestCluster(t, 2, 1)
-		defer tc.stop()
-		tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-		owner, err := tc.nodes[0].server.core.cluster.Owner(placementOf(testDatabase, testBucket))
-		if err != nil {
-			t.Fatalf("owner: %v", err)
-		}
-		ownerIndex := nodeIndexByAddr(t, tc.addrs, owner.ID)
-		core := tc.nodes[ownerIndex].server.core
-		tc.ok(ownerIndex, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: testBucket, Type: BucketTypeHash})
-		createSeq := loggedSequence(t, core, transport.OpCreateBucket, testBucket)
-		if floor := bucketStateOf(t, core, testDatabase, testBucket).AppliedSeq; floor != createSeq {
-			t.Fatalf("the created bucket's applied_seq is %d, want its create's sequence %d", floor, createSeq)
-		}
-	})
-
-	t.Run("standalone", func(t *testing.T) {
-		s := newTestServer(t)
-		mustCreateBucket(t, s, "app", "users")
-		if floor := bucketStateOf(t, s, "app", "users").AppliedSeq; floor != 0 {
-			t.Fatalf("a standalone node's create floor is %d, want 0: it has no sequence", floor)
-		}
-	})
 }
 
 // TestApplySeqAndWriteVersionAreSeparate is SA-17's separation: on a replica

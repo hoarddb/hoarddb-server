@@ -69,8 +69,15 @@ func fsmCreateDatabaseBody(name string, id int64, rf int32) []byte {
 	return fsmDoc(fsmStr("name", name), fsmI64("id", id), fsmI32("rf", rf), fsmI64("schema_version", 1))
 }
 
+// fsmNodeBitsBody is a SEEDED or RETIRE body from the sender at incarnation 1, the one every
+// member of fsmCluster registers at.
 func fsmNodeBitsBody(node string, dbID int64, bits []byte) []byte {
-	return fsmDoc(fsmStr("node", node), fsmI64("db_id", dbID), fsmBin("bits", bits))
+	return fsmNodeBitsBodyAt(node, 1, dbID, bits)
+}
+
+// fsmNodeBitsBodyAt is a SEEDED or RETIRE body stamped with the incarnation the sender read.
+func fsmNodeBitsBodyAt(node string, incarnation, dbID int64, bits []byte) []byte {
+	return fsmDoc(fsmStr("node", node), fsmI64("incarnation", incarnation), fsmI64("db_id", dbID), fsmBin("bits", bits))
 }
 
 func fsmVotersBody(id string, voting bool) []byte {
@@ -81,7 +88,7 @@ func fsmVotersBody(id string, voting bool) []byte {
 // that it is accepted.
 func fsmApply(t testing.TB, st *ClusterState, kind byte, body []byte) Result {
 	t.Helper()
-	res, err := st.ApplyCommand(Command{Version: CommandVersion, Kind: kind, BaseSeq: uint64(st.StateSeq), Body: body})
+	res, err := st.ApplyCommand(Command{Version: CommandVersion, Kind: kind, BaseSeq: uint64(st.StateSeq), Body: trustSigned(*st, kind, body)})
 	if err != nil {
 		t.Fatalf("kind 0x%02x refused: %v", kind, err)
 	}
@@ -127,12 +134,12 @@ func fsmEncoded(t *testing.T, st ClusterState) []byte {
 // fsmKindCases is one valid command per kind (except BOOTSTRAP) against
 // fsmCluster, so a test can run every kind without a vacuous pass.
 func fsmKindCases(st ClusterState) map[byte][]byte {
-	return map[byte][]byte{
+	cases := map[byte][]byte{
 		CommandSetMemberState: fsmSetMemberStateBody("n3", "down"),
 		CommandRegisterMember: fsmRegisterBody("n4", 1, "n4:1", false),
 		CommandRemoveMember:   fsmDoc(fsmStr("id", "n3")),
 		CommandCreateDatabase: fsmCreateDatabaseBody("shop", st.NextDatabaseID, 2),
-		CommandAlterDatabase:  fsmDoc(fsmI64("id", 1), fsmI32("rf", 3)),
+		CommandAlterDatabase:  fsmDoc(fsmI64("id", 1), fsmI32("rf", 2)),
 		CommandDropDatabase:   fsmDoc(fsmI64("id", 1), fsmI64("schema_version", 1)),
 		CommandSetSetting:     fsmDoc(fsmStr("key", "stale_reads"), fsmBool("value", true)),
 		CommandSeeded:         fsmNodeBitsBody("n3", 1, fsmBitsAt(9)),
@@ -140,6 +147,10 @@ func fsmKindCases(st ClusterState) map[byte][]byte {
 		CommandBumpSchema:     fsmDoc(fsmI64("db_id", 1), fsmI64("from", 1), fsmI64("to", 2)),
 		CommandSetVoters:      fsmVotersBody("n3", true),
 	}
+	for kind, body := range cases {
+		cases[kind] = trustSigned(st, kind, body)
+	}
+	return cases
 }
 
 func fsmWantCode(t *testing.T, err error, want Code) {
@@ -369,6 +380,13 @@ func TestBootstrapBuildsTheMinimalState(t *testing.T) {
 	want := stateMinimal()
 	want.Members[0].DataAddr = "n1:1"
 	want.ClusterVersion = StateLevel // the version the body carries
+	// The founder's key and the genesis record are the body's too: the key is the one the record
+	// names, and the record is kept in the bytes the anchor signed. No ledger entry yet.
+	want.Members[0].PublicKey = trustPublic("n1")
+	want.Genesis, want.GenesisSig = trustGenesisRecord(stateClusterID(), "n1", 1, "n1:1")
+	if len(st.Ledger) != 0 || st.AnchorKeyID() != anchorKeyID() {
+		t.Fatalf("bootstrap left %d ledger entries and anchor %q, want none and %s", len(st.Ledger), st.AnchorKeyID(), anchorKeyID())
+	}
 	if got := fsmEncoded(t, st); !bytes.Equal(got, fsmEncoded(t, want)) {
 		t.Fatalf("bootstrap differs from the spec's minimal state:\n got %+v\nwant %+v", st, want)
 	}
@@ -393,7 +411,7 @@ func TestEpochMovesOnlyWhenTheRingMoves(t *testing.T) {
 		{CommandRegisterMember, fsmRegisterBody("w", 1, "w:1", true), false},    // a witness registers
 		{CommandSetMemberState, fsmSetMemberStateBody("w", "active"), false},    // a witness is never ranked
 		{CommandCreateDatabase, fsmCreateDatabaseBody("shop", 2, 2), false},
-		{CommandAlterDatabase, fsmDoc(fsmI64("id", 2), fsmI32("rf", 3)), false},
+		{CommandAlterDatabase, fsmDoc(fsmI64("id", 2), fsmI32("rf", 2)), false},
 		{CommandBumpSchema, fsmDoc(fsmI64("db_id", 2), fsmI64("from", 1), fsmI64("to", 2)), false},
 		{CommandSetSetting, fsmDoc(fsmStr("key", "dead_ms"), fsmI64("value", 1000)), false},
 		{CommandRetire, fsmNodeBitsBody("n2", 1, fsmBitsAt(5)), false},
@@ -503,7 +521,7 @@ func TestBodiesAreCheckedStrictly(t *testing.T) {
 // map order: the same body must always be refused with the same message.
 func TestFsmUnreadFieldNameIsDeterministic(t *testing.T) {
 	st := fsmCluster(t)
-	body := fsmDoc(fsmStr("id", "n3"), fsmBool("voting", true), fsmBool("zz", true), fsmBool("aa", true), fsmBool("mm", true))
+	body := trustSigned(st, CommandSetVoters, fsmDoc(fsmStr("id", "n3"), fsmBool("voting", true), fsmBool("zz", true), fsmBool("aa", true), fsmBool("mm", true)))
 	var first string
 	for i := 0; i < 200; i++ {
 		_, err := st.ApplyCommand(Command{Version: CommandVersion, Kind: CommandSetVoters, BaseSeq: uint64(st.StateSeq), Body: body})
@@ -652,8 +670,9 @@ func TestAlterOfAMemoryDatabaseToTwoCopiesIsRefused(t *testing.T) {
 		t.Fatal("a refused alter changed the state")
 	}
 	fsmApply(t, &st, CommandAlterDatabase, fsmDoc(fsmI64("id", memoryID), fsmI32("rf", 1)))
-	fsmApply(t, &st, CommandAlterDatabase, fsmDoc(fsmI64("id", 1), fsmI32("rf", 3)))
-	if i, _ := st.databaseByID(1); st.Databases[i].RF != 3 {
-		t.Fatalf("a disk database alter to rf 3 left rf = %d", st.Databases[i].RF)
+	disk := alterState(t, 1) // every copy seeded, so a raise is not held by the copying check
+	fsmApply(t, &disk, CommandAlterDatabase, fsmDoc(fsmI64("id", 1), fsmI32("rf", 3)))
+	if i, _ := disk.databaseByID(1); disk.Databases[i].RF != 3 {
+		t.Fatalf("a disk database alter to rf 3 left rf = %d", disk.Databases[i].RF)
 	}
 }

@@ -299,7 +299,7 @@ func buildPlanKind(req buildPlanKindRequest) PlanKind {
 			planned.StoreFields = append(planned.StoreFields, PlanStoreField{Name: planTitle(field.Name), Store: "blobStore", Source: kind.Name + "." + field.Name,
 				Alternatives: []string{planBlobAlternative}, Grade: gradeOf(sigs, ""), Evidence: sigs})
 		default:
-			scalar := PlanField{Name: planTitle(field.Name), Type: planColumnType(field.Type), Source: field.Name}
+			scalar := PlanField{Name: planSafeName(field.Name), Type: planColumnType(field.Type), Source: field.Name}
 			if slices.ContainsFunc(sigs, func(s PlanSignal) bool { return s.Detector == "S1" && s.Pattern == "P8" }) {
 				scalar.Planned = "unique"
 			}

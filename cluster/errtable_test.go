@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"regexp"
 	"strconv"
@@ -73,8 +74,13 @@ var errtableCondition = map[string]struct {
 	"CORRUPT_KEY":                                 {CodeCorruptKey, CondCorruptKey},
 	"SEED_HELD":                                   {CodeSeedHeld, CondSeedHeld},
 	"USER_EXISTS":                                 {CodeUserExists, CondUserExists},
-	"UNAVAILABLE (forwarded write, owner unreachable)": {CodeUnavailable, CondForwardWriteUnreachable},
-	"UNAVAILABLE (forwarded read, owner unreachable)":  {CodeUnavailable, CondForwardReadUnreachable},
+	"UNAVAILABLE (forwarded write, owner unreachable)":         {CodeUnavailable, CondForwardWriteUnreachable},
+	"UNAVAILABLE (forwarded read, owner unreachable)":          {CodeUnavailable, CondForwardReadUnreachable},
+	"RF_UNSUPPORTED (alter, voters)":                           {CodeRFUnsupported, CondRFUnsupportedAlterVoters},
+	"INVALID_ARGUMENT (document too large)":                    {CodeInvalidArgument, CondDocumentTooLarge},
+	"INVALID_ARGUMENT (message too large)":                     {CodeInvalidArgument, CondMessageTooLarge},
+	"UNAVAILABLE (create memory database, joiner holds pairs)": {CodeUnavailable, CondCreateMemoryJoinerHoldsPairs},
+	"CONFLICT (stale seed report)":                             {CodeConflict, CondStaleSeedReport},
 }
 
 // errtableRename is one placeholder the code spells differently from the
@@ -159,8 +165,8 @@ func errtableParse(t *testing.T) []errtableRow {
 		}
 		rows = append(rows, row)
 	}
-	if len(rows) != 41 {
-		t.Fatalf("parsed %d Errors rows from %s, want 41; the table moved or changed shape", len(rows), path)
+	if len(rows) != 46 {
+		t.Fatalf("parsed %d Errors rows from %s, want 46; the table moved or changed shape", len(rows), path)
 	}
 	return rows
 }
@@ -369,6 +375,36 @@ func TestErrtableGoldenMatchesTheCode(t *testing.T) {
 	for i := range want {
 		if want[i] != got[i] {
 			t.Errorf("rendering drifts\n golden: %s\n   code: %s", want[i], got[i])
+		}
+	}
+}
+
+// TestAlterDatabaseRaiseTextsSayNothingChangedAndLeaveNoPlaceholder pins the five texts of a
+// refused raise (alter-database-rf build doc, step 1): each says nothing was changed, and each
+// is complete when the raise fills the arguments it names.
+// [BREAK: drop "Nothing was changed" from one text, or add an argument the raise does not fill]
+func TestAlterDatabaseRaiseTextsSayNothingChangedAndLeaveNoPlaceholder(t *testing.T) {
+	args := map[string]string{"db": "app", "rf": "2", "n": "2", "v": "2", "d": "1", "node": "n3", "state": "down", "missing": "512", "total": "16384"}
+	for _, row := range []struct {
+		code Code
+		cond Condition
+	}{
+		{CodeRFUnsupported, CondRFUnsupportedAlterVoters},
+		{CodeRFUnsupported, CondRFUnsupportedAlterData},
+		{CodeUnavailable, CondAlterMemberNotActive},
+		{CodeUnavailable, CondAlterStillCopying},
+		{CodeInvalidArgument, CondAlterLowering},
+	} {
+		fill := maps.Clone(args)
+		if row.code == CodeRFUnsupported {
+			delete(fill, "node") // the join the text quotes is the operator's to fill: <node>@<addr> --key-id <key id>
+		}
+		got := row.code.Text(row.cond, fill)
+		if !strings.Contains(got, "Nothing was changed") {
+			t.Errorf("%s condition %d does not say nothing was changed: %q", row.code, row.cond, got)
+		}
+		if quoted := strings.NewReplacer("<node>@<addr>", "", "<key id>", "").Replace(got); strings.ContainsAny(quoted, "<>") {
+			t.Errorf("%s condition %d leaves a placeholder: %q", row.code, row.cond, got)
 		}
 	}
 }

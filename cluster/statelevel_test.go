@@ -74,7 +74,7 @@ func goldenCorpus() []goldenCommand {
 		{"create cache", CommandCreateDatabase, func(st ClusterState) []byte {
 			return fsmDoc(fsmStr("name", "cache"), fsmI64("id", st.NextDatabaseID), fsmI32("rf", 1), fsmI64("schema_version", 1), fsmStr("storage", "memory"))
 		}},
-		{"alter app", CommandAlterDatabase, goldenBody(fsmDoc(fsmI64("id", 1), fsmI32("rf", 3)))},
+		{"alter app", CommandAlterDatabase, goldenBody(fsmDoc(fsmI64("id", 1), fsmI32("rf", 2)))},
 		{"seed n2", CommandSeeded, goldenBody(fsmNodeBitsBody("n2", 1, fsmBitsAt(5, 6)))},
 		{"retire n2", CommandRetire, goldenBody(fsmNodeBitsBody("n2", 1, fsmBitsAt(5)))},
 		{"bump app", CommandBumpSchema, goldenBody(fsmDoc(fsmI64("db_id", 1), fsmI64("from", 1), fsmI64("to", 2)))},
@@ -87,6 +87,8 @@ func goldenCorpus() []goldenCommand {
 		{"replace n3", CommandSetMemberState, goldenBody(fsmReplaceBody("n3", 2, true))},
 		{"remove n4", CommandRemoveMember, goldenBody(fsmDoc(fsmStr("id", "n4")))},
 		{"drop cache", CommandDropDatabase, goldenBody(fsmDoc(fsmI64("id", 2), fsmI64("schema_version", 1)))},
+		{"down n2", CommandSetMemberState, goldenBody(fsmDoc(fsmStr("id", "n2"), fsmStr("state", "down")))},
+		{"removed n2", CommandSetMemberState, goldenBody(fsmDoc(fsmStr("id", "n2"), fsmStr("state", "removed")))},
 		{"user bootstrap", CommandUserBootstrap, goldenBody(UserBootstrapBody{Request: goldenRequest(1), Name: "root", Credential: userCred(1), CreatedMs: 1}.Encode())},
 		{"user create", CommandUserCreate, func(st ClusterState) []byte {
 			return UserCreateBody{Request: goldenRequest(2), By: "root", BySeq: goldenRow(st, "root").CreatedSeq, Name: "ada", ExpectDropSeq: st.UserDropSeq,
@@ -142,6 +144,7 @@ func goldenProbes(t *testing.T, final ClusterState) []string {
 		kind byte
 		body []byte
 	}{
+		{"stale seeded n3 from before its replace", CommandSeeded, fsmNodeBitsBodyAt("n3", 1, 1, fsmBitsAt(5))},
 		{"ceiling drop root by ada", CommandUserDrop, UserDropBody{Request: goldenRequest(100), By: "ada", BySeq: goldenRow(final, "ada").CreatedSeq, Name: "root", ExpectSeq: goldenRow(final, "root").ChangedSeq}.Encode()},
 	}
 	var lines []string
@@ -248,7 +251,9 @@ func runGoldenCorpus(t *testing.T) (vocabulary, states []string, final ClusterSt
 			}
 			seen[fmt.Sprintf("kind 0x%02x field %s%s %s", step.kind, path, key, want)] = true
 		}
-		res, err := st.applyCommandObserving(Command{Version: CommandVersion, Kind: step.kind, BaseSeq: uint64(st.StateSeq), Body: step.body(st)}, nil, observe, goldenLevels)
+		// trustSigned adds the trust fields the steps do not spell out: the genesis record, each
+		// joiner's key and a voter's signature. The appliers read them, so the golden records them.
+		res, err := st.applyCommandObserving(Command{Version: CommandVersion, Kind: step.kind, BaseSeq: uint64(st.StateSeq), Body: trustSigned(st, step.kind, step.body(st))}, nil, observe, goldenLevels)
 		if err != nil {
 			t.Fatalf("corpus step %q refused: %v", step.name, err)
 		}
@@ -310,6 +315,18 @@ func vocabularyLines(t *testing.T) []string {
 	_, settingErr := settings.ApplyCommand(Command{Version: CommandVersion, Kind: CommandSetSetting, BaseSeq: uint64(final.StateSeq), Body: fsmDoc(fsmStr("key", "zz_probe"), fsmI64("value", 1))})
 	lines = append(lines, "domain setting keys: "+strings.SplitN(settingErr.Error(), ": use ", 2)[1])
 	lines = append(lines, userVocabularyLines()...)
+	// The trust chain's value domains: the ledger entry kinds the decoder accepts, probed over
+	// every value, the one genesis rule and version, and how many voters must sign an entry at
+	// each voter count a cluster can have.
+	valid := LedgerEntry{Row: trustRow("n1", 1), ID: "n1", Signatures: []LedgerSignature{{Signer: "n1", Sig: make([]byte, 64)}}}
+	for kind := int32(0); kind <= 0xFF; kind++ {
+		valid.Kind = kind
+		if checkLedgerEntry(valid) == nil {
+			lines = append(lines, fmt.Sprintf("domain ledger entry kind %d", kind))
+		}
+	}
+	lines = append(lines, fmt.Sprintf("domain genesis version %d rule %d", genesisVersion, GenesisRuleVoters),
+		fmt.Sprintf("domain ledger signatures needed at 1, 3 and 5 voters: %d %d %d, at most %d", ledgerSignaturesNeeded(1), ledgerSignaturesNeeded(3), ledgerSignaturesNeeded(5), maxLedgerSignatures))
 	encoded, err := EncodeClusterState(final)
 	if err != nil {
 		t.Fatalf("final corpus state does not encode: %v", err)
@@ -461,19 +478,25 @@ func TestEveryStateLevelHasARowAndRowsOnlyGrow(t *testing.T) {
 	}
 }
 
-func TestBuildStateRangeIsExactBeforeTheFirstRelease(t *testing.T) {
+func TestBuildStateRangeStartsAtThePreviousRelease(t *testing.T) {
 	r := BuildStateRange()
-	if r.Min != StateLevel || r.Max != StateLevel || r.Writes != StateLevel {
-		t.Fatalf("range %+v: before the first release a build declares Min == Max == Writes == StateLevel", r)
+	if r.Min != MinStateLevel() || r.Max != StateLevel || r.Writes != StateLevel {
+		t.Fatalf("range %+v: a build declares the previous release's level %d as Min and its own level %d as Max and Writes", r, MinStateLevel(), StateLevel)
+	}
+	// The first release declares {1, 1, 1}. This build writes above that release's Max, so the
+	// two refuse each other at the handshake and no cluster holds both.
+	firstRelease := StateRange{Min: 1, Max: 1, Writes: 1}
+	if r.Overlaps(firstRelease) || firstRelease.Overlaps(r) {
+		t.Fatalf("range %+v overlaps the first release's %+v: a build that writes level %d would be admitted by a build that reads only level 1", r, firstRelease, StateLevel)
 	}
 	other := StateRange{Min: StateLevel + 1, Max: StateLevel + 1, Writes: StateLevel + 1}
 	if r.Overlaps(other) || other.Overlaps(r) {
-		t.Fatal("two exact ranges at different levels must not overlap")
+		t.Fatal("two ranges that share no level must not overlap")
 	}
 	if !r.Overlaps(r) {
 		t.Fatal("a range overlaps itself")
 	}
-	widened := StateRange{Min: StateLevel, Max: StateLevel + 1, Writes: StateLevel}
+	widened := StateRange{Min: r.Min, Max: StateLevel + 1, Writes: StateLevel}
 	if !widened.Overlaps(r) || !r.Overlaps(widened) {
 		t.Fatal("a widened range containing the other's level and writes overlaps it")
 	}
@@ -491,5 +514,15 @@ func TestAMalformedRangeOverlapsNothing(t *testing.T) {
 	}
 	if (StateRange{}).Overlaps(StateRange{}) {
 		t.Error("two ranges that declare nothing overlap")
+	}
+}
+
+// TestBuildStateRangeIsTheLevelAlone: v1.2 broke from v1.1 by dump and restore and opens no
+// directory of level 1 to 5, so the range it declares starts at the level it shipped at.
+func TestBuildStateRangeIsTheLevelAlone(t *testing.T) {
+	got := BuildStateRange()
+	want := StateRange{Min: 6, Max: StateLevel, Writes: StateLevel}
+	if got != want {
+		t.Fatalf("BuildStateRange() = %+v, want %+v: Min is the first rolling level, 6", got, want)
 	}
 }

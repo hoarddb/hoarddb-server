@@ -228,9 +228,12 @@ func (f *Faults) dialer(from string, trust *peer.Trust) peer.Dialer {
 		f.mu.Lock()
 		f.conns[wrapped] = struct{}{}
 		f.mu.Unlock()
-		conf, err := trust.ClientConfig(addr)
-		if err != nil {
-			return nil, errors.Join(err, wrapped.Close())
+		conf := peer.HoldTo(ctx, trust.ClientConfigAny())
+		if !peer.Unverified(ctx) {
+			var err error
+			if conf, err = trust.ClientConfig(addr); err != nil {
+				return nil, errors.Join(err, wrapped.Close())
+			}
 		}
 		secured := tls.Client(wrapped, conf)
 		if err := secured.HandshakeContext(ctx); err != nil {
@@ -277,7 +280,7 @@ func (c *faultConn) Write(p []byte) (int, error) {
 		}
 	}
 	if delay > 0 {
-		time.Sleep(delay) // the injected latency is the fault; nothing waits on it for logic
+		time.Sleep(delay) // sleep-lint:allow the injected latency is the fault; nothing waits on it for logic
 	}
 	return c.Conn.Write(p)
 }
@@ -351,6 +354,9 @@ type diskFault struct {
 	failing atomic.Bool
 	// slowNanos is added to every append: a slow disk, so a test can see what waits on it.
 	slowNanos atomic.Int64
+	// padNext makes the next append's record read back oversize; padSeq is that record's sequence.
+	padNext atomic.Bool
+	padSeq  atomic.Uint64
 }
 
 // errDiskFull is what a failing log appends return.
@@ -367,9 +373,11 @@ func (l faultyLog) AppendFrom(bucket string, op byte, key, data []byte, origin s
 		return 0, errDiskFull
 	}
 	if d := l.fault.slowNanos.Load(); d > 0 {
-		time.Sleep(time.Duration(d)) // the injected latency is the fault; nothing waits on it for logic
+		time.Sleep(time.Duration(d)) // sleep-lint:allow the injected latency is the fault; nothing waits on it for logic
 	}
-	return l.Log.AppendFrom(bucket, op, key, data, origin)
+	seq, err := l.Log.AppendFrom(bucket, op, key, data, origin)
+	l.markPadded(seq, err)
+	return seq, err
 }
 
 // AppendUnsyncedFrom is AppendFrom's unsynced path with the same failure. It adds no delay: a write that
@@ -379,13 +387,44 @@ func (l faultyLog) AppendUnsyncedFrom(bucket string, op byte, key, data []byte, 
 	if l.fault.failing.Load() {
 		return 0, errDiskFull
 	}
-	return l.Log.AppendUnsyncedFrom(bucket, op, key, data, origin)
+	seq, err := l.Log.AppendUnsyncedFrom(bucket, op, key, data, origin)
+	l.markPadded(seq, err)
+	return seq, err
+}
+
+// markPadded remembers the sequence of the append an OversizeNextRecord armed.
+func (l faultyLog) markPadded(seq uint64, err error) {
+	if err == nil && l.fault.padNext.CompareAndSwap(true, false) {
+		l.fault.padSeq.Store(seq)
+	}
+}
+
+// oversizeRecordBytes is what a padded record's data grows to: over the 16 MiB one member sends another.
+const oversizeRecordBytes = 17 << 20
+
+// ReadBatch pads the one armed record on every read of the log, as an old oversize record would be:
+// the owner's replication stream and catch-up read it too large to send, while the owner's own store
+// holds the ordinary document it applied.
+func (l faultyLog) ReadBatch(cur storage.WALCursor, upTo uint64, maxBytes int) ([]storage.WALEntry, storage.WALCursor, error) {
+	batch, next, err := l.Log.ReadBatch(cur, upTo, maxBytes)
+	target := l.fault.padSeq.Load()
+	if target == 0 {
+		return batch, next, err
+	}
+	for i := range batch {
+		if batch[i].Seq == target && len(batch[i].Data) < oversizeRecordBytes {
+			padded := make([]byte, oversizeRecordBytes)
+			copy(padded, batch[i].Data)
+			batch[i].Data = padded
+		}
+	}
+	return batch, next, err
 }
 
 // SyncThrough waits the slow-disk delay and never fails: the fault refuses writes, not the flush of what was written.
 func (l faultyLog) SyncThrough(seq uint64) error {
 	if d := l.fault.slowNanos.Load(); d > 0 {
-		time.Sleep(time.Duration(d)) // the injected latency is the fault; nothing waits on it for logic
+		time.Sleep(time.Duration(d)) // sleep-lint:allow the injected latency is the fault; nothing waits on it for logic
 	}
 	return l.Log.SyncThrough(seq)
 }

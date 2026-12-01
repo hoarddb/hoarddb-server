@@ -9,6 +9,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-server/authrules"
 	"github.com/hoarddb/hoarddb-server/cluster"
+	"github.com/hoarddb/hoarddb-server/cluster/trusttest"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -27,7 +28,7 @@ func newUsersRaftTest(t *testing.T) *usersRaftTest {
 	raft := openDivergedRaft(t, t.TempDir())
 	ut := &usersRaftTest{t: t, raft: raft, node: bareNode(raft)}
 	for _, m := range []cluster.Member{{ID: "data2", Incarnation: 1, DataAddr: "data2:1"}, {ID: "wit", Incarnation: 1, DataAddr: "wit:1", Witness: true}} {
-		ut.propose(cluster.CommandRegisterMember, cluster.RegisterMemberBody(m, make([]byte, 1024), cluster.BuildStateRange()))
+		ut.propose(cluster.CommandRegisterMember, registerBody(m))
 	}
 	ut.propose(cluster.CommandUserBootstrap, cluster.UserBootstrapBody{Request: ut.request(), Name: "root", Credential: ut.credential(), CreatedMs: 1}.Encode())
 	return ut
@@ -50,7 +51,7 @@ func (ut *usersRaftTest) credential() cluster.UserCredential {
 
 func (ut *usersRaftTest) propose(kind byte, body []byte) {
 	ut.t.Helper()
-	if _, err := ut.raft.Propose(cluster.Command{Version: cluster.CommandVersion, Kind: kind, BaseSeq: uint64(ut.raft.StateSeq()), Body: body}); err != nil {
+	if _, err := ut.raft.Propose(cluster.Command{Version: cluster.CommandVersion, Kind: kind, BaseSeq: uint64(ut.raft.StateSeq()), Body: trusttest.Complete(ut.raft.State(), kind, body)}); err != nil {
 		ut.t.Fatalf("kind 0x%02x: %v", kind, err)
 	}
 }

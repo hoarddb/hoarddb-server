@@ -51,16 +51,23 @@ func TestAJoinerAboveTheClusterVersionIsRefusedInPhaseTwo(t *testing.T) {
 	})
 	joiner := c.OpenJoiner()
 	_, err := joinAt(t, c, "n1", joiner, false)
-	// The build's release table records level 1 as first released in 1.1, so the text names it.
-	release := cluster.ReleaseOf(level)
-	if release == "" {
-		t.Fatalf("level %d records no release: the first release's row names it", level)
+	// The text names the release that carries the cluster's version when the build's release table
+	// records one, and says that it records none for a level no release has shipped yet.
+	fix := fmt.Sprintf("This build records no release for version %d: run hoarddb-server -v on a cluster member and start %s on the same build as the cluster", level, joiner)
+	if release := cluster.ReleaseOf(level); release != "" {
+		fix = fmt.Sprintf("Start %s on %s, the release that carries version %d", joiner, release, level)
 	}
-	want := fmt.Sprintf("cannot join %s@%s: node %s runs build devel, which supports cluster versions %d to %d and is newer than this cluster, and this cluster runs version %d (first released in %s). "+
-		"A newer build cannot join an older cluster until the cluster is upgraded. Start %s on %s, the release that carries version %d, or upgrade every member to %s's build first, then run 'join %s@%s' again.",
-		joiner, c.Addr(joiner), joiner, above, above, level, release, joiner, release, level, joiner, joiner, c.Addr(joiner))
-	if err == nil || err.Error() != want {
-		t.Fatalf("a newer joiner before the cluster version gate exists:\n%v\nwant\n%s", err, want)
+	if err == nil {
+		t.Fatal("a newer joiner was joined")
+	}
+	for _, want := range []string{
+		fmt.Sprintf("cannot join %s@%s: node %s runs build devel, which supports cluster versions %d to %d and is newer than this cluster, and this cluster runs version %d", joiner, c.Addr(joiner), joiner, above, above, level),
+		"A newer build cannot join an older cluster until the cluster is upgraded. " + fix,
+		fmt.Sprintf("or upgrade every member to %s's build first, then run 'join %s@%s' again.", joiner, joiner, c.Addr(joiner)),
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("a newer joiner before the cluster version gate exists:\n%v\nlacks\n%s", err, want)
+		}
 	}
 }
 

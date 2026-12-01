@@ -23,7 +23,7 @@ type PlanSignal struct {
 func detectShape(model *PlanModel, th PlanThresholds) []PlanSignal {
 	var signals []PlanSignal
 	for _, kind := range model.Kinds {
-		signals = append(signals, detectIdentity(kind, th)...)
+		signals = append(signals, detectIdentity(kind, model.Source, th)...)
 		signals = append(signals, detectGrowingList(kind, th)...)
 		signals = append(signals, detectLargeBytes(kind, th)...)
 		signals = append(signals, detectSparseAndNested(kind, th)...)
@@ -51,13 +51,16 @@ func sortPlanSignals(signals []PlanSignal) {
 
 // detectIdentity is S1: _id in every document is the key, and another scalar
 // that is distinct everywhere is an alternate key candidate.
-func detectIdentity(kind ModelKind, th PlanThresholds) []PlanSignal {
+func detectIdentity(kind ModelKind, source string, th PlanThresholds) []PlanSignal {
 	var signals []PlanSignal
 	for _, field := range kind.Fields {
 		if field.Name == "_id" {
 			if field.PresentPermille == 1000 {
-				signals = append(signals, PlanSignal{Detector: "S1", Kind: kind.Name, Field: "_id", Pattern: "P1",
-					Note: fmt.Sprintf("%s has _id in every sampled document: the key", kind.Name)})
+				note := fmt.Sprintf("%s has _id in every sampled document: the key", kind.Name)
+				if source == "sql" {
+					note = fmt.Sprintf("%s has a single-column key in the schema: the key", kind.Name)
+				}
+				signals = append(signals, PlanSignal{Detector: "S1", Kind: kind.Name, Field: "_id", Pattern: "P1", Note: note})
 			}
 			continue
 		}
@@ -65,8 +68,11 @@ func detectIdentity(kind ModelKind, th PlanThresholds) []PlanSignal {
 			continue
 		}
 		if field.DistinctPermille == 1000 && field.PresentPermille >= th.UniquePresentPermille {
-			signals = append(signals, PlanSignal{Detector: "S1", Kind: kind.Name, Field: field.Name, Pattern: "P8",
-				Note: fmt.Sprintf("%s.%s is distinct in every sampled document (present in %d per mille): unique", kind.Name, field.Name, field.PresentPermille)})
+			note := fmt.Sprintf("%s.%s is distinct in every sampled document (present in %d per mille): unique", kind.Name, field.Name, field.PresentPermille)
+			if source == "sql" {
+				note = fmt.Sprintf("%s.%s has a UNIQUE key in the schema: unique", kind.Name, field.Name)
+			}
+			signals = append(signals, PlanSignal{Detector: "S1", Kind: kind.Name, Field: field.Name, Pattern: "P8", Note: note})
 		}
 	}
 	return signals
@@ -165,11 +171,13 @@ func detectReferences(model *PlanModel, th PlanThresholds) []PlanSignal {
 				pattern = "P4"
 			}
 			signals = append(signals, PlanSignal{Detector: "S5", Kind: kind.Name, Field: field.Name, Pattern: pattern, Other: field.Ref.To,
-				Note: fmt.Sprintf("%s.%s refers to %s (%d per mille resolve)", kind.Name, field.Name, field.Ref.To, field.Ref.ResolvePermille)})
+				Note: fmt.Sprintf("%s.%s refers to %s (%s)", kind.Name, field.Name, field.Ref.To, planRefBasis(model, field.Ref))})
 		}
 	}
 	for _, kind := range model.Kinds {
-		if len(referrers[kind.Name]) > 0 {
+		// A declared link table connects two kinds and belongs to neither, so
+		// it is never a candidate owned collection of one side.
+		if len(referrers[kind.Name]) > 0 || slices.ContainsFunc(model.Links, func(link ModelLink) bool { return link.Kind == kind.Name }) {
 			continue
 		}
 		var candidates []ModelField
@@ -182,8 +190,8 @@ func detectReferences(model *PlanModel, th PlanThresholds) []PlanSignal {
 			}
 		}
 		for _, field := range candidates {
-			note := fmt.Sprintf("%s refers only to %s through %s (%d per mille resolve) and nothing refers to %s: a candidate owned collection of %s",
-				kind.Name, field.Ref.To, field.Name, field.Ref.ResolvePermille, kind.Name, field.Ref.To)
+			note := fmt.Sprintf("%s refers only to %s through %s (%s) and nothing refers to %s: a candidate owned collection of %s",
+				kind.Name, field.Ref.To, field.Name, planRefBasis(model, field.Ref), kind.Name, field.Ref.To)
 			if len(candidates) > 1 {
 				note += fmt.Sprintf("; %d owner candidates, so the owner is ambiguous", len(candidates))
 			}
@@ -388,4 +396,19 @@ func detectTraceRead(line TraceLine, owner planOwner, base PlanSignal) []PlanSig
 		return across("by " + strings.Join(line.By, ", "))
 	}
 	return []PlanSignal{base}
+}
+
+// planRefBasis says what a reference rests on. A dump measured how many values
+// resolve; a schema measured nothing, so it says how the reference was found.
+func planRefBasis(model *PlanModel, ref *ModelRef) string {
+	if model.Source != "sql" {
+		return fmt.Sprintf("%d per mille resolve", ref.ResolvePermille)
+	}
+	switch ref.Evidence {
+	case "declared":
+		return "declared by a foreign key"
+	case "name":
+		return "inferred from the column name"
+	}
+	return "from the schema"
 }

@@ -29,7 +29,10 @@ var verbStoreTypes = map[string]string{
 	"peek": "a fifoStore, lifoStore or heapStore",
 	"put":  "a hashStore or btreeStore",
 	"inc":  "a hashStore or btreeStore",
-	"take": "a hashStore, btreeStore or heapStore",
+	// The many forms take what their single verbs take (GAP-47 §5.1).
+	"push many": "a fifoStore, lifoStore or heapStore",
+	"put many":  "a hashStore or btreeStore",
+	"take":      "a hashStore, btreeStore or heapStore",
 	// A lease is a delivery of messages in order, which only the two queues have.
 	"claim": "a fifoStore or lifoStore",
 	"ack":   "a fifoStore or lifoStore",
@@ -51,20 +54,20 @@ var verbStoreTypes = map[string]string{
 
 // engineVerbs is, per store type, the verbs it takes, worded for a refusal.
 var engineVerbs = map[store.FieldEngine]string{
-	store.FieldFIFO:  "push, pop, peek, list, nearest, count, claim, ack, release, extend and lease_get",
-	store.FieldLIFO:  "push, pop, peek, list, nearest, count, claim, ack, release, extend and lease_get",
-	store.FieldHeap:  "push, pop, peek, get, list, nearest, count and take",
-	store.FieldHash:  "put, inc, take, get, list, nearest and count",
-	store.FieldBTree: "put, inc, take, get, list, nearest and count",
+	store.FieldFIFO:  "push, push many, pop, peek, list, nearest, count, claim, ack, release, extend and lease_get",
+	store.FieldLIFO:  "push, push many, pop, peek, list, nearest, count, claim, ack, release, extend and lease_get",
+	store.FieldHeap:  "push, push many, pop, peek, get, list, nearest, count and take",
+	store.FieldHash:  "put, put many, inc, take, get, list, nearest and count",
+	store.FieldBTree: "put, put many, inc, take, get, list, nearest and count",
 	store.FieldBlob:  "count; none of push, pop, peek, list, nearest, put or take in this build",
 }
 
 // takesVerb reports whether a store type takes verb.
 func takesVerb(engine store.FieldEngine, verb string) bool {
 	switch verb {
-	case "push", "pop", "peek":
+	case "push", "push many", "pop", "peek":
 		return engine == store.FieldFIFO || engine == store.FieldLIFO || engine == store.FieldHeap
-	case "put", "inc":
+	case "put", "put many", "inc":
 		return engine == store.FieldHash || engine == store.FieldBTree
 	case "take", "get":
 		return engine == store.FieldHash || engine == store.FieldBTree || engine == store.FieldHeap

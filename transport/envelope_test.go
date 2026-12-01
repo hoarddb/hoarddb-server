@@ -27,6 +27,7 @@ var envelopeKinds = map[byte]Channel{
 	0x24: ChannelSeed, 0x25: ChannelSeed, 0x26: ChannelSeed, 0x27: ChannelSeed,
 	0x29: ChannelControl, 0x2A: ChannelControl,
 	0x2B: ChannelData, 0x2C: ChannelData,
+	0x2F: ChannelData, 0x30: ChannelData,
 }
 
 func envelopeSample(kind byte) Envelope {
@@ -132,7 +133,7 @@ func TestKindOnTheWrongChannelIsRefused(t *testing.T) {
 }
 
 func TestUnknownKindNamesTheNumber(t *testing.T) {
-	for _, kind := range []byte{0x00, 0x1F, 0x2D, 0xFF} {
+	for _, kind := range []byte{0x00, 0x1F, 0x31, 0xFF} {
 		if _, ok := KindChannel(kind); ok {
 			t.Fatalf("kind 0x%02x is registered", kind)
 		}
