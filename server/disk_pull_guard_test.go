@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// BUG-0104, owner ruling 2026-10-14 (fail closed): a node at or above the disk
+// BUG-0104 (fail closed): a node at or above the disk
 // high-water mark never lands a bucket it does not already hold, whatever
 // asked for the copy, and it still adopts every membership epoch. The disk is
 // reported through the node's own probe set (setCapacityProbes); no real disk
@@ -74,6 +74,6 @@ func TestRefusedPullsWarnOncePerInterval(t *testing.T) {
 	}
 }
 
-// BUG-0551, owner ruling 2026-10-14 (keep the copy): a node above the mark
+// BUG-0551 (keep the copy): a node above the mark
 // checks the disk guard before it releases a copy it means to replace, so a
 // refused pull leaves the node exactly as it was.

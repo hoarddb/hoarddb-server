@@ -313,8 +313,8 @@ func (h *HashStore) DeleteDocument(info ApplyInfo, key string, layout FieldLayou
 // the same cascade, made only if the document's field still holds an expired
 // value under condition. The condition is evaluated inside the apply against
 // the document as stored now — so a document refreshed after the sweep
-// scanned it is spared, on every node that applies the entry (GAP-14 build
-// doc Step 16, S-7). A spared or absent document leaves the bucket as it is,
+// scanned it is spared, on every node that applies the entry. A spared or
+// absent document leaves the bucket as it is,
 // and spared reports the first.
 func (h *HashStore) DeleteIfExpired(info ApplyInfo, key string, condition ExpiryCondition, layout FieldLayout) (spared bool, payloads []string, err error) {
 	spared, payloads, err = h.deleteCascading(info, key, layout, &condition, 0)
@@ -343,8 +343,8 @@ func (h *HashStore) DeleteDocumentBelow(info ApplyInfo, key string, layout Field
 
 // deleteCascading is the one delete of a document: the document, its index
 // entries, its version and its field stores in one batch, so a user's delete
-// and a TTL expiry cannot differ in what they remove (owner ruling
-// 2026-09-30). A non-nil condition makes it an expiry, which deletes nothing
+// and a TTL expiry cannot differ in what they remove. A non-nil condition
+// makes it an expiry, which deletes nothing
 // — not the orphaned stores of an absent document either — unless the stored
 // document is still expired. A non-zero below makes it a repair bounded by a
 // version, which deletes nothing unless the stored document's version is

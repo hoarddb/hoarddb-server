@@ -42,7 +42,7 @@ Flags:
 `
 
 // removedIngestFlags are the flags of the legacy ingest that the ring port does not have, each
-// with the sentence that says what to do instead (AGENTS.md rule 3). There is no alias.
+// with the sentence that says what to do instead. There is no alias.
 var removedIngestFlags = map[string]string{
 	"type":              "--type is gone: a bucket has no type. Declare what it holds with 'create bucket <name> in <db> { <Field> <type> }', then load the file with --into <database>.<bucket>.",
 	"id-as":             "--id-as is gone: an _id is rendered by one fixed rule, an ObjectId as its 24 hex digits and any other type with a prefix such as ~i:1. Nothing to pass; 'hoarddb ingest --help' lists the rule.",

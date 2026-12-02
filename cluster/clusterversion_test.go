@@ -697,9 +697,9 @@ func TestAHistoricalVersionBelowMinDoesNotRefuseTheOpen(t *testing.T) {
 	}
 }
 
-// TestALeaderSentSnapshotBelowMinRestores (4.4 check 2, inverted by the owner ruling of
-// 2026-11-09): a snapshot below this build's Min restores, whether the node's own during the open or
-// one the leader sent. The leader's InstallSnapshot sends its newest stored snapshot, not its state
+// TestALeaderSentSnapshotBelowMinRestores (4.4 check 2, read the other way round: a snapshot below
+// this build's Min restores, whether the node's own during the open or one the leader sent. The
+// leader's InstallSnapshot sends its newest stored snapshot, not its state
 // now, and that snapshot can predate a finalize indefinitely; the entries after it bring the node to
 // the cluster's version (TestAJoinerAfterAFinalizeInstallsTheLeadersOlderSnapshot). Against: the
 // leader-sent snapshot taken for the cluster's state now and refused below Min.
@@ -746,7 +746,7 @@ func cvCaughtUp(t *testing.T, r *Raft, want uint8) {
 	}
 }
 
-// TestALaggingMemberUpgradedAfterAFinalizeCatchesUp (owner ruling 2026-11-09, the lower bound is
+// TestALaggingMemberUpgradedAfterAFinalizeCatchesUp (the lower bound is
 // judged only by a holder of the committed V): a member on a build that runs 1 to 2 joins a
 // cluster at version 1 and is closed; the cluster is finalized to 2 while it is down; the member is
 // started again on the same address on a build that runs 2 to 3. Its own log ends at version 1, and
@@ -794,7 +794,7 @@ func TestALaggingMemberUpgradedAfterAFinalizeCatchesUp(t *testing.T) {
 	cvCaughtUp(t, openOrFail(t, cfg), 2)
 }
 
-// TestAJoinerAfterAFinalizeInstallsTheLeadersOlderSnapshot (owner ruling 2026-11-09): the library's
+// TestAJoinerAfterAFinalizeInstallsTheLeadersOlderSnapshot: the library's
 // InstallSnapshot sends the leader's newest snapshot, not its state now, and with a snapshot
 // threshold of 128 a snapshot taken before a finalize stays the newest indefinitely. Here the leader
 // holds a snapshot at version 1, taken after enough commands that the log no longer starts at 1,

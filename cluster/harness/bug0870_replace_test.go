@@ -204,11 +204,11 @@ func TestAWipedNodeOfAClusterHoldingDataCanBeReplacedAndCatchesUp(t *testing.T) 
 	requireCopiesHeld(t, c, database, victim, []string{"after-replace"})
 }
 
-// TestReplaceRefusesWhenTheTargetIsTheOnlyHolderOfAPair: [GUARD BUG-0870 replace R4 (owner ruling
-// 2026-11-19, design section 9 Q1): at replication factor 1 the lost node held the only copy of its
-// pairs; replace-node without --accept-loss is refused INVALID_ARGUMENT naming the count, the
-// database and the flag, and changes nothing (the row and the node's seed bits stay); with
-// accept_loss the same statement is accepted and the node becomes active and serves]. Red while
+// TestReplaceRefusesWhenTheTargetIsTheOnlyHolderOfAPair: [GUARD BUG-0870 replace R4: at replication
+// factor 1 the lost node held the only copy of its pairs; replace-node without --accept-loss is
+// refused INVALID_ARGUMENT naming the count, the database and the flag, and changes nothing (the row
+// and the node's seed bits stay); with accept_loss the same statement is accepted and the node
+// becomes active and serves]. Red while
 // replace-node is refused by name, or (BREAK: drop the only-holder check) when the statement
 // without the flag goes through.
 func TestReplaceRefusesWhenTheTargetIsTheOnlyHolderOfAPair(t *testing.T) {
@@ -259,7 +259,7 @@ func TestReplaceRefusesAMemberThatIsActive(t *testing.T) {
 	}
 }
 
-// TestReplaceRefusesAnotherAddress: [GUARD BUG-0870 replace R3 (owner ruling: same address only): a
+// TestReplaceRefusesAnotherAddress: [GUARD BUG-0870 replace R3 (same address only): a
 // down member named at an address other than its committed one is refused INVALID_ARGUMENT naming
 // the committed address and the statement with it, and its row is unchanged]. BREAK: drop the
 // address check (the identity ask at the typed address then fails another way).

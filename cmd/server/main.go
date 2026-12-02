@@ -36,7 +36,7 @@ func main() {
 	flag.Parse()
 
 	// The version flag prints and exits before any side effect: no data
-	// directory, no TLS, no listener (GAP-4; a --help that
+	// directory, no TLS, no listener (a --help that
 	// binds a port is the same trap).
 	if *versionFlag {
 		printVersion("hoarddb-server")
@@ -303,7 +303,7 @@ func prepare(cfg *config.Config, logger *slog.Logger, operatorOut io.Writer, ter
 
 // runResetPassword performs the offline password reset: prove the server is
 // stopped, prompt twice with no echo, apply the reset, and print exactly what
-// was written so the operator can check it (spec 7.1 rule 3).
+// was written so the operator can check it (spec 7.1).
 func runResetPassword(cfg *config.Config, username string, force bool, logger *slog.Logger) error {
 	// Before the prompt and before anything is read or written (ring user store spec 6.7).
 	if err := server.RefuseResetPasswordInCluster(cfg); err != nil {

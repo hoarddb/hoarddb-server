@@ -13,7 +13,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// unique on a cluster (GAP-14 build doc Step 7): refused on the bucket's owner
+// unique on a cluster: refused on the bucket's owner
 // before its WAL append, deterministic after it, classified on replay, never
 // replayed out of order, and loud when a replica disagrees with its owner.
 

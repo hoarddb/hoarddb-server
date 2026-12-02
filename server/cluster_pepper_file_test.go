@@ -147,7 +147,7 @@ func TestTheClusterPepperIsNotTheAuthTokenKey(t *testing.T) {
 	}
 }
 
-// TestThePepperRestoreTextNamesTheBackupFix (review F2, rule 3): the refusal of an unreadable
+// TestThePepperRestoreTextNamesTheBackupFix: the refusal of an unreadable
 // auth.cluster.pepper names both ways out: move it aside to fetch it again, or, when no member
 // holds it, restore it from a backup of this node's own data directory, because a sealed copy opens
 // only on the node that sealed it. Break: drop the backup sentence from the restore text; red.

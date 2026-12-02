@@ -94,7 +94,7 @@ func TestAuthorizeDecisionsPerOpcodeAndRole(t *testing.T) {
 			for _, role := range gateRoles {
 				allowed := gateAllowedRoles[rule.Action][role]
 				if _, unscoped := unscopedOpcodes[op]; unscoped {
-					// Owner ruling 2026-11-01: a node-wide command needs the unscoped grant.
+					// A node-wide command needs the unscoped grant.
 					allowed = false
 				}
 				err := gateAuthorize(s, gateSession("alice", transport.ScopedGrant{Role: role, DB: "app"}), frame)
@@ -113,7 +113,7 @@ func TestAuthorizeDecisionsPerOpcodeAndRole(t *testing.T) {
 			}
 
 			if _, unscoped := unscopedOpcodes[op]; unscoped {
-				// Cluster roles are cluster-wide (owner ruling 2026-11-01): the legacy cluster add
+				// Cluster roles are cluster-wide: the legacy cluster add
 				// and remove are node-wide and a grant in a named database does not satisfy them.
 				if err := gateAuthorize(s, gateSession("alice", transport.ScopedGrant{Role: privileged, DB: "elsewhere"}), frame); err == nil {
 					t.Errorf("%s is node-wide but a grant in \"elsewhere\" was allowed", op)

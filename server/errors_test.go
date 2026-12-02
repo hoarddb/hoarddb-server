@@ -147,7 +147,7 @@ func TestErrorFrameCodeClassifiesKnownSentinels(t *testing.T) {
 		{ErrOwnerMembershipMismatch, transport.ErrUnavailable},
 		{ErrWriteConcernTimeout, transport.ErrTimeout},
 		{ErrJoinSyncIncomplete, transport.ErrUnavailable},
-		// User administration (BUG-0622, owner ruling 2026-10-19).
+		// User administration (BUG-0622).
 		{ErrUserExists, transport.ErrAlreadyExists},
 		{ErrUserNotFound, transport.ErrNotFound},
 		{ErrUserVersion, transport.ErrConflict},

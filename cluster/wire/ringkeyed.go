@@ -198,7 +198,7 @@ func ringCheckVerbArgOf(verb byte, arg []byte, target manyEdgeTarget) error {
 		return ringRefusal("store verb %d needs a BSON arg and this one is empty. Send the document of conventions section 9.1", verb)
 	}
 	if manyVerb(verb) {
-		// A list of up to 1,000 elements: walked in place, never round-tripped (GAP-47 §5.1).
+		// A list of up to 1,000 elements: walked in place, never round-tripped.
 		return ringCheckManyArg(verb, arg, target)
 	}
 	if len(arg) > maxVerbArgBytes {

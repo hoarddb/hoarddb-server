@@ -97,8 +97,8 @@ func TestNoArgumentStartPathInTempDir(t *testing.T) {
 	}
 }
 
-// TestVersionFlagSpellingsMatch pins GAP-4: -v, -version and --version print
-// one identical string, and it names every field.
+// TestVersionFlagSpellingsMatch pins that the version flag has no side effect:
+// -v, -version and --version print one identical string, and it names every field.
 func TestVersionFlagSpellingsMatch(t *testing.T) {
 	for _, spelling := range []string{"-v", "-version", "--version"} {
 		t.Run(spelling, func(t *testing.T) {
@@ -687,7 +687,7 @@ func TestEnvironmentOverridesTheConfigFile(t *testing.T) {
 }
 
 // TestNoConfigFileStillStarts: a start with no configuration file must keep
-// working (AGENTS.md rule 2). With no terminal the root password is the one
+// working. With no terminal the root password is the one
 // setting a first start needs.
 func TestNoConfigFileStillStarts(t *testing.T) {
 	binary := buildServerBinary(t)

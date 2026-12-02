@@ -283,7 +283,7 @@ func describeProgress(state cluster.ClusterState, id int64, table *cluster.SlotT
 
 // alterDenied is the one PERMISSION_DENIED answer of alter_database. It names no database: a
 // raise spends every member's disk and network, so it is run by the cluster-manager role granted
-// on every database, as the seeding commands are (owner ruling 2026-11-23).
+// on every database, as the seeding commands are.
 func alterDenied() error {
 	return &cluster.Error{Code: cluster.CodePermissionDenied, Message: "this session cannot run that command: raising a database's replication factor is run by the cluster-manager role granted on every database (cluster-manager@*). " +
 		"Nothing was done. Ask an administrator to run 'grant role cluster-manager@* to <user>' if the user should run it"}

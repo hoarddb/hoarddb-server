@@ -75,7 +75,7 @@ func TestVerifierPoCRestartedMemberCureUndoneByRevokedPush(t *testing.T) {
 	}
 }
 
-// TestVerifierPoCNonVoterForgesLeaderKey: [S2-b, owner ruling 2026-11-24: a pushed ledger refuses
+// TestVerifierPoCNonVoterForgesLeaderKey: [a pushed ledger refuses
 // a self-signed vote; a vote entry arriving in a pushed ledger must be signed by a voter the entries
 // before it establish. Otherwise any member could vote itself in and re-key the leader on a joiner].
 func TestVerifierPoCNonVoterForgesLeaderKey(t *testing.T) {

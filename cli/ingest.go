@@ -15,8 +15,8 @@ import (
 
 // connectionFlags are the flags every verb that dials a server takes, declared
 // once here so ingest does not carry a fourth pasted copy of RunDumpCommand's
-// block. dump and restore are not moved onto it: GAP-24's RunMain consolidates
-// them (build doc S-6).
+// block. dump and restore are not moved onto it: RunMain is where the four
+// connect sequences come together.
 type connectionFlags struct {
 	address   *string
 	config    *string

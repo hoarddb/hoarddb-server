@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-// TestAStartWithSeedFingerprintsIsRefusedNamingTheReplacement: [owner ruling 2026-11-23, Q5: a node
-// is no longer started with its peers' keys, and there is one trust model, so a start that still
-// sets HOARDDB_SEED_FINGERPRINTS, or seed_fingerprints in the configuration file, is refused, and the
-// text names --cluster-identity and join --key-id]. Red while the start reads the list.
+// TestAStartWithSeedFingerprintsIsRefusedNamingTheReplacement: a node is no longer started with
+// its peers' keys, and there is one trust model, so a start that still sets
+// HOARDDB_SEED_FINGERPRINTS, or seed_fingerprints in the configuration file, is refused, and the
+// text names --cluster-identity and join --key-id. Red while the start reads the list.
 func TestAStartWithSeedFingerprintsIsRefusedNamingTheReplacement(t *testing.T) {
 	want := []string{"HOARDDB_SEED_FINGERPRINTS", "--cluster-identity", "--key-id", "restart this node"}
 	t.Run("environment", func(t *testing.T) {

@@ -1144,7 +1144,7 @@ func (op *deliveryOp) release(lease [leaseIDBytes]byte, header leaseHeader, resu
 	limit := op.spend.limit
 	if own.reserve.Bytes <= limit.Bytes && own.reserve.Keys <= limit.Keys {
 		op.spend.limit = deliveryCharge{Bytes: limit.Bytes - own.reserve.Bytes, Keys: limit.Keys - own.reserve.Keys}
-		// No exemption (owner ruling 2026-10-18): the release's own lease is
+		// No exemption: the release's own lease is
 		// the apply's one exempt unit, so a lease the return step may not
 		// admit by the limit stays out, and the apply fits the floor batch.
 		op.spend.unitWritten = true

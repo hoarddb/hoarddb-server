@@ -113,7 +113,7 @@ func (r *owedRegistry) count() int {
 
 // failedSeqsWarnAt is the size of a bucket's failed_seqs past which the node
 // warns, once per start: each write rewrites the state document, so a large
-// set costs every write of that bucket its size (spec §4.4 rule 5).
+// set costs every write of that bucket its size.
 const failedSeqsWarnAt = 64
 
 // largeCommitsWarnAt is the size of a bucket's large_commits past which the

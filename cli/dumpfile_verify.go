@@ -472,7 +472,7 @@ func checkDumpCounts(summary *dumpSummaryRecord, tally *dumpTally) error {
 
 // dumpBucketHasQueueField reports whether a bucket declares a fifoStore or lifoStore
 // field. The word is the field's declared type, as a store field is spelled in a bucket
-// declaration (rule 11).
+// declaration.
 func dumpBucketHasQueueField(bucket *dumpBucket) bool {
 	for _, field := range bucket.Fields {
 		if field.Type == dumpFIFOStoreWord || field.Type == dumpLIFOStoreWord {

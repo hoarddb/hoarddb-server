@@ -9,8 +9,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// A name is a typed field or a store field, never both (typed-fields spec
-// §4.7 rule 3), at the alter as at the create; and a catalog that holds such a
+// A name is a typed field or a store field, never both, at the alter as at
+// the create; and a catalog that holds such a
 // clash anyway still opens, because a refused attach leaves a bucket's data
 // unreachable.
 

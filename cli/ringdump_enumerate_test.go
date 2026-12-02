@@ -314,7 +314,7 @@ func TestDumpSkipsADroppingBucketWithAWarning(t *testing.T) {
 
 // TestDumpOfAMissingBucketNamesTheListing: --bucket names one bucket and describes it
 // without scanning the database, so a bucket the ring does not hold is refused with the
-// statement that lists what exists (section 3.2 item 2, AGENTS.md rule 3).
+// statement that lists what exists.
 func TestDumpOfAMissingBucketNamesTheListing(t *testing.T) {
 	stub := &dumpStub{
 		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 500),

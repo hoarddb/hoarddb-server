@@ -81,7 +81,7 @@ func bug0933ActivateOnce(t *testing.T, c *harness.Cluster, id string) error {
 }
 
 // requireRF1ActivationRefusal checks the refusal names the member and each RF 1 database, says
-// nothing changed, and gives the fix with the sentence that this build lacks it (rule 3).
+// nothing changed, and names the fix in the sentence that this build lacks it.
 func requireRF1ActivationRefusal(t *testing.T, err error, joiner string, databases ...string) {
 	t.Helper()
 	if err == nil {

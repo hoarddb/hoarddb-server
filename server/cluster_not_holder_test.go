@@ -71,7 +71,7 @@ func bucketNameOwnedBy(t *testing.T, c *Cluster, database, nodeID string) string
 	return ""
 }
 
-// TestResolveBucketNamesTheHolderOnANonHolderNode is GAP-26: on a two-node
+// TestResolveBucketNamesTheHolderOnANonHolderNode: on a two-node
 // ring, a read for a bucket this node is not the ring owner of must name the
 // owner and its address instead of reporting the bucket absent, because "not
 // found" from a node that never held the bucket is a wrong answer that looks
@@ -120,7 +120,7 @@ func TestResolveBucketNamesTheHolderOnANonHolderNode(t *testing.T) {
 	}
 }
 
-// TestResolveBucketKeepsTheJoinFenceDistinct pins the second half of GAP-26:
+// TestResolveBucketKeepsTheJoinFenceDistinct pins the other half:
 // when this node *is* the ring owner, the holder-naming message must not fire.
 // The owner-with-no-local-copy condition belongs to
 // cluster_join.go:ErrJoinSyncIncomplete, and masking it with "connect to a

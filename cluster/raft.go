@@ -223,7 +223,7 @@ type Raft struct {
 	pushedLedger Ledger
 	// pushedBy is the node that pushed pushedLedger. pushConflict is set when a push conflicted
 	// with the accepted one (neither continues the other): from then on this node believes no
-	// pushed table and takes no push until it is restarted (owner ruling 2026-11-24).
+	// pushed table and takes no push until it is restarted.
 	pushedBy     string
 	pushConflict bool
 	// reachedOnce latches reached: set the first time the applied state commits this node's own

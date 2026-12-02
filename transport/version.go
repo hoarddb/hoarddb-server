@@ -58,7 +58,7 @@ func SupportedALPN() []string {
 // fails the handshake itself when the client offered an ALPN list with
 // zero overlap — a client that offered no ALPN at all negotiates an empty
 // string, which would otherwise slide through to the frame gate as if it
-// were version 1 (spec 3.1 rule 1).
+// were version 1 (spec 3.1).
 func VerifyNegotiatedALPN(negotiated string) error {
 	for _, supported := range SupportedALPN() {
 		if negotiated == supported {

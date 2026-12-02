@@ -24,7 +24,7 @@ import (
 // cannot apply an owner's batch whole (cluster-settings-spec.md §9.3). Stage 1
 // of the host-scaled memtable (memtable-host-scaled-design.md §3) refuses a
 // join that would mix sizes and logs members that already do; asking the
-// seeds before the store opens is GAP-38's.
+// seeds before the store opens is not built yet.
 
 // advertisedLimitBytes is the memory limit this start read, 0 when it read none.
 func (r memtableResolution) advertisedLimitBytes() int64 {

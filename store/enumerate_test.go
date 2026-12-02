@@ -340,7 +340,7 @@ func (r recordingSnapshot) NewIterator(opts storage.IterOptions) storage.KVItera
 	return r.KVSnapshot.NewIterator(opts)
 }
 
-// TestIterateDocumentsReadsNoDeliveryKeyWhenNothingIsPending (rule 11): with no
+// TestIterateDocumentsReadsNoDeliveryKeyWhenNothingIsPending: with no
 // claimed entry the walk opens no iterator on the 'e' range; with one it opens
 // exactly one.
 func TestIterateDocumentsReadsNoDeliveryKeyWhenNothingIsPending(t *testing.T) {

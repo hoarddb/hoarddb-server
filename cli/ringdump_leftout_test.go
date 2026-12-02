@@ -14,7 +14,7 @@ import (
 )
 
 // TestLeftOutPlacesAreCapped is T11: an entry names at most leftOutPlaceCap places and counts
-// the rest, so the list is O(kinds x 100) whatever the bucket count (rule 11).
+// the rest, so the list is O(kinds x 100) whatever the bucket count.
 func TestLeftOutPlacesAreCapped(t *testing.T) {
 	var list leftOutList
 	for index := range 1500 {

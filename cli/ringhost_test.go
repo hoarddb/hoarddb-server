@@ -11,18 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hoarddb/hoarddb-go/ring"
+
 	"github.com/hoarddb/hoarddb-server/config"
-	"github.com/hoarddb/hoarddb-server/ringclient"
 	"github.com/hoarddb/hoarddb-server/server"
 )
-
-// newRingTestHost starts the real server in process on a loopback port and returns the
-// address it listens on and a client logged in as root. The port is reserved by listening on
-// port 0 and closing, because the service does not report the port it bound.
-func newRingTestHost(t *testing.T) (addr string, client *ringclient.Client) {
-	t.Helper()
-	return newRingTestHostOn(t, reserveLoopbackPort)
-}
 
 // reserveLoopbackPort returns a loopback address that was free a moment ago.
 func reserveLoopbackPort() (string, error) {
@@ -37,24 +30,7 @@ func reserveLoopbackPort() (string, error) {
 	return addr, nil
 }
 
-// newRingTestHostOn is newRingTestHost with the port reservation passed in, so a test can make
-// the reserved port be taken before the service binds it.
-func newRingTestHostOn(t *testing.T, reserve func() (string, error)) (addr string, client *ringclient.Client) {
-	t.Helper()
-	addr, service := startRingTestService(t, reserve)
-	t.Cleanup(func() { _ = service.Stop() })
-	var err error
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	t.Cleanup(cancel)
-	client, err = ringclient.Dial(ctx, ringclient.Options{Addr: addr, User: "root", Password: "live-test-password", Insecure: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-	return addr, client
-}
-
-// ringTestHostAttempts is how many ports newRingTestHostOn tries before it gives up.
+// ringTestHostAttempts is how many ports newRingDriverHostOn tries before it gives up.
 const ringTestHostAttempts = 5
 
 // startRingTestService reserves a port and starts the service on it. Another process can take
@@ -237,20 +213,20 @@ func (r *droppingRelay) takeArmedReply() bool {
 // starts the server in process, logs in as root and hands back an address and a client that
 // writes and reads a document.
 func TestRingTestHostCreatesDatabaseAndBucketAndReadsItBack(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	if addr == "" {
-		t.Fatal("newRingTestHost returned an empty address")
+		t.Fatal("newRingDriverHost returned an empty address")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, err := client.CreateDatabase(ctx, "app", 0); err != nil {
 		t.Fatalf("create database: %v", err)
 	}
-	if _, err := client.CreateBucket(ctx, "app", "User", []ringclient.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
+	if _, err := client.CreateBucket(ctx, "app", "User", []ring.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
 		t.Fatalf("create bucket: %v", err)
 	}
 	users := client.Bucket("app", "User")
-	if _, err := users.Insert(ctx, "ada", ringclient.Doc{"Name": "Ada"}); err != nil {
+	if _, err := users.Insert(ctx, "ada", ring.Doc{"Name": "Ada"}); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
 	raw, err := users.Get(ctx, "ada")
@@ -388,7 +364,7 @@ func TestRingTestHostRetriesWhenItsReservedPortIsTaken(t *testing.T) {
 		}
 		return reserveLoopbackPort()
 	}
-	addr, client := newRingTestHostOn(t, reserve)
+	addr, client := newRingDriverHostOn(t, reserve)
 	if addr == thief.Addr().String() {
 		t.Fatal("the host reports the port another listener holds")
 	}

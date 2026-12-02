@@ -1,6 +1,6 @@
 package harness_test
 
-// Statement-level tests of "join on a cluster that holds data" (GAP-45, the join-with-data build doc
+// Statement-level tests of "join on a cluster that holds data" (the join-with-data build doc
 // section 6, J-0 step 2 and J-2). Every test joins through Cluster.Membership(id).Join, the statement an
 // operator enters, with Options.JoinerActivation so the joiner asks for its own activation. None goes
 // through Node.JoinRegisterOnly: that path skips gate J1 and promotes and activates by hand, so a test
@@ -453,7 +453,7 @@ func TestAJoinRepeatedWhileItSeedsAnswersTheSameRowAndCommitsNothing(t *testing.
 	}
 }
 
-// TestASecondJoinWhileTheFirstSeedsIsRefusedAndAcceptedAfter (owner ruling 2026-11-25): one join runs at
+// TestASecondJoinWhileTheFirstSeedsIsRefusedAndAcceptedAfter: one join runs at
 // a time while data moves. With the first joiner held in its seed (the sources read a full disk), the
 // second node's statement is refused with the seeding node named, its ready count and the commands
 // to follow it and to retry, and registers nothing; the first node's own statement repeated is still
@@ -516,7 +516,7 @@ func TestASecondJoinWhileTheFirstSeedsIsRefusedAndAcceptedAfter(t *testing.T) {
 // TestTwoJoinersSeedingWithAWriterRetireEveryDepartedCopy is the failing test of BUG-0943, which the
 // join statement no longer reaches (a second join is refused while the first seeds). It runs only
 // when HOARDDB_HARNESS_BUG0943 is set, and only on a build with the refusal taken out, so it stays a
-// probe until the bug is fixed in lane 3: in roughly three runs in five a retired copy waits more
+// probe until the bug is fixed: in roughly three runs in five a retired copy waits more
 // than two minutes for a joiner to "confirm it holds this slot", even after the writer has stopped.
 func TestTwoJoinersSeedingWithAWriterRetireEveryDepartedCopy(t *testing.T) {
 	if os.Getenv("HOARDDB_HARNESS_BUG0943") == "" {
@@ -559,13 +559,13 @@ func TestAJoinerKilledMidSeedFinishesAfterItsRestart(t *testing.T) {
 // The killed member is also a receiver (a join moves pairs between the old members too), and a
 // killed receiver's pins on a source stay for replication.seed_resume_hold_seconds (300 by default)
 // so that it can resume. With replication.incoming_seeds_max pins (4) taken by the dead receiver, a
-// source answers SEED_BUSY to the joiner for that long: the join waits, it does not stop. The test
-// shortens the hold so the wait fits the harness's stall bound; the user page says what the default costs.
+// source used to answer SEED_BUSY to the joiner for that long. It now gives the place idle the
+// longest to the joiner once its holder has been silent for 15 s (BUG-0942 part 2), so the test
+// runs at the default hold: with the old wait it stalled past the harness's bound.
 func TestASourceKilledMidSeedDoesNotStopTheJoin(t *testing.T) {
 	c, ids := joinDataCluster(t, 2, func(o *harness.Options) {
 		o.Late = 1
 		o.Seed.ChunkEntries = 2
-		o.Seed.ResumeHold = 5 * time.Second
 	})
 	joiner := c.OpenJoiner()
 	entry := joinFollower(t, c)

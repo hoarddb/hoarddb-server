@@ -23,7 +23,7 @@ import (
 //
 // Three shapes are measured because they differ, and the copy has to know
 // which one it is quoting: an empty bucket, one declared index, one declared
-// store field (GAP-22 nested buckets).
+// store field (nested buckets).
 //
 //	go test -run XXX -bench BenchmarkCatalogHeapPerEntry -benchtime=1s -memprofile=catalog.mem ./server/
 //	go tool pprof -sample_index=inuse_space -top catalog.mem

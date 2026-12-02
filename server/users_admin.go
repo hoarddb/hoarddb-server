@@ -155,7 +155,7 @@ func (am *AuthManager) CreateUserAs(grantor *Grantor, username string, material 
 }
 
 // CreateSpec is one create: who asks, the account, and the drop fence it was read at. It is a
-// struct because the operation has six parts (AGENTS.md rule 7).
+// struct because the operation has six parts.
 type CreateSpec struct {
 	// Grantor is who asks; nil is the server acting for itself.
 	Grantor  *Grantor
@@ -257,14 +257,13 @@ func (am *AuthManager) CreateUserWith(spec CreateSpec) error {
 
 // AlterSpec is the set of changes an alter applies. A nil field means
 // unchanged; a non-nil Roles replaces the whole set (an empty slice clears
-// it). It exists because a sixth positional parameter is unreadable
-// (AGENTS.md rule 7) and because "absent" and "empty" have different meanings
-// here (spec 12.4).
+// it). It exists because a sixth positional parameter is unreadable, and
+// because "absent" and "empty" have different meanings here (spec 12.4).
 // AlterSpec is one alter operation: who, what, and the fence it was read at.
 // A nil Grants or Enabled means unchanged; a non-nil Grants replaces the whole
 // set (an explicitly empty slice clears it). It carries the username and the
 // version rather than taking them as further arguments, because the operation
-// is the struct (AGENTS.md rule 7) and because "absent" and "empty" have
+// is the struct, and because "absent" and "empty" have
 // different meanings here (spec 12.4).
 type AlterSpec struct {
 	// Grantor is who asks; nil is the server acting for itself.

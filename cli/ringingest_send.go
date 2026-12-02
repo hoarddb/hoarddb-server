@@ -317,8 +317,7 @@ func anyTransient(answers []ringDocAnswer) bool {
 // isFrameTooLarge recognises a frame over the size limit, on either side of the wire. The ring
 // client refuses to encode one before sending it ("a frame holds at most N bytes", a
 // cluster.Error that INVALID_ARGUMENT names), and a server that is sent one anyway answers
-// INVALID_ARGUMENT naming "the frame limit". The ring has no BATCH_TOO_LARGE code of its own
-// (build plan 7.4 item 11).
+// INVALID_ARGUMENT naming "the frame limit"; the ring has no separate batch code.
 func isFrameTooLarge(err error) bool {
 	var refusal *ringclient.Error
 	if errors.As(err, &refusal) {

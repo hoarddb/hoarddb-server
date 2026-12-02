@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // planSynopsis is printed, with the example, when `hoarddb plan` has nothing to read.
@@ -140,7 +140,7 @@ func runPlan(args []string, env planEnv) int {
 	reportPlanRefusal(err, asJSON, env)
 	// A refusal the server sent (a missing database, a permission) is exit 2, as
 	// dump reports it; every refusal the command made itself is exit 1.
-	var serverRefusal *ringclient.Error
+	var serverRefusal *ring.Error
 	if errors.As(err, &serverRefusal) {
 		return ExitRefused
 	}
@@ -506,7 +506,7 @@ func planModelFromRing(options planOptions, env planEnv) (*PlanModel, error) {
 	}
 	source := env.database
 	if source == nil {
-		client, _, _, exit := dialRingForVerbUser(ctx, env.stderr, options.flagSet, options.connection)
+		client, _, exit := dialDriverForVerbUser(ctx, env.stderr, options.flagSet, options.connection)
 		if client == nil {
 			return nil, &planConnectError{exit: exit}
 		}

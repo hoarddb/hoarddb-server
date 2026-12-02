@@ -14,7 +14,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// Document-scoped field stores (nested buckets, GAP-22; spec §4.2–§4.4). A
+// Document-scoped field stores (nested buckets; spec §4.2–§4.4). A
 // field store is not an engine object with a lifetime: it is a set of
 // operations that add their effect to the parent bucket's Apply batch, so an
 // element, its instance state and the parent's BucketState — applied_seq

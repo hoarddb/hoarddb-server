@@ -561,8 +561,8 @@ func (c *Cluster) adoptMembershipLocked(epoch uint64, members []ring.Node, reent
 		return err
 	}
 	// A bootstrapped node's first adoption is its join, and the view it
-	// started on was provisional, so the history never keeps it (owner ruling
-	// 52, R8-D (b)). When the answer it adopts from carried the cluster's
+	// started on was provisional, so the history never keeps it. When the
+	// answer it adopts from carried the cluster's
 	// record of that epoch, the record is written over the view, so the
 	// joiner knows its buckets' previous owners (on-demand pull spec §6.7);
 	// otherwise the view is forgotten. A founder is normally confirmed by

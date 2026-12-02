@@ -12,17 +12,18 @@ import (
 )
 
 // connectCallSites are the only functions that may build a CLI or run the
-// two-phase dial. GAP-24 Part 8a collapsed four copies of the connect sequence
-// (the REPL, dump, restore, ingest) into connectSession; a fifth copy is what
-// this list refuses. The REPL entry builds its own CLI because it adds the
+// two-phase dial. connectSession replaced the four copies of the connect
+// sequence (the REPL, dump, restore, ingest), and a fifth copy is what this
+// list refuses. The REPL entry builds its own CLI because it adds the
 // session-only options (theme, debug, password source) to the shared ones.
 var connectCallSites = map[string][]string{
-	// ringdial.go:dialRing builds a CLI only to reuse its AUTH and TLS options for the
-	// ringclient connection; ringdial.go:dialRingVerb does the same for the verbs (dialRingForVerb,
-	// dialRingForVerbUser and dialRingForMembers wrap it; dump and restore need the dial options to
-	// reach every member);
+	// ringdial_ringclient.go:dialRing builds a CLI only to reuse its AUTH and TLS options for the
+	// ringclient connection; ringdial_ringclient.go:dialRingVerb does the same for the verbs
+	// (dialRingForVerb, dialRingForVerbUser and dialRingForMembers wrap it; dump and restore need the
+	// dial options to reach every member). ringdial.go:dialDriverSession and
+	// ringdial.go:dialDriverForVerbUser are the same two (ringdial_ringclient.go:usersLinkFor reads the session's credentials again for the users link, D1) for the hoarddb-go driver;
 	// U54 deletes the legacy engine and with it this entry.
-	"NewCLI":              {"connect.go:connectSession", "run.go:runSession", "ringdial.go:dialRing", "ringdial.go:dialRingVerb"},
+	"NewCLI":              {"connect.go:connectSession", "run.go:runSession", "ringdial.go:dialDriverSession", "ringdial.go:dialDriverForVerbUser", "ringdial_ringclient.go:dialRingVerb", "ringdial_ringclient.go:usersLinkFor"},
 	"dialAndAuthenticate": {"connect.go:connectSession", "cli.go:Connect"},
 }
 

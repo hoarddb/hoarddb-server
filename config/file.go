@@ -31,7 +31,7 @@ func ResolvePath(flagValue string) string {
 }
 
 // readConfigFile reads the file and words a failure with the path and the way
-// out (AGENTS.md rule 3).
+// out.
 func readConfigFile(path string) ([]byte, error) {
 	content, err := os.ReadFile(path)
 	if err == nil {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/transport"
+	"github.com/hoarddb/hoarddb-server/version"
 )
 
 // This file is the privilege model from spec 4. It is a table, not a habit: a
@@ -284,7 +285,7 @@ var opRules = map[transport.Opcode]OpRule{
 // authzDenialInterval is how often a repeated denial is reported in full. In
 // between, repeats increment a counter and are summarised on the next full
 // line, so a misconfigured client in a retry loop cannot flood the audit log
-// with the cluster's authorization layout (spec 4 rule 5).
+// with the cluster's authorization layout.
 const authzDenialInterval = 60 * time.Second
 
 // denialKey is the dedup key: one full report per (user, action, resource)
@@ -414,8 +415,7 @@ func clusterMemberSession(sess *transport.Session) bool {
 // server/dispatch.go. The only gated opcode a member sends as itself is
 // OpMigrate (server/migrate.go:askNodeToMigrate). Members are trusted; a
 // compromised member can act as any user on the owner of a forwarded write,
-// and carrying the acting user's identity on forwarded frames is v2
-// (spec 4 rule 3).
+// and carrying the acting user's identity on forwarded frames is not built.
 func (s *Server) authorize(ctx context.Context, frame *transport.Frame) error {
 	sess, ok := transport.SessionFromContext(ctx)
 	if !ok || sess == nil {
@@ -433,8 +433,17 @@ func (s *Server) authorize(ctx context.Context, frame *transport.Frame) error {
 	rule, ok := opRules[frame.Opcode]
 	if !ok {
 		s.logger.Error("no authorization rule for opcode; refusing (default deny)", "opcode", frame.Opcode)
-		return fmt.Errorf("no authorization rule is declared for opcode 0x%02X %q; refusing the frame (default deny)",
-			uint8(frame.Opcode), frame.Opcode.String())
+		// The default deny is also what a build answers an opcode it does not
+		// know at all: a newer client's ring or driver verb. It is
+		// UNSUPPORTED_VERSION, not INTERNAL, because the node is older than
+		// the caller, and the sentence says which build and what to do
+		// (BUG-0735). The wording "no authorization rule is declared" stays:
+		// the CLI recognises an older server by it (cli/storefields.go).
+		return &sentencedError{cause: ErrOpcodeNotImplemented, message: fmt.Sprintf(
+			"no authorization rule is declared for opcode 0x%02X %q; refusing the frame (default deny). "+
+				"This node's build is %s, which does not know this opcode: upgrade this node to a build that implements opcode 0x%02X, then retry. "+
+				"'hoarddb-server -v' prints a node's build",
+			uint8(frame.Opcode), frame.Opcode.String(), version.String(), uint8(frame.Opcode))}
 	}
 	if rule.Action == ActionNone {
 		return nil

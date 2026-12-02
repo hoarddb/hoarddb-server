@@ -606,7 +606,7 @@ func (s *ClusterState) applyUserCreate(f *commandFields) error {
 	if exists {
 		return &Error{Code: CodeUserExists, Message: CodeUserExists.Text(CondUserExists, map[string]string{"user": clipName(c.name)})}
 	}
-	// The create-side fence (owner ruling 2026-11-20, review R3): a create built before a later
+	// The create-side fence: a create built before a later
 	// drop is refused at any distance, so a retry of a create whose account was dropped since
 	// never brings it back once its request id has left the list. A create built before an
 	// unrelated drop is refused too; the proposer reads again.

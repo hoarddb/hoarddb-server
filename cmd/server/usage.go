@@ -7,7 +7,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/config"
 )
 
-// printUsage is --help: real examples first (AGENTS.md rule 8), then the flags
+// printUsage is --help: real examples first, then the flags
 // the flag package generates. It writes where flag.Usage does, to stderr.
 func printUsage() {
 	output := flag.CommandLine.Output()

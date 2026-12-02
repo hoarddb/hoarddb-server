@@ -276,8 +276,8 @@ func (n *Node) awaitSenderState(ctx context.Context, env transport.Envelope) (be
 // carries the database's id, not its name (the name is in the row this node has not applied), so the
 // text names the id. A ring client sees this text alone: ringRefusalOf keeps the first
 // *cluster.Error's message and drops the "creating bucket ... in database ..." wrapper the forwarding
-// node adds, so the words must stand without names (the createRun wrapping of BUG-0763's proposed
-// fix 3 is still open). The advice is to run the statement again, the only thing a create bucket
+// node adds, so the words must stand without names; a create answers this text with the names
+// itself (createb.go:createRun.namedRefusal, BUG-0763 proposed fix 3). The advice is to run the statement again, the only thing a create bucket
 // user can do. "Nothing was written" is claimed for this frame only: a create bucket writes its
 // reverse index first, so the statement may have partly run, and running it again finishes it.
 func (n *Node) notAppliedYet(env transport.Envelope, what string) *cluster.Error {

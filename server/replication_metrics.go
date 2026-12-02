@@ -14,8 +14,8 @@ import (
 // the stranded counter (stranded.go). None but the membership change counter
 // carries a label, and that one only its outcome: a series per bucket or per
 // database is unusable at 10^6 buckets, and a series per peer is not
-// needed to answer "is the cluster in sync" — the log lines name the peer
-// (rule 11). A scrape costs O(members); nothing here reads a bucket.
+// needed to answer "is the cluster in sync" — the log lines name the peer.
+// A scrape costs O(members); nothing here reads a bucket.
 //
 // The gauges are on a registry of the cluster's own, served beside the
 // default one (metricsGatherer), because several nodes run in one test
@@ -94,7 +94,7 @@ func newReplicationMetrics(c *Cluster) (*prometheus.Registry, error) {
 		return nil, fmt.Errorf("registering the membership change counter: %w", err)
 	}
 	// The on-demand read's two aggregate series (takeover.go:onDemandMetrics):
-	// labelled by outcome only, never by bucket or database (rule 11).
+	// labelled by outcome only, never by bucket or database.
 	for _, collector := range []prometheus.Collector{c.onDemand.reads, c.onDemand.waits} {
 		if err := registry.Register(collector); err != nil {
 			return nil, fmt.Errorf("registering the on-demand read metrics: %w", err)

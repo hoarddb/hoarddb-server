@@ -581,7 +581,7 @@ func (s *Server) unknownGenerations(database string, generations []int64) ([]int
 // restart between the two replays the logged drop, while one before the
 // append leaves nothing written, and the sender re-sends what taught it.
 //
-// Start-up replay is the exception (BUG-0610, owner ruling 2026-10-18): it
+// Start-up replay is the exception (BUG-0610): it
 // runs before the start hold, and a sequence taken then can be one a peer
 // holds another entry at. Replay applies the drop here and the hold appends
 // it once open (startHold.deferRelog). A stop in between loses the re-log:

@@ -47,7 +47,7 @@ import (
 //     pairs that each wait for the other's: the entry is read where it is, not waited for in the
 //     log. The mapping is used only after the declaration it names confirms the id.
 //
-// Cost (rule 11): no per-bucket bytes, keys, fields, goroutines or metrics; the passes are
+// Cost: no per-bucket bytes, keys, fields, goroutines or metrics; the passes are
 // resumable by page cursor; a membership change is O(1) on its hot path (the trigger sets a flag).
 
 const (

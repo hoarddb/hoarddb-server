@@ -128,7 +128,7 @@ func (c *Cluster) diskFullJoinError() error {
 // asked for it — this node's sweep after any adoption, a peer's hand-off, the
 // take-over of a bucket this node now owns, or an operator's migrate. A node
 // that cannot veto a membership change can still refuse the writes it brings
-// (BUG-0104; owner ruling 2026-10-14, fail closed): an mmap-backed write into a
+// (BUG-0104, fail closed): an mmap-backed write into a
 // full filesystem is a SIGBUS, not an error. Adoption, giving copies away and
 // releasing them proceed, since they never grow this node's disk. It fails
 // open exactly as diskHeadroomOK does, whose decision it is: on a filesystem
@@ -197,7 +197,7 @@ func diskBelowMarkWith(st diskStat, limitPct int, incoming uint64) bool {
 
 // diskFullReplaceError is the refusal of a pull that cannot fit beside the
 // copy it replaces: which node and bucket, that the copy is kept, the reading
-// it would come to, and the two ways out (AGENTS.md rule 3).
+// it would come to, and the two ways out.
 func (c *Cluster) diskFullReplaceError(database, bucket, dir string, st diskStat, incoming uint64) error {
 	after := float64(st.usedBytes()+incoming) / float64(st.sizeBytes()) * 100
 	return fmt.Errorf("%w: node %s refused to copy bucket %q of database %q over its own copy: the copy it holds is kept until the new one "+
@@ -258,7 +258,7 @@ func (c *Cluster) fullFilesystemName(dir string) string {
 // diskFullReplayError is the refusal of a replayed create on a full
 // filesystem. It is the owner's stall reason, so it is written for the
 // owner's operator as much as this node's: which node, which bucket, the
-// stall it causes, and the two ways out (AGENTS.md rule 3).
+// stall it causes, and the two ways out.
 func (c *Cluster) diskFullReplayError(sender, database, bucket, dir string, st diskStat) error {
 	return fmt.Errorf("%w: node %s refused the create of bucket %q of database %q replicated from %s: %s is above the disk high-water mark "+
 		"(%.0f%% used, limit %d%%), and a write into a full filesystem can crash the node. Nothing was applied. Replication from %s to %s "+
@@ -270,8 +270,8 @@ func (c *Cluster) diskFullReplayError(sender, database, bucket, dir string, st d
 }
 
 // diskFullPullError is the refusal of one pull on a full filesystem: which
-// node, which bucket, what it costs while it lasts, and the two ways out
-// (AGENTS.md rule 3). It travels to whoever asked — an operator's migrate, a
+// node, which bucket, what it costs while it lasts, and the two ways out.
+// It travels to whoever asked — an operator's migrate, a
 // peer's hand-off, a client whose write a take-over refuses — so it names the
 // node rather than saying "this node".
 func (c *Cluster) diskFullPullError(database, bucket, dir string, st diskStat) error {

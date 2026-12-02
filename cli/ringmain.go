@@ -9,9 +9,11 @@ import (
 )
 
 // ringConnectExit maps a failed dial to the exit table: a refused login is
-// ExitAuth (never retry), anything else is ExitConnect (nothing was sent).
+// ExitAuth (never retry), anything else is ExitConnect (nothing was sent). Only the refusal
+// counts: "reading the login reply" may be the server's per-host connection limit, which is
+// retryable.
 func ringConnectExit(err error) int {
-	if strings.Contains(err.Error(), "login") {
+	if strings.Contains(err.Error(), "rejected the login") {
 		return ExitAuth
 	}
 	return ExitConnect
@@ -24,11 +26,15 @@ func ringConnectExit(err error) int {
 func runRingSession(inv Invocation, flags *globalFlags, connection []CLIOption) int {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	client, addr, username, exit := dialRing(ctx, inv.Stderr, inv.Stdout, flags, connection)
+	client, addr, username, exit := dialDriverSession(ctx, inv.Stderr, inv.Stdout, flags, connection)
 	if client == nil {
 		return exit
 	}
+	users := usersLinkFor(inv.Stderr, flags, connection)
 	defer func() {
+		if closeErr := users.Close(); closeErr != nil {
+			_, _ = fmt.Fprintf(inv.Stderr, "closing the user connection: %v\n", closeErr)
+		}
 		if closeErr := client.Close(); closeErr != nil && !errors.Is(closeErr, ctx.Err()) {
 			_, _ = fmt.Fprintf(inv.Stderr, "closing the connection: %v\n", closeErr)
 		}
@@ -44,7 +50,7 @@ func runRingSession(inv Invocation, flags *globalFlags, connection []CLIOption) 
 		options = append(options, WithRingNoPager())
 	}
 	options = append(options, WithRingPasswordSource(flags.passwordFile, flags.passwordStdin, inv.Stderr))
-	session := NewRingSession(NewRingAPI(client), options...)
+	session := NewRingSession(NewRingAPI(client, users), options...)
 	if inv.StdinIsTerminal {
 		return session.RunInteractive(ctx, inv.Stdout, !stdoutTTY || !terminalCanTakeEscapes())
 	}

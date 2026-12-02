@@ -56,7 +56,7 @@ func NewIndexManager(kv storage.KV, slot uint16, databaseID, id uint64, specs []
 // OnInsert adds a stored document's index entries to b. dbID is the key the
 // document is stored under, and doc the document as stored, decoded once by
 // the caller for every index. A value no index can encode refuses the write —
-// inside its batch, so nothing of it is written (spec §3.8 rule 3).
+// inside its batch, so nothing of it is written (spec §3.8).
 func (im *IndexManager) OnInsert(b storage.KVBatch, dbID []byte, doc map[string]interface{}) error {
 	return im.eachEntry(dbID, doc, func(idx *SecondaryIndex, encoded []byte) error {
 		return idx.Add(b, encoded, dbID)

@@ -53,7 +53,8 @@ type BarrierPair struct {
 	// AppliedPos is the applied position of the awaiting side; on the sending
 	// side it latches the applied position of the HANDOFF_READY that ended the hold.
 	AppliedPos cluster.Position
-	// Target is the position the awaiting side must apply through (conv §10 rule 2).
+	// Target is the position the awaiting side must apply through: the highest position any
+	// member of the old copy set reported.
 	Target cluster.Position
 	// Current is true once caughtUp == 1 and lastPosition == sourceAppendedPos.
 	Current bool
@@ -104,8 +105,8 @@ type EpochCommitted struct {
 // committing: it may own the pair by a move it never saw, so it waits the stop
 // bound from its own start and catches up before it orders. There is no peer: the
 // predecessor of a move this node never saw is not knowable at boot (BUG-0743).
-// At is the process's start, Bound is step_down_ms + heartbeat_ms (zero for a
-// single-member cluster, which has no other owner), Epoch the committed epoch.
+// At is the process's start, Bound is step_down_ms + heartbeat_ms, Epoch the
+// committed epoch. A lone member opens none (wire.Handoff.RestartHold, BUG-0987).
 type RestartHold struct {
 	At    time.Duration
 	Bound time.Duration

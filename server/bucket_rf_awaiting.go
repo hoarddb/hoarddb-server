@@ -220,7 +220,7 @@ func filtersAwaiting(op transport.Opcode) bool {
 
 // awaitingMatchAt is the match for this node's copy of database/bucket in
 // term, its generation read from the record. Nothing is read when nothing is
-// pending anywhere, so the write path pays one atomic load (rule 11).
+// pending anywhere, so the write path pays one atomic load and nothing per bucket.
 func (c *Cluster) awaitingMatchAt(database, bucket string, term uint64) awaitingMatch {
 	if c.awaitingCount.Load() == 0 {
 		return awaitingMatch{}

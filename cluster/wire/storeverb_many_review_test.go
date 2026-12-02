@@ -24,7 +24,7 @@ func countManyDryRuns(t *testing.T) *atomic.Int64 {
 // TestAManyRefusalMakesOneDryRun: an R6 refusal is judged with one ordered dry run, which also yields
 // the fit, and its text comes from the call that judged it. A binary search over the dry run, repeated
 // by Explain, held the pair lock for about half a second on this list (900-byte id, 8 count-by
-// aggregates, 700 elements), during which every document of the slot waits (GAP-47 §3: a few ms).
+// aggregates, 700 elements), during which every document of the slot waits (a few ms).
 func TestAManyRefusalMakesOneDryRun(t *testing.T) {
 	node := u30iOpen(t, t.TempDir())
 	id, elements := wideByRig(t, node, 8, 700)

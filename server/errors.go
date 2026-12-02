@@ -89,6 +89,14 @@ var ErrFieldType = errors.New("a field of the document is refused")
 // (build doc SA-16); replay counts it skipped, because an operator must act.
 var ErrDeclarationUnusable = errors.New("the bucket's typed-field declaration cannot be enforced")
 
+// ErrOpcodeNotImplemented is under the refusal of a frame for an opcode this
+// build does not run: one the dispatcher has no handler for, or one no
+// authorization rule declares. It reaches the wire as UNSUPPORTED_VERSION, not
+// INTERNAL: the request is well formed and this node is older than the caller,
+// so the answer is "upgrade this node", and INTERNAL is the one code a driver
+// never retries (BUG-0735, docs/specs/rolling-upgrades-spec.md section 2.1).
+var ErrOpcodeNotImplemented = errors.New("this build does not implement the opcode")
+
 // ErrAdmittedSetByClient is E-12: a client request carrying the internal
 // admitted flag, which only read repair's own put may set.
 var ErrAdmittedSetByClient = errors.New("admitted set by a client")
@@ -98,7 +106,7 @@ var ErrAdmittedSetByClient = errors.New("admitted set by a client")
 var ErrRepairBoundSetByClient = errors.New("repair_bound set by a client")
 
 // ErrStoreDeclarationInvalid is under every refusal of a store-field
-// declaration (nested buckets, GAP-22): a bad name, engine, parent type or
+// declaration (nested buckets): a bad name, engine, parent type or
 // depth. It is the request's fault, so it reaches the wire as
 // ErrInvalidArgument.
 var ErrStoreDeclarationInvalid = errors.New("invalid store-field declaration")
@@ -460,7 +468,7 @@ func codeFor(err error) transport.ErrorCode {
 		return transport.ErrInvalidArgument
 	case errors.Is(err, ErrFieldNotDeclared), errors.Is(err, ErrFieldParentNotFound):
 		return transport.ErrNotFound
-	case errors.Is(err, ErrDeclarationUnusable):
+	case errors.Is(err, ErrDeclarationUnusable), errors.Is(err, ErrOpcodeNotImplemented):
 		return transport.ErrUnsupportedVersion
 	default:
 		return transport.ErrInternal

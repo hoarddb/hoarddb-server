@@ -7,8 +7,8 @@ import (
 )
 
 // TestStatusPrintsNoEntriesRow proves status reports node totals only: a
-// node-wide entry count cost a read of every bucket (catalog-gc spec Open
-// Question 1, owner ruling 41). One bucket's count is 'describe bucket'.
+// node-wide entry count cost a read of every bucket. One bucket's count is
+// 'describe bucket'.
 func TestStatusPrintsNoEntriesRow(t *testing.T) {
 	c := newDumpTestServer(t)
 	var terminal bytes.Buffer

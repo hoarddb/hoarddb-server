@@ -13,19 +13,19 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// MaxManyElements is the most elements one push many or put many carries (GAP-47 §3), written into
+// MaxManyElements is the most elements one push many or put many carries, written into
 // server-limits.json for the drivers to pin: it keeps the
 // work under the pair lock to a few milliseconds and the batch far below Badger's entry count.
 const MaxManyElements = 1000
 
-// What push many and put many take, in the words their refusals give (GAP-47 §5.6, R7).
+// What push many and put many take, in the words their refusals give.
 const (
 	pushManyTakes = "a fifoStore or lifoStore field with {vs: [v, …]}, or a heapStore field with {es: [{p, e, v}, …]}"
 	putManyTakes  = "a hashStore or btreeStore field with {kvs: [{k, v}, …]}"
 )
 
 // The wire documents of the many-element args: one member, an array whose every item is byte for
-// byte the single verb's arg (GAP-47 §2.1). They are the encoders' layout and the walker's oracle.
+// byte the single verb's arg. They are the encoders' layout and the walker's oracle.
 type (
 	elementsArgDoc struct {
 		Vs [][]byte `bson:"vs"`
@@ -79,7 +79,7 @@ func manyVerbName(shape verbShape) string {
 	return "push many"
 }
 
-// manyRefusalKind is which of the refusals of GAP-47 §5.6 a many-element arg met.
+// manyRefusalKind is which of the refusals a many-element arg met.
 type manyRefusalKind int
 
 const (
@@ -109,7 +109,7 @@ type manyArgError struct {
 // Error implements error, naming no field.
 func (e *manyArgError) Error() string { return e.text(e.verb, e.list, "") }
 
-// text is the refusal in the words of GAP-47 §5.6. target names the field ("field "Purchases" of
+// text is the refusal text. target names the field ("field "Purchases" of
 // bucket "User" in database "app"", or "field 3 of bucket 41"); "" leaves it out.
 func (e *manyArgError) text(verb, list, target string) string {
 	on := verb
@@ -144,7 +144,7 @@ func decimalDigits(i int) int {
 	return digits
 }
 
-// elementsArgSize is the encoded size of {vs} over elements (GAP-47 §2.1): 14 + Σ (7 + d(i) + len(v_i)).
+// elementsArgSize is the encoded size of {vs} over elements: 14 + Σ (7 + d(i) + len(v_i)).
 func elementsArgSize(elements [][]byte) int {
 	size := 14
 	for i, element := range elements {
@@ -278,7 +278,7 @@ func (c *manyCheck) visit(index int, item manyItem) {
 	}
 }
 
-// manyBoundsRefusal orders the checks of GAP-47 §5.2 step 2 over a walk of an arg of size bytes
+// manyBoundsRefusal orders the size checks over a walk of an arg of size bytes
 // that read count items: the size (R1), the layout, then the count (R1 and R1a). nil when all pass.
 func manyBoundsRefusal(shape verbShape, size, count int, walkErr *manyArgError) *manyArgError {
 	verb, list := manyVerbName(shape), manyListName(shape)
@@ -296,8 +296,8 @@ func manyBoundsRefusal(shape verbShape, size, count int, walkErr *manyArgError) 
 	return nil
 }
 
-// decodeManyArg reads a many-element arg of shape and checks it in the order of GAP-47 §5.2 steps 2
-// and 3: size, layout, count, then each element's own checks in index order. A refusal is a
+// decodeManyArg reads a many-element arg of shape and checks it in the order the checks run:
+// size, layout, count, then each element's own checks in index order. A refusal is a
 // *manyArgError. Repeated keys are the owner's check (R3) and the field store's, not the decoder's.
 func decodeManyArg(shape verbShape, arg []byte) (manyArg, error) {
 	decoded, elementBad, refused := readManyArg(shape, arg)
@@ -376,7 +376,7 @@ func (t manyEdgeTarget) String() string {
 	return fmt.Sprintf("field %d of bucket %d", t.fieldID, t.bucketID)
 }
 
-// ringCheckManyArg is the edge check of a push many or put many arg (GAP-47 §5.1): the walker in
+// ringCheckManyArg is the edge check of a push many or put many arg: the walker in
 // place, so the refusals R1, R1a and R2 are given before any routing in the owner's words, without
 // the generic unmarshal and marshal of the arg. Verb 6's member name tells {vs} from {es}; the
 // owner later holds the shape to the field's store type.

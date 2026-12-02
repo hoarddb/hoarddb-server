@@ -12,7 +12,7 @@ import (
 // classHashField and classQueueField (ring_class_cases.go).
 const classHeapField uint16 = 6
 
-// a2Vectors are the rows the Go driver's second cut-over dispatch (A7 and A8) needs on top of the ones next
+// a2Vectors are the rows the Go driver needs for the second stage of its move to ring mode, on top of the ones next
 // already has: a join and a replace that carry key_id, and a push to a heapStore. They come last, so no earlier
 // request id moves: the published rows and the rows on next keep theirs (TestPublishedRowsKeepTheirIdentity,
 // TestRowsOnNextKeepTheirIdentity).

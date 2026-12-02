@@ -707,8 +707,8 @@ func TestOneMaximumElementEntityStaysInsideTheFormula(t *testing.T) {
 }
 
 // TestParallelFlagRefusesOutOfRangeValues: --parallel is 1 to 64, and a value outside it is
-// a usage refusal naming the range and the fix, before anything is dialled or read
-// (section 3.3, AGENTS.md rule 3). The help names the flag too.
+// a usage refusal naming the range and the fix, before anything is dialled or read.
+// The help names the flag too.
 func TestParallelFlagRefusesOutOfRangeValues(t *testing.T) {
 	stub := &dumpStub{}
 	for _, value := range []string{"0", "65", "-1"} {

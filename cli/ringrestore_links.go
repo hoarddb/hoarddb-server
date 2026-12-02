@@ -23,7 +23,7 @@ type restoreLink struct {
 
 // restoreLinkPlan is what pass 2 learned about links between buckets. It holds one record
 // per bucket that declares or is the target of a link in the run, never one per bucket of the
-// dump (AGENTS.md rule 11), and nothing for the buckets that no link touches.
+// dump, and nothing for the buckets that no link touches.
 type restoreLinkPlan struct {
 	// order lists, per database that no cross-database link touches, its linked buckets with
 	// targets first.

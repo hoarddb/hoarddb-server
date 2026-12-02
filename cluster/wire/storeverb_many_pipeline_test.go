@@ -44,7 +44,7 @@ func (s *gcScript) putMany(id string, field uint16, pairs ...string) *gcStep {
 // that read what they wrote: a pop behind a pending push many gets its first element, a take behind a
 // pending put many its key, a put many behind a pending put replaces it, and a retry of a pending push
 // many is deduped. The answers, the store and the store a replay of the log reaches equal the serial
-// reference's (GAP-47 §5.5, §6.2).
+// reference's.
 func TestWriteBehindAPendingManyOpSeesItsElements(t *testing.T) {
 	script := &gcScript{t: t, group: 47}
 	script.insert("d")
@@ -103,7 +103,7 @@ func gcNumber(t testing.TB, n int64) []byte {
 // that adds 2^61 + 10 under another key would take the sum of absolute values past 2^62 once the put
 // applies. Judged on the durable store, where the put is not yet, it would be admitted and its apply
 // would fail after the append, fencing the pair on every replay. Judged on the pending state, as a
-// single put is, it is refused before a position, and the pair keeps serving (GAP-47 §5.2, §5.5).
+// single put is, it is refused before a position, and the pair keeps serving.
 func TestManyBehindPendingWritesIsJudgedOnThePendingState(t *testing.T) {
 	fx := newGroupCommitFixture(t)
 	gcSumTable(fx)
@@ -144,7 +144,7 @@ func TestManyBehindPendingWritesIsJudgedOnThePendingState(t *testing.T) {
 // TestManyOpLostBeforeFlushIsAbsentAndRetryAppliesOnce: a push many whose flush fails is an unknown
 // outcome and nothing of it is applied. A restart whose log lost the unflushed record (only the
 // durable prefix is replayed) holds none of its elements, and the client's retry under the same request
-// id applies all of them once; a second retry is deduped (GAP-47 §6.2).
+// id applies all of them once; a second retry is deduped.
 func TestManyOpLostBeforeFlushIsAbsentAndRetryAppliesOnce(t *testing.T) {
 	fx := newGroupCommitFixture(t)
 	script := &gcScript{t: t, group: 49}
@@ -188,7 +188,7 @@ func TestManyOpLostBeforeFlushIsAbsentAndRetryAppliesOnce(t *testing.T) {
 }
 
 // TestManyOpRetrySameIDIsDeduped: a retry of a put many and of a push many with the same request id and
-// the same list is answered deduped with the first answer's position and writes nothing (GAP-47 §6.3).
+// the same list is answered deduped with the first answer's position and writes nothing.
 func TestManyOpRetrySameIDIsDeduped(t *testing.T) {
 	node := manyRig(t)
 	ctx := context.Background()
@@ -218,7 +218,7 @@ func TestManyOpRetrySameIDIsDeduped(t *testing.T) {
 }
 
 // TestManyOpSameIDOtherListIsRefused: the same request id with another list is refused as a reused id,
-// and writes nothing (GAP-47 §6.3).
+// and writes nothing.
 func TestManyOpSameIDOtherListIsRefused(t *testing.T) {
 	node := manyRig(t)
 	id := WithRequestID([16]byte{0x47, 0x0e})
@@ -237,8 +237,7 @@ func TestManyOpSameIDOtherListIsRefused(t *testing.T) {
 
 // TestManyOpReplaysWholeAfterCrashBeforeCommit: a push many is durable in the log and the pair's store
 // and record are put back to before it, as a kill between the flush and the commit leaves them. The
-// restarted node's replay applies the whole operation: every element is there, once, in order (GAP-47
-// §6.2).
+// restarted node's replay applies the whole operation: every element is there, once, in order.
 func TestManyOpReplaysWholeAfterCrashBeforeCommit(t *testing.T) {
 	dir := t.TempDir()
 	node := s0OpenClusterNode(t, dir, nil)

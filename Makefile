@@ -90,7 +90,7 @@ docs-links:
 	@bash $(SCRIPTS)/docs-link-check.sh
 
 ifneq ($(PRIVATE_TREE),)
-.PHONY: perf-gate docs-fast docs-check docs-sync docs-selftest docs-audience docs-defaults docs-env docs-names docs-store-layout binary-names docs-all hygiene docker-smoke-selftest publish-tree-check export-tool-selftest encryption-acceptance-selftest ring-encryption-acceptance-selftest durability-drill durability-drill-selftest test-shards test-shards-selftest check check-selftest vectors vectors-check bson-vectors bson-vectors-check trust-vectors trust-vectors-check routing-vectors routing-vectors-check
+.PHONY: perf-gate leak-lint docs-fast docs-check docs-sync docs-selftest docs-audience docs-defaults docs-env docs-names docs-store-layout binary-names docs-all hygiene docker-smoke-selftest publish-tree-check export-tool-selftest encryption-acceptance-selftest ring-encryption-acceptance-selftest durability-drill durability-drill-selftest test-shards test-shards-selftest check check-selftest vectors vectors-check bson-vectors bson-vectors-check trust-vectors trust-vectors-check routing-vectors routing-vectors-check bug-close-check bug-close-check-selftest
 
 # The driver wire vectors (clients/handbook/testing.md section 1): regenerate
 # clients/testdata/driver-vectors/v1.json: the ring vectors are built from the
@@ -235,7 +235,18 @@ else
 	@if [ -f $(SCRIPTS)/bench/bench-scripts-selftest.sh ]; then out=$$(bash $(SCRIPTS)/bench/bench-scripts-selftest.sh 2>&1) || { printf '%s\n' "$$out" | grep -E '^(FAIL|bench-scripts-selftest)' >&2; exit 1; }; fi
 	@if [ -f $(SCRIPTS)/cluster-sleep-lint.sh ]; then $(MAKE) --no-print-directory cluster-sleep-lint; fi
 	@if [ -f $(SCRIPTS)/perf-gate-selftest.sh ]; then bash $(SCRIPTS)/perf-gate-selftest.sh >/dev/null || { bash $(SCRIPTS)/perf-gate-selftest.sh | grep -v '^PASS'; exit 1; }; fi
+	@if [ -f $(SCRIPTS)/public-leak-lint.sh ]; then $(MAKE) --no-print-directory leak-lint; fi
 endif
+
+# Internal words and private places in a file the export ships (scripts/public-leak-lint.sh):
+# the export's own leak guard plus the labels a pre-publication read found in comments, on
+# exported files only; fails on a finding not in scripts/public-leak-lint-baseline.tsv. The
+# per-change form for a builder is the range of the branch:
+#   make leak-lint ARGS="--range next..HEAD"     (seconds); no ARGS lints every exported file (~25 s)
+leak-lint:
+	@bash $(SCRIPTS)/public-leak-lint-selftest.sh >/dev/null || { bash $(SCRIPTS)/public-leak-lint-selftest.sh | grep -v '^PASS'; exit 1; }
+	@bash $(SCRIPTS)/public-leak-lint.sh $(ARGS)
+	@bash $(SCRIPTS)/core-comments-lint-selftest.sh
 
 # No NEW bare time.Sleep in hoardDB/cluster/harness (scripts/cluster-sleep-lint.sh;
 # the baseline is scripts/cluster-sleep-baseline.tsv). Seconds; also part of hygiene.
@@ -248,10 +259,24 @@ cluster-sleep-lint:
 perf-gate:
 	@bash $(SCRIPTS)/perf-gate.sh
 
+# The closing rule as a check: a bug cannot read as closed without its evidence:
+# an S1/S2 at fixed with no verification, a fix part with no bug of its own, a
+# t.Skip whose bug is not open. Warn mode: the script prints findings and exits 0, so the target
+# never fails until the owner has verified the backlog (see --strict below).
+bug-close-check:
+	@bash $(SCRIPTS)/bug-close-check.sh
+
+# Proves the check reports each class and only those, on fixture trees; this one
+# does gate, because a broken selftest means the findings above mean nothing.
+bug-close-check-selftest:
+	@bash $(SCRIPTS)/bug-close-check-selftest.sh
+
 # The per-change docs gate: the four fast checks, about 22 s on this host (measured
 # 2026-11-20). docs-all adds hygiene (125 s) and six more checks, 3m01s in total, and
 # stays the pre-push and CI gate; docs-fast is deliberately not a prerequisite of it.
-docs-fast: docs-check docs-links docs-audience docs-selftest
+# bug-close-check is warn only (its findings print, a build never fails on them);
+# its selftest gates; the pair costs about 3 s here (check 2.8 s, selftest 0.5 s, 2026-12-02).
+docs-fast: docs-check docs-links docs-audience docs-selftest bug-close-check-selftest bug-close-check
 
 docs-all: docs-check docs-links docs-audience docs-defaults docs-env docs-names docs-store-layout binary-names docker-smoke-selftest docs-selftest hygiene
 

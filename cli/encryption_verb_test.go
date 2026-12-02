@@ -19,7 +19,7 @@ func sealedEncryptionReport() *server.HealthEncryption {
 
 // TestEncryptionVerbPrintsEachState: sealed, plaintext, a node configured to
 // seal whose files do not show it, and a server too old to say. Every form
-// says what to do next (AGENTS.md rule 3) and none prints a key.
+// says what to do next and none prints a key.
 func TestEncryptionVerbPrintsEachState(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

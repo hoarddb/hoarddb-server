@@ -13,7 +13,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// GAP-36: one document has an explicit size limit, enforced where a client's
+// One document has an explicit size limit, enforced where a client's
 // write enters, and never where a replica or a replay applies it.
 
 const documentLimitAdvice = `A list that grows belongs in a nested store field; a large value belongs in a blob bucket, and a large file on your own storage behind a pointer document — see "Large file stores" in the docs.`

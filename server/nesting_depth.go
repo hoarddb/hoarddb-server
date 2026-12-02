@@ -68,8 +68,7 @@ var ErrMalformedPayload = errors.New("payload is not well-formed BSON")
 // BSON (malformedBSONError).
 var errMalformedBSON = errors.New("malformed BSON")
 
-// depthAdvice names the ways out of a document nested too deep (AGENTS.md
-// rule 3).
+// depthAdvice names the ways out of a document nested too deep.
 const depthAdvice = `Flatten the deep part, or keep it under its own key, in a store field or as a blob — see "Limits" in the docs.`
 
 // requestDepthLimit is the depth a request payload of op may reach: its

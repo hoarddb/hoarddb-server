@@ -128,8 +128,8 @@ for i, answer := range answers {
 }
 ```
 
-The complete program is `ExampleBucket_GetMany` in the `ringclient` package, and a test
-that runs the same read against a real server is `TestLiveGetManyReadsAFeedOfPostsInOneFrame`.
+The complete program is `ExampleBucket_GetMany` in `ring/example_getmany_test.go` of the
+`hoarddb-go` repository (`github.com/hoarddb/hoarddb-go`), the Go driver's ring package.
 `Bucket.GetMany(ctx, ids, fields)` reads one bucket; `Client.GetMany(ctx, keys)` takes a
 `Key` per document and may mix buckets and databases, a whole document or only named
 fields (`Fields`), and `Local: true` per key.

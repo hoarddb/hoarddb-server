@@ -16,7 +16,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The index and TTL measurements (GAP-14 build doc Step 21). A cost claim
+// The index and TTL measurements. A cost claim
 // arrives with the experiment that settles it. The benchmarks run under
 // -bench; the measurements that seed a large bucket run only when
 // HOARDDB_INDEX_MEASUREMENTS is set, and log their numbers:

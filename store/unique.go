@@ -13,7 +13,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The unique constraint (GAP-14 spec §4, build doc Step 5). unique is an
+// The unique constraint (spec §4). unique is an
 // obligation the write path discharges inside Apply's operation, before the
 // batch commits, against the snapshot Apply opened — which no other writer of
 // the bucket can change underneath it, because every writer holds the bucket
@@ -196,7 +196,7 @@ func (s *SecondaryIndex) Holder(snap storage.KVSnapshot, encodedKey, docID []byt
 }
 
 // RenderIndexValue renders a document's value in an index the way a developer
-// wrote it: `Email = "dalek@example.com"`, `Email = null`, and for a compound
+// wrote it: `Email = "user@example.com"`, `Email = null`, and for a compound
 // index `(CustomerID, CreatedAt) = ("c1", 2026-09-29T10:00:00Z)`.
 func RenderIndexValue(spec IndexSpec, doc map[string]interface{}) string {
 	rendered := make([]string, 0, len(spec.Fields))

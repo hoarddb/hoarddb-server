@@ -32,8 +32,7 @@ import (
 )
 
 // Sentinel errors for the restore path. Each is wrapped with fmt.Errorf so
-// callers match with errors.Is rather than string comparison (AGENTS.md
-// rule 4).
+// callers match with errors.Is rather than string comparison.
 var (
 	// ErrRestoreFormatVersion means the dump's format_version does not match
 	// what this build produces (dump-restore-spec.md §4, §9.1).
@@ -1101,7 +1100,7 @@ func (s *Server) startRestore(ctx context.Context, req RestoreStartRequest) (*Re
 // create startRestore would send next makes it anyway and is answered "already
 // exists" when the copy lands; asking first lets the restore take the
 // bucket-exists branch (type check, store declarations, missing indexes, --drop)
-// instead of reporting a create. Cost (rule 11): one local catalog lookup per
+// instead of reporting a create. Cost: one local catalog lookup per
 // restore; the wait is the create's own and is paid only for a name a removed
 // node owned. No per-bucket state.
 func (s *Server) settledCommittedBucket(ctx context.Context, database, bucket string) (*inMemoryBucket, error) {

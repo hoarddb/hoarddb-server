@@ -12,7 +12,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// The upgrade rebuild (GAP-14 build doc Step 4, S-3). An index declared before
+// The upgrade rebuild. An index declared before
 // this build (a descriptor with no version) indexes a document missing its
 // field with no entry; this build indexes it as null. The two cannot share an
 // index, so a pre-build index is rebuilt from the documents once, at attach,

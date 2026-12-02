@@ -180,7 +180,7 @@ func (f *ringRestoreFlags) selects(dumpName string) bool {
 }
 
 // restoreRefusal is a pass-2 refusal: nothing was written, exit 2, and the text names what
-// does exist and the command that fixes it (AGENTS.md rule 3).
+// does exist and the command that fixes it.
 func restoreRefusal(format string, args ...any) *RingError {
 	return &RingError{Exit: ExitRefused, Message: fmt.Sprintf(format, args...)}
 }

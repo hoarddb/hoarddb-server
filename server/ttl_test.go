@@ -16,7 +16,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TTL (GAP-14 build doc Steps 16–19): an expiry is an ordinary delete that
+// TTL: an expiry is an ordinary delete that
 // carries its condition, evaluated inside the apply on every node.
 
 // expireIfPayload is a delete of key carrying an expiry condition on field:

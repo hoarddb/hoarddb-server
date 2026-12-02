@@ -1612,7 +1612,7 @@ func (w *WAL) ReadFrom(seq uint64) ([]WALEntry, error) {
 	segments := w.listSegments()
 
 	// prevSeq is the last sequence of the previous non-empty segment: a v2
-	// segment's first entry must rise above it (spec §3.3 rule 5), and an empty
+	// segment's first entry must rise above it (spec §3.3), and an empty
 	// segment between them does not reset it.
 	var prevSeq uint64
 	for i, seg := range segments {

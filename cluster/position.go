@@ -27,7 +27,7 @@ func (p Position) Less(q Position) bool {
 }
 
 // Zero reports whether p is 0:0. That value is the "no earlier epoch"
-// sentinel of a prevEnd (conv §10 rule 5). It never names a record, because
+// sentinel of a prevEnd. It never names a record, because
 // the first seq of any epoch is 1.
 func (p Position) Zero() bool {
 	return p == Position{}

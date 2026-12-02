@@ -313,7 +313,7 @@ func TestARepeatOfAnAppliedCommandIsRefusedWhileItsRequestIsRemembered(t *testin
 	}
 }
 
-// TestARetriedCreateNeverBringsADroppedAccountBack (review R3, owner ruling 2026-11-20): create
+// TestARetriedCreateNeverBringsADroppedAccountBack: create
 // ada, drop ada, then no-op commands; a retry of the create under its first body is refused at
 // every distance, inside the request list and long after it is evicted (300 and 10,000 later
 // commands), and ada stays gone. Break: drop the expect_drop_seq check; red at 255.

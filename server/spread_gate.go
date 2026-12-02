@@ -42,7 +42,7 @@ import (
 // remote part's owner under a shared gate waits on that owner's fence, never
 // on this gate.
 //
-// Cost (rule 11): nothing per template while idle; one map entry and one
+// Cost: nothing per template while idle; one map entry and one
 // RWMutex per template with an operation in flight.
 type routerGateMap struct {
 	mu    sync.Mutex

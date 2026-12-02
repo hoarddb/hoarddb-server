@@ -7,7 +7,7 @@ import (
 
 // TestAGossipWakeInsideTheRateLimitIsDeferredNotDropped: wakeGossip is rate
 // limited to one wake per minGossipWakeInterval. A second wake inside the
-// limit — a node settling just after it confirmed its view (owner ruling 52),
+// limit — a node settling just after it confirmed its view,
 // or after it adopted the change it settles — must still wake the gossip loops
 // once the limit passes; dropped, the news waits for the next twenty-second
 // exchange. Guard: drop a wake inside the limit.

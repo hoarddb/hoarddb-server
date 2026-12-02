@@ -4,7 +4,7 @@ import "fmt"
 
 // The texts below are the capacity channel's words: what the log says when a
 // resource crosses its line, cannot be read, or recovers. Each red text names
-// the action for its resource (AGENTS.md rule 3). The disk texts are
+// the action for its resource. The disk texts are
 // node-capacity-spec.md §7.2's, verbatim; the memory texts are build doc
 // §0.2's, which keep "full" and "throttled" apart by the file that set the
 // limit. the "capacity" user-docs page quotes them, so a change here is a change

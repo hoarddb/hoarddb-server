@@ -14,7 +14,7 @@ import (
 const originFormatMarker = "origin-format"
 
 // noteOriginFormat logs, once per data directory, that the log is in the
-// origin format. No other build was released (owner ruling 2026-11-21), so
+// origin format. No other build was released, so
 // the line names the format and the directory and no build that would misread
 // it; it is INFO because nothing is wrong with this node. A failure to write the marker only means the line is repeated on the
 // next start, so it is logged at debug and not returned: the append it follows

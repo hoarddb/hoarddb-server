@@ -1,6 +1,6 @@
 package harness_test
 
-// Retire-gate proofs built around a join at replication factor 2 (owner ruling 2026-11-25; they
+// Retire-gate proofs built around a join at replication factor 2 (they
 // replace two proofs that shrank a copy set by lowering the factor, which the state machine now
 // refuses). A fourth data node joins a three-voter cluster holding an RF 2 database; once it is
 // active about half the slots have it in their copy set, and the member each of those slots

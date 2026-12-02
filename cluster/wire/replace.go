@@ -15,7 +15,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// replace-node on the leader (BUG-0870 design section 5.2, owner ruling 2026-11-19: same address
+// replace-node on the leader (BUG-0870 design section 5.2: same address
 // only; refused when the node held the only copy of some pairs unless the operator accepts the
 // loss). A member that lost its ring directory is started again with its key, id and address; the
 // BUG-0870 guard holds it out of Raft and its peers commit it down. replace-node then gives it its
@@ -25,7 +25,7 @@ import (
 // admit bit on a second identity ask, and the rest of a join: the voter slot, and its activation
 // once it holds the pairs it owns, which it pulls from the other copies like any joiner.
 //
-// Cost (rule 11): no state per bucket or store, no goroutine, no metric beyond the aggregate
+// Cost: no state per bucket or store, no goroutine, no metric beyond the aggregate
 // statement counter's replace_node outcomes. Per statement: one scan of the committed seed bitmaps
 // (O(slots x databases x members)), up to two identity connections, one commit, two or three Raft
 // configuration changes. The membership change itself is O(pairs the node owns) store syncs, not
@@ -35,7 +35,7 @@ import (
 // replaceOnLeader is replace-node run on the leader, inside the membership turn.
 //
 // keyID is the statement's --key-id: the key id the node printed on its start-up line. It is
-// required (owner ruling 2026-11-24): the machine that answers for a down or dead member may be a
+// required: the machine that answers for a down or dead member may be a
 // new one, and the operator's key id is the one check that it is the machine meant.
 func (n *Node) replaceOnLeader(ctx context.Context, id, addr, keyID string, acceptLoss bool) (MembershipOutcome, error) {
 	if keyID == "" {

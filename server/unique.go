@@ -28,7 +28,7 @@ func uniqueRefusal(bucket string, err error) error {
 	return duplicate
 }
 
-// uniquePrecheck is the owner's hint (GAP-14 build doc Step 7, spec §4.4.1):
+// uniquePrecheck is the owner's hint (spec §4.4.1):
 // before a write to a bucket declaring a unique index is appended to the WAL,
 // each unique key it would take is looked up in a fresh snapshot, with no
 // bucket lock. A key another document holds refuses the write with the same

@@ -16,7 +16,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// No schema change while a node is joining (join-freeze spec, owner ruling 42).
+// No schema change while a node is joining (join-freeze spec).
 // This file holds what the nodes tell each other about settling a membership
 // change on gossip: each node's own Settled epoch, the best it has heard for
 // every other member, and how far its own hand-off has got (spec §3.4, §8.2,
@@ -203,7 +203,7 @@ func deriveJoinedAt(change joinedAtChange) map[string]uint64 {
 }
 
 // settleAtFounding records this node Settled at the epoch it founded the
-// cluster at (owner ruling 52). A founder holds every copy that epoch placed,
+// cluster at. A founder holds every copy that epoch placed,
 // and no membership change has moved one, so it has nothing to hand off there.
 // Without the record settledFloor reads 0 on a cluster that never changed
 // membership, the first epoch's ring is never the one a create's or a drop's

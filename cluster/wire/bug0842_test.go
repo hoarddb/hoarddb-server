@@ -61,8 +61,8 @@ func bug0842Dropped(t *testing.T, st cluster.ClusterState, member string) (dropp
 	return dropped, kept
 }
 
-// TestAnActivationWaitsForADroppedCopysBitAndNamesIt (BUG-0842 path 1, owner ruling 2026-11-23
-// fix (a)): a copy that finished a seed inside its copy set serves and is counted for writes
+// TestAnActivationWaitsForADroppedCopysBitAndNamesIt (BUG-0842 path 1, one of the two fixes): a
+// copy that finished a seed inside its copy set serves and is counted for writes
 // before its bit commits. An activation that drops it from the copy set then leaves it
 // invisible to the promotion rule. The gate refuses that activation until the dropped copy's
 // bit is committed, and the refusal names the member, the database and the slot, so a join

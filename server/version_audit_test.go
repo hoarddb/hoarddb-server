@@ -8,7 +8,7 @@ import (
 )
 
 // TestAuditEntryCarriesTheVersion stamps the build version into every audit
-// entry, so a trail can say which build wrote what (GAP-4).
+// entry, so a trail can say which build wrote what.
 func TestAuditEntryCarriesTheVersion(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
 	logger, err := NewAuditLogger(path)

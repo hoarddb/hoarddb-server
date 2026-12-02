@@ -73,7 +73,7 @@ type replicaDivergence struct {
 func (e *replicaDivergence) Error() string {
 	switch e.record.Reason {
 	case refusalAnotherIncarnation:
-		// Owner ruling 53: exactly the two ways out that end the stall.
+		// Exactly the two ways out that end the stall.
 		return fmt.Sprintf("bucket %q in database %q: this node holds incarnation %d and %s's create names incarnation %d, so the create was refused "+
 			"and nothing of incarnation %d is applied here. Replication from %s to this node is stopped for every bucket, and %s's log is held, "+
 			"until one of two things happens: incarnation %d is dropped through %s ('drop bucket %s' in database %s while %s owns it, "+
@@ -506,8 +506,8 @@ func (c *Cluster) divergenceNaming(database, bucket string) (divergenceRecord, b
 // pulled again from the owner; the pull's snapshot covers the refused entry,
 // so the owner's re-send of it is skipped and the record settles. Across
 // incarnations nothing is copied: the refusal names both and the two ways out.
-// A holder that refused a create of another incarnation is the exception
-// (owner ruling 53): migrate is one of that stall's two exits, so it re-seeds
+// A holder that refused a create of another incarnation is the exception:
+// migrate is one of that stall's two exits, so it re-seeds
 // the owner's incarnation over this node's copy.
 func (c *Cluster) reseedDiverged(ctx context.Context, record divergenceRecord) error {
 	database, bucket := record.Database, record.Bucket

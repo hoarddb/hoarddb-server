@@ -19,7 +19,7 @@ func hostOf(t *testing.T, address string) string {
 	return host
 }
 
-// TestDefaultListenAddressesAreLoopback is SEC-1 (owner ruling 32). A binary
+// TestDefaultListenAddressesAreLoopback is SEC-1. A binary
 // started with no arguments listens on this machine only; the Dockerfile opts
 // the container into every interface.
 func TestDefaultListenAddressesAreLoopback(t *testing.T) {

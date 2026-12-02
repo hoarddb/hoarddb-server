@@ -123,7 +123,7 @@ func (r *Raft) Receptive() bool { return !r.reached() }
 // first, it opens this node's Raft channel to that member, which can then replicate the state it
 // last held. That state cannot commit this node's row (a removed non-voter signs nothing the state
 // machine accepts), so the node stays receptive and still judges the genuine leader's push, and a
-// conflict between the two still fails closed (owner ruling 2026-11-24). Once reached it stays
+// conflict between the two still fails closed. Once reached it stays
 // reached: a later replace-node that re-keys this row does not reopen the window on the old process.
 // Without VerifyKeys (the development mode) the row alone is enough, since no key is held anyway.
 func (r *Raft) reached() bool {
@@ -204,7 +204,7 @@ const pushConflictFix = "Stop this node, start it again with --cluster-identity 
 
 // conflictingPush is the answer to a push that conflicts with the accepted one: neither continues
 // the other, so one of the two senders holds a key the cluster has removed, and this node cannot
-// tell which. It fails closed (owner ruling 2026-11-24): it drops the pushed table, believes only its
+// tell which. It fails closed: it drops the pushed table, believes only its
 // own disk's keys (none on a fresh joiner), takes no further push until it is restarted, and says
 // so once, naming both senders, the entry where the ledgers part, and the fix.
 func (r *Raft) conflictingPush(asker string, l Ledger) error {

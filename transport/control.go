@@ -596,7 +596,20 @@ func (c *ChannelClient) drop() error {
 	}
 	err := c.conn.Close()
 	c.conn, c.reader = nil, nil
+	if linkAlreadyGone(err) {
+		// The connection is closed either way: only the courtesy goodbye to a peer
+		// that had gone failed, so a normal stop of the cluster must not report it.
+		return nil
+	}
 	return err
+}
+
+// linkAlreadyGone reports a close whose only failure was saying goodbye to a peer that is already
+// gone: the TLS closeNotify write, or the socket close after it, found the connection dead.
+// Anything else is a real close failure and stays an error.
+func linkAlreadyGone(err error) bool {
+	return errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) ||
+		errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)
 }
 
 func (c *ChannelClient) dial(ctx context.Context) error {

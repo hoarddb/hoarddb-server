@@ -22,7 +22,7 @@ var stateVersions = []StateVersionRow{
 	// The committed trust chain: member keys, the genesis record and the admission ledger in the
 	// state, signed membership commands, and the member state removed.
 	{Level: 2},
-	// Store verbs 6 (push many) and 7 (put many) in an op record (GAP-47).
+	// Store verbs 6 (push many) and 7 (put many) in an op record.
 	{Level: 3},
 	// ALTER_DATABASE is checked by the state machine (CheckAlterRF: raise only, bounded by the voters and
 	// data members, refused while a member is down, leaving or a joiner holds pairs, or copies are still

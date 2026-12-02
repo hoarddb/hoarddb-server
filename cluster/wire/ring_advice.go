@@ -22,7 +22,7 @@ import (
 // (server/ring_node.go: ringNodeSettings), so a cluster of one with cluster.enabled is told the
 // member text, which errs on the safe side. It is the encryption branch's rule.
 
-// ClusterMemberRingAdvice is the member clause (owner ruling 2026-11-19, review R2 F-2: no restore
+// ClusterMemberRingAdvice is the member clause: no restore
 // from a backup, since a voter put back from an older copy has forgotten the tail of its Raft log
 // and the leader never lowers the index it matched). It is the one copy: the server's encryption
 // refusals (server/ring_keys.go, server/encryption_status.go, server/nodestore.go) give it too.
@@ -49,7 +49,7 @@ func singleNodeEmptyRingAdvice(ringDir string) string {
 
 // singleNodeRebuildAdvice is a single node's advice when its store is the problem. Nothing seeds or
 // truncates a single node in this build, so its log holds every write and the store is rebuilt from
-// it by the boot replay (refuseEmptyStoreAfterEarlierLife; owner ruling 2026-11-19, review R2 F-3).
+// it by the boot replay (refuseEmptyStoreAfterEarlierLife).
 func singleNodeRebuildAdvice(ringDir string) string {
 	return fmt.Sprintf("This node is not a member of a cluster, so it can rebuild its store from its own log: move %s "+
 		"aside (keep it) and start the node; it rebuilds the store from %s when the log holds every write from "+
@@ -80,7 +80,7 @@ func singleNodeUnreadAdvice(ringDir, report string) string {
 
 // unreadRingAdvice is the advice for the node's kind when this release cannot read its log or its
 // sync marker's format: rebuilding the store would not help, and no other build reads the
-// directory (owner ruling 2026-11-21). A member is never told to start empty or to move it aside.
+// directory. A member is never told to start empty or to move it aside.
 func unreadRingAdvice(ringDir string, member bool, report string) string {
 	if member {
 		return ClusterMemberRingAdvice(ringDir)

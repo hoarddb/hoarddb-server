@@ -130,7 +130,7 @@ type reconcileKey struct {
 // on every commit that changes what this node should hold. It runs every
 // decision through machine.SlotRecord.Apply and persists the record the
 // machine leaves. Memory is one reconcilePair per held (slot, database), never
-// per bucket (Rule 11); membership changes cost O(slots x databases).
+// per bucket; membership changes cost O(slots x databases).
 type Reconciler struct {
 	cfg Config
 
@@ -971,7 +971,7 @@ func (r *Reconciler) advanceLocked(key reconcileKey, shared *cluster.Pair, req A
 // record, and (after rangeHeldIn said yes) a pass that visits an absent pair in the copy set.
 // The puller also asks it, without the lock, for the status row of an attempt that waits for
 // a source (Puller.noteKept), where nothing is decided on it. One snapshot and one seek each
-// time; nothing per bucket (Rule 11).
+// time; nothing per bucket.
 func (r *Reconciler) rangeHoldsKeys(key reconcileKey) (bool, error) {
 	snap := r.cfg.Store.NewSnapshot()
 	defer snap.Discard()

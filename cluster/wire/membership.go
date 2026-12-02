@@ -410,7 +410,7 @@ type joinMode struct{ registerOnly, replace bool }
 // completeJoin is finishJoin's work; it returns the committed state and row it read last, for the
 // statement's own line (join's, or replace-node's).
 //
-// The vote rule (owner ruling 4, 2026-11-23): a data joiner that fills an empty voter seat votes on
+// The vote rule: a data joiner that fills an empty voter seat votes on
 // admission when that makes the voter count odd (2 to 3, 4 to 5), and only once it is active when it
 // would make it even (1 to 2, 3 to 4 with five seats). Until then the node holds no data and its vote
 // would put a member that cannot answer into the majority. A witness holds none and is never deferred.
@@ -486,8 +486,8 @@ func (n *Node) voteWaitsForActivation(id string, row cluster.Member, mode joinMo
 
 // voteIsDeferred is the parity test of the vote rule, on the count of voters before the promotion: a
 // vote waits for the activation when one more voter fits under limit (0 is no limit) and would make
-// the count even, which is when the count now is odd. Parity decides at admission only (owner ruling
-// after the second review of J-3): once a member is active and holds no vote it is given one whenever
+// the count even, which is when the count now is odd. Parity decides at admission only:
+// once a member is active and holds no vote it is given one whenever
 // a seat is free (seatIsFree), whatever the count has become since, because a witness or another
 // joiner admitted meanwhile changes the parity and would otherwise strand it. A member left without a
 // vote because the seats were full is therefore given one when a seat frees, and an operator who
@@ -822,7 +822,7 @@ func addressZone(addr string) string {
 const alterDatabaseNotYet = " The alter database statement is not available in this build yet; until it is, a later build that moves those slots is the way."
 
 // joinRefusedWhileAnotherSeeds refuses a join of a new data node while a different member is still
-// pulling its pairs (owner ruling 2026-11-25): two joiners seeding at once can leave a retired copy
+// pulling its pairs: two joiners seeding at once can leave a retired copy
 // waiting for a confirmation that does not come (the two-joiner bug), so one join runs at
 // a time while data moves. A joiner with nothing left to pull is about to activate and does not
 // count. The repeat of the same node never reaches this check: a known row is answered first.
@@ -843,7 +843,7 @@ func joinRefusedWhileAnotherSeeds(id, addr string, state cluster.ClusterState) e
 	return nil
 }
 
-// joinRefusedAtRF1 refuses a data-member join while any database keeps one copy (owner ruling 2026-11-23):
+// joinRefusedAtRF1 refuses a data-member join while any database keeps one copy:
 // at replication factor 1 every slot that moves to the joiner is an ownership change whose old
 // owner is the only old copy, and its retired answer never counts toward the handoff's quorum
 // (Handoff.Target), so the slot never opens on the joiner. It stays until that handoff is fixed. It returns nil when no database is at replication factor 1.

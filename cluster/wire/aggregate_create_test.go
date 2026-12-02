@@ -119,7 +119,7 @@ func TestTheAdminWireCarriesAggregates(t *testing.T) {
 	}
 }
 
-// idleAggregateGateFirst and idleAggregateGateTotal set the idle gate (AGENTS.md rule 11): the first thousand
+// idleAggregateGateFirst and idleAggregateGateTotal set the idle gate: the first thousand
 // buckets absorb what the node allocates once, and the next 20,000 are what is divided. Each run creates
 // idleAggregateGateTotal buckets, so the two runs together create 42,000.
 const (

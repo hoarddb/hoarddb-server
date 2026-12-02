@@ -45,7 +45,7 @@ func TestClusterTokenTextsNameWhatIsTrueNow(t *testing.T) {
 // cluster.token that is neither sealed nor a token file. A first start writes none and nothing
 // reads one, and no other build was released, so the text names none. No member holds a token to copy and no
 // command makes one, so the refusal must not send the operator to another member: the fix is to
-// move the file aside and start again, and the text says nothing is lost by it (AGENTS.md rule 3).
+// move the file aside and start again, and the text says nothing is lost by it.
 func TestAMalformedClusterTokenRefusalGivesAFixThatCanBeFollowed(t *testing.T) {
 	dataDir := t.TempDir()
 	tokenPath := filepath.Join(dataDir, clusterTokenFileName)

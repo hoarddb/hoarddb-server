@@ -60,8 +60,8 @@ type Topology interface {
 	Table() *cluster.SlotTable
 	// Database is the row of database db.
 	Database(db uint64) (DatabaseInfo, bool)
-	// Target is the highest position a reachable ready holder reports for the pair
-	// (conv §10 rule 2); the zero Position when this node was already the owner.
+	// Target is the highest position a reachable ready holder reports for the pair,
+	// and the zero Position when this node was already the owner.
 	Target(slot uint16, db uint64) cluster.Position
 }
 

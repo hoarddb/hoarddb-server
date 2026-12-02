@@ -137,13 +137,13 @@ func (s *Server) replayWALOnce(ctx context.Context) error {
 		// the bucket's applied_seq is compared against. It is not the write
 		// version — for an entry this node applied as a replica it is not the
 		// owner's sequence (build doc SA-17); replayVersion is. Replay records
-		// a store failure, as the owner's live apply does (spec §4.4 rule 5),
+		// a store failure, as the owner's live apply does,
 		// and answers SA-27 for the entry from the entries after it.
 		later := entries[i+1:]
 		// In a bucket declaring a unique index, two different keys holding one
 		// value do not commute: a recorded failure replayed beneath the mark
 		// can meet the opposite outcome its replicas met. It never commutes,
-		// and Apply takes SA-27's loud path (GAP-14 build doc S-6, §4 F-3).
+		// and Apply takes SA-27's loud path (§4 F-3).
 		commutes := func(appliedSeq uint64) bool {
 			return !s.bucketDeclaresUnique(e) && commutesWithLater(e, later, appliedSeq)
 		}

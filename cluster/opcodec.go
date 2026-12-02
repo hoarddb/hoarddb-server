@@ -44,10 +44,10 @@ const (
 	// VerbInc adds to the numbers of a keyed element of a hashStore or btreeStore (F5).
 	VerbInc byte = 5
 	// VerbPushMany appends a list of elements to a fifoStore or lifoStore, or adds a list of entries
-	// to a heapStore, all or none, in one operation (GAP-47).
+	// to a heapStore, all or none, in one operation.
 	VerbPushMany byte = 6
 	// VerbPutMany writes a list of keyed elements of a hashStore or btreeStore, all or none, in one
-	// operation (GAP-47).
+	// operation.
 	VerbPutMany byte = 7
 )
 

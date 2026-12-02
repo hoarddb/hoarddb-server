@@ -16,7 +16,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/version"
 )
 
-// Golden transcripts (GAP-24 Part 1). Each file under testdata/golden/ is what
+// Golden transcripts. Each file under testdata/golden/ is what
 // the REPL prints today for one route, recorded against a real in-process
 // server, so a later refactor that changes user-visible text fails a test.
 //

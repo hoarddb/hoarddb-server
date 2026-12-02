@@ -280,7 +280,7 @@ func requireNoReseedAdvice(t *testing.T, err error) {
 }
 
 // otherBuildWords are the phrases that send an operator to a build other than this one. No other
-// build was released (owner ruling 2026-11-21), so no refusal about a node's own data says them.
+// build was released, so no refusal about a node's own data says them.
 var otherBuildWords = []string{"earlier build", "earlier development build", "another build", "previous release", "the build that wrote",
 	"earlier version", "older version", "previous version", "older build", "earlier hoardDB", "earlier engine"}
 

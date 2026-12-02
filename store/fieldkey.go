@@ -8,8 +8,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The key grammar of document-scoped field stores (nested buckets, GAP-22;
-// the S-1 ruling of 2026-09-29, document first). Every field-store key is
+// The key grammar of document-scoped field stores (nested buckets, document
+// first). Every field-store key is
 // built here and nowhere else:
 //
 //	[s:2][id:8][0x07] ‖ owner(document) ‖ store(F)

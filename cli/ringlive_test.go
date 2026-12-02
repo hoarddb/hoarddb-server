@@ -12,7 +12,7 @@ import (
 // u52LiveServer runs the real server in process on a loopback port.
 func u52LiveServer(t *testing.T) string {
 	t.Helper()
-	addr, _ := newRingTestHost(t)
+	addr, _ := newRingDriverHost(t)
 	return addr
 }
 
@@ -20,8 +20,8 @@ func u52LiveSession(t *testing.T) (*RingSession, context.Context) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	t.Cleanup(cancel)
-	_, client := newRingTestHost(t)
-	return NewRingSession(NewRingAPI(client)), ctx
+	addr, _ := newRingDriverHost(t)
+	return NewRingSession(ringAPIAt(t, addr, "root", "live-test-password")), ctx
 }
 
 // u52Transcript runs statements and returns "<statement>\n<output>" for each, as a person sees them.

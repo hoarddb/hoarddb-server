@@ -324,8 +324,8 @@ func TestFiveVotersTwoUnreachableTwoAnswerClasses(t *testing.T) {
 
 // TestFiveVotersTwoUnreachableReadsOpenOnTheDegradedTarget (B3): the same two cut off; a
 // pair whose copies {n2,n3,n4} leave one survivor opens on the highest position that
-// survivor reports instead of holding for answers that cannot come (BUG-0742, conventions
-// section 10 rule 2), so its acknowledged ids are served within the failover budget.
+// survivor reports instead of holding for answers that cannot come (BUG-0742: the target is the
+// highest position the survivors report), so its acknowledged ids are served within the failover budget.
 func TestFiveVotersTwoUnreachableReadsOpenOnTheDegradedTarget(t *testing.T) {
 	row := fiveTwoGoneSetup(t)
 	began := time.Now()

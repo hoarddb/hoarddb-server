@@ -25,7 +25,7 @@ const ringGroup = "ring"
 
 // strictDecodersOnly starts the notes of a refusal row that a lenient decoder does not share. A runner reads it as a
 // tag (handbook testing.md section 1.1): the server's own decoder refuses the row; the Go driver's reply decoders skip an unknown
-// top-level member by owner ruling (A10) and hold the row back; Node.js and Python have no ring decoder yet and run no ring row.
+// top-level member and hold the row back; Node.js and Python have no ring decoder yet and run no ring row.
 const strictDecodersOnly = "Applies to strict decoders only (the server's decoder; Go is lenient since A10; Node and Python have no ring decoder yet)."
 
 // ringJSONLimit is the largest payload that also gets an Extended JSON rendering: a topology
@@ -279,15 +279,15 @@ func ringVectors() ([]vector, error) {
 	b.userVectors()
 	// Last, so no earlier vector's request id moves.
 	b.alterDatabaseVectors()
-	// The cut-over's rows, so no earlier request id moves, the user and alter_database rows included.
+	// The move to ring mode's rows, so no earlier request id moves, the user and alter_database rows included.
 	b.cutoverVectors()
 	// The class and form rows are new to the corpus as well, so they follow every row next already has:
 	// TestRowsOnNextKeepTheirRequestIDs holds the user and alter_database rows (public in the bson library) to it.
 	b.classVectors(stamp, encID)
 	b.formVectors(stamp, encID)
-	// The second cut-over dispatch's rows (A7, A8), after every row next has.
+	// The rows of the move's second stage, after every row next has.
 	b.a2Vectors(stamp, encID)
-	// GAP-47 build 1b: push many and put many, after every row next and the cut-over have.
+	// Push many and put many, after every row next already has and after the rows of the move.
 	b.manyVectors(stamp, encID)
 	if b.err != nil {
 		return nil, b.err

@@ -20,8 +20,8 @@ import (
 // the node's part of the answer (BUG-0468). The node a client reached asks
 // every member for its part, in parallel, and merges them by name: one round
 // trip per member, nothing kept per bucket, and nothing a membership change has
-// to update. A member that does not answer refuses the listing (owner ruling,
-// 2026-10-18): a short list would read as a correct one.
+// to update. A member that does not answer refuses the listing: a short list
+// would read as a correct one.
 
 // ErrListingIncomplete is the refusal of a cluster-wide listing that a member
 // did not answer. It is retryable: the member is down or the membership is

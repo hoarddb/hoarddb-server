@@ -558,7 +558,7 @@ func (qs *Service) BootstrapUsersFrom(username, password string, allowSeed bool,
 
 // memberTokenChanged is the refusal of a cluster member whose users.json was
 // sealed under a key derived from another cluster token: the cause first,
-// then the fix (AGENTS.md rule 3). A rotation cannot be carried out on a
+// then the fix. A rotation cannot be carried out on a
 // running cluster in this release, so the only fix that keeps the users is to
 // put the cluster's token back.
 func memberTokenChanged(dataDir, usersPath string, cause error) error {
@@ -723,6 +723,8 @@ func (qs *Service) Start() (err error) {
 		"node_id", qs.config.Server.NodeID,
 		"alpn", transport.ALPNFor(transport.ProtocolMajor),
 	)
+
+	qs.logger.Info(tcpConnCapLine(qs.config), "component", "tcp")
 
 	// Internode TCP listener (the internode-tcp-build record): node-to-node traffic
 	// over a dedicated TCP port. Unconditional — there is no other transport

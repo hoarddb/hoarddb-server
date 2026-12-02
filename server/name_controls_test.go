@@ -12,7 +12,7 @@ import (
 )
 
 // badName holds an escape sequence between letters. It is the name a client
-// must not be able to create (owner ruling 2026-10-20).
+// must not be able to create.
 const badName = "a\x1b[2Jb"
 
 // refusalText is the refusal in a reply to a create or a declare, or "" when it

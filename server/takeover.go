@@ -615,7 +615,7 @@ func (c *Cluster) takeOverClaimed(database, bucket string) bool {
 // nothing a refusal names, the create waits on, up to createTakeOverWait in
 // all, then is refused with the hand-off's retry.
 //
-// Cost (rule 11), per create of a name this node does not hold: a walk of the
+// Cost, per create of a name this node does not hold: a walk of the
 // membership history it keeps (removedInHistory) and, after a removal, at
 // most gossipHistoryLimit owner lookups in cached rings, with no exchange.
 // The round is paid only by a create of a name a removed node owned, for as
@@ -639,7 +639,7 @@ func (c *Cluster) awaitCopyARemovedNodeMayHold(ctx context.Context, database, bu
 			// Every removed node that answered holds no live copy, and the
 			// round waits on a current member: whether that member's silence
 			// refuses the create is the members' survey's question
-			// (refuseCreateBesideCopy, owner ruling 52), asked next.
+			// (refuseCreateBesideCopy), asked next.
 			return nil
 		case !errors.Is(err, ErrHandoffInProgress) || c.takeOverStatusOf(key).blocked():
 			return err
@@ -672,7 +672,7 @@ const createTakeOverWait = 3
 // readWindowOpen.
 
 // onDemandWait is how long a read in the settling window waits for the
-// take-over of its bucket (spec §6.1, owner ruling O-6): a constant, not
+// take-over of its bucket (spec §6.1): a constant, not
 // configuration.
 const onDemandWait = time.Second
 
@@ -689,8 +689,7 @@ const (
 
 // onDemandMetrics are the on-demand read's two aggregate series (spec §10): a
 // counter by outcome and a histogram of the waits. Neither carries a bucket or
-// a database label: a series per bucket is unusable at 10^6 buckets
-// (rule 11).
+// a database label: a series per bucket is unusable at 10^6 buckets.
 type onDemandMetrics struct {
 	reads *prometheus.CounterVec
 	waits prometheus.Histogram
@@ -754,9 +753,9 @@ func (c *Cluster) movedSinceReadFloor(key placementKey) bool {
 // it holds nothing of the name, pulls nothing (awaits is false), is in the
 // settling window and the name's owner moved since the window's floor (§3.3).
 // An unmoved name holds nothing because it did not exist here when the window
-// opened, and is left to the handler's "not found". A describe keeps the
-// GAP-23 G4-G7 answer (taking-over, or the join fence) and is never sent here.
-// A restore takes the wait too (step 11, owner ruling R5): it runs against the
+// opened, and is left to the handler's "not found". A describe keeps its own
+// answer (taking-over, or the join fence) and is never sent here.
+// A restore takes the wait too: it runs against the
 // copy that lands; where the wait would answer the synthesised needsCopy
 // refusal it asks ensureDatabase's question to the members instead
 // (answerOnDemand), which refuses it while they are silent (BUG-0362).
@@ -773,7 +772,7 @@ func (c *Cluster) readsOnDemand(op transport.Opcode, awaits bool, key placementK
 		return false
 	}
 	if !c.readWindowOpen(epoch) {
-		// A name a removed node owned is a miss that says so (owner ruling R8).
+		// A name a removed node owned is a miss that says so.
 		// A restore goes on as a create does after that bound
 		// (awaitCopyARemovedNodeMayHold).
 		return !isRestoreOpcode(op) && c.removedFormerOwnerOf(key) != ""
@@ -869,7 +868,7 @@ func (c *Cluster) answerFromOutcome(op transport.Opcode, key placementKey, epoch
 	case len(found.unheard) == 0:
 		// In the window a name a removed node owned waits for that node's
 		// hand-off: it is a retry naming the node until its notice arrives or
-		// it is confirmed gone, then a miss that names it (owner ruling R8).
+		// it is confirmed gone, then a miss that names it.
 		if node := c.awaitedRemovedOwnerOf(key); node != "" {
 			return onDemandAnswer{refusal: removedOwnerAwaited(database, bucket, node, "nothing was read"), outcome: onDemandRetry, waited: waitedSince(began)}, true
 		}
@@ -952,7 +951,7 @@ func (c *Cluster) onDemandRead(ctx context.Context, op transport.Opcode, key pla
 func (c *Cluster) answerOnDemand(ctx context.Context, read onDemandRequest) onDemandAnswer {
 	database, bucket := read.database, read.bucket
 	// After the window a name a removed node owned is an ordinary miss that
-	// names the node (owner ruling R8); a restore goes on as a create does.
+	// names the node; a restore goes on as a create does.
 	if !c.readWindowOpen(read.epoch) && !isRestoreOpcode(read.op) {
 		if node := c.removedFormerOwnerOf(read.key); node != "" {
 			// Unless that node handed the bucket here and it has not landed:
@@ -976,7 +975,7 @@ func (c *Cluster) answerOnDemand(ctx context.Context, read onDemandRequest) onDe
 	if !c.s.bucketServed(database, bucket) && !c.mayCopyWhole(read.key) {
 		// A restore is not told to migrate: it goes on to ensureDatabase's
 		// question to the members, which refuses it while they are silent and
-		// otherwise lets it decide exists, merge or create (owner ruling R5).
+		// otherwise lets it decide exists, merge or create.
 		if isRestoreOpcode(read.op) {
 			return onDemandAnswer{serve: true}
 		}
@@ -1072,7 +1071,7 @@ func (c *Cluster) pastTheBound(read onDemandRequest, waited time.Duration) onDem
 		return onDemandAnswer{forward: true, source: status.source, outcome: onDemandForwarded, waited: waited}
 	}
 	// A name this node holds nothing of waits for the removed node it was
-	// placed on (owner ruling R8); a copy held here is the take-over's, and
+	// placed on; a copy held here is the take-over's, and
 	// keeps the hand-off's retry.
 	if !c.s.bucketServed(read.database, read.bucket) {
 		if node := c.awaitedRemovedOwnerOf(read.key); node != "" {
@@ -1243,7 +1242,7 @@ func (c *Cluster) runTakeOver() {
 // a node outside the set has nothing to do here — the sweep releases its
 // copy. Before each completion a bucket named meanwhile is taken: first if it
 // is the round's, at once in a nested pass if not (spec §5). The questions are
-// asked in frames, one per node asked, not one per bucket (rule 11).
+// asked in frames, one per node asked, not one per bucket.
 func (c *Cluster) takeOverRound(ctx context.Context) (int, bool) {
 	if c.removed() || takeOverOffHook.Load() || c.takeOverPaused() {
 		return 0, false
@@ -1327,7 +1326,7 @@ type nestedPasses struct {
 
 // takeOverUnfound reports whether this node's take-over has a name it has not
 // found a copy for yet: one named and not taken, or one whose take-over is in
-// progress (owner ruling R6, 2026-10-21). While it does, the node does not report
+// progress. While it does, the node does not report
 // itself settled, so the settling window stays open and a read or a restore of
 // such a bucket takes the on-demand wait instead of answering from an empty
 // store: after a removal at factor 1, the removed owner's hand-off names the
@@ -1352,7 +1351,7 @@ func (c *Cluster) takeOverUnfound() bool {
 // A bucket still being moved (marked in c.unsettled), given a migrate's leave,
 // or waited on for its origin's stream always goes back. Any other bucket — a
 // name a read, a refusal or a holder's ask named — goes back only while the
-// queue holds fewer than onDemandNamedCap names (owner ruling R3, 2026-10-20):
+// queue holds fewer than onDemandNamedCap names:
 // a read storm over missing names with a member silent never settles them, and
 // re-inserting them all let the queue grow by up to the cap every round. A
 // bucket left out loses its status and its read bound, as the round's
@@ -1530,8 +1529,7 @@ func (c *Cluster) setTakeOverStatus(key placementKey, status takeOverStatus) {
 }
 
 // endTakeOver forgets a take-over that finished, the leave to copy it, and
-// any wait for its origin's stream, which lives only while a copy waits
-// (rule 11).
+// any wait for its origin's stream, which lives only while a copy waits.
 func (c *Cluster) endTakeOver(key placementKey) {
 	c.takeOver.mu.Lock()
 	delete(c.takeOver.status, key)
@@ -2033,7 +2031,7 @@ type holderAnswers struct {
 // history about refs, once each, in parallel; a removed node is given
 // removedNodeAnswerWait and is not waited for beyond it. A current member this
 // node records as down (peer.downSince) is asked too, with catalogQuestionWait
-// rather than the write concern's timeout (owner ruling R2, 2026-10-20): the
+// rather than the write concern's timeout: the
 // record is learned on the gossip lane and can be stale while the member
 // answers on the request lane, so a live one still answers and the outcome is
 // the one a member not recorded down gets; one that is really gone costs the
@@ -2391,7 +2389,7 @@ func (c *Cluster) keepOwingBestCopy(held heldBucket, key placementKey) error {
 }
 
 // owedApplyAdvice says what restarting this node does about the writes its
-// copy owes, and the way out when it cannot make them (rule 3). The start
+// copy owes, and the way out when it cannot make them. The start
 // replays an owed write beneath the copy's mark only when it commutes with the
 // writes applied after it (repl_recover.go:commutesWithLater): a queue or heap
 // write has no key and never does, nor does any write to a bucket with a
@@ -2444,7 +2442,7 @@ func (c *Cluster) originWaitOver(key placementKey) bool {
 // followerWaitCap bounds a follower's wait for the old owner's stream, in
 // write-concern timeouts from its first round, however steadily the stream
 // delivers: a stream that only trickles must not hold a replica behind the
-// base for ever (owner ruling, 2026-10-09). It is per process: a restart
+// base for ever. It is per process: a restart
 // begins the wait again.
 const followerWaitCap = 10
 

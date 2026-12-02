@@ -74,7 +74,7 @@ type LeaseTarget struct {
 	Discard func(position uint64, entry []byte)
 	// Aggregates, when not nil, is told of every element that leaves the field for good in
 	// this apply: an ack removes it, or the return step dead-letters it. A leased element
-	// stays summed until then (owner ruling 2026-11-05). Nil for a field with no aggregates.
+	// stays summed until then. Nil for a field with no aggregates.
 	Aggregates *store.AggregateBatch
 	// LeaveBytes and LeaveKeys are the most bytes and keys the aggregates add to the batch for one leaving
 	// entry; the return step charges them to the delivery budget for each entry it dead-letters.

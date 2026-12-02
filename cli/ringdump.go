@@ -114,7 +114,7 @@ type ringDumpFlags struct {
 }
 
 // dumpUsageError is a flag, an argument or a file problem the dump refused before it wrote
-// anything: exit 1, and the text names the fix (AGENTS.md rule 3).
+// anything: exit 1, and the text names the fix.
 type dumpUsageError struct{ Message string }
 
 func (e *dumpUsageError) Error() string { return terminalSafeText(e.Message) }
@@ -228,7 +228,7 @@ func runRingDumpWithSource(ctx context.Context, args []string, env ringDumpEnv, 
 		var holders []string
 		earlierStore, holders = earlierStoreNotes(ctx, opened)
 		if len(holders) > 0 && !flags.leaveLegacyStoreData {
-			// Owner ruling 2026-11-23: refuse, so a backup that leaves data behind is a choice
+			// Refused by default: a backup that leaves data behind is a choice
 			// the operator makes with the flag, not something a log line reports afterwards.
 			run := &ringDumpRun{ctx: ctx, stderr: inertWriter{env.stderr}, flags: flags}
 			return run.fail(env, &RingError{Exit: ExitRefused, Message: earlierStoreRefusal(holders, earlierStore)})

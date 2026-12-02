@@ -34,8 +34,7 @@ import (
 )
 
 // Sentinel errors for the dump path. Each is wrapped with fmt.Errorf so
-// callers match with errors.Is rather than string comparison (AGENTS.md
-// rule 4).
+// callers match with errors.Is rather than string comparison.
 var (
 	// ErrDumpRequiresRoot is returned for every dump/restore opcode when the
 	// caller's identity is not the configured root user.
@@ -123,8 +122,8 @@ var dumpWalkTestHook atomic.Pointer[func()]
 
 // dumpManifestFormatVersion is the format this server writes. It is stamped
 // into every DumpBucketManifest, whatever the bucket declares: a bucket's index
-// declaration (index_specs, GAP-14), its store fields (the manifest's stores
-// and the dump's "stores" section, GAP-22) and its dead entries (the dump's
+// declaration (index_specs), its store fields (the manifest's stores
+// and the dump's "stores" section) and its dead entries (the dump's
 // "dead" section, claim-ack-spec §7.2) are sections a manifest carries or
 // omits, not versions of their own.
 //
@@ -133,8 +132,8 @@ var dumpWalkTestHook atomic.Pointer[func()]
 // would push dead records back as live ones; refusing the version is what
 // stops that (claim-ack-spec §7.3, owner 2026-10-15).
 //
-// There is no format 1 (owner ruling 2026-09-30): no release wrote one, so no
-// dump exists that restore would have to keep reading. The ruling also keeps
+// There is no format 1: no release wrote one, so no
+// dump exists that restore would have to keep reading. It also keeps
 // a hole closed — a format-1 manifest has no index_specs, so restoring one
 // for a bucket with a unique index would declare the index without its
 // uniqueness. Accepting an older version again reopens that.
@@ -818,7 +817,7 @@ func pathIndexDumpNote(b *inMemoryBucket, database, bucket string) string {
 // binary cannot read. Such an index is held in the catalog byte for byte, but
 // a manifest can only describe what this binary understands: dumping around
 // it would restore a unique constraint as a plain index, or without it, and
-// say nothing (rule 10). The newer binary that wrote it can dump it whole.
+// say nothing. The newer binary that wrote it can dump it whole.
 func refuseUnreadableIndexes(b *inMemoryBucket, database, bucket string) error {
 	for _, spec := range b.declaredIndexes() {
 		if spec.State != store.IndexUnreadable {

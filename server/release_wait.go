@@ -19,7 +19,7 @@ const (
 // releaseWaitState is one node-wide record of its copies outside their
 // replica sets that are kept because some member does not hold what they
 // hold yet: when the wait began and when it was last reported. It is O(1), not
-// per bucket (rule 11): the count and the members come from each sweep pass.
+// per bucket: the count and the members come from each sweep pass.
 // mu is a leaf.
 type releaseWaitState struct {
 	mu       sync.Mutex

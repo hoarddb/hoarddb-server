@@ -13,7 +13,7 @@ import (
 // forgotten owed apply: replication state lost without an error.
 
 // recordingCtx is the owner's live apply of the entry at seq, whose store
-// failure is recorded (spec §4.4 rule 5).
+// failure is recorded.
 func recordingCtx(seq uint64) context.Context {
 	return withRecordFailures(withApplySeq(context.Background(), seq))
 }

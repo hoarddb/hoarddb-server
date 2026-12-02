@@ -65,7 +65,7 @@ type DropBucketConfig struct {
 // Every step is a state check followed by a write, so a run that dies anywhere is finished by
 // running it again, and the deletes are the last thing it does.
 //
-// Cost (rule 11), per drop and never per other bucket: two small ring writes, one Raft commit,
+// Cost, per drop and never per other bucket: two small ring writes, one Raft commit,
 // one pair-lock pass per node, O(documents and store elements of the bucket) of background
 // deletes on each node that holds them, one 'b' record per held pair while they run, one
 // bitmap write per 64 swept slots. No goroutine, file descriptor or memory is added per
@@ -641,7 +641,7 @@ func (r *dropRun) write(slot uint16, what string, op cluster.Op, rewrite func() 
 	}
 	switch {
 	case answer.Held || answer.Forward:
-		return refuse(cluster.CodeUnavailable, "%s of the drop of bucket %q in database %q was not ordered here because %s. Nothing was deleted. Run 'drop bucket %s in %s' again in a few seconds: it is safe to repeat",
+		return refuse(cluster.CodeUnavailable, "%s of the drop of bucket %q in database %q was not ordered here because %s. Nothing was deleted. Run 'drop bucket %s in %s' again once that has ended: it is safe to repeat, and 'nodes' shows whether a copy the pair waits for is down",
 			what, r.name, r.dbName, answer.notOrderedBecause(), r.name, r.dbName)
 	case answer.ApplyFailure != nil:
 		return errors.Join(refuse(cluster.CodeUnavailable, "%s of the drop of bucket %q in database %q is durable at %s but applying it failed on this node, so it was not confirmed. Run 'drop bucket %s in %s' again once the pair has recovered: it is safe to repeat",

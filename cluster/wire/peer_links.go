@@ -16,8 +16,9 @@ import (
 
 // peerLinks is the real Link, handoff link, read forwarder and write forwarder of a
 // networked node: each method is one request and one reply on a peer's data channel.
-// Replication and handoff use the main lane; a forwarded client request uses the forward
-// lane, so a long catch-up never queues a client write behind it.
+// Replication and handoff use the main lane; a catch-up request uses the catch-up lane, so it
+// and replication never queue behind each other (BUG-0991); a forwarded client request uses the
+// forward lane, so a long catch-up never queues a client write behind it.
 type peerLinks struct {
 	self  string
 	net   *peer.Network
@@ -63,7 +64,7 @@ func (l *peerLinks) callOn(ctx context.Context, ch transport.Channel, target str
 	// Only the data channel's replication, handoff and declaration-read calls are bounded
 	// here. A seed call has its own bound (dialSeed): the register's 2 s, the stream's
 	// seed_idle_seconds.
-	if (lane == peer.LaneMain || lane == peer.LaneDecl) && ch == transport.ChannelData {
+	if (lane == peer.LaneMain || lane == peer.LaneDecl || lane == peer.LaneCatchUp) && ch == transport.ChannelData {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, linkCallTimeout)
 		defer cancel()
@@ -142,7 +143,7 @@ func (l *peerLinks) WriteBatch(ctx context.Context, target string, frames []Writ
 
 // CatchUp implements Link.
 func (l *peerLinks) CatchUp(ctx context.Context, source string, req CatchUpRequest) (CatchUpChunk, error) {
-	reply, err := l.call(ctx, source, peer.LaneMain, l.envelope(0x03, req.Epoch, req.Slot, req.DB), EncodeCatchUpReqBody(req), 0x04)
+	reply, err := l.call(ctx, source, peer.LaneCatchUp, l.envelope(0x03, req.Epoch, req.Slot, req.DB), EncodeCatchUpReqBody(req), 0x04)
 	if err != nil {
 		return CatchUpChunk{}, fmt.Errorf("asking %s for a catch-up of slot %d: %w", source, req.Slot, err)
 	}

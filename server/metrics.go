@@ -94,7 +94,7 @@ var (
 
 	// storeManyOpsTotal and storeManyElementsTotal count the push many and put many writes this
 	// node applied as owner, and their elements, so an operator sees that a loader uses the many
-	// verbs and how full its operations are (GAP-47 §11). Labelled by verb only: two series each,
+	// verbs and how full its operations are. Labelled by verb only: two series each,
 	// nothing per bucket, store or document.
 	storeManyOpsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "hoarddb_ring_store_many_ops_total",
@@ -145,7 +145,7 @@ var (
 	})
 	// indexesByState counts this node's declared indexes by state, a closed
 	// set of four values: ready, building, conflicted, unreadable. Per-index
-	// detail is describe's, on demand (GAP-14 build doc S-10).
+	// detail is describe's, on demand.
 	indexesByState = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "hoarddb_indexes",
 		Help: "Declared secondary indexes on this node, by state. A conflicted or unreadable index refuses search; describe names it.",

@@ -246,8 +246,8 @@ func (s ledgerSnapshot) checkMonotone(lost map[string]string) Verdict {
 // client, id and writer. A served read followed by NOT_FOUND is a stale read, and so is a read
 // of the client's own writes below a seq the client holds an applied ack for: the spec promises
 // "no stale read" at a handoff (entry-ring-write-path-and-replication, HANDOFF_READY: "B is
-// current (no missed write) and A has stopped ordering and answering (no stale read)";
-// entry-ring-conventions rule 35). An applied_degraded ack promises less and is not used. A run
+// current (no missed write) and A has stopped ordering and answering"). An applied_degraded ack
+// promises less and is not used. A run
 // with cluster.stale_reads on promises arbitrarily old answers and must not use this check.
 type monotoneState struct {
 	last   map[[3]string]Obs

@@ -57,7 +57,7 @@ func writeDumpDir(t *testing.T, storeTypes map[string]string) string {
 	return dir
 }
 
-// TestBlobBucketsMissingPayloadsNamesEveryBlobBucket is GAP-28's first half:
+// TestBlobBucketsMissingPayloadsNamesEveryBlobBucket is the scan half:
 // the scan that the warning is built from must find every blob bucket in a
 // dump and nothing else, so the warning can name them rather than saying
 // "some buckets".
@@ -113,12 +113,12 @@ func TestBlobPayloadNoteNamesEachBucketOrSaysNothing(t *testing.T) {
 	}
 }
 
-// TestRunRestoreBucketsWarnsAboutBlobPayloads is GAP-28's restore half, driven
-// through runRestoreBuckets itself rather than through the helper: a restore
-// must say, before it touches anything, which buckets it is about to recreate
-// empty. The handler has no connection, so every bucket then fails — that is
-// deliberate, because the warning has to be emitted from the pre-flight path
-// and not as a side effect of a successful transfer.
+// TestRunRestoreBucketsWarnsAboutBlobPayloads is the restore half of the blob
+// payload warning, driven through runRestoreBuckets itself rather than through
+// the helper: a restore must say, before it touches anything, which buckets it
+// is about to recreate empty. The handler has no connection, so every bucket
+// then fails — that is deliberate, because the warning has to be emitted from
+// the pre-flight path and not as a side effect of a successful transfer.
 func TestRunRestoreBucketsWarnsAboutBlobPayloads(t *testing.T) {
 	var terminal bytes.Buffer
 	h := NewCommandHandler(&terminal, false)

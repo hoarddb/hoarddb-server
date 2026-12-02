@@ -279,8 +279,8 @@ func marshalUserRequest(t *testing.T, opcode transport.Opcode, request any) *tra
 }
 
 // TestUserAdminRefusalCodes is BUG-0622: every refusal of a user-administration
-// command, driven through its handler, carries the code the owner ruled
-// (2026-10-19) and a message that names the user or role. Before the fix every
+// command, driven through its handler, carries the code its operation calls
+// for and a message that names the user or role. Before the fix every
 // row except the mapped UNAVAILABLE ones answered INTERNAL.
 func TestUserAdminRefusalCodes(t *testing.T) {
 	goodMaterial := func(seed string) CredentialMaterial {

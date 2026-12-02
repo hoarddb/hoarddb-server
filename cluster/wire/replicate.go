@@ -131,7 +131,7 @@ const (
 	// ReseedHorizon: the copy's catch-up was answered LOG_BELOW_HORIZON, so the records it
 	// needs are no longer in the source's log.
 	ReseedHorizon ReseedCause = iota + 1
-	// ReseedDivergent: the copy holds positions nobody owns (conv §10 rule 5).
+	// ReseedDivergent: the copy holds positions nobody owns.
 	ReseedDivergent
 )
 
@@ -278,7 +278,7 @@ type peerState struct {
 	refused bool
 	// holds: the copy's latest answer was an applied ack. A not-applied or refused answer, with or
 	// without a position, clears it, and ackedLocked counts a copy only while it is set, so a copy
-	// that reset itself is not counted at its stale acked position (plan §1.4, rule 2).
+	// that reset itself is not counted at its stale acked position.
 	holds   bool
 	started bool
 	// rearmAt is when a copy that answered "not applied" or refused is pushed to again, the

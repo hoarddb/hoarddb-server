@@ -55,8 +55,8 @@ func TestPositionPrintAndParseRoundTrip(t *testing.T) {
 }
 
 // TestZeroPositionIsNotARealOne pins the zero value as the "no earlier epoch"
-// sentinel: prevEnd is 0:0 on an epoch opener with nothing before it (conv
-// §10 rule 5), so 0:0 reports Zero and every other position does not.
+// sentinel: prevEnd is 0:0 on an epoch opener with nothing before it, so 0:0
+// reports Zero and every other position does not.
 func TestZeroPositionIsNotARealOne(t *testing.T) {
 	if !(Position{}).Zero() {
 		t.Fatal("Position{}.Zero() = false, want true: 0:0 is the no-earlier-epoch sentinel")

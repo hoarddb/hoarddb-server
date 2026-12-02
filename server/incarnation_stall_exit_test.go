@@ -8,7 +8,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Owner ruling 53 (option C), exit (i): a holder that refused a create of
+// Exit (i): a holder that refused a create of
 // another incarnation stalls the sender's stream (10a.6, review M-7). When that
 // sender's stream carries a drop of the refused incarnation, the stall ends on
 // its own: the holder never applies the stuck create, its another_incarnation

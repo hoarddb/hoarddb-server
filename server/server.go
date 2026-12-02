@@ -164,7 +164,7 @@ type Server struct {
 
 	// orphanWarned holds "database/bucket" for each bucket whose orphaned
 	// index entry this start has already logged, so the Warn is once per
-	// bucket per start, not once per search (GAP-14 build doc Step 12).
+	// bucket per start, not once per search.
 	orphanWarned sync.Map
 
 	// ttl is the registry of buckets declaring a TTL index, which the one
@@ -235,7 +235,7 @@ type Server struct {
 	authReqMu   sync.Mutex
 	authReqSeen map[string]time.Time
 
-	// denials batches repeated authorization refusals (spec 4 rule 5).
+	// denials batches repeated authorization refusals.
 	denials denialTracker
 
 	// userSessionCloser, when set, closes a user's live sessions on this node.

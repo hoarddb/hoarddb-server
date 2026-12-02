@@ -32,7 +32,7 @@ func TestOldClientRefusedForBucketWithStores(t *testing.T) {
 	resp, err := s.startDump(rootContext(), DumpStartRequest{Database: "app", Bucket: "Plain"})
 	// The layout is what this asserts — a bucket with no store fields dumps
 	// with no stores section — and the version is the one every manifest has
-	// (owner ruling 2026-09-30; it was 1 for such a bucket before).
+	// (3, as every manifest has; it was 1 for such a bucket before).
 	if err != nil || resp.Manifest.FormatVersion != 3 || len(resp.Manifest.Stores) != 0 {
 		t.Fatalf("an old client's dump of Plain = %+v, %v; want format_version 3 and no stores (the refused dump must not hold the slot)", resp, err)
 	}

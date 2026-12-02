@@ -52,7 +52,7 @@ type rfLeg struct {
 	SamePair     bool    `json:"same_pair,omitempty"`
 }
 
-// The done-suite limits (the replication done suite spec). The owner ruled on 2026-11-04 that the gate is 0.4x, a
+// The done-suite limits (the replication done suite spec). The gate is 0.4x, a
 // number measured over five runs of the 7-repetition median (0.43x to 0.60x on the test host), and that 0.5x stays as the
 // goal: the median straddled 0.5x from run to run, so a 0.5x gate would fail about two runs in five for no reason.
 const rfConcurrentThroughputFloor = 0.4

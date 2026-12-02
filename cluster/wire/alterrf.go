@@ -27,7 +27,7 @@ type alterSeams struct {
 // alterDatabaseRF raises a database's replication factor. The state machine holds the rule
 // (cluster.CheckAlterRF, applied when the command is applied, at whatever state that is); this
 // function runs the same check first so a refusal names the fix before anything is proposed, and
-// so a raise to the factor in force commits nothing. Raise only (owner ruling 2026-11-23).
+// so a raise to the factor in force commits nothing. Raise only.
 func alterDatabaseRF(ctx context.Context, seams alterSeams, name string, rf int) (AlterResult, error) {
 	state := seams.state()
 	index := -1

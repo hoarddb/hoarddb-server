@@ -12,8 +12,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The plaintext-peer refusal (at-rest-encryption spec §5.5, §8.1, §8.9;
-// owner ruling of 2026-09-30).
+// The plaintext-peer refusal (at-rest-encryption spec §5.5, §8.1, §8.9).
 //
 // Each node seals what it stores under its own key and no key crosses the
 // wire, so a sealed node that hands a bucket's data to a peer whose store is
@@ -51,7 +50,7 @@ import (
 //
 // The cost is one word per peer and nothing per bucket: a check is a map
 // lookup per replica-set member per operation, and a membership change does no
-// work over the buckets for it (AGENTS.md rule 11).
+// work over the buckets for it.
 
 // storeClaim is a node's own word on whether its store is encrypted at rest.
 type storeClaim string
@@ -343,7 +342,7 @@ func (c *Cluster) peerStore(ctx context.Context, member ring.Node) peerKnowledge
 // plaintextPeerError is the refusal to give a bucket's data to a peer that is
 // not known to be sealed. It names the peer, says which of three things is
 // known of it — it said plaintext, it does not say, it has not answered — and
-// gives the way out that fits (AGENTS.md rule 3). Only a peer that said its
+// gives the way out that fits. Only a peer that said its
 // store is plaintext is told to re-create it: following that advice wipes a
 // node, so it is never given on a guess.
 type plaintextPeerError struct {

@@ -78,7 +78,7 @@ func (r *ringDumpRun) dumpStoreFields(entity dumpEntityRecord) error {
 // dumpStoreField reads one store field's chain once and writes it as elems records. A page
 // can fill several chunks and a chunk can span pages, so the partly filled chunk is
 // carried across pages and written when it is full or the chain ends: the run holds one
-// chunk and the page it came from, never a whole store (AGENTS.md rule 11).
+// chunk and the page it came from, never a whole store.
 func (r *ringDumpRun) dumpStoreField(entity dumpEntityRecord, field ringclient.FieldInfo) error {
 	chunk := &dumpElemsChunk{}
 	seq := int32(0)

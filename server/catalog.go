@@ -44,7 +44,7 @@ type catalogEntry struct {
 	// and that feature is not a format change. An id is never len(Indices)
 	// computed at write time.
 	NextIndexID *int32 `bson:"next_index_id,omitempty"`
-	// Stores are the bucket's declared store fields (nested buckets, GAP-22),
+	// Stores are the bucket's declared store fields (nested buckets),
 	// and NextStoreID the id the next declaration takes. Both are absent for a
 	// bucket that declares none, which is every bucket created before them.
 	Stores      []catalogStore `bson:"stores,omitempty"`

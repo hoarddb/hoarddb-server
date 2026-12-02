@@ -27,7 +27,7 @@ const (
 	// or its replication factor changed, with the old and the new factor in
 	// the entry's result.
 	EventSchemaAlter = "schema.alter"
-	// EventAuthzDenied is a privilege refusal (spec 4 rule 5). Repeats are
+	// EventAuthzDenied is a privilege refusal. Repeats are
 	// batched so one misconfigured client cannot flood the log.
 	EventAuthzDenied = "authz.denied"
 
@@ -62,7 +62,7 @@ type AuditEntry struct {
 	Target        string `json:"target,omitempty"`
 	CorrelationID string `json:"correlation_id,omitempty"`
 	// Version is the server build, stamped into every entry so an audit trail
-	// can say which build wrote what (GAP-4; additive to a JSON line, so no
+	// can say which build wrote what (additive to a JSON line, so no
 	// reader breaks).
 	Version string `json:"version,omitempty"`
 }

@@ -1,6 +1,6 @@
 package harness_test
 
-// Regression tests for the review of the vote rule (J-3): when the leader may promote a member that
+// Regression tests for the vote rule (J-3): when the leader may promote a member that
 // holds no vote, and what the promotion may cost. The promotion that waited for an activation is due
 // only while the voter count is odd and one more fits under cluster.voters, which is the condition
 // under which a joiner's vote was deferred; it needs a live candidate; and finding out that nothing is
@@ -54,7 +54,7 @@ func awaitVote(t *testing.T, c *harness.Cluster, joiner string, why string) {
 
 // TestAFreedSeatGivesAnActiveMemberItsVote: three voters of three and a data member with no vote, then
 // a seat is freed (as a leave or a half-done replace-node does). Parity decides a vote only at
-// admission (owner ruling, after the second review): an active member with no vote is given one
+// admission: an active member with no vote is given one
 // whenever a seat is free under cluster.voters, whatever the count, so the freed seat goes to it
 // without 'promote'. The cap is never passed. [BREAK: keep the odd-count test in promoteIfDue]
 func TestAFreedSeatGivesAnActiveMemberItsVote(t *testing.T) {

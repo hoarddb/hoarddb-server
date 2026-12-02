@@ -556,8 +556,8 @@ func (c *Cluster) serveRead(ctx context.Context, frame *transport.Frame, bucket,
 			}
 			// A restore is never sent to the previous owner: only the owner
 			// restores (on-demand pull spec §6.8). Nor is a describe of a copy
-			// that has not landed: it keeps the join fence's refusal (GAP-23
-			// G4-G7 SA-15), now that a joiner knows its previous owner (§6.7).
+			// that has not landed: it keeps the join fence's refusal (SA-15), now
+			// that a joiner knows its previous owner (§6.7).
 			if status := c.takeOverStatusOf(key); status.sourceKnown && !isRestoreOpcode(frame.Opcode) && frame.Opcode != transport.OpBucketStats {
 				return c.forwardRead(ctx, frame, status.source, bucket, readForward{})
 			}
@@ -649,7 +649,7 @@ func (c *Cluster) readAtOneMemberDoor(ctx context.Context, frame *transport.Fram
 // its hand-off is awaited, then not found with the note. A name no removed
 // node owned, and a held bucket, are not asked (BUG-0632).
 //
-// Cost (rule 11): a held bucket pays one lock-free lookup; no per-bucket state
+// Cost: a held bucket pays one lock-free lookup; no per-bucket state
 // beyond the take-over's own entries.
 func (c *Cluster) answerUnheldDataOp(ctx context.Context, database, bucket string, mutation bool) error {
 	// The held bucket returns before the key is built: placementOf allocates.
@@ -1325,7 +1325,7 @@ func (c *Cluster) applyOwned(ctx context.Context, entry ReplEntry, key placement
 
 	// Apply locally through the same dispatch path a client request takes. On
 	// the owner the apply sequence is the write's own sequence, and a store
-	// failure is recorded (spec §4.4 rule 5): the entry is shipped to the
+	// failure is recorded: the entry is shipped to the
 	// replicas whether or not it applied here, so replay must retry it.
 	applyCtx, applied := withApplyOutcome(withLineage(withRecordFailures(ctx), seq, true))
 	resp, applyErr := c.applyInTurn(applyCtx, fence.entry, applyTicket, entry, seq)
@@ -1350,7 +1350,7 @@ func (c *Cluster) applyOwned(ctx context.Context, entry ReplEntry, key placement
 	fence.release()
 	if transport.Opcode(entry.Op) == transport.OpDeleteBucket {
 		// A peer stalled on a refused create of the bucket may be released by
-		// this drop (owner ruling 53).
+		// this drop.
 		c.wakeSendersRefusedOn(appliedDatabase, entry.Bucket)
 	}
 
@@ -1491,7 +1491,7 @@ func (c *Cluster) applyOwned(ctx context.Context, entry ReplEntry, key placement
 	}
 	// A replica refused for being plaintext is the one routing failure that is
 	// still the client's to hear: the entry is applied here and will not reach
-	// that peer (D3).
+	// that peer.
 	if refusedErr != nil {
 		return c.answerShortfall(resp, entry, applied, applyErr, confirmed, factor, storedWith(confirmed, factor, refusedErr))
 	}

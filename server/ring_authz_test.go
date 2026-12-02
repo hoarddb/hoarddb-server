@@ -76,7 +76,7 @@ var u70Legacy = map[wire.RingClass][]transport.Opcode{
 	wire.RingClassSeedingRetry:  {transport.OpMigrate},
 	wire.RingClassSeedingForget: {transport.OpMigrate},
 	// alter_database is a cluster operation: a raise spends every member's disk, so it is the
-	// legacy migrate's rule, cluster-manager on every database (owner ruling 2026-11-23).
+	// legacy migrate's rule, cluster-manager on every database.
 	wire.RingClassAlterDatabase: {transport.OpMigrate},
 	wire.RingClassCreateUser:    {transport.OpUserCreate},
 	wire.RingClassAlterUser:     {transport.OpUserAlter},
@@ -286,7 +286,7 @@ func TestC6MembershipClassesNeedTheClusterManagerRole(t *testing.T) {
 		allow bool
 	}{
 		{"cluster-manager", u70Ctx(transport.ScopedGrant{Role: roleClusterManager, DB: "*"}), true},
-		// Owner ruling 2026-11-01: a node-wide command needs the unscoped grant.
+		// A node-wide command needs the unscoped grant.
 		{"cluster-manager on one database", u70Ctx(transport.ScopedGrant{Role: roleClusterManager, DB: "app"}), false},
 		{"root on one database", u70Ctx(transport.ScopedGrant{Role: roleRoot, DB: "app"}), false},
 		{"cluster-manager on one database and a reader elsewhere", u70Ctx(transport.ScopedGrant{Role: roleClusterManager, DB: "app"}, transport.ScopedGrant{Role: roleReader, DB: "*"}), false},

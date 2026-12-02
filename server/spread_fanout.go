@@ -57,7 +57,7 @@ import (
 // own answer is a read too. So a fan-out holds one gate, shared, and nothing
 // that a drop's exclusive hold or a fence holder waits on.
 //
-// Cost (rule 11). Per fan-out: one goroutine per remote part owner and up to
+// Cost. Per fan-out: one goroutine per remote part owner and up to
 // localPartReadsAtOnce for this node's parts, all ended before the answer is
 // returned; the parts' answers, held until the merge
 // (each remote push bounded by its owner's batch reply budget, the local
@@ -341,7 +341,7 @@ func fireAnswerHooks(answers []partAnswer) {
 }
 
 // routeFanOut answers a read of the fan-out class at the router. A query is
-// admitted once, from the forward pool (R1, rule 3), and its slot rides on
+// admitted once, from the forward pool, and its slot rides on
 // the answer frame. A fan-out another node forwarded here was admitted there,
 // by Cluster.forwardRead's forward slot, which it holds until this answer
 // reaches it: admitted again here, coordinators on two nodes could hold every
@@ -463,7 +463,7 @@ func fanOutRefusalShape(frame *transport.Frame, t spreadTemplate) resultTooLarge
 
 // templateAnswer runs the request's handler against the template's own store
 // on this node, past dispatch: it is one document, and the router holds no
-// execute slot (R1, rule 3).
+// execute slot.
 func (r *spreadRouter) templateAnswer(ctx context.Context, frame *transport.Frame) (*transport.Frame, error) {
 	handle, ok := localHandlers[frame.Opcode]
 	if !ok {

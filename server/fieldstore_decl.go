@@ -15,7 +15,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Store-field declarations (nested buckets, GAP-22): what a bucket declares,
+// Store-field declarations (nested buckets): what a bucket declares,
 // how the declaration is recorded in its catalog entry, and how its ids are
 // assigned. An id is assigned once, from next_store_id, and never reused:
 // every element key of a field carries its id, so a reused id would hand one
@@ -456,8 +456,7 @@ func ValidateStoreDeclarations(v StoreValidation) error {
 }
 
 // checkDepth refuses the first declaration deeper than spec §7's limit, with
-// spec §10.3's message. L3 is built (S-13: the owner's GAP-22 row asks for
-// depth 3 in 1.0), so the limit this build serves is the spec's.
+// spec §10.3's message. Depth 3 is what this build serves, as the spec asks.
 func (v StoreValidation) checkDepth(declared []StoreDeclaration, depth int) error {
 	for _, declaration := range declared {
 		if depth > maxDeclarationDepth {

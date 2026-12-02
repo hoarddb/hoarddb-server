@@ -76,7 +76,7 @@ func TestRingVectorsReplayThroughTheServersDecoders(t *testing.T) {
 			}
 			// A RING_BATCH or RING_GET_MANY answered INVALID_ARGUMENT is the refusal of a whole frame that does not decode;
 			// every other exchange answers a request the decoder accepts.
-			// The one RING_KEYED frame the edge refuses whole is a push many over the element bound (GAP-47 R1): the edge
+			// The one RING_KEYED frame the edge refuses whole is a push many over the element bound: the edge
 			// reads the list before it routes, so the request never decodes. Every other RING_KEYED row decodes.
 			refusedWhole := (op == transport.OpRingBatch || op == transport.OpRingGetMany || keyedRefusedWhole[v.Name]) && v.Error != nil && v.Error.Code == int(hc.CodeInvalidArgument)
 			if err := decoder.request(ringVectorBytes(t, v.Name, v.Request.PayloadHex)); (err != nil) != refusedWhole {

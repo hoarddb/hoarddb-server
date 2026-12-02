@@ -105,8 +105,8 @@ type preparedTarget struct {
 	WouldCreateDatabase, WouldCreateBucket bool
 }
 
-// prepareTarget decides where the file goes before any document is written (build plan 4.2
-// step 2). A missing database or bucket is created from the scan unless --no-create; an
+// prepareTarget decides where the file goes before any document is written. A missing
+// database or bucket is created from the scan unless --no-create; an
 // existing bucket keeps its declaration, and a file that does not fit it is refused with the
 // command that fixes it.
 func prepareTarget(ctx context.Context, target ringIngestTarget, params ringIngestParams, scan scanResult) (preparedTarget, error) {
@@ -159,7 +159,7 @@ func ringCreatesDatabase(ctx context.Context, target ringIngestTarget, params ri
 
 // ringCreatesBucket declares the bucket from the scan, or notes that a dry run would.
 func ringCreatesBucket(ctx context.Context, target ringIngestTarget, params ringIngestParams, scan scanResult, prepared *preparedTarget) error {
-	declaration, notes, err := inferDeclaration(scan.Fields, scan.Order)
+	inferred, notes, err := inferDeclaration(scan.Fields, scan.Order)
 	if err != nil {
 		var refusal fileRefusal
 		if errors.As(err, &refusal) {
@@ -167,6 +167,7 @@ func ringCreatesBucket(ctx context.Context, target ringIngestTarget, params ring
 		}
 		return err
 	}
+	declaration := ringclientDecls(inferred)
 	prepared.Declaration, prepared.Notes = declaration, notes
 	if params.DryRun {
 		prepared.WouldCreateBucket = true

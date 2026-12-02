@@ -187,7 +187,7 @@ type h3Findings struct {
 
 func newH3Findings(t *testing.T, tag string) *h3Findings { return &h3Findings{t: t, tag: tag} }
 
-// add records one finding; owner says what owns it (a defect, a slice or an owner ruling).
+// add records one finding; owner says what owns it (a defect, a slice or a decision).
 func (f *h3Findings) add(owner, format string, args ...any) {
 	f.t.Helper()
 	msg := fmt.Sprintf(format, args...) + " [" + owner + "]"

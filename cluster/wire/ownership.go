@@ -22,8 +22,8 @@ type targetTopology struct {
 	targets HandoffTargets
 }
 
-// WithHandoffTarget returns topo with Target answered by the Handoff's cached target
-// (conv §10 rule 2): the highest position a ready old copy reported, the zero Position
+// WithHandoffTarget returns topo with Target answered by the Handoff's cached target:
+// the highest position a ready old copy reported, the zero Position
 // when the pair never moved to this node.
 func WithHandoffTarget(topo Topology, targets HandoffTargets) Topology {
 	return targetTopology{Topology: topo, targets: targets}

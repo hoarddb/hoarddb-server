@@ -76,7 +76,7 @@ func TestCreateBucketSameTypeStaysIdempotent(t *testing.T) {
 // TestCreateBucketInMissingDatabaseSaysWhatItDid: `create bucket b in nodb`
 // keeps its convenience — a missing database is created with the bucket — but
 // the reply must say so, or a typo in the database name reads as if the data
-// went somewhere it did not (owner ruling 2026-10-18, BUG-0264). A database
+// went somewhere it did not (BUG-0264). A database
 // that already exists keeps the plain reply: nothing but the bucket was made.
 func TestCreateBucketInMissingDatabaseSaysWhatItDid(t *testing.T) {
 	s := newTestServer(t)

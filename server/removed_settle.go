@@ -14,7 +14,7 @@ import (
 )
 
 // A member waits for a removed node's hand-off before it reports a change
-// settled (owner ruling R7, 2026-10-21; on-demand pull build doc §20).
+// settled (on-demand pull build doc §20).
 //
 // At factor 1 a removed owner holds the only copy of its buckets, and its
 // successor holds nothing of them: nothing on the successor says a name is
@@ -32,7 +32,7 @@ import (
 // With the names it sent in hand, the member's take-over holds the mark until
 // it has found their copies (takeOverUnfound).
 //
-// A read of a name a removed node owned (owner ruling R8) answers, while that
+// A read of a name a removed node owned answers, while that
 // node is awaited, a retry naming it; once its notice has arrived or it is
 // confirmed gone, and after the window, an ordinary miss — not found, with the
 // create advice — that names the node, never a retry: a never-created name
@@ -78,7 +78,7 @@ import (
 // releases them once it is confirmed gone (removedNodeAnswerWait). There is
 // no timer.
 //
-// Cost (rule 11): one entry per removed node, with one probe goroutine per
+// Cost: one entry per removed node, with one probe goroutine per
 // removed node while it is awaited; and one entry (a placement key and a node
 // ID) per bucket a removed node named here whose take-over has not ended,
 // none at rest. The check reads the member sets of the epochs since the last
@@ -371,8 +371,7 @@ func removedOwnerAwaited(database, bucket, node, nothing string) error {
 
 // refuseRemovedOwnersName answers a mutation of a name node, a removed node,
 // owned, which this node holds no copy of and whose take-over has recorded
-// nothing about it (owner ruling R8, extended to writes 2026-10-23,
-// BUG-0693), as a read of it is answered (answerOnDemand, answerFromOutcome):
+// nothing about it (BUG-0693), as a read of it is answered (answerOnDemand, answerFromOutcome):
 // while this node still waits for the hand-off of the node the name was
 // placed on, a retry naming it, nothing stored; after the window, the miss
 // with the note naming node; in the window once nothing is awaited, the miss
@@ -382,7 +381,7 @@ func removedOwnerAwaited(database, bucket, node, nothing string) error {
 // hand-off's retry, never the miss: the answer is always an error, so the
 // routed fence never lets a write through that it did not fence on.
 //
-// Cost (rule 11): paid only on the miss path of a name a removed node owned,
+// Cost: paid only on the miss path of a name a removed node owned,
 // never by a held bucket: the drop lookup, the history's owner lookups
 // awaitedRemovedOwnerOf makes, one atomic load and at most one finding
 // lookup, with no state of its own.
@@ -416,7 +415,7 @@ func (c *Cluster) removedOwnersWindowClosed(key placementKey) bool {
 }
 
 // removedOwnerNote is a request's ordinary miss with a note naming the removed
-// node the name was placed on (owner ruling R8). It is the miss for every
+// node the name was placed on. It is the miss for every
 // purpose but its text.
 type removedOwnerNote struct {
 	miss error
@@ -531,7 +530,7 @@ func (c *Cluster) handedOffAwaitedFrom(nodeID string) bool {
 }
 
 // forgetHandedOffFrom forgets every bucket nodeID handed here: it is
-// confirmed gone, and its buckets are a miss that names it (owner ruling R8).
+// confirmed gone, and its buckets are a miss that names it.
 // The take-over then decides them without it.
 func (c *Cluster) forgetHandedOffFrom(nodeID string) {
 	c.takeOver.mu.Lock()

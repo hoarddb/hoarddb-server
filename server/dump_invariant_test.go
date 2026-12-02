@@ -15,8 +15,8 @@ import (
 // silently. Each engine is dumped through runDumpWalk's real enumerator
 // (bucketEnumerator), restored into a fresh server, and compared key by key.
 //
-// Blob is excluded: its payloads are never dumped (GAP-28;
-// applyRestoreDocument skips blob), so there is no restored key to compare.
+// Blob is excluded: its payloads are never dumped, because
+// applyRestoreDocument skips blob, so there is no restored key to compare.
 func TestDumpCarriesTheKeyInTheValue(t *testing.T) {
 	const database, elements = "app", 4
 	ctx := rootContext()

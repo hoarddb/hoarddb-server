@@ -177,8 +177,8 @@ func TestRequeueAtTheCapKeepsMarkedLeftAndWaitedNamesAndDropsReadNamed(t *testin
 }
 
 // TestTheUnheardFindingLivesAtLeastAsLongAsTheCatalogQuestionWait pins the two
-// 2 s constants together: the build doc's owner ruling R2 justifies the short
-// wait for a member recorded down by the finding outliving one question.
+// 2 s constants together: a member recorded down by the finding must outlive
+// one catalog question, so the wait for an answer stays short.
 func TestTheUnheardFindingLivesAtLeastAsLongAsTheCatalogQuestionWait(t *testing.T) {
 	if onDemandUnheardTTL < catalogQuestionWait {
 		t.Errorf("onDemandUnheardTTL %s is shorter than catalogQuestionWait %s", onDemandUnheardTTL, catalogQuestionWait)

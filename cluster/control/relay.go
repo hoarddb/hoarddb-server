@@ -97,7 +97,7 @@ func (c *Control) RequestPepper(ctx context.Context, member string, req transpor
 }
 
 // RequestVoteSign asks voter to sign the ledger entry that records this node's own vote at ledger
-// position req.Position (owner ruling 2026-11-24). Like the pepper request it travels on a
+// position req.Position. Like the pepper request it travels on a
 // connection of its own and closes it.
 func (c *Control) RequestVoteSign(ctx context.Context, voter string, req transport.VoteSignRequest) (transport.VoteSignReply, error) {
 	addr, ok := c.cfg.Addr(voter)

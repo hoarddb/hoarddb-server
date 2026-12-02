@@ -4,7 +4,7 @@ import (
 	"testing"
 )
 
-// Owner ruling 52: founders record Settled at the first epoch when they
+// Founders record Settled at the first epoch when they
 // bootstrap. A founder holds every copy the first epoch placed and no change
 // has moved one, so it is settled there by construction; without the record
 // join_freeze.go:settledFloor reads 0 on a cluster that never changed
@@ -60,8 +60,8 @@ func TestFoundersAreSettledAtTheFirstEpoch(t *testing.T) {
 // is that epoch, and a ring built from its provisional view would make a name
 // it owns read as unmoved since the floor (R8-D (b)), passing over the members
 // that hold it. The record it may hold is the cluster's, carried in the answer
-// it adopted its join from (on-demand pull spec §6.7, O-7 (b); owner ruling
-// 2026-10-20). The founders keep their record of the first epoch. Guard: keep
+// it adopted its join from (on-demand pull spec §6.7, O-7 (b)). The founders
+// keep their record of the first epoch. Guard: keep
 // the provisional record — the joiner's first epoch lists the joiner.
 func TestAJoinerForgetsTheViewItStartedWith(t *testing.T) {
 	tc := newTestCluster(t, 3, 3)

@@ -11,7 +11,7 @@ import (
 // TestCheckAggregatesInOrderFollowsTheApply: the ordered dry run applies each change's removal then
 // its add, in index order, as a many-element apply does. A list that passes only with every removal
 // first is refused at the element that overflows, with its index; the distinct keys a passing list
-// touches are counted once each, at their actual lengths (GAP-47 §5.2 steps 5 and 6).
+// touches are counted once each, at their actual lengths.
 func TestCheckAggregatesInOrderFollowsTheApply(t *testing.T) {
 	kv := kvfault.New()
 	specs := aggTestSpecs()

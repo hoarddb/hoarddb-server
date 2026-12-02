@@ -113,7 +113,7 @@ func TestUndeclaredBucketPaysNoEnforcementAllocation(t *testing.T) {
 	}
 }
 
-// TestTypedBucketHolderIsTwoPointers (rule 11): every declared bucket holds
+// TestTypedBucketHolderIsTwoPointers: every declared bucket holds
 // one holder, so what TF-6 adds for the rare unenforceable declaration (its
 // recorded fields and the validator's refusal) sits behind one pointer that
 // is nil for every other bucket, and the holder stays in the 16-byte size

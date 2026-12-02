@@ -12,7 +12,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Observability, aggregate only (GAP-14 build doc Step 20, S-10; rule 11): a
+// Observability, aggregate only: a
 // 10^6 buckets must not be 10^6 series.
 
 // TestNoMetricIsLabelledByABucketName (§4 F-14): no metric in either metric

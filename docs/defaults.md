@@ -26,7 +26,7 @@ Where the server listens, and how many connections it accepts. The server listen
 | `HOARDDB_TCP_AUTH_MAX_FAILS` | `20` | Failed logins in a row before an address is slowed down and then refused. `0` turns it off. (`tcp.auth_max_fails`) |
 | `HOARDDB_TCP_IDLE_TIMEOUT` | `300` | Seconds of silence before a connection is closed. (`tcp.idle_timeout_seconds`) |
 | `HOARDDB_TCP_FRAME_TIMEOUT` | `30` | Seconds allowed to read one request once it has started. (`tcp.frame_timeout_seconds`) |
-| `HOARDDB_TCP_PIPELINE_FRAMES` | `4` | Requests read ahead on one connection. `1` is strict one-at-a-time. (`tcp.pipeline_frames`) |
+| `HOARDDB_TCP_PIPELINE_FRAMES` | `16` | Requests read ahead on one connection. `1` is strict one-at-a-time. (`tcp.pipeline_frames`) |
 | `HOARDDB_TCP_PIPELINE_BYTES` | `1048576` | Bytes of requests read ahead on one connection (1 MiB). (`tcp.pipeline_bytes`) |
 
 ## Node and root user
@@ -190,7 +190,7 @@ Copying data between nodes is not a promise end to end yet ([Limitations](limita
 | `HOARDDB_REPLICATION_HANDOFF_RETRY_MS` | `200` | Milliseconds between retries of a hand-off request. (`replication.handoff_retry_ms`) |
 | `HOARDDB_REPLICATION_WC_TIMEOUT_MS` | `5000` | Milliseconds a write waits for its copies. (`replication.wc_timeout_ms`) |
 | `HOARDDB_REPLICATION_SEED_SLOTS_IN_FLIGHT` | `2` | Slots copied to a new node at once. (`replication.seed_slots_in_flight`) |
-| `HOARDDB_REPLICATION_SEED_BYTES_PER_SECOND` | `67108864` (64 MiB) | The most bytes per second a node takes in while it is seeded, shared by the pulls running at once; `0` is unlimited. A share too small to pay for one chunk within half of `seed_idle_seconds` (below about 17 KiB/s per pull at the defaults) is not held. (`replication.seed_bytes_per_second`) |
+| `HOARDDB_REPLICATION_SEED_BYTES_PER_SECOND` | `67108864` (64 MiB) | The most bytes per second a node takes in while it is seeded, shared by the pulls running at once; `0` is unlimited. When a source has all its seed places taken, it gives the place of a node that has not called for 15 seconds to the next node that asks, and a pull paced below about 70 KiB/s (one 1 MiB chunk per 15 seconds; for example 120 KiB/s shared by two pulls) is that silent between two chunks: it then copies the pair again from the start, so keep each pull's share above that on a cluster where several nodes copy from one source. A share too small to pay for one chunk within half of `seed_idle_seconds` (below about 17 KiB/s per pull at the defaults) is not held. (`replication.seed_bytes_per_second`) |
 | `HOARDDB_REPLICATION_SEED_WINDOW_BYTES` | `8388608` (8 MiB) | Seeding data in flight before an acknowledgement. (`replication.seed_window_bytes`) |
 | `HOARDDB_REPLICATION_SEED_CHUNK_BYTES` | `1048576` (1 MiB) | Bytes in one seeding chunk. (`replication.seed_chunk_bytes`) |
 | `HOARDDB_REPLICATION_SEED_CHUNK_ENTRIES` | `1024` | Entries in one seeding chunk. (`replication.seed_chunk_entries`) |

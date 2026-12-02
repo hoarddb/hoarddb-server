@@ -16,7 +16,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// The start hold (BUG-0481 part 2, owner ruling 2026-10-17).
+// The start hold (BUG-0481 part 2).
 //
 // A node's log sequence is the version of every write it owns, and its peers
 // hold positions in that log. A node whose log went backwards — a VM snapshot
@@ -79,8 +79,8 @@ type learnedDrop struct {
 }
 
 // deferRelog records generations of database, learned and applied by
-// start-up replay, for the hold to log once it opens. Kept in memory only
-// (owner ruling 2026-10-18): a stop before then loses it, and the peers learn
+// start-up replay, for the hold to log once it opens. Kept in memory only,
+// so a stop before then loses it, and the peers learn
 // the drop from this node's refusals instead (Server.learnTombstones).
 func (h *startHold) deferRelog(database string, generations []int64) {
 	h.mu.Lock()
@@ -282,7 +282,7 @@ func (h *startHold) admit(ctx context.Context) error {
 }
 
 // refusal is the write's answer while the hold has outlasted the
-// write-concern timeout: what is missing, and what to do (rule 3).
+// write-concern timeout: what is missing, and what to do.
 func (h *startHold) refusal() error {
 	h.mu.Lock()
 	peers := h.peers()

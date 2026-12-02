@@ -75,7 +75,7 @@ func TestWALv2HeaderParserIsStrict(t *testing.T) {
 
 // TestWALCursorCarriesRule5AcrossAnEmptySegment: a cursor read that goes
 // through an empty segment keeps the last sequence it read, so the first entry
-// of the next non-empty segment must still rise above it (spec §3.3 rule 5).
+// of the next non-empty segment must still rise above it (spec §3.3).
 // The image: segment 1 (1..a), an empty segment 2, a segment 3 holding only a
 // repeat of sequence a, then segment 4 continuing at a+1. Mutation M07b: the
 // cursor's rule 5 reset at a segment boundary, which skips the repeat as a

@@ -40,7 +40,7 @@ type bucketFieldTypes struct {
 	schema *declaredSchema
 	// unusable is nil for every declaration this binary enforces. It is a
 	// pointer so that what only the rare unenforceable declaration has costs
-	// every other declared bucket 8 bytes (rule 11).
+	// every other declared bucket 8 bytes.
 	unusable *unusableDeclaration
 }
 

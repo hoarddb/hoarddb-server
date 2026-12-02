@@ -399,8 +399,8 @@ func (c *Cluster) refuseDropBesideCopy(ctx context.Context, database, bucket str
 // meets at an owner that holds no copy (BUG-0685 for the alter, BUG-0686 for
 // the rest), the drop's in the mutation's words: a name no member holds is
 // NOT_FOUND, not the retryable "no local copy" a joiner that has yet to copy
-// the bucket is told, which a driver retries until its deadline. Cost (rule 11):
-// one survey round per miss, none on a held bucket, nothing per bucket.
+// the bucket is told, which a driver retries until its deadline. Cost: one
+// survey round per miss, none on a held bucket, nothing per bucket.
 func (c *Cluster) refuseUnheldMutation(ctx context.Context, op transport.Opcode, database, bucket string) error {
 	verb := unheldVerb{done: "changed", noun: "change"}
 	if op == transport.OpAlterBucket {

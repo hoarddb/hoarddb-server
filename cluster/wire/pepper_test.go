@@ -165,7 +165,7 @@ func TestANodeThatIsNotBootstrappingNeverGeneratesAPepper(t *testing.T) {
 	}
 }
 
-// TestAWitnessIsRefusedThePepper (owner ruling, spec 5.3): a holder answers ok to a joining data
+// TestAWitnessIsRefusedThePepper (spec 5.3): a holder answers ok to a joining data
 // member and refuses a witness with the spec's text, whatever channel admitted it. Break: drop the
 // witness check from servePepper; red.
 func TestAWitnessIsRefusedThePepper(t *testing.T) {
@@ -453,7 +453,7 @@ func keyBytes(p clusterpepper.Pepper) transport.PepperKey {
 	return transport.NewPepperKey(p.Bytes())
 }
 
-// TestTheNoKeyTextsNameTheBackupFix (review F2, rule 3): when no member can hand over the key, the
+// TestTheNoKeyTextsNameTheBackupFix: when no member can hand over the key, the
 // login refusal and the fetcher's log line name the one fix: restore auth.cluster.pepper from a
 // backup of this node's own data directory (a sealed copy opens only on the node that sealed it).
 // Break: drop the sentence from fetchingText; red.

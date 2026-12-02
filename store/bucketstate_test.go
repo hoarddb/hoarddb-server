@@ -169,7 +169,7 @@ func TestFailedSeqsIsAbsentWhenEmpty(t *testing.T) {
 
 // TestIdleBucketStateIsByteIdentical is CA-34's pin: a bucket that has never
 // claimed encodes exactly as it did before the ten delivery fields existed, so
-// a million idle buckets pay nothing for them (AGENTS.md rule 11). The goldens
+// a million idle buckets pay nothing for them. The goldens
 // are the bson of the struct as it stood on the base, captured before the
 // fields were added; a field that loses its omitempty moves every one of them.
 func TestIdleBucketStateIsByteIdentical(t *testing.T) {

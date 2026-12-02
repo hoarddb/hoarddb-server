@@ -336,7 +336,12 @@ func (g *ReadGate) verdict(req ReadRequest, run evaluation) (ReadVerdict, error)
 func (g *ReadGate) holdRefusal(req ReadRequest, cause string) error {
 	if cause == restartHoldCause {
 		return &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
-			"slot %d of %s cannot be read on this node yet: %s. Nothing was returned. Retry in a few seconds",
+			"slot %d of %s cannot be read on this node yet: %s. Nothing was returned. Retry once every copy of the pair has answered",
+			req.Slot, g.where(req), cause)}
+	}
+	if cause == handoffHoldCause {
+		return &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+			"slot %d of %s cannot be read on this node yet: %s. Nothing was returned. The handoff ends once the previous owner answers, or once it is committed down after the cluster's failover_ms; 'nodes' shows whether it is up. Retry then",
 			req.Slot, g.where(req), cause)}
 	}
 	if strings.HasPrefix(cause, restartUndecidedPrefix) {

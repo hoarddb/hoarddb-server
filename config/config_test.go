@@ -269,8 +269,7 @@ func TestCustomTLSModeIsRefusedOrServesTheConfiguredCertificate(t *testing.T) {
 // (server/users.go:validateCredentialMaterial, server/users.go:maxArgon2Parallelism):
 // memory [65536, 1048576] KiB, iterations [3, 16], parallelism [1, 16]. One
 // subtest per key checks just below and just above the range, and that the
-// refusal names the key and the range so the message explains the fix
-// (AGENTS.md rule 3).
+// refusal names the key and the range so the message explains the fix.
 func TestValidateRefusesOutOfRangeArgon2Settings(t *testing.T) {
 	keys := []struct {
 		name string
@@ -321,7 +320,7 @@ func TestValidateRefusesOutOfRangeArgon2Settings(t *testing.T) {
 
 // TestDefaultArgon2SettingsPassValidate pins that the built-in work factor is
 // inside the range Validate enforces: the two must not drift apart, or the
-// zero-config start (AGENTS.md rule 2) fails before it opens its store.
+// zero-config start fails before it opens its store.
 func TestDefaultArgon2SettingsPassValidate(t *testing.T) {
 	if err := DefaultConfig().Validate(); err != nil {
 		t.Fatalf("DefaultConfig().Validate() = %v; the built-in work factor must pass the range check", err)

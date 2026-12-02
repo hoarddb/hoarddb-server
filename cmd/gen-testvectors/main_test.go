@@ -350,7 +350,7 @@ func TestTheOwnershipMovedVectorCarriesTheServersMessage(t *testing.T) {
 }
 
 // TestCommittedVectorsCarryNoServerCommit: the corpus is public (it ships in the bson library) and the
-// server's git history is private, so server_commit is the word "unknown" (owner ruling 2026-11-21).
+// server's git history is private, so server_commit is the word "unknown".
 func TestCommittedVectorsCarryNoServerCommit(t *testing.T) {
 	file, err := decodeVectorFile(committedVectors(t))
 	if err != nil {

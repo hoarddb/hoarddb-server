@@ -16,8 +16,7 @@ func nameOfBytes(prefix string, total int) string {
 
 // TestCreateBucketRefusesANamePairOverTheLimit proves a database or bucket
 // name over 255 bytes is refused before anything is written, with a message
-// that names the limit and the length without echoing the whole name (catalog
-// GC build CG-2; owner ruling 41.3).
+// that names the limit and the length without echoing the whole name.
 func TestCreateBucketRefusesANamePairOverTheLimit(t *testing.T) {
 	for _, tt := range []struct {
 		name         string

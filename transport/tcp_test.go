@@ -436,7 +436,7 @@ func TestTCPNodeToNodeRefused(t *testing.T) {
 
 // TestTCPALPNRefusedWithSupportedList verifies the negotiated-ALPN gate: a
 // client that offers no ALPN completes the TLS handshake but is refused
-// before any frame, with the supported version named (spec 3.1 rule 1).
+// before any frame, with the supported version named (spec 3.1).
 func TestTCPALPNRefusedWithSupportedList(t *testing.T) {
 	ln := startTestTCPListener(t, testTCPConfig(TCPConfig{}), authEchoHandler, nil)
 	conn := dialTestTCPNoALPN(t, ln.Addr().String())

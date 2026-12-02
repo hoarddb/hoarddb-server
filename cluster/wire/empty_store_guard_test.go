@@ -23,7 +23,7 @@ import (
 // anything, so the next start is refused again; red when the open takes it as a first start]. The
 // signals are the Raft state and the log, never the incarnation record, which every start rewrites
 // before the store opens, so a crash inside a real first start would trip it. A single node is
-// TestASingleNodeRebuildsAnEmptyStoreFromAWholeLog's (owner ruling 2026-11-19, review R2 F-3).
+// TestASingleNodeRebuildsAnEmptyStoreFromAWholeLog's.
 func TestAnEmptyRingStoreAfterAnEarlierLifeIsRefused(t *testing.T) {
 	rows := []struct {
 		name string

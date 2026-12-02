@@ -424,7 +424,7 @@ func requireMemberAdvice(t *testing.T, err error, dataDir string) {
 	// R-5's own sentence about the key files (they never change after creation, so a copy of
 	// them is not a rolled-back voter) is not member advice; it is left out of the ban.
 	text := strings.Replace(err.Error(), "Restore ring/keys/ from a backup of this data directory: these keys exist nowhere else", "", 1)
-	// A restored voter is a rolled-back voter (owner ruling 2026-11-19), so the member advice
+	// A restored voter is a rolled-back voter, so the member advice
 	// never recommends restoring the node from a backup.
 	for _, banned := range []string{ringDir + " aside (keep it", "together with " + ringDir, "start it with an empty ring", "BUG-",
 		"Restore this node from its own data", "a backup of this data directory"} {

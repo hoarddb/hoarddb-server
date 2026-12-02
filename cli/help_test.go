@@ -95,7 +95,7 @@ func TestHelpOperatorsTeachesTheFindGrammar(t *testing.T) {
 	}
 }
 
-// TestBothHelpTextsSayWhatSearchSupports (GAP-14 build doc Step 22, C-27):
+// TestBothHelpTextsSayWhatSearchSupports:
 // `help operators` listed "$eq $ne $gt $gte $lt $lte $in" as what an index
 // serves — $eq exists nowhere, and an index serves equality only — and the
 // main help said search "needs indices". Search takes find's filter; an index

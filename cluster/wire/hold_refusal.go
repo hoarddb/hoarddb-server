@@ -13,8 +13,10 @@ import (
 // every writer's refusal so that one condition reads the same wherever it is met.
 const (
 	// restartHoldCause is a peer-less awaiting hold: nobody is waited for, the node proves by
-	// the lease bound counted from its own start that a previous owner has stopped.
-	restartHoldCause = "this node restarted and is proving that its copies have stopped before it serves the pair, which takes up to step_down_ms + heartbeat_ms from its start (2.1 s at the defaults) and then a catch-up to its copies"
+	// the lease bound counted from its own start that a previous owner has stopped, then asks every
+	// live copy. It names no time: the hold opens at the pair's first use, which may be long after
+	// the bound, and lasts while a copy does not answer (BUG-0987, BUG-0848).
+	restartHoldCause = "this node restarted and is proving that its copies have stopped and that it holds what they acknowledged before it serves the pair; each pair is proved at its first use after the restart, once step_down_ms + heartbeat_ms have passed since the node started and every live copy of the pair has answered, and a copy that does not answer keeps the pair held ('nodes' shows whether one is down)"
 	// handoffHoldCause is a primary handoff with a named previous owner.
 	handoffHoldCause = "a primary handoff for it is still open"
 	// bootReplayHoldCause is a pair whose log tail the restart could not replay yet because a

@@ -533,7 +533,7 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 	}
 	addr = tc.RemoteAddr().String()
 
-	// ALPN version gate (spec 3.1 rule 1): the negotiated identifier fixes
+	// ALPN version gate (spec 3.1): the negotiated identifier fixes
 	// the protocol version for the whole connection, and one we do not serve
 	// is refused by name before a single frame is read. Go's crypto/tls
 	// only fails the handshake when the client offered ALPN with zero

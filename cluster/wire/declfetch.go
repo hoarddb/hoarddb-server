@@ -59,7 +59,7 @@ type FetcherConfig struct {
 }
 
 // DeclCacheStats are the cache's aggregate counters. Every field is a plain number: there is
-// no per-bucket label and no per-bucket series (rule 11).
+// no per-bucket label and no per-bucket series.
 type DeclCacheStats struct {
 	// Entries and Bytes are what the cache holds now; both are bounded by the config.
 	Entries int

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// GAP-36: one document has an explicit size limit. It is 24 MiB by default, an
+// One document has an explicit size limit. It is 24 MiB by default, an
 // operator may lower it to 4 KiB or raise it to 30 MiB, and nothing outside
 // that starts the server.
 

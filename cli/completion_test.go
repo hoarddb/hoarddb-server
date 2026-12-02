@@ -169,7 +169,8 @@ var acceptedCommandForms = []string{
 // TestEveryCompletionKeywordAppearsInAnAcceptedCommandForm is step 4.2b. The
 // completion vocabulary is a flat list, so a word in it is offered anywhere; a
 // word that no accepted command form contains completes the user into a
-// refusal one keystroke before the parser would say so (AGENTS.md rule 10).
+// refusal one keystroke before the parser would say so: a word the completion
+// offers must never be one the parser refuses.
 // `with` and the database form of `replication_factor` were that defect;
 // this test is what stops the next one.
 func TestEveryCompletionKeywordAppearsInAnAcceptedCommandForm(t *testing.T) {

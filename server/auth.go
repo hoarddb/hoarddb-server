@@ -298,7 +298,7 @@ func (p Argon2Params) withDefaults() Argon2Params {
 
 // AuthTokenOptions configures an AuthManager. It is a struct because the
 // manager needs TTL, absolute lifetime, clock skew, a signing keyring and an
-// epoch store — more parameters than a readable call site (AGENTS.md rule 7).
+// epoch store — more parameters than a readable call site.
 type AuthTokenOptions struct {
 	// TTL is the per-token lifetime; a token is refreshed by use.
 	TTL time.Duration
@@ -474,8 +474,8 @@ func (am *AuthManager) releaseDerivation() {
 
 // busyRefusalMessage is the RATE_LIMITED text for an AUTH that found every
 // derivation slot taken. A client in a login storm reads it at 3am, so it says
-// the password was never looked at and lists what actually ends the storm
-// (root AGENTS.md rule 3).
+// the password was never looked at and lists what actually ends the storm,
+// because an error that names the fix is what ends a run of retries.
 func (am *AuthManager) busyRefusalMessage() string {
 	slots := cap(am.gate.slots)
 	slotNoun := "slots"
@@ -1131,7 +1131,7 @@ func (am *AuthManager) BootstrapUserFrom(username, password string, allowSeed bo
 
 // SetPassword replaces a user's password material under the writer lock,
 // bumps the user's epoch so outstanding tokens die, and persists. It is the
-// `--reset-password` path (spec 7.1 rule 3).
+// `--reset-password` path.
 func (am *AuthManager) SetPassword(username, password string) error {
 	if err := am.refuseInCluster("set password"); err != nil {
 		return err
@@ -1297,7 +1297,7 @@ func intersectClaims(record, presented []string) []string {
 
 // jitterDeadline spreads absolute deadlines ±10% per chain so a pool
 // established at deploy time does not fall back to the password within
-// milliseconds of itself (spec 3.2 rule 6).
+// milliseconds of itself.
 func (am *AuthManager) jitterDeadline(deadline time.Time) time.Time {
 	delta := int64(am.maxLifetime) / 10
 	if delta <= 0 {

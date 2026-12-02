@@ -2,7 +2,7 @@ package store
 
 import "strings"
 
-// IndexSpec describes one secondary index of a bucket (GAP-14 spec §3.3). It is
+// IndexSpec describes one secondary index of a bucket (spec §3.3). It is
 // what the catalog records and what the index manager is built from.
 //
 // Unique is a constraint the write path enforces, not a kind of index: a

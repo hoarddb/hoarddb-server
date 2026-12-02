@@ -12,7 +12,7 @@ import (
 )
 
 // serverLimitsFileName is the file beside v1.json that holds the server's user limits. A driver's
-// constants for them (the Go driver's A1 codec and its Argon2id window) are asserted equal to this
+// constants for them (the Go driver's codec and its Argon2id window) are asserted equal to this
 // file by a test in clients/wire, so a limit the server changes fails the driver's build before it
 // fails a user. The file is generated here and read there: the BSL generator reads only the server,
 // the Apache test reads only a generated file, and nothing imports across the licence line.

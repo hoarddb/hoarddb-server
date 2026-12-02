@@ -218,7 +218,7 @@ type AuthRequest struct {
 	Client string `json:"client" bson:"client"`
 	// Token is a resumption credential minted by a previous password AUTH.
 	// A non-empty Token means token semantics and the Password in the same
-	// frame is ignored entirely (spec 3.2 rule 3). Appended last with
+	// frame is ignored entirely. Appended last with
 	// omitempty so a password AUTH frame stays byte-identical on the wire.
 	Token string `json:"token,omitempty" bson:"token,omitempty"`
 }
@@ -527,7 +527,7 @@ type DeleteRequest struct {
 	Key      string `json:"key"`
 	// ExpireIf makes the delete conditional: a TTL sweep's expiry, which
 	// removes the document only if it is still expired when the delete
-	// applies, on each node that applies it (GAP-14 build doc Step 16).
+	// applies, on each node that applies it.
 	ExpireIf *ExpireCondition `bson:"expire_if,omitempty" json:"expire_if,omitempty"`
 	// RepairBound is node-internal: only a consistent get's repair of a key
 	// its owner no longer holds sets it, and a client frame carrying it is
@@ -714,7 +714,7 @@ type SearchResponse struct {
 	// paged, so the answer to a truncated search is a larger limit.
 	HasMore bool `bson:"has_more" json:"has_more"`
 	// IndexUsed names the index that served the search, or says it was a
-	// full scan (GAP-27): a slow answer that says why it is slow.
+	// full scan: a slow answer that says why it is slow.
 	IndexUsed string `bson:"index_used" json:"index_used"`
 }
 
@@ -759,7 +759,7 @@ type ScanResponse struct {
 	BucketID int64 `bson:"bucket_id,omitempty" json:"bucket_id,omitempty"`
 	// IndexUsed is always "none — full scan": find has no index path in this
 	// release, and saying so is what tells a developer why find is slower
-	// than search (GAP-27, index-parity build doc RD-9).
+	// than search.
 	IndexUsed string `bson:"index_used,omitempty" json:"index_used,omitempty"`
 }
 

@@ -170,7 +170,7 @@ func TestC5ANewLeaderRepairsVotersLeftByADeadLeader(t *testing.T) {
 	if got := leader.State().Voters; !slices.Equal(got, []string{"n1", "n2", "n3"}) {
 		t.Errorf("voters are %v, want n1 n2 n3", got)
 	}
-	// Owner ruling 2026-11-24: n3's vote is never signed by n3 alone, so the ledger stays pushable.
+	// n3's vote is never signed by n3 alone, so the ledger stays pushable.
 	for _, e := range leader.State().Ledger {
 		if e.Kind == LedgerVoter && e.ID == "n3" {
 			for _, sig := range e.Signatures {

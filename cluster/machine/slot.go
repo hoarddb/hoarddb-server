@@ -439,7 +439,7 @@ func slotNothing(*SlotRecord, SlotEvent) SlotAction { return SlotAction{} }
 // SeedRecord's epoch rule (conv §12 contract 3) and the two must agree:
 //
 //   - a cut from an equal or EARLIER epoch proceeds, because a quiet pair's cut
-//     is the last position that exists (conv §10 rule 5) and may belong to an
+//     is the last position that exists and may belong to an
 //     earlier epoch; requiring equality restarts every attempt forever;
 //   - a cut from a LATER epoch is a source ahead of this node's view, SEED_RESTART
 //     reason 3;

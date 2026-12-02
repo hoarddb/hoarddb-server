@@ -30,12 +30,7 @@ func u80Live(t *testing.T, addr, user, password, passwordFile string) (*RingSess
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	t.Cleanup(cancel)
-	client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, User: user, Password: password, Insecure: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-	return NewRingSession(NewRingAPI(client), WithRingPasswordSource(passwordFile, false, io.Discard)), ctx
+	return NewRingSession(ringAPIAt(t, addr, user, password), WithRingPasswordSource(passwordFile, false, io.Discard)), ctx
 }
 
 // TestU80LiveUsersAreCreatedGrantedListedAndRevoked runs the lifecycle against the real server's

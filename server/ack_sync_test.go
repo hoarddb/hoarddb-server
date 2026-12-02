@@ -188,7 +188,7 @@ func TestAPopWhoseSyncFailsDoesNotLoseItsEntry(t *testing.T) {
 }
 
 // TestAPopWhoseSyncFailsSaysItsRemovalIsNotDurable is the contract of
-// BUG-0548's path 1 (owner ruling, 2026-10-14): a pop whose removal committed
+// BUG-0548's path 1: a pop whose removal committed
 // but could not be synced is answered success with its entry, a pop-only
 // exception to the rule that an unsynced write is not acknowledged. Its
 // write_outcome is applied (the removal is committed and every reader sees

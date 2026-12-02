@@ -40,7 +40,7 @@ type ReplEntry struct {
 	Payload []byte `bson:"payload,omitempty"`
 	// OwnerOutcome is what the owner's own apply of the entry did — unknown,
 	// applied, or refused by a unique index (ownerOutcome*) — so a replica
-	// that disagrees can say so (GAP-14 build doc S-5). The owner applies
+	// that disagrees can say so. The owner applies
 	// before it ships, so it knows. It is not in the WAL: a replica compares
 	// it once, on its live apply.
 	OwnerOutcome int32 `bson:"owner_outcome,omitempty"`
@@ -282,7 +282,7 @@ type GossipRequest struct {
 	// optional and additive; the memtable_mb feature tells an omission from a
 	// zero. Every member must run the same size, because it sets the largest
 	// batch a member can apply in one transaction (memtable-host-scaled-design.md
-	// §3). GAP-38 §9.3 takes this field over under the same name.
+	// §3). A joined node's agreed value takes this field over under the same name.
 	AppliedMemtableMB int   `bson:"applied_memtable_mb,omitempty"`
 	MemoryLimitBytes  int64 `bson:"memory_limit_bytes,omitempty"`
 	// Bootstrapped says the sender's member list comes from its seed settings
@@ -631,7 +631,7 @@ func handleReplPush(ctx context.Context, frame *transport.Frame, s *Server) (*tr
 			"a push from %s that changes state is neither a stream push nor a forwarded request; open the stream", req.FromNode))
 	}
 	// A removed node's notice that it has named every bucket it holds is a fact
-	// about its hand-off, whatever epoch either side is on (owner ruling R7).
+	// about its hand-off, whatever epoch either side is on.
 	if req.Handoff != nil && req.Handoff.NamedAllAt != 0 {
 		c.noteRemovedNamedAll(req.FromNode, req.Handoff.NamedAllAt)
 		return nodeResponse(transport.OpReplAck, frame, ReplPushResponse{Success: true}, nil)
@@ -999,7 +999,7 @@ func (c *Cluster) serveForwardedEntry(ctx context.Context, req *ReplPushRequest,
 		// complete (spread MVP note, section 2.1).
 		if sent == nil && err == nil && e.Bucket != "" {
 			// Its sender admitted it (Cluster.forwardRead), so a fan-out is
-			// not admitted again here (R1, rule 3).
+			// not admitted again here.
 			if _, database := decodeFrameMeta(e.Payload).scope(op); c.s.spreadTemplateHeld(database, e.Bucket) {
 				sent, err = c.routeSpreadRead(withFanOutAdmitted(ctx), transport.NewFrame(op, e.Payload), database, e.Bucket)
 			}
@@ -1362,7 +1362,7 @@ func (c *Cluster) logAsReplica(fence *fenceHold, entry ReplEntry, sender string,
 // durable, and judges the outcome. The caller releases logged afterwards.
 func (c *Cluster) finishAsReplica(ctx context.Context, logged *replicaLogged, sender string, recordPosition bool) (ReplResponse, error) {
 	entry, localSeq := logged.entry, logged.localSeq
-	// A replica records no failure (spec §4.4 rule 5): its retry is the
+	// A replica records no failure: its retry is the
 	// owner's redelivery, which needs this push answered Success false. The
 	// handler reports a store failure inside its response, so it is carried
 	// out here and returned as the error handleReplPush answers with.

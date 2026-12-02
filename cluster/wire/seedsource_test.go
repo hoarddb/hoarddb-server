@@ -25,10 +25,14 @@ const (
 type t2KV struct {
 	*storage.BadgerKV
 	open atomic.Int64
+	// opened and discards count every NewSnapshot and every Discard call, so a snapshot that is
+	// discarded twice shows as discards above opened less open.
+	opened, discards atomic.Int64
 }
 
 func (k *t2KV) NewSnapshot() storage.KVSnapshot {
 	k.open.Add(1)
+	k.opened.Add(1)
 	return &t2Snapshot{KVSnapshot: k.BadgerKV.NewSnapshot(), kv: k}
 }
 
@@ -39,6 +43,7 @@ type t2Snapshot struct {
 }
 
 func (s *t2Snapshot) Discard() {
+	s.kv.discards.Add(1)
 	s.once.Do(func() {
 		s.kv.open.Add(-1)
 		s.KVSnapshot.Discard()
@@ -423,8 +428,8 @@ func TestASeedingNodeIsRefusedReason4AndANonHolderReason3(t *testing.T) {
 }
 
 // TestTheFifthIncomingSeedGetsBusyWithRetryAfter: incoming_seeds_max pins at once; the next
-// registration is told how long until the oldest place frees, and a known seed_id is never
-// busy.
+// registration is told how long until the place idle the longest may be given away (the
+// grace, min(hold, 15 s), counted from its last call), and a known seed_id is never busy.
 func TestTheFifthIncomingSeedGetsBusyWithRetryAfter(t *testing.T) {
 	rig := newT2Rig(t, SeedOptions{IncomingMax: 4, ResumeHold: 25 * time.Second, BusyRetryAfter: 1500 * time.Millisecond})
 	// Four different receivers: one receiver has one pin per pair (SPEC-GAP T3-8).
@@ -436,8 +441,8 @@ func TestTheFifthIncomingSeedGetsBusyWithRetryAfter(t *testing.T) {
 		t.Fatalf("the fifth seed got %s, want SEED_BUSY", rig.describe(busy))
 	}
 	msg, err := transport.DecodeSeedBusy(payloadOf(*busy))
-	if want := uint32((25 * time.Second).Milliseconds()); err != nil || msg.RetryAfterMs != want {
-		t.Fatalf("SEED_BUSY retryAfterMs %d (err %v), want %d: the time left of the oldest place's hold", msg.RetryAfterMs, err, want)
+	if want := uint32((15 * time.Second).Milliseconds()); err != nil || msg.RetryAfterMs != want {
+		t.Fatalf("SEED_BUSY retryAfterMs %d (err %v), want %d: the grace left of the place idle the longest", msg.RetryAfterMs, err, want)
 	}
 	if rig.src.Pins() != 4 || rig.kv.open.Load() != 4 {
 		t.Errorf("a busy answer changed the pins: %d pins, %d snapshots", rig.src.Pins(), rig.kv.open.Load())

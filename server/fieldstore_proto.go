@@ -2,7 +2,7 @@ package server
 
 import "github.com/hoarddb/hoarddb-bson/bson"
 
-// Wire types of the field-store verbs (nested buckets, GAP-22; opcodes
+// Wire types of the field-store verbs (nested buckets; opcodes
 // 0xD0–0xD7). Every member carries an explicit bson tag: most data requests
 // rely on the driver's lowercase default, which a field rename would change
 // silently, and these names are a wire contract.

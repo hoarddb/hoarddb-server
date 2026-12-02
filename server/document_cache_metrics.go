@@ -16,7 +16,7 @@ type documentCacheSource interface {
 }
 
 // documentCacheCollector exports the document read cache's counters at scrape time. Every series
-// is node-wide with no labels: a database or a bucket must never become a label (AGENTS.md rule 11).
+// is node-wide with no labels: a database or a bucket must never become a label.
 type documentCacheCollector struct {
 	source documentCacheSource
 

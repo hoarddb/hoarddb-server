@@ -220,6 +220,9 @@ type t3Rig struct {
 	// answer after it is computed and before the Replicator reads it.
 	catchUps  []catchUpCall
 	catchHook func(source string, req CatchUpRequest, chunk CatchUpChunk)
+	// catchRefusal, when set and returning an error, is the source's answer to a catch-up
+	// instead of its log's: the refusal a node's role check gives.
+	catchRefusal func(source string) error
 }
 
 // catchUpCall is one catch-up the rig's Replicator sent: the source it dialled and the request.
@@ -342,8 +345,13 @@ func (r *t3Rig) call(_ context.Context, source string, msg transport.Message) (*
 func (r *t3Rig) catchUp(source string, req CatchUpRequest) (CatchUpChunk, error) {
 	r.mu.Lock()
 	r.catchUps = append(r.catchUps, catchUpCall{source: source, req: req})
-	hook := r.catchHook
+	hook, refusal := r.catchHook, r.catchRefusal
 	r.mu.Unlock()
+	if refusal != nil {
+		if err := refusal(source); err != nil {
+			return CatchUpChunk{}, err
+		}
+	}
 	target := r.sources[source]
 	if target == nil {
 		return CatchUpChunk{}, fmt.Errorf("no node %s", source)

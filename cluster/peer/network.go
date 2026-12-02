@@ -5,9 +5,10 @@
 //
 // Cost per peer: no goroutine of its own (a call runs on its caller's goroutine) and a
 // bounded number of outbound descriptors: one per channel in use, and for the data channel
-// one for replication, one for declaration reads and up to ForwardConns for forwards (a lane
-// for each, so a long catch-up never queues behind a client write, and forwarded writes reach their owner
-// concurrently so its group commit can share a flush). The forward connections are opened
+// one for replication, one for declaration reads, up to CatchUpConns for catch-up requests and up
+// to ForwardConns for forwards (a lane for each, so a long catch-up never queues behind a client
+// write or a replication write, and forwarded writes reach their owner concurrently so its group
+// commit can share a flush). The forward connections are opened
 // only while that many calls are in flight at once. The peer's server pays one goroutine per
 // accepted connection. Nothing here is per database, slot or bucket.
 package peer
@@ -45,6 +46,11 @@ const (
 	// (CountConns): held counts never take a forward connection, and forwarded client writes
 	// and reads never wait behind a count (review of BUG-0849).
 	LaneCount
+	// LaneCatchUp carries a copy's CATCHUP_REQ to the pair's source (CatchUpConns). A catch-up
+	// chunk is a log read on the source, and after a restart of every member many are asked at
+	// once: on LaneMain they queued behind this node's replication writes to that peer, and its
+	// writes behind them (BUG-0991).
+	LaneCatchUp
 	laneCount
 )
 
@@ -57,9 +63,10 @@ const (
 // is forgotten or the network closes (an unused one is redialled after ConnMaxIdle). This is a per-peer constant: it does not grow with
 // databases, buckets or slots. It stays under the receiving side's per-peer in-flight share
 // (a quarter of 256 requests) and, over a few peers, well under its 256 connection cap.
-// Sizing limit: a peer holds up to ForwardConns + 2 (replication, declaration) = 10 data
-// connections to every other node, against the receiver's cluster.peer_max_conns (256), so
-// past about 25 peers all sending under full load an extra dial is closed at accept, that
+// Sizing limit: a peer holds up to ForwardConns + CountConns + CatchUpConns + 2 (replication,
+// declaration) = 14 data connections to every other node, against the receiver's
+// cluster.peer_max_conns (256), so past about 18 peers all sending under full load an extra dial
+// is closed at accept, that
 // call fails as unknown and the peer's forward lane backs off. A cluster that large needs a
 // cap-aware pool (open item of BUG-0769) or a higher peer_max_conns.
 //
@@ -76,6 +83,14 @@ const ForwardConns = 8
 // databases, buckets or slots. A peer holds up to ForwardConns + CountConns + 2 data connections
 // to every other node.
 const CountConns = 2
+
+// CatchUpConns is the most connections the catch-up lane opens to one peer, and so the most
+// catch-up requests in flight to one peer at once. A per-peer constant, like CountConns. The lane
+// is only this node's choice of connection: the peer serves a CATCHUP_REQ on any data connection,
+// so a peer on a build that sends its catch-ups on LaneMain and one that uses this lane serve each
+// other unchanged. A peer holds up to ForwardConns + CountConns + CatchUpConns + 2 data connections
+// to every other node.
+const CatchUpConns = 2
 
 // Dialer opens the raw connection to a peer. The default dials TCP and, when the network
 // has a TLS config, runs the pinned handshake. The harness replaces it to inject faults.
@@ -550,6 +565,8 @@ func (n *Network) entry(peer string, ch transport.Channel, lane Lane) (*clientEn
 		size = ForwardConns
 	case LaneCount:
 		size = CountConns
+	case LaneCatchUp:
+		size = CatchUpConns
 	}
 	entry := &clientEntry{addr: addr, size: size, idle: make(chan *pooledClient, size), done: make(chan struct{})}
 	n.clients[key] = entry

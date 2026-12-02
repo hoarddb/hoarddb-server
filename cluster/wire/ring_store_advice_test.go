@@ -79,7 +79,7 @@ func singleNodeRebuildAdviceFor(ringDir string) string {
 }
 
 // requireNoOtherBuild fails when a refusal sends the operator to a build other than this one. No
-// other build was released (owner ruling 2026-11-21), so a refusal names what it found and the fix
+// other build was released, so a refusal names what it found and the fix
 // that works for this release.
 func requireNoOtherBuild(t *testing.T, refusal string) {
 	t.Helper()
@@ -262,7 +262,7 @@ func TestAMarkerWithBothSlotsTornGetsTheWholeRefusalForWhatTheNodeIs(t *testing.
 // does not read is refused with the advice for this node, and a cluster member is never sent to
 // move its ring directory aside or to be reseeded; red when a member is given the single node's
 // advice, or either text names a build that was never released]. No other build was released
-// (owner ruling 2026-11-21), so neither refusal has a build to go back to. A single node whose
+// so neither refusal has a build to go back to. A single node whose
 // directory is of another format starts on an empty one; one whose marker is of another format is
 // told the directory is the only copy, to keep it, and how to get its data back from a dump.
 // Both exit 70, "do not restart" (review R-5).

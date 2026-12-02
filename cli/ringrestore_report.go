@@ -8,7 +8,7 @@ import (
 )
 
 // restoreProgress is what a restore has completed, kept in constant space: a restore of a
-// million buckets must not hold a million names (AGENTS.md rule 11). It counts the buckets
+// million buckets must not hold a million names. It counts the buckets
 // of the database in progress and names the first few, and it knows the one bucket that is
 // created and not yet complete.
 type restoreProgress struct {

@@ -70,8 +70,8 @@ func writeFieldType(text *strings.Builder, declared FieldDeclaration) {
 
 // FieldValidation is one declaration for ValidateFieldDeclarations: the
 // bucket it is made on, the names of the store fields on the bucket's
-// documents (rule 3: a name is a typed field or a store field, never both),
-// the mode, the typed fields, and the fields a unique index names (rule 6).
+// documents (a name is a typed field or a store field, never both),
+// the mode, the typed fields, and the fields a unique index names.
 type FieldValidation struct {
 	Database   string
 	Bucket     string
@@ -98,8 +98,8 @@ const (
 // Inside an object's braces they are ordinary names. _id_ has its own text.
 var reservedTopLevelFieldNames = []string{"type", "indices", "acknowledge", "replication_factor", "field_types"}
 
-// uniqueEncodableKinds are the kinds a unique index can hold every value of
-// (rule 6): store/indexkey.go:EncodeComponent encodes null, bool, numbers,
+// uniqueEncodableKinds are the kinds a unique index can hold every value of:
+// store/indexkey.go:EncodeComponent encodes null, bool, numbers,
 // dates, strings and binary, and number is left out because it admits a
 // Decimal128.
 var uniqueEncodableKinds = map[fieldKind]bool{

@@ -2,8 +2,8 @@ package server
 
 import "testing"
 
-// Owner ruling 2026-09-30: every dump manifest has one format_version, 3 since
-// the dead section (claim/ack build step 17). A bucket
+// Every dump manifest has one format_version, 3 since
+// the dead section. A bucket
 // no longer chooses its version by what it declares, so what differs between
 // buckets is the layout — which sections the manifest carries — and nothing
 // else.

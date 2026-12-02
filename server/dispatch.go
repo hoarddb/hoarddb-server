@@ -12,6 +12,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 
 	"github.com/hoarddb/hoarddb-server/transport"
+	"github.com/hoarddb/hoarddb-server/version"
 )
 
 // NewHandler creates a transport.RequestHandler that dispatches frames to
@@ -332,8 +333,11 @@ func (s *Server) dispatch(ctx context.Context, frame *transport.Frame) (*transpo
 	handle, ok := localHandlers[frame.Opcode]
 	if !ok {
 		s.logger.Warn("unsupported opcode", "opcode", frame.Opcode)
-		return errorResponse(frame, fmt.Errorf("unsupported opcode 0x%02X (request id %s): this server does not implement it",
-			uint8(frame.Opcode), frame.RequestIDString()))
+		return errorResponse(frame, &sentencedError{cause: ErrOpcodeNotImplemented, message: fmt.Sprintf(
+			"unsupported opcode 0x%02X (request id %s): this server does not implement it. "+
+				"This node's build is %s, which is older than the request: upgrade this node to a build that implements opcode 0x%02X, then retry. "+
+				"'hoarddb-server -v' prints a node's build",
+			uint8(frame.Opcode), frame.RequestIDString(), version.String(), uint8(frame.Opcode))})
 	}
 	if isQueryOpcode(frame.Opcode) {
 		return s.admitQuery(ctx, frame, func(ctx context.Context) (*transport.Frame, error) {
@@ -417,7 +421,7 @@ func handleAuth(ctx context.Context, frame *transport.Frame, authMgr *AuthManage
 	// frame is ignored entirely. There is no in-frame fallback: that is the
 	// driver's job on the next frame, and an in-frame fallback would make
 	// every reason code meaningless and let one frame cost a validation plus
-	// a 33 ms derivation (spec 3.2 rule 3).
+	// a 33 ms derivation.
 	if req.Token != "" {
 		return handleTokenAuth(frame, req, authMgr, s, sess, logger)
 	}
@@ -527,7 +531,7 @@ func handleTokenAuth(frame *transport.Frame, req AuthRequest, authMgr *AuthManag
 	}
 
 	// A non-empty Username that disagrees with the token subject is a driver
-	// bug and is refused cheaply, before any derivation (spec 3.2 rule 3).
+	// bug and is refused cheaply, before any derivation.
 	if req.Username != "" && req.Username != claims.Subject {
 		return authFailFrame(frame, transport.AuthFailTokenInvalid,
 			"username does not match the token subject"), nil
@@ -637,8 +641,8 @@ func uncheckedAuthFail(frame *transport.Frame, reason transport.AuthFailReason, 
 	return refusal
 }
 
-// tokenFailureMessage returns an actionable server message for a token
-// failure (AGENTS.md rule 3).
+// tokenFailureMessage returns a server message for a token failure that says
+// what to do about it.
 func tokenFailureMessage(reason transport.AuthFailReason) string {
 	switch reason {
 	case transport.AuthFailTokenExpired:

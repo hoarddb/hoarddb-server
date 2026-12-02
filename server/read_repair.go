@@ -112,7 +112,7 @@ func packVersion(term, seq uint64) (uint64, error) {
 }
 
 // versionLimitRefusal is the refusal of a write to, or a term of,
-// database/bucket that cannot be versioned, with the way out (rule 3).
+// database/bucket that cannot be versioned, with the way out.
 func versionLimitRefusal(database, bucket string, err error) error {
 	return &sentencedError{cause: err, message: fmt.Sprintf("bucket %q in database %q: %v. "+
 		"Dump each database with 'hoarddb dump' and restore it into a new cluster", bucket, database, err)}
@@ -174,7 +174,7 @@ type recordFailuresCtxKey struct{}
 type commutesCtxKey struct{}
 
 // withRecordFailures marks an apply whose store failure must be recorded in
-// its bucket's failed_seqs (spec §4.4 rule 5): the owner's live apply and
+// its bucket's failed_seqs: the owner's live apply and
 // replay. A replica's live apply never carries it — the owner re-sends the
 // entry, and recording the first attempt too would make replay apply it twice
 // (build doc §1 trap 4 (d)).

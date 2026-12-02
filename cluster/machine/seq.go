@@ -11,7 +11,7 @@ import (
 
 // PairSeq is the sequence state of one (slot, database) pair on one node:
 // where the node has appended and applied, what it is waiting for, and the
-// flags that gate assignment (write §2, §3; conv §10 rule 5).
+// flags that gate assignment (write §2, §3; epoch continuity).
 //
 // Owner is an input the caller keeps equal to "rank 1 at Epoch": no event
 // demotes an owner, so the caller clears Owner before sending the
@@ -19,7 +19,7 @@ import (
 type PairSeq struct {
 	Epoch       uint64
 	AppendedSeq uint64           // highest seq appended at Epoch; 0 = none
-	PrevEnd     cluster.Position // the boundary the next (Epoch,1) carries (conv §10 rule 5)
+	PrevEnd     cluster.Position // the boundary the next (Epoch,1) carries (epoch continuity)
 	AppliedPos  cluster.Position
 	AppliedID   [16]byte         // the request id of the record at AppliedPos
 	Target      cluster.Position // highest position any reachable ready holder reports
@@ -261,7 +261,7 @@ func (s *PairSeq) applyEpoch(epoch uint64) {
 	}
 	// The next opener's boundary is the last position that exists for this
 	// node: what it appended if it ordered, else what it applied, so a quiet
-	// epoch reuses the last position instead of 0:0 (conv §10 rule 5).
+	// epoch reuses the last position instead of 0:0 (epoch continuity).
 	if s.Owner && s.AppendedSeq > 0 {
 		s.PrevEnd = cluster.Position{Epoch: s.Epoch, Seq: s.AppendedSeq}
 	} else {

@@ -299,7 +299,7 @@ func TestAKeyIDIsTheTransportsFingerprint(t *testing.T) {
 	}
 }
 
-// TestNoMemberSignsItsOwnVote: [owner ruling 2026-11-24: a member that is not a voter signs no
+// TestNoMemberSignsItsOwnVote: [a member that is not a voter signs no
 // ledger entry, its own vote included; a voter in force signs every vote]. Red while a member may
 // record its own vote.
 func TestNoMemberSignsItsOwnVote(t *testing.T) {

@@ -47,7 +47,7 @@ const (
 )
 
 // ReadHeaderState reads the header of doc. "Absent" in the operation tables
-// means HeaderAbsent or HeaderTombstone (conv §11 rule 2); callers that treat
+// means HeaderAbsent or HeaderTombstone; callers that treat
 // 0x00 as present acknowledge a write the sweep then deletes.
 func ReadHeaderState(snap storage.KVSnapshot, doc DocumentKey) (HeaderState, error) {
 	header, err := snap.Get(doc.header())
@@ -66,7 +66,7 @@ func ReadHeaderState(snap storage.KVSnapshot, doc DocumentKey) (HeaderState, err
 	return HeaderLive, nil
 }
 
-// ApplyDelete fills batch with a delete (conv §11 rule 1): the header becomes
+// ApplyDelete fills batch with a delete: the header becomes
 // the tombstone and one node-local 'd' record is stamped with pos, and nothing
 // else is touched, so a large store never forces an over-limit batch. A
 // document that is absent or already a tombstone writes nothing; the caller
@@ -117,7 +117,7 @@ func (r InsertPath) insertBytes() int64 {
 }
 
 // CleanupTooLargeError refuses an insert over a tombstone whose cleanup and
-// insert do not fit one batch (conv §11 rule 2). Nothing was written.
+// insert do not fit one batch. Nothing was written.
 type CleanupTooLargeError struct {
 	// Ref is the bucket of the document.
 	Ref storage.BucketRef
@@ -203,9 +203,9 @@ func checkCleanup(snap storage.KVSnapshot, req InsertPath) error {
 	return nil
 }
 
-// InsertOverTombstone fills batch with an insert that lands on a tombstone
-// (conv §11 rule 2): a delete of every key under both of the document's
-// prefixes and of its 'd' record, then the insert's own writes, all in this one
+// InsertOverTombstone fills batch with an insert that lands on a tombstone:
+// a delete of every key under both of the document's prefixes and of its 'd'
+// record, then the insert's own writes, all in this one
 // batch and ordered deletes first, so every copy that applies the position
 // reaches the same state and no later sweep can delete what the insert
 // acknowledged. A document whose header is not a tombstone is refused, so a
@@ -274,7 +274,7 @@ func WriteInsertPath(snap storage.KVSnapshot, batch storage.KVBatch, req InsertP
 	return state, nil
 }
 
-// CheckStoreVerbTarget is check 6a for a store verb (placement §7 rule 5): a
+// CheckStoreVerbTarget is check 6a for a store verb: a
 // tombstone is refused with INVALID_ARGUMENT and an absent document with
 // NOT_FOUND, never recreated, because the sweep would delete what the verb
 // wrote. The message for the first is StoreVerbOnTombstoneMessage.

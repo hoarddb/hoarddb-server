@@ -8,7 +8,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// GAP-35: a blob has an explicit size cap. It is 16 MiB by default, an
+// A blob has an explicit size cap. It is 16 MiB by default, an
 // operator may raise it, and the ceiling is what one frame can carry.
 
 func TestBlobCapDefaultsTo16MiB(t *testing.T) {

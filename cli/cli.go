@@ -457,7 +457,7 @@ func (c *CLI) runCommand(cmd *Cmd) error {
 func (c *CLI) dispatch(cmd *Cmd) error {
 	if cmd.Type == "global" && cmd.Method == "version" {
 		// Offline verb: the same version string the -v flag and the banner
-		// print, so an agent can ask in-band (GAP-4).
+		// print, so an agent can ask in-band.
 		_, _ = fmt.Fprintf(c.out, "hoardDB %s protocol=%d\n", version.String(), transport.ProtocolMajor)
 		return nil
 	}

@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // ringPageOf reads the optional 'limit <n> cursor <hex>' clause of a paged
 // statement, and says whether a limit was written so the next-page hint repeats it.
-func ringPageOf(st Statement) (page ringclient.PageRequest, limit int64, hasLimit bool, err error) {
+func ringPageOf(st Statement) (page ring.PageRequest, limit int64, hasLimit bool, err error) {
 	limitArg, hasLimit := st.Arg("limit")
 	if hasLimit {
 		page.Limit = int32(limitArg.Int)

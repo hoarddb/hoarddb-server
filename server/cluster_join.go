@@ -789,7 +789,7 @@ func (c *Cluster) missingBucketErr(database, bucket string) error {
 // reclaim record has already been swept for an empty or already-drained
 // bucket. It is a UX aid, not the record of truth — the reclaim record and
 // the WAL are — and it costs a fixed, small amount of memory regardless of
-// how many buckets this node has ever dropped (AGENTS.md root rule 11): it
+// how many buckets this node has ever dropped: it
 // never grows with the bucket count, and it holds no per-bucket state beyond
 // the ring's fixed capacity.
 type recentDropLog struct {
@@ -842,8 +842,7 @@ func (l *recentDropLog) contains(database, bucket string) bool {
 // still draining rather than a bucket this node has yet to receive. It runs
 // only on the refusal path a write already took because its local store was
 // missing, so its cost is O(pending reclaim records) — normally none, and
-// bounded by outstanding drops, never by the bucket count — not O(buckets)
-// (AGENTS.md root rule 11).
+// bounded by outstanding drops, never by the bucket count.
 func (s *Server) recentlyDroppedBucket(database, bucket string) (bool, error) {
 	lower, upper := reclaimRecordsRange()
 	snap := s.kv.NewSnapshot()

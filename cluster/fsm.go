@@ -1119,8 +1119,8 @@ func (s *ClusterState) applyAlterDatabase(f *commandFields) error {
 	if !ok {
 		return unknownDatabaseID(id)
 	}
-	// The rule is the state machine's, so a command applied at any state is checked at that state
-	// (owner ruling 2026-11-23): a proposer that skips the node's pre-check changes nothing.
+	// The rule is the state machine's, so a command applied at any state is checked at that state:
+	// a proposer that skips the node's pre-check changes nothing.
 	if err := CheckAlterRF(*s, s.Databases[i], int(rf)); err != nil {
 		return err
 	}

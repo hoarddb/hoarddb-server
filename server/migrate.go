@@ -534,7 +534,7 @@ type MigrateStartResponse struct {
 	// the pre-fix behaviour; an older target ignores it.
 	Indices []catalogIndex `bson:"indices,omitempty"`
 	// Stores and NextStoreID are the bucket's declared store fields, as the
-	// source's catalog records them (nested buckets, GAP-22). The range stream
+	// source's catalog records them (nested buckets). The range stream
 	// carries the 0x07 keys but not the declaration, and without it the target
 	// serves a bucket whose field stores are invisible: every field verb is
 	// refused as undeclared. The ids travel with the keys, which carry them,

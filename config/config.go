@@ -291,7 +291,7 @@ type StorageConfig struct {
 	MaxBlobBytes int `yaml:"max_blob_bytes" env:"HOARDDB_MAX_BLOB_BYTES"`
 
 	// MaxDocumentBytes is the largest single document, in encoded bytes, this
-	// node accepts from a client (GAP-36). It defaults to
+	// node accepts from a client. It defaults to
 	// DefaultMaxDocumentBytes and may be set between MinDocumentBytes and
 	// MaxDocumentBytesCeiling; a value outside that range stops the server
 	// from starting, as MaxBlobBytes does. It counts one document's own
@@ -364,7 +364,7 @@ type StorageConfig struct {
 	// write-ahead log before its store is synced to disk: every write of a
 	// single node, and of a node with a log while it is alone in its ring.
 	// Off, the default, such a write is synced before it is answered, one
-	// sync shared among concurrent writes (owner ruling 43). On, a
+	// sync shared among concurrent writes. On, a
 	// power cut or a kernel crash can lose writes the node acknowledged; a
 	// process crash cannot. It is for benchmarks. A write the node logs is
 	// unaffected: the log is synced before the write is applied either way.
@@ -402,7 +402,7 @@ const (
 	WALPreallocateAuto = "auto"
 )
 
-// DefaultMaxBlobBytes is the blob size cap a node starts with (GAP-35).
+// DefaultMaxBlobBytes is the blob size cap a node starts with.
 const DefaultMaxBlobBytes = 16 << 20 // 16 MiB
 
 // BlobFrameReserve is the room kept under transport.MaxFrameLength for
@@ -423,8 +423,7 @@ const BlobFrameReserve = 64 << 10 // 64 KiB
 // including everything around the bytes.
 const MaxBlobBytesCeiling = transport.MaxFrameLength - BlobFrameReserve
 
-// DefaultMaxDocumentBytes is the per-document size limit a node starts with
-// (GAP-36).
+// DefaultMaxDocumentBytes is the per-document size limit a node starts with.
 const DefaultMaxDocumentBytes = 24 << 20 // 24 MiB
 
 // MaxDocumentBytesCeiling is the largest MaxDocumentBytes a node accepts. A
@@ -525,7 +524,7 @@ func DefaultConfig() *Config {
 			FrameTimeoutSeconds: 30,
 			MaxConnsPerIP:       64,
 			AuthMaxFails:        20,
-			PipelineFrames:      4,
+			PipelineFrames:      16,
 			PipelineBytes:       1 << 20,
 		},
 		Query:       QueryConfig{MaxResultBytes: 16 << 20, PageLimitDefault: 100, PageLimitMax: 10000, NearestMaxElements: 100_000},
@@ -777,7 +776,8 @@ func (c *Config) Validate() error {
 // validateArgon2Settings refuses a configured work factor the credential
 // validator would not accept. It runs at load, so a mistyped auth.argon2_*
 // key is refused before the store is opened, naming the key, the range and
-// the default (AGENTS.md rule 3) instead of failing at the first user seed
+// the default — an error here says what to change — instead of failing at the
+// first user seed
 // (BUG-0228). The default in the message comes from DefaultConfig so the
 // stated number cannot drift from the value the server actually starts with.
 func validateArgon2Settings(auth AuthConfig) error {

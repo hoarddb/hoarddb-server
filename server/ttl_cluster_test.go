@@ -11,7 +11,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// TTL on a cluster (GAP-14 build doc Step 19, spec §6.2.2–§6.2.3, §6.5).
+// TTL on a cluster (spec §6.2.2–§6.2.3, §6.5).
 
 // TestSweepPausesWhileABucketIsRebuilding (spec §10): a TTL index that is not
 // ready — being rebuilt — issues no expiry; its entries are not the truth

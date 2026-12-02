@@ -28,7 +28,7 @@ import (
 // write is never refused for want of copies (it answers applied_degraded). The text says both in
 // one sentence, on every line, so no operator reads the margin as live or as a count of copies.
 //
-// Cost (rule 11): one pass over the members and one over the databases per health request, over
+// Cost: one pass over the members and one over the databases per health request, over
 // the slices the applied state holds (the view copies none of it); the text is the only
 // allocation. While a member is joining, the sentence about it also counts its pairs ready: that
 // reads the view's shared SeedBitmaps (never a state copy), costs one placement lookup per slot

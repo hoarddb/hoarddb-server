@@ -264,7 +264,7 @@ func TestEveryStoreVerbKeepsTheSumExact(t *testing.T) {
 			m.remove(t, taken.Element)
 		})
 	}
-	// shapeElements, shapeHeapElements and shapeKeyedElements: push many and put many (GAP-47)
+	// shapeElements, shapeHeapElements and shapeKeyedElements: push many and put many
 	amounts := func(base int64, currencies ...string) []bson.D {
 		var docs []bson.D
 		for i, currency := range currencies {
@@ -382,7 +382,7 @@ func TestEveryApplyVerbArmKeepsTheAggregate(t *testing.T) {
 		}
 	}
 	covered := map[string]bool{}
-	// The single verbs' arms are applyVerb's; the many-element shapes' are applyMany's (GAP-47).
+	// The single verbs' arms are applyVerb's; the many-element shapes' are applyMany's.
 	arms := func(n ast.Node) bool {
 		clause, ok := n.(*ast.CaseClause)
 		if !ok {

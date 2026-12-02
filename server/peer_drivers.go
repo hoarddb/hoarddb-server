@@ -24,7 +24,7 @@ import (
 // relearns every peer's address with its first gossip round, and until then
 // says the address is not known rather than printing the ring address.
 //
-// Cost (AGENTS.md rule 11): one address per cluster member in memory and one
+// Cost: one address per cluster member in memory and one
 // per gossip message, none per bucket or store, no metric, and a membership
 // change touches only the member it adds or removes.
 

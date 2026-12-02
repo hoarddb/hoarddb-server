@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // ringFieldNameAnswer is the ring's verdict on one field name: whether a declaration may use
@@ -16,7 +16,7 @@ import (
 // substring, so the probe pins the reason rather than the offsets inside it).
 type ringFieldNameAnswer struct {
 	accept bool
-	// by is "server" when the ring refused the declaration, and "client" when ringclient
+	// by is "server" when the ring refused the declaration, and "client" when the driver
 	// refused it while encoding, so the name never reached the server at all.
 	by      string
 	refusal string
@@ -26,7 +26,7 @@ type ringFieldNameAnswer struct {
 // one a BSON file may carry: a plain name, the reserved _id, Mongoose's __v, a dotted path, a
 // dollar name, a non-ASCII name, and both ends of the 255-byte name limit.
 //
-// Build plan 4.3 leaves this unverified, and I1a's refusal text (and whether it needs a
+// How the ring answers these is unverified, and the refusal text (and whether it needs a
 // --skip-field flag) depends on the answer, so this probe records the ring's own verdict
 // instead of asserting a rule it would be inventing. The limit the server enforces is on
 // bytes, not characters (cluster/wire/ringadmin.go:checkAdminFieldList compares
@@ -50,7 +50,7 @@ func TestRingFieldNameLegality(t *testing.T) {
 	// the server's behaviour, not a specification of it. A name with no row fails, so a name
 	// added above cannot pass unnoticed. Every accepted name is legal today, so a file may
 	// declare any of them and I1a needs no --skip-field flag for them (plan 4.3); both ends
-	// of the byte limit are refused by ringclient while encoding, before a byte is sent.
+	// of the byte limit are refused by the driver while encoding, before a byte is sent.
 	want := map[string]ringFieldNameAnswer{
 		"Name": {accept: true},
 		// _id is the document id, which a declaration normally leaves out; naming it as a
@@ -74,7 +74,7 @@ func TestRingFieldNameLegality(t *testing.T) {
 			by:      "client",
 			refusal: "a name of 0 bytes and a field name is 1 to 255. Send a name in that range",
 		},
-		// A control character and bytes that are not UTF-8 are refused by ringclient while
+		// A control character and bytes that are not UTF-8 are refused by the driver while
 		// encoding, in the same words; a space is an ordinary character and is accepted.
 		"a\tb": {
 			by:      "client",
@@ -87,7 +87,7 @@ func TestRingFieldNameLegality(t *testing.T) {
 		"a b": {accept: true},
 	}
 
-	_, client := newRingTestHost(t)
+	_, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	if _, err := client.CreateDatabase(ctx, "probe", 0); err != nil {
@@ -97,10 +97,10 @@ func TestRingFieldNameLegality(t *testing.T) {
 		// One bucket per name: a refused create must not be confused with a bucket that a
 		// previous row already declared.
 		bucket := fmt.Sprintf("Probe%d", index)
-		_, err := client.CreateBucket(ctx, "probe", bucket, []ringclient.FieldDecl{{Name: name, Type: "string"}})
+		_, err := client.CreateBucket(ctx, "probe", bucket, []ring.FieldDecl{{Name: name, Type: "string"}})
 		got := ringFieldNameAnswer{accept: err == nil}
 		if err != nil {
-			var refusal *ringclient.Error
+			var refusal *ring.Error
 			if errors.As(err, &refusal) {
 				got.by, got.refusal = "server", refusal.Message
 			} else {

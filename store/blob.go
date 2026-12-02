@@ -329,7 +329,7 @@ func (bs *BlobStore) Put(info ApplyInfo, userKey string, content []byte, metadat
 		return nil
 	})
 	if err != nil {
-		// A store failure may have committed after all (spec §4.4 rule 5), and
+		// A store failure may have committed after all (spec §4.4), and
 		// then the file is named: leave it for the orphan pass. Anything else
 		// committed nothing, so no metadata names it.
 		if !errors.Is(err, ErrApplyFailed) && meta.Path != "" {

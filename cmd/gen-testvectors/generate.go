@@ -263,7 +263,7 @@ func (g *generation) close() {
 
 // vectorsServerCommit is what the driver corpus writes as server_commit, always. The file is public
 // (the bson library carries it) and the server's git history is private, so the corpus never names a
-// commit (owner ruling 2026-11-21); the BSON and trust corpora write it too.
+// commit; the BSON and trust corpora write it too.
 const vectorsServerCommit = "unknown"
 
 // uniqueNames refuses two vectors with one name.

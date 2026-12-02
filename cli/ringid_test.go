@@ -33,7 +33,7 @@ func mustIngestID(t *testing.T, value any) string {
 	return id
 }
 
-// TestIngestIDRendersEveryType pins one golden string per row of the table in build plan 4.4.
+// TestIngestIDRendersEveryType pins one golden string per row of the type table.
 func TestIngestIDRendersEveryType(t *testing.T) {
 	objectID, err := primitive.ObjectIDFromHex("507f1f77bcf86cd799439011")
 	if err != nil {
@@ -248,7 +248,7 @@ func TestIngestIDOfNaNsWithDifferentPayloadsIsOneID(t *testing.T) {
 }
 
 // TestIngestIDOfTheEmptyStringRoundTrips: a document whose _id is the empty string is written
-// and read back under the same id, and is not given a minted one (build plan 7.4 item 21).
+// and read back under the same id, and is not given a minted one.
 func TestIngestIDOfTheEmptyStringRoundTrips(t *testing.T) {
 	if got := mustIngestID(t, ""); got != "" {
 		t.Fatalf("the empty string renders %q, want the empty string", got)

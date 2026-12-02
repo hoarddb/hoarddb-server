@@ -192,7 +192,7 @@ const (
 	OpAuthConfigPush Opcode = 0xC4 // Master to member: {term, version, config}
 	OpAuthConfigAck  Opcode = 0xC5 // Member to master: {term, version}
 
-	// Field stores (nested buckets, GAP-22): one opcode per verb, not per
+	// Field stores (nested buckets): one opcode per verb, not per
 	// engine — the engine is the field's declaration, and a verb it lacks is
 	// refused. New opcodes and not optional members on the bucket verbs,
 	// because BSON ignores unknown members: a field write sent to a server

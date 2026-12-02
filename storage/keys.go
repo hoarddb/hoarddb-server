@@ -92,8 +92,8 @@ const (
 	//	'd'  a dropped bucket's incarnation
 	//	'v'  a source's recorded divergence
 	//	's'  a source's recorded size refusal
-	//	'a'  the owner's awaiting record of a GAP-23 alter (AwaitingRecordKind)
-	//	'n'  a member's needs-a-copy record of a GAP-23 alter
+	//	'a'  the owner's awaiting record of an alter (AwaitingRecordKind)
+	//	'n'  a member's needs-a-copy record of an alter
 	//	     (NeedsCopyRecordKind)
 	//
 	// Tests use 'z'. Each kind's constant ends in RecordKind, which is how

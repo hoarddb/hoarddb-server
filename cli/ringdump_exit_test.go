@@ -91,8 +91,8 @@ func dumpDoneLineAt(stderr string) int {
 	return -1
 }
 
-// TestDumpReadsEachEntityOnceAndNeverRechecks pins the read-once rule of section 3.2 item
-// 7 (D14): each List page is asked for once, each store chain of each entity is walked
+// TestDumpReadsEachEntityOnceAndNeverRechecks pins the read-once rule: each List page is
+// asked for once, each store chain of each entity is walked
 // once, and nothing is asked again about an entity that was already written. The second
 // half pins the source interface itself: adding a QueueState, GetFields, Get, StoreCount
 // or CountDocuments call to a dump must fail here, because a recheck must be a decision
@@ -192,8 +192,7 @@ func TestDumpReadsEachEntityOnceAndNeverRechecks(t *testing.T) {
 			verification.Entities, verification.Elements)
 	}
 
-	// The method set of ringDumpSource is exactly the plan's list of calls a dump makes
-	// (the ring cli parity build spec, "Architecture decided by the coordinator"). A
+	// The method set of ringDumpSource is exactly the list of calls a dump makes. A
 	// method added here is a call a dump may make, so a recheck cannot arrive without
 	// changing this list on purpose.
 	// DescribeServers is the source record's one describe_node per member, once per run

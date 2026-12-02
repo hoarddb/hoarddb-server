@@ -15,7 +15,7 @@ import (
 // ConnectSpec is everything that decides which server the CLI reaches and as
 // whom. The REPL, dump, restore and ingest each fill one and call
 // connectSession, so the address precedence, the credential precedence and the
-// error types are written once (GAP-24 Part 8a).
+// error types are written once.
 type ConnectSpec struct {
 	// Address is the flag's value. It yields to the configuration file's TCP
 	// listen address unless ExplicitAddress is set.

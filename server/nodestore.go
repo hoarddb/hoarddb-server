@@ -313,7 +313,7 @@ func openNodeStore(cfg *config.Config, nm *NodeMaster) (storage.KV, memtableReso
 		IndexCacheMB:  cfg.Storage.BadgerIndexCacheMB,
 		NumCompactors: cfg.Storage.BadgerNumCompactors,
 		TableSync:     cfg.Storage.BadgerTableSync,
-		// GAP-38: a joined node will take the cluster's agreed value here.
+		// A joined node will take the cluster's agreed value here.
 		MemTableMB:                memtable.appliedMB,
 		MemTableRequestedBy:       memtable.explicitBy,
 		MemTableRequestedByChoice: memtable.explicitBy == "",

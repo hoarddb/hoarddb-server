@@ -409,7 +409,7 @@ func TestHexComponentParity(t *testing.T) {
 	}
 }
 
-// TestVersionVerbMatchesTheBanner pins GAP-4's in-band half: the REPL
+// TestVersionVerbMatchesTheBanner pins the in-band half: the REPL
 // `version` verb and the -v flag print the same version string.
 func TestVersionVerbMatchesTheBanner(t *testing.T) {
 	var out strings.Builder

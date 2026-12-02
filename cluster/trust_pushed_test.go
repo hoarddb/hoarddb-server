@@ -74,9 +74,9 @@ func TestAJoinerRefusesTheSameIdWithADifferentKey(t *testing.T) {
 	}
 }
 
-// TestAJoinerWithoutAnIdentityBindsToTheFirstClusterAndRefusesASecond: [owner ruling 2026-11-23:
-// without --cluster-identity a joiner accepts the first cluster that admits it, records that
-// identity, and refuses any other with a text that names the identity and how to reset].
+// TestAJoinerWithoutAnIdentityBindsToTheFirstClusterAndRefusesASecond: without --cluster-identity a
+// joiner accepts the first cluster that admits it, records that identity, and refuses any other with
+// a text that names the identity and how to reset.
 func TestAJoinerWithoutAnIdentityBindsToTheFirstClusterAndRefusesASecond(t *testing.T) {
 	first, second := clusterOf(t, "n1"), clusterOf(t, "m1")
 	dir := t.TempDir()
@@ -94,8 +94,8 @@ func TestAJoinerWithoutAnIdentityBindsToTheFirstClusterAndRefusesASecond(t *test
 	}
 }
 
-// TestAJoinerWithAnIdentityRefusesAWrongClusterAndAcceptsTheRightOne: [owner ruling 2026-11-23: with
-// --cluster-identity the joiner refuses any other cluster's ledger from the start].
+// TestAJoinerWithAnIdentityRefusesAWrongClusterAndAcceptsTheRightOne: with --cluster-identity the
+// joiner refuses any other cluster's ledger from the start.
 func TestAJoinerWithAnIdentityRefusesAWrongClusterAndAcceptsTheRightOne(t *testing.T) {
 	right, wrong := clusterOf(t, "n1"), clusterOf(t, "m1")
 	joiner := joinerAt(t, t.TempDir(), "n3", right.State().AnchorKeyID())
@@ -108,9 +108,9 @@ func TestAJoinerWithAnIdentityRefusesAWrongClusterAndAcceptsTheRightOne(t *testi
 	}
 }
 
-// TestAJoinersClusterBindingSurvivesARestart: [owner ruling 2026-11-23: the binding is durable: a
+// TestAJoinersClusterBindingSurvivesARestart: the binding is durable: a
 // joiner stopped after it bound itself, and started again with no identity and no log, still
-// refuses another cluster and still takes its own].
+// refuses another cluster and still takes its own.
 func TestAJoinersClusterBindingSurvivesARestart(t *testing.T) {
 	first, second := clusterOf(t, "n1"), clusterOf(t, "m1")
 	dir := t.TempDir()

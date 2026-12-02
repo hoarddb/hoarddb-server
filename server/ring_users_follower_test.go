@@ -186,7 +186,7 @@ func TestANewPasswordOrADisableEndsTheLoginsAndAGrantDoesNot(t *testing.T) {
 	}
 }
 
-// TestAuthConfigVersionReportsTheLastInstalledStateSeq (spec 6.3, rule 11): in cluster mode the
+// TestAuthConfigVersionReportsTheLastInstalledStateSeq (spec 6.3): in cluster mode the
 // gauge hoarddb_auth_config_version is the state_seq the follower last installed, no new series.
 func TestAuthConfigVersionReportsTheLastInstalledStateSeq(t *testing.T) {
 	am, table, follower, key, kid, _ := followedManager(t)
@@ -208,7 +208,7 @@ func TestAuthConfigVersionReportsTheLastInstalledStateSeq(t *testing.T) {
 	}
 }
 
-// TestTheFollowerInstallsOnlyWhenTheTableChanged (spec 6.3, rule 11): copy-on-write makes a new
+// TestTheFollowerInstallsOnlyWhenTheTableChanged (spec 6.3): copy-on-write makes a new
 // table a new slice, so a commit that leaves the table alone costs an identity check, not an
 // O(users) install. Break: install on every wake; red (the installs counter moves).
 func TestTheFollowerInstallsOnlyWhenTheTableChanged(t *testing.T) {

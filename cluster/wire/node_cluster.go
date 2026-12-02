@@ -209,8 +209,6 @@ type clusterParts struct {
 	// forwardCatchUpCap overrides forwardCatchUpWait; tests set it before serving a frame, 0 keeps the default.
 	forwardCatchUpCap time.Duration
 	wake              chan struct{}
-	catching          sync.Mutex
-	running           map[pairKey]struct{}
 	leaseCfg          atomic.Pointer[machine.LeaseConfig]
 	// epochs are the committed states at each epoch change not yet fed to the handoff.
 	epochMu         sync.Mutex
@@ -219,11 +217,10 @@ type clusterParts struct {
 	lastQueuedDBs   []databaseRFPair
 	// rf is the node's Raft seat as the network's goroutines see it: they start before
 	// Raft opens, so they read it through this pointer, never through Node.raft.
-	rf      atomic.Pointer[cluster.Raft]
-	catchWG sync.WaitGroup
-	ctx     context.Context
-	cancel  context.CancelFunc
-	runWG   sync.WaitGroup
+	rf     atomic.Pointer[cluster.Raft]
+	ctx    context.Context
+	cancel context.CancelFunc
+	runWG  sync.WaitGroup
 }
 
 // warn writes a one-line operator hint to the Raft logger (stderr at WARN when none is set). It
@@ -242,6 +239,16 @@ func (c *clusterParts) notePepper(line string) {
 	logger := c.opts.RaftLogger
 	if logger == nil {
 		logger = hclog.New(&hclog.LoggerOptions{Name: "pepper", Level: hclog.Info, Output: os.Stderr})
+	}
+	logger.Info(line)
+}
+
+// noteCatchUp writes a progress line of the copy catch-up queue at Info: when a node starts catching
+// pairs up after a restart or a storm of gaps, while it still is, and when it is done (BUG-0991).
+func (c *clusterParts) noteCatchUp(line string) {
+	logger := c.opts.RaftLogger
+	if logger == nil {
+		logger = hclog.New(&hclog.LoggerOptions{Name: "catch-up", Level: hclog.Info, Output: os.Stderr})
 	}
 	logger.Info(line)
 }
@@ -338,8 +345,8 @@ func (n *Node) peerNet() error {
 		return errors.Join(errors.New("a networked node needs ClusterOptions.TLS and ClusterOptions.TLSAny: without mutual TLS held to the members' committed keys the internode port would trust any caller. Build them from the node's peer.Trust"), opts.Listener.Close())
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	parts := &clusterParts{opts: *opts, wake: make(chan struct{}, 1), users: make(chan struct{}, 1), running: map[pairKey]struct{}{}, ctx: ctx, cancel: cancel, membershipSlot: make(chan struct{}, 1)}
-	// A witness keeps no password key (owner ruling, spec 5.3): its file, if one was left from an
+	parts := &clusterParts{opts: *opts, wake: make(chan struct{}, 1), users: make(chan struct{}, 1), ctx: ctx, cancel: cancel, membershipSlot: make(chan struct{}, 1)}
+	// A witness keeps no password key (spec 5.3): its file, if one was left from an
 	// earlier life as a data node, is not read.
 	if opts.Pepper != nil && !n.cfg.Witness {
 		keeper, err := newPepperKeeper(opts.Pepper)
@@ -674,12 +681,21 @@ func (n *Node) declarationOf(db, bucketID uint64) (machine.Declaration, bool) {
 // It stays undecided until the node's own log is applied and the Handoff was fed the state
 // applied now: a hold opened earlier would keep the stop bound of a state the replay or the
 // supervisor had not yet passed, and a barrier never changes its bound (BUG-0813).
+//
+// A pair the Handoff says can be no restart pair (a lone member, a database created after boot) is
+// decided at once: it opens no barrier, so no stop bound is read (BUG-0987).
 func (n *Node) holdRestarted(slot uint16, db uint64) (held, decided bool) {
-	if !n.raft.StateLoaded() || !n.handoff.SawState(n.raft.StateSeq()) {
+	if !n.raft.StateLoaded() {
 		return false, false
 	}
 	info, epoch, ok := n.topology.DatabaseAtEpoch(db)
 	if !ok {
+		return false, false
+	}
+	if n.handoff.RestartFree(db, epoch) {
+		return false, true
+	}
+	if !n.handoff.SawState(n.raft.StateSeq()) {
 		return false, false
 	}
 	return n.handoff.RestartHold(slot, db, info.RF, epoch)
@@ -975,7 +991,6 @@ func (n *Node) stopCluster() error {
 	}
 	c.cancel()
 	c.runWG.Wait()
-	c.catchWG.Wait()
 	var errs []error
 	if c.repl != nil {
 		c.repl.Close()
@@ -997,31 +1012,18 @@ func (n *Node) stopCluster() error {
 	return errors.Join(errs...)
 }
 
-// startCatchUp runs a catch-up of one pair from its owner in the background, once at a
-// time per pair: a copy that saw a gap asks for the records it missed. It is a copy's
-// catch-up (Replicator.CatchUpAsCopy): it ends when this node becomes the pair's owner, and
-// the handoff's own catch-up cancels it and waits for it before it runs.
+// startCatchUp asks for a catch-up of one pair from its owner: a copy that saw a gap asks for the
+// records it missed. It offers the pair to the copy catch-up queue (BUG-0991) instead of running
+// the catch-up on a goroutine of its own, so however many pairs gap at once, after a restart of
+// every member, at most catchUpWorkers catch-ups are in flight, a failed one backs off and is
+// retried, and its error is counted rather than reported per attempt. The run is still a copy's
+// catch-up (Replicator.CatchUpAsCopy): it ends when this node becomes the pair's owner, and the
+// handoff's own catch-up cancels it and waits for it before it runs. A pair new to the queue is
+// handed at once when a worker is free, so a lone gap does not wait for the next supervisor step.
 func (n *Node) startCatchUp(slot uint16, db uint64) {
-	c := n.cl
-	key := pairKey{slot, db}
-	c.catching.Lock()
-	if _, busy := c.running[key]; busy || c.ctx.Err() != nil {
-		c.catching.Unlock()
-		return
+	if n.cl.catchUps.OfferGap(pairKey{slot, db}) {
+		n.cl.catchUps.Step()
 	}
-	c.running[key] = struct{}{}
-	c.catchWG.Add(1)
-	c.catching.Unlock()
-	go func() {
-		defer c.catchWG.Done()
-		defer c.releaseCatchUpRun(key)
-		ctx, cancel := context.WithTimeout(c.ctx, bootTimeout)
-		defer cancel()
-		// A reset is the designed answer to a catch-up that cannot close, not a failure to report.
-		if err := c.repl.CatchUpAsCopy(ctx, slot, db); err != nil && !errors.Is(err, ErrResetAndSeed) && c.ctx.Err() == nil {
-			c.report(fmt.Errorf("catch-up of slot %d of database %d: %w", slot, db, err))
-		}
-	}()
 }
 
 // ---- the node's own membership API -------------------------------------------------

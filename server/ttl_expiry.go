@@ -13,7 +13,7 @@ import (
 // write path — the same WAL entry, apply turn and shipping — whose condition
 // every node evaluates against its own stored document (build doc S-7).
 //
-// It is the same delete as a user's (owner ruling 2026-09-30): the document's
+// It is the same delete as a user's: the document's
 // field stores go in its batch and its blob payloads are unlinked after it,
 // through the code Server.deleteDocument runs. Because the cascade is inside
 // the apply, a replica that applies the entry cascades too. A cascade one

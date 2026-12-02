@@ -150,7 +150,7 @@ func (c *Cluster) noteHistoryMembers(members []ring.Node) {
 // forgetMembership deletes epoch's record from the history, synced. A node
 // that started on a provisional view — its seeds and itself — forgets it when
 // it adopts its join: no member ever held that view, and a ring built from it
-// would answer for the cluster's first epoch (owner ruling 52, R8-D (b)).
+// would answer for the cluster's first epoch.
 func (c *Cluster) forgetMembership(epoch uint64) error {
 	c.historyMu.Lock()
 	defer c.historyMu.Unlock()

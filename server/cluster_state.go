@@ -887,7 +887,7 @@ func NewCluster(s *Server, cfg *config.Config, logger *slog.Logger) (*Cluster, e
 	// Unknown until the first drop-record sweep looks.
 	c.dropRecordsMaybe.Store(true)
 	// A node that founds a cluster of itself alone is confirmed at once, and
-	// is settled at the first epoch as every founder is (owner ruling 52).
+	// is settled at the first epoch as every founder is.
 	if !found && len(members) == 1 {
 		c.settleAtFounding(epoch)
 	}
@@ -1626,7 +1626,7 @@ func (c *Cluster) resumeSettling() {
 	}
 	// A confirmed node still at the first epoch is a founder (a joiner is
 	// confirmed only by adopting a later one), and a founder is settled there
-	// (owner ruling 52). Its record is written unsynced and once, so a power
+	// by construction. Its record is written unsynced and once, so a power
 	// loss or a crash right after the confirmation can lose it; no sweep would
 	// restore it, because there is no ring before the first epoch.
 	if epoch == InitialEpoch && !c.bootstrapped.Load() {
@@ -1923,7 +1923,7 @@ type peer struct {
 
 	// refusedMu guards refused: the create of another incarnation this peer
 	// refused (10a.6), which stalls the stream, and the drop of that
-	// incarnation this node has logged since, if any (owner ruling 53).
+	// incarnation this node has logged since, if any.
 	// Written and read by the stream's sender. Nil while no create is refused.
 	refusedMu sync.Mutex
 	refused   *refusedCreate

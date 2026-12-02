@@ -114,7 +114,7 @@ func sleepTimer(ctx context.Context, d time.Duration) error {
 // commit is what makes the table effective. A crash or a refusal between the two leaves the
 // old table in force and the bucket writable; running the same alter again finishes it.
 //
-// Cost (rule 11), per alter and never per bucket or document: one declaration write of 1 key
+// Cost, per alter and never per bucket or document: one declaration write of 1 key
 // (3 when it first folds a published pending table), one Raft commit and one pair-lock pass
 // on each node. Adding a field to a bucket of 10^6 documents rewrites no document; dropping
 // one only records a retired id. Nothing is held between alters.
@@ -395,7 +395,7 @@ func (r *alterRun) writePending() error {
 	}
 	switch {
 	case answer.Held || answer.Forward:
-		return refuse(cluster.CodeUnavailable, "the declaration write of the alter of bucket %q in database %q was not ordered here because %s. Nothing was changed. Run 'alter bucket %s in %s { … }' again in a few seconds: it is safe to repeat",
+		return refuse(cluster.CodeUnavailable, "the declaration write of the alter of bucket %q in database %q was not ordered here because %s. Nothing was changed. Run 'alter bucket %s in %s { … }' again once that has ended: it is safe to repeat, and 'nodes' shows whether a copy the pair waits for is down",
 			r.name, r.dbName, answer.notOrderedBecause(), r.name, r.dbName)
 	case answer.ApplyFailure != nil:
 		return errors.Join(refuse(cluster.CodeUnavailable, "the declaration write of the alter of bucket %q in database %q is durable at %s but applying it failed on this node, so it was not confirmed. Run 'alter bucket %s in %s { … }' again once the pair has recovered: it is safe to repeat",

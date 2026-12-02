@@ -781,7 +781,7 @@ func slotSeedingAt(phase Phase, cut cluster.Position) SlotRecord {
 }
 
 // TestSlotAQuietPairWithAnEarlierEpochCutResumes: a quiet pair's cut is the last
-// position that exists (conv §10 rule 5) and may belong to an earlier epoch, so
+// position that exists and may belong to an earlier epoch, so
 // a record that reloads with the cut (e-1, 5) under committed epoch e resumes.
 // Restarting it would restart every attempt forever, because the next attempt
 // registers the same quiet cut (seeding test 19, the bug U12 fixed).

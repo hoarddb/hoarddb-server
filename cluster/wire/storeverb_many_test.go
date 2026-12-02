@@ -55,7 +55,7 @@ func mustManyArg(t testing.TB) func(arg []byte, err error) []byte {
 }
 
 // TestManyShapesFollowTheSpecTable: verb 6 is {vs} on a fifoStore or lifoStore and {es} on a
-// heapStore, verb 7 is {kvs} on a hashStore or btreeStore, and nothing else (GAP-47 §2.1).
+// heapStore, verb 7 is {kvs} on a hashStore or btreeStore, and nothing else.
 func TestManyShapesFollowTheSpecTable(t *testing.T) {
 	want := map[byte]map[store.FieldEngine]verbShape{
 		cluster.VerbPushMany: {store.FieldFIFO: shapeElements, store.FieldLIFO: shapeElements, store.FieldHeap: shapeHeapElements},
@@ -244,7 +244,7 @@ func sameManyItems(a, b manyArg) bool {
 
 // FuzzManyArgWalkerMatchesMarshalRoundTrip: for any bytes, the raw walker accepts exactly when an
 // unmarshal into the matching Go document followed by a marshal gives the same bytes, and then reads
-// the same items (GAP-47 §5.3, the U32c rule without three passes over the arg).
+// the same items (the rule without three passes over the arg).
 func FuzzManyArgWalkerMatchesMarshalRoundTrip(f *testing.F) {
 	shapes := []verbShape{shapeElements, shapeHeapElements, shapeKeyedElements}
 	elements := manyElements(f, 3)

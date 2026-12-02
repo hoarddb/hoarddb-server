@@ -23,7 +23,7 @@ const (
 	PurposeStoreKey = 0x03
 	PurposeWALEntry = 0x04
 	// PurposeSegmentEntry is reserved: never reuse it; its artifact was removed
-	// by the shared storage layout (GAP-31). The byte stays named because it is
+	// by the shared storage layout. The byte stays named because it is
 	// part of a versioned envelope: a freed byte gets reused, and a reader of
 	// the old artifact, if one survives anywhere, then misreads the new one.
 	PurposeSegmentEntry = 0x05
@@ -31,7 +31,7 @@ const (
 	// live; only 0x05 and 0x07 are reserved.
 	PurposeBlobChunk = 0x06
 	// PurposeBlobIndex is reserved: never reuse it; its artifact (the blob
-	// index file) was removed by the shared storage layout (GAP-31). See
+	// index file) was removed by the shared storage layout. See
 	// PurposeSegmentEntry for why the name stays.
 	PurposeBlobIndex     = 0x07
 	PurposeEpochRegistry = 0x08

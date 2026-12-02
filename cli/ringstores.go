@@ -9,7 +9,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // ringStoreCall is one store verb on one document's own store field.
@@ -18,7 +18,7 @@ type ringStoreCall struct {
 	database string
 	name     string
 	id       string
-	field    ringclient.FieldInfo
+	field    ring.FieldInfo
 	verb     string
 	values   []Value
 }
@@ -174,7 +174,7 @@ func ringUnwiredStoreVerb(c ringStoreCall) *RingError {
 }
 
 // ringStoreVerbLines checks the outcome and renders the "now holds" line.
-func (s *RingSession) afterStoreWrite(ctx context.Context, c ringStoreCall, result ringclient.WriteResult, past string) (RingOutput, error) {
+func (s *RingSession) afterStoreWrite(ctx context.Context, c ringStoreCall, result ring.WriteResult, past string) (RingOutput, error) {
 	note, err := ringWritten(result, c.database, c.name, c.id)
 	if err != nil {
 		return RingOutput{}, err
@@ -384,13 +384,13 @@ func (s *RingSession) take(ctx context.Context, c ringStoreCall) (RingOutput, er
 }
 
 func (s *RingSession) ringElementLines(elements []bson.Raw) ([]string, error) {
-	return s.ringPageLines(ringclient.ElementPage{Elements: elements})
+	return s.ringPageLines(ring.ElementPage{Elements: elements})
 }
 
 // ringPageLines renders the elements of a page, each after its key when it has one, as v1.0
 // printed a keyed store: the key, two spaces, the element. A heapStore's element follows its
 // entry id and its priority, so a person can take or read it by id.
-func (s *RingSession) ringPageLines(page ringclient.ElementPage) ([]string, error) {
+func (s *RingSession) ringPageLines(page ring.ElementPage) ([]string, error) {
 	lines := make([]string, 0, len(page.Elements))
 	for i, element := range page.Elements {
 		line, err := s.ringJSON(element)
@@ -443,7 +443,7 @@ func (s *RingSession) listStore(ctx context.Context, c ringStoreCall) (RingOutpu
 	var limit int
 	var after []byte
 	hasLimit := false
-	var expand *ringclient.ExpandRequest
+	var expand *ring.ExpandRequest
 	local := false
 	if len(c.values) == 1 {
 		doc, err := c.document(0, args)
@@ -492,7 +492,7 @@ func (s *RingSession) listStore(ctx context.Context, c ringStoreCall) (RingOutpu
 			}
 		}
 	}
-	var page ringclient.ElementPage
+	var page ring.ElementPage
 	var err error
 	if expand != nil || local {
 		reader, ok := c.bucket.(ringExpandReader)
@@ -649,10 +649,10 @@ func ringCountArg(v Value) int64 {
 
 // ringExpandedPageLines prints a store page whose elements were expanded: each element, then the
 // document its key names, or that it was not found.
-func (s *RingSession) ringExpandedPageLines(page ringclient.ElementPage) ([]string, error) {
+func (s *RingSession) ringExpandedPageLines(page ring.ElementPage) ([]string, error) {
 	var lines []string
 	for i := range page.Elements {
-		single := ringclient.ElementPage{Elements: page.Elements[i : i+1]}
+		single := ring.ElementPage{Elements: page.Elements[i : i+1]}
 		if len(page.Keys) == len(page.Elements) {
 			single.Keys = page.Keys[i : i+1]
 		}

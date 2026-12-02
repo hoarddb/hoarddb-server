@@ -19,7 +19,7 @@ const (
 )
 
 // leftOutPlaceCap is how many places one entry names; the rest are counted in where_more, so
-// the list is O(kinds x 100) whatever the bucket count (rule 11).
+// the list is O(kinds x 100) whatever the bucket count.
 const leftOutPlaceCap = 100
 
 // leftOutDeadLinkLimit is how many dead links the file names: about 40 bytes each, so a

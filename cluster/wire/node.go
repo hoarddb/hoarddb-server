@@ -55,7 +55,7 @@ type NodeConfig struct {
 	// or bucket and must not block.
 	DrainObserved func(waited time.Duration)
 	// StoreManyObserved, when set, is called once per push many or put many this node applies as
-	// owner, with the verb and its element count; the server counts them (GAP-47 §11). A deduped
+	// owner, with the verb and its element count; the server counts them. A deduped
 	// retry and a refusal are not counted. It names no document or bucket and must not block.
 	StoreManyObserved func(verb byte, elements int)
 	// ReplWindow is replication.repl_window: the frames a copy may hold unacknowledged
@@ -488,7 +488,7 @@ func (n *Node) openLog() error {
 // log, from the log-borne ones. A single node is never seeded and nothing truncates its log, so it
 // rebuilds the store by the boot replay when its Raft state is there and its log begins at sequence
 // 1, and is refused when it does not, or when its log is missing or empty while its Raft holds a
-// database (owner ruling 2026-11-19). It runs only when the store is
+// database. It runs only when the store is
 // empty: O(1) per start.
 func (n *Node) refuseEmptyStoreAfterEarlierLife() error {
 	raftState, err := cluster.RaftStateOnDisk(n.cfg.Dir)
@@ -928,7 +928,8 @@ func (n *Node) handoffApplied(committed uint64) bool {
 }
 
 // nodeSender is the Sender every write of the node goes through: it makes the pair
-// orderable, writes, and recovers the pair when the apply failed after the append.
+// orderable, writes, parks a write that meets a barrier or restart hold until the hold ends, and
+// recovers the pair when the apply failed after the append.
 type nodeSender struct{ node *Node }
 
 // Write implements Sender.
@@ -939,6 +940,56 @@ func (s nodeSender) Write(ctx context.Context, req WriteRequest) (WriteAnswer, e
 	if size := opPayloadBytes(req.Op); size > maxDocumentBytes {
 		return WriteAnswer{}, writeTooLarge(size)
 	}
+	n := s.node
+	answer, err := s.writeHere(ctx, req)
+	if err != nil || !answer.Held || n.handoff == nil {
+		return answer, err
+	}
+	// A write that meets an open hold waits in it (BUG-0988): answered Held, a create bucket's
+	// fresh pair or a client's first touch after a restart was refused although the hold ends by
+	// itself. One budget covers every wait of this call: the caller's deadline, or
+	// defaultHeldWriteBudget when it set none.
+	deadline := time.Now().Add(defaultHeldWriteBudget)
+	if req.Deadline > 0 {
+		deadline = time.Now().Add(req.Deadline)
+	}
+	if ctxDeadline, bounded := ctx.Deadline(); bounded && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+	for answer.Held {
+		release, parked, err := n.handoff.HoldWrite(ctx, HeldRequest{
+			Slot: req.Slot, DB: req.DBID, RequestID: req.RequestID, Deadline: max(time.Until(deadline), time.Nanosecond),
+		})
+		if err != nil {
+			return WriteAnswer{}, fmt.Errorf("holding the write to slot %d of database %d: %w", req.Slot, req.DBID, err)
+		}
+		if !parked {
+			// No hold the Handoff could end is open (a replay, a lagging epoch, or the parked-write
+			// bound): the Held answer and its cause stand, and the caller refuses with them.
+			return answer, nil
+		}
+		if req.Deadline > 0 {
+			req.Deadline = max(time.Until(deadline), time.Nanosecond)
+		}
+		if !release.Local {
+			// The request id is unchanged, so the owner dedupes a resend of this write.
+			if n.writes == nil {
+				return answer, nil
+			}
+			return n.forwardWrite(ctx, req)
+		}
+		// Re-entered from the top: the gates decide again, so the write is ordered only once the
+		// barrier's flags are clear, and a dedupe entry a resend left answers it instead.
+		if answer, err = s.writeHere(ctx, req); err != nil {
+			return answer, err
+		}
+	}
+	return answer, nil
+}
+
+// writeHere is one pass of a write through this node's write path: Held when the pair is held,
+// with its cause.
+func (s nodeSender) writeHere(ctx context.Context, req WriteRequest) (WriteAnswer, error) {
 	n := s.node
 	n.own.Acquire(req.Slot, req.DBID)
 	answer, err := n.writer.Write(ctx, req)

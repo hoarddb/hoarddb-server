@@ -596,7 +596,7 @@ func (r *streamReplay) ship(upTo uint64, generation uint64) (bool, error) {
 	}
 	p.noteOwed()
 	// Checked before anything is sent, so a plaintext peer is refused the
-	// first frame and every one after it (D3).
+	// first frame and every one after it.
 	if refusal := p.c.refuseReplayToPlaintextPeer(p.node, len(addressed)); refusal != nil {
 		return false, fmt.Errorf("%d logged entries are held back from %s: %w", len(addressed), p.node.ID, refusal)
 	}
@@ -946,7 +946,7 @@ func (c *Cluster) replayableEntries(entries []storage.WALEntry, p *peer) ([]Repl
 			continue
 		}
 		// The peer refused the create of an incarnation this node has since
-		// dropped: nothing of that incarnation is its (owner ruling 53).
+		// dropped: nothing of that incarnation is its.
 		if p.skipsRefusedIncarnation(e) {
 			continue
 		}

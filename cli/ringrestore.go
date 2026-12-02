@@ -64,7 +64,7 @@ type ringRestoreFlags struct {
 }
 
 // restoreUsageError is a flag, an argument or a file problem the restore refused before it
-// contacted the server: exit 1, and the text names the fix (AGENTS.md rule 3).
+// contacted the server: exit 1, and the text names the fix.
 type restoreUsageError struct{ Message string }
 
 func (e *restoreUsageError) Error() string { return terminalSafeText(e.Message) }

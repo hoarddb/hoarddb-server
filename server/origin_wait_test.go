@@ -9,7 +9,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Spec §20.8.6, as the owner ruled on 2026-10-09: a copy behind its owner's
+// Spec §20.8.6: a copy behind its owner's
 // base waits for the old owner's stream while that stream keeps bringing it
 // forward. It is copied afresh after one write-concern timeout with no
 // progress, or at ten write-concern timeouts from its first wait, whichever

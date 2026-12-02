@@ -455,7 +455,7 @@ func TestTwoWritersOnOneIdAreNotARegression(t *testing.T) {
 
 // TestAnAnswerOlderThanWhatTheClientAlreadyHadIsARegression: the spec's handoff promise is "no
 // stale read" (write-path-and-replication, HANDOFF_READY: "B is current (no missed write) and A
-// has stopped ordering and answering (no stale read)"; conventions rule 35). So after a served
+// has stopped ordering and answering (no stale read)"). So after a served
 // read, NOT_FOUND is a regression; and a client that holds an applied (majority) ack for its own
 // seq must not read an older seq of its own writes. An applied_degraded ack promises less.
 func TestAnAnswerOlderThanWhatTheClientAlreadyHadIsARegression(t *testing.T) {

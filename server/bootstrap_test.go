@@ -59,7 +59,7 @@ func TestBootstrapNeverOverwritesStoredRecord(t *testing.T) {
 	}
 
 	// Restart: the file is loaded, and a stale env password must not replace
-	// the stored credential (spec 7.1 rule 2).
+	// the stored credential.
 	second := newPersistentManager(t, dir)
 	if _, _, err := second.LoadUsers(UsersFilePath(dir), nil, nil); err != nil {
 		t.Fatalf("LoadUsers: %v", err)

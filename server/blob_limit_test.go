@@ -15,7 +15,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// GAP-35: a blob has an explicit size cap, enforced where a client's write
+// A blob has an explicit size cap, enforced where a client's write
 // enters the node and nowhere a replica or a replay applies it.
 
 const blobLimitPointerAdvice = `For larger files, keep the file on your own storage and store a pointer document — see "Large file stores" in the docs.`

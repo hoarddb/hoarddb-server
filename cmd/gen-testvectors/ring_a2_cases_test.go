@@ -22,7 +22,7 @@ func ringRequestOf(t *testing.T, name string) []byte {
 	return nil
 }
 
-// TestMembershipRowsCarryTheKeyID: the Go driver's JoinWithKey and ReplaceNodeWithKey (cut-over gap A7) are held to a
+// TestMembershipRowsCarryTheKeyID: the Go driver's JoinWithKey and ReplaceNodeWithKey are held to a
 // join with key_id and a replace with accept_loss and key_id, which next's other membership rows do not carry.
 func TestMembershipRowsCarryTheKeyID(t *testing.T) {
 	join, err := wire.DecodeRingAdmin(ringRequestOf(t, "ring admin: join with a key id"))
@@ -42,7 +42,7 @@ func TestMembershipRowsCarryTheKeyID(t *testing.T) {
 	}
 }
 
-// TestHeapPushRowCarriesPriorityEntryAndElement: the Go driver's PushHeap (cut-over gap A8) is held to a store verb
+// TestHeapPushRowCarriesPriorityEntryAndElement: the Go driver's PushHeap is held to a store verb
 // push on a heapStore field whose arg is {p, e, v}.
 func TestHeapPushRowCarriesPriorityEntryAndElement(t *testing.T) {
 	request, err := wire.DecodeRingKeyed(ringRequestOf(t, "ring store: push to a heapStore"))

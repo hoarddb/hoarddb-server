@@ -16,7 +16,8 @@ import (
 
 // ErrApplyFailed marks an apply the store itself did not carry out — a read of
 // the state or the range failed, or a batch operation or its commit did. It is
-// carried and recorded (spec §4.4 rule 5). A refusal by the operation's own
+// carried and recorded (spec §4.4), so a failure is never mistaken for a
+// refusal. A refusal by the operation's own
 // logic never carries it.
 var ErrApplyFailed = errors.New("the store failed to apply the write")
 
@@ -381,12 +382,12 @@ func (req ApplyRequest) judgeLineage(st BucketState) error {
 	return skipped
 }
 
-// consume makes a refusal the entry's answer for good (spec §4.4 rule 5): a
+// consume makes a refusal the entry's answer for good (spec §4.4): a
 // state-only batch moves the mark to its sequence, so replay skips the entry
 // rather than answer it again against a later state or along a path that
 // writes a different batch (replay stamps no read-repair version,
-// so a batch the live apply found too many entries fits at replay). Rule 5
-// prune (b) is the same batch for a recorded entry replay finds refused. A
+// so a batch the live apply found too many entries fits at replay). The same
+// batch is recorded for a recorded entry replay finds refused. A
 // refusal that replay meets above the mark is left there, as is a replica's
 // batch-too-large for an entry its owner committed (OwnerCommitted): neither
 // is known to be the answer, and a resized member applies the

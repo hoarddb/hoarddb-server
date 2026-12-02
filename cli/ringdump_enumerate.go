@@ -46,7 +46,7 @@ const (
 const ringDumpBucketDroppedBeforeReadFormat = "Bucket %s was dropped before the dump could read it, so it is not in this file.\n"
 
 // ringDumpBucketNotFoundFormat is the refusal of --bucket for a bucket the ring does not
-// hold. It names the statement that lists what exists (AGENTS.md rule 3).
+// hold. It names the statement that lists what exists.
 const ringDumpBucketNotFoundFormat = `Bucket %q not found in database %q. Run 'show buckets in %s' to list what exists.`
 
 // errBucketLeftDuringTheDump ends one bucket's reading when the ring says the bucket is

@@ -9,9 +9,17 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 )
 
-// restartHoldFast is far below the 2.1 s stop bound at the defaults: a pair served inside it
-// was not held by it.
+// restartHoldFast is a bound for work inside one boot: it is measured from the first write and
+// read of a fresh cluster, with no kill or restart inside the span, so a held first touch (the
+// 2.1 s stop bound at the defaults) cannot fit under it.
 const restartHoldFast = 1500 * time.Millisecond
+
+// restartServedFast is the bound for the answer of a restarted node, measured from the moment
+// c.Restart returns: the kill, the process start and the log replay are not counted. Its test
+// widens step_down_ms to 6000, so a pair held anyway answers 6.1 s after boot (6000 +
+// heartbeat_ms 100), seconds past this bound in both builds; the margin also absorbs a start
+// under -race, which can take most of a second on its own.
+const restartServedFast = 3 * time.Second
 
 // TestAFreshClusterServesItsFirstWriteWithoutAHold guards BUG-0743's fix against
 // over-reach: a first boot is not a restart, so its first write and read are not held for
@@ -41,7 +49,9 @@ func TestAFreshClusterServesItsFirstWriteWithoutAHold(t *testing.T) {
 }
 
 // TestASingleNodeRestartServesWithoutTheBound: one member has no other owner, so a restart
-// waits for no stop bound (it still takes one catch-up step).
+// waits for no stop bound (it still takes one catch-up step). The clock starts once the restart
+// returns, and step_down_ms is widened so a hold would answer in seconds rather than in the
+// milliseconds a restart under -race can swallow.
 func TestASingleNodeRestartServesWithoutTheBound(t *testing.T) {
 	c := harness.NewCluster(t, 1, harness.Options{})
 	node := c.IDs()[0]
@@ -54,14 +64,19 @@ func TestASingleNodeRestartServesWithoutTheBound(t *testing.T) {
 		t.Fatalf("creating the bucket: %v", err)
 	}
 	proofInsert(t, c, node, "solo-1", "kept")
-	began := time.Now()
+	// Widened after the insert, so the write cannot be refused by the lease starting over under
+	// the new value: a pair held anyway waits 6.1 s from boot, far past restartServedFast.
+	if err := c.Node(node).SetSetting(proofCtx(t), "step_down_ms", 6000); err != nil {
+		t.Fatalf("widening step_down_ms: %v", err)
+	}
 	c.Kill(node)
 	c.Restart(node)
+	began := time.Now()
 	for {
 		_, err := c.Node(node).Get(proofCtx(t), proofDB, proofBucket, "solo-1")
 		// A held read parks until the pair opens, so the answer's time is the test.
-		if took := time.Since(began); took > restartHoldFast {
-			t.Fatalf("a restarted single node served its document only after %s (err %v): it waited for a stop bound nobody can owe", took, err)
+		if took := time.Since(began); took > restartServedFast {
+			t.Fatalf("a restarted single node served its document only %s after its restart returned (err %v): it waited for a stop bound nobody can owe", took, err)
 		}
 		if err == nil {
 			return
