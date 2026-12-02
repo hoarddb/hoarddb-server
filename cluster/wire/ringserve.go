@@ -286,7 +286,10 @@ func (s *ringServer) execute(ctx context.Context, ref bucketRef, requestID [16]b
 	if err != nil {
 		return RingReply{}, err
 	}
-	if reply.WriteOutcome != "" {
+	if reply.WriteOutcome != "" && reply.ServedBy == "" {
+		// A forwarded write's reply already names the owner that ordered it; this node ordered
+		// the rest (BUG-1001: stamping every reply named the entry node as the holder of a
+		// write it never held).
 		reply.ServedBy = s.node.cfg.NodeID
 	}
 	epoch, stateSeq := int64(s.node.topology.Committed()), s.node.topology.seq.Load()
@@ -623,7 +626,7 @@ func ringWriteReply(answer WriteAnswer, err error) (RingReply, error) {
 	if outcome == "" {
 		outcome = outcomeApplied
 	}
-	return RingReply{WriteOutcome: outcome, CopiesConfirmed: &copies, Position: &answer.Pos, Deduped: answer.Deduped}, nil
+	return RingReply{WriteOutcome: outcome, CopiesConfirmed: &copies, Position: &answer.Pos, Deduped: answer.Deduped, ServedBy: answer.ServedBy}, nil
 }
 
 func (s *ringServer) writeDocument(ctx context.Context, ref bucketRef, op cluster.Op, sent cluster.Op, opts writeOptions) (RingReply, error) {
@@ -654,7 +657,7 @@ func (s *ringServer) writeDocument(ctx context.Context, ref bucketRef, op cluste
 		return RingReply{}, fmt.Errorf("inserting into %s.%s: %w", ref.db, ref.name, ErrNoPeers)
 	}
 	// The owner's outcome, as every other class sends it: a degraded or unvouched insert is not "applied" (BUG-0919).
-	reply, err := ringWriteReply(WriteAnswer{Outcome: inserted.Outcome, CopiesConfirmed: inserted.CopiesConfirmed, Pos: inserted.Pos, Deduped: inserted.Deduped}, nil)
+	reply, err := ringWriteReply(WriteAnswer{Outcome: inserted.Outcome, CopiesConfirmed: inserted.CopiesConfirmed, Pos: inserted.Pos, Deduped: inserted.Deduped, ServedBy: inserted.ServedBy}, nil)
 	reply.ID = id
 	return reply, err
 }
@@ -892,7 +895,7 @@ func ringGuardedReply(ref bucketRef, sent cluster.Op, answer WriteAnswer, err er
 		if entry, ok := entryByID(ref.table, answer.GuardField); ok {
 			field = entry.Name
 		}
-		return RingReply{WriteOutcome: outcomeNotApplied, Reason: reasonGuard, GuardField: field, Document: document}, nil
+		return RingReply{WriteOutcome: outcomeNotApplied, Reason: reasonGuard, GuardField: field, Document: document, ServedBy: answer.ServedBy}, nil
 	}
 	reply, err := ringWriteReply(answer, nil)
 	if err != nil || sent.Return == cluster.ReturnNone {

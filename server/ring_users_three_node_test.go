@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
+
 	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
 )
 
 // The cluster's users across three real members (ring user store step M2b.3, spec 11 M2b list):
@@ -24,9 +26,14 @@ import (
 
 var threeNodeIDs = []string{"node-a", "node-b", "node-c"}
 
+// driverDefaultRequestTimeout is the hoarddb-go driver's default request deadline, the one a
+// client that leaves ring.Options.RequestTimeout at zero gets (its documentation: 30 seconds). The
+// driver does not export it; a change of the driver's default is not seen here until this follows.
+const driverDefaultRequestTimeout = 30 * time.Second
+
 // threeMembers starts node-a with the root password, joins node-b and node-c as voting data
 // members and returns the host and root's session on node-a.
-func threeMembers(t *testing.T, budget time.Duration) (*trio, *ringclient.Client) {
+func threeMembers(t *testing.T, budget time.Duration) (*trio, *ring.Client) {
 	t.Helper()
 	tr := newTrio(t, threeNodeIDs, nil)
 	tr.budget = budget
@@ -39,7 +46,7 @@ func threeMembers(t *testing.T, budget time.Duration) (*trio, *ringclient.Client
 
 // createUser creates name through client with the drop fence it reads first, and returns the
 // state_seq every member must install before name logs in there.
-func createUser(t *testing.T, client *ringclient.Client, name, password string, roles []ringclient.UserGrant) int64 {
+func createUser(t *testing.T, client *ring.Client, name, password string, roles []ring.UserGrant) int64 {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -85,7 +92,7 @@ func (tr *trio) awaitVoters(timeout time.Duration, ids ...string) {
 	}
 }
 
-var everyDatabaseRoot = []ringclient.UserGrant{{Role: "root", DB: "*"}}
+var everyDatabaseRoot = []ring.UserGrant{{Role: "root", DB: "*"}}
 
 // TestAWitnessRefusesAuthWithTheWitnessText (B6): a witness answers every password login with its
 // own text, before checking anything, so no session (and no statement) ever runs through it.
@@ -197,7 +204,7 @@ func TestAJoinerReceivesTheUsersFromASnapshot(t *testing.T) {
 	createUser(t, root, "ada", "ada-password-12", nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	grant := ringclient.UserGrant{Role: "reader", DB: "app"}
+	grant := ring.UserGrant{Role: "reader", DB: "app"}
 	for range 40 {
 		if _, err := root.GrantRole(ctx, "ada", grant, nil); err != nil {
 			t.Fatal(err)
@@ -235,8 +242,8 @@ func TestConcurrentCreatesOfOneNameOnTwoNodesCommitOne(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
-	created := make([]ringclient.UserResult, 2)
-	for i, client := range []*ringclient.Client{rootA, rootB} {
+	created := make([]ring.UserResult, 2)
+	for i, client := range []*ring.Client{rootA, rootB} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -251,8 +258,8 @@ func TestConcurrentCreatesOfOneNameOnTwoNodesCommitOne(t *testing.T) {
 	if errs[0] != nil {
 		winner = 1
 	}
-	var refused *ringclient.Error
-	if !errors.As(errs[1-winner], &refused) || refused.Code != cluster.CodeUserExists {
+	var refused *ring.Error
+	if !errors.As(errs[1-winner], &refused) || refused.Code != ringwire.CodeUserExists {
 		t.Fatalf("the losing create answered %v, want a USER_EXISTS", errs[1-winner])
 	}
 	// The watermark is the winner's own answer. A create answers once the node that served it has
@@ -268,7 +275,7 @@ func TestConcurrentCreatesOfOneNameOnTwoNodesCommitOne(t *testing.T) {
 }
 
 // sessionEnds waits until client's session is refused or closed.
-func sessionEnds(t *testing.T, client *ringclient.Client, where string) {
+func sessionEnds(t *testing.T, client *ring.Client, where string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -290,7 +297,7 @@ func sessionEnds(t *testing.T, client *ringclient.Client, where string) {
 func TestDroppingAUserEndsItsSessionsOnEveryNode(t *testing.T) {
 	tr, root := threeMembers(t, 0)
 	tr.installedEverywhere(createUser(t, root, "ada", "ada-password-12", everyDatabaseRoot), threeNodeIDs...)
-	sessions := map[string]*ringclient.Client{}
+	sessions := map[string]*ring.Client{}
 	for _, id := range threeNodeIDs {
 		sessions[id] = tr.login(id, "ada", "ada-password-12", 10*time.Second)
 	}
@@ -309,7 +316,7 @@ func TestDroppingAUserEndsItsSessionsOnEveryNode(t *testing.T) {
 func TestANewPasswordEndsTheOldSessionsOnEveryNode(t *testing.T) {
 	tr, root := threeMembers(t, 0)
 	tr.installedEverywhere(createUser(t, root, "ada", "ada-password-12", everyDatabaseRoot), threeNodeIDs...)
-	sessions := map[string]*ringclient.Client{}
+	sessions := map[string]*ring.Client{}
 	for _, id := range threeNodeIDs {
 		sessions[id] = tr.login(id, "ada", "ada-password-12", 10*time.Second)
 	}
@@ -317,7 +324,7 @@ func TestANewPasswordEndsTheOldSessionsOnEveryNode(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	password := "ada-password-34"
-	changed, err := rootB.AlterUser(ctx, "ada", ringclient.UserChange{Password: &password})
+	changed, err := rootB.AlterUser(ctx, "ada", ring.UserChange{Password: &password})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +362,7 @@ func TestALoginWithoutAQuorumIsServedFromTheLocalTable(t *testing.T) {
 func TestAUserChangeWithoutAQuorumAnswersTheServersTextThroughADefaultClient(t *testing.T) {
 	tr, root := threeMembers(t, 2*time.Second)
 	tr.stop("node-b", "node-c")
-	ctx, cancel := context.WithTimeout(context.Background(), ringclient.DefaultRequestTimeout+10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), driverDefaultRequestTimeout+10*time.Second)
 	defer cancel()
 	began := time.Now()
 	_, err := root.CreateUser(ctx, "ada", "ada-password-12", nil, tr.qs("node-a").ringNode.Users().DropSeq)
@@ -371,5 +378,60 @@ func TestAUserChangeWithoutAQuorumAnswersTheServersTextThroughADefaultClient(t *
 	}
 	if took > 15*time.Second {
 		t.Fatalf("the answer took %v; the 2 s budget should end it in seconds", took)
+	}
+}
+
+// rowOf is name's row in the user table id has applied.
+func (tr *trio) rowOf(id, name string) cluster.UserRow {
+	tr.t.Helper()
+	for _, row := range tr.qs(id).ringNode.Users().Users {
+		if row.Name == name {
+			return row
+		}
+	}
+	tr.t.Fatalf("%s holds no row for %s", id, name)
+	return cluster.UserRow{}
+}
+
+// TestAUserCreatedThroughTheDriverStoresTheDefaultWorkFactor: the credential
+// the hoarddb-go driver derives is what every member stores. ada and bob are created with one
+// password through node-a and ada is given a new one through node-b; on every member each row holds
+// the server's default Argon2id work factor, the two salts differ (the salt is drawn per
+// credential, so the stored hash is not a function of the password alone), and both log in on
+// every data member. The server accepts a lower lane count or a factor up to twice the default
+// without a word, so only this read of the rows sees such a drift.
+func TestAUserCreatedThroughTheDriverStoresTheDefaultWorkFactor(t *testing.T) {
+	tr, rootA := threeMembers(t, 0)
+	const shared = "one-password-for-two"
+	createUser(t, rootA, "ada", shared, nil)
+	tr.installedEverywhere(createUser(t, rootA, "bob", shared, nil), threeNodeIDs...)
+	firstSalt := tr.rowOf("node-a", "ada").Salt
+	rootB := tr.login("node-b", "root", rootTestPassword, 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	renewed := "a-new-password-for-ada"
+	changed, err := rootB.AlterUser(ctx, "ada", ring.UserChange{Password: &renewed})
+	if err != nil {
+		t.Fatalf("re-password ada through node-b: %v", err)
+	}
+	tr.installedEverywhere(changed.Revision, threeNodeIDs...)
+	defaults := DefaultArgon2Params()
+	for _, id := range threeNodeIDs {
+		ada, bob := tr.rowOf(id, "ada"), tr.rowOf(id, "bob")
+		for _, row := range []cluster.UserRow{ada, bob} {
+			if row.Algo != cluster.UserAlgo || row.Memory != int64(defaults.Memory) || row.Iterations != int64(defaults.Iterations) ||
+				row.Parallelism != int32(defaults.Parallelism) || len(row.Salt) != defaults.SaltLen {
+				t.Errorf("%s stores %s as %s, %d KiB, %d passes, %d lanes, a %d-byte salt; the server's default is %s, %d KiB, %d passes, %d lanes, %d bytes",
+					id, row.Name, row.Algo, row.Memory, row.Iterations, row.Parallelism, len(row.Salt),
+					cluster.UserAlgo, defaults.Memory, defaults.Iterations, defaults.Parallelism, defaults.SaltLen)
+			}
+		}
+		if slices.Equal(ada.Salt, bob.Salt) || slices.Equal(firstSalt, bob.Salt) || slices.Equal(firstSalt, ada.Salt) {
+			t.Errorf("%s holds a salt twice: two credentials of one password, or a new password, reused a salt", id)
+		}
+	}
+	for _, id := range threeNodeIDs {
+		tr.login(id, "ada", renewed, 10*time.Second)
+		tr.login(id, "bob", shared, 10*time.Second)
 	}
 }

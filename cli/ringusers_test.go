@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // u80UserStatements are the user and role statements, spelled as the help spells them.
@@ -53,7 +53,7 @@ func u80Session() (*RingSession, *u52Fake) {
 func u80WithAda(fake *u52Fake) {
 	users := fake.userStore()
 	users.revision++
-	users.accounts["ada"] = ringclient.UserInfo{Name: "ada", Roles: []ringclient.UserGrant{{Role: "reader", DB: "app"}}, Enabled: true, Revision: users.revision}
+	users.accounts["ada"] = ring.UserInfo{Name: "ada", Roles: []ring.UserGrant{{Role: "reader", DB: "app"}}, Enabled: true, Revision: users.revision}
 }
 
 func u80Changes(fake *u52Fake) []string {
@@ -90,10 +90,10 @@ func TestU80UserStatementsRefuseWhatV1Refuses(t *testing.T) {
 // TestRingUserStatementsRunOnTheRingConnection: every user statement is one or two ring user
 // calls on the session's own connection, with the arguments the statement names.
 func TestRingUserStatementsRunOnTheRingConnection(t *testing.T) {
-	grants := func(pairs ...string) *[]ringclient.UserGrant {
-		out := []ringclient.UserGrant{}
+	grants := func(pairs ...string) *[]ring.UserGrant {
+		out := []ring.UserGrant{}
 		for i := 0; i < len(pairs); i += 2 {
-			out = append(out, ringclient.UserGrant{Role: pairs[i], DB: pairs[i+1]})
+			out = append(out, ring.UserGrant{Role: pairs[i], DB: pairs[i+1]})
 		}
 		return &out
 	}
@@ -111,9 +111,9 @@ func TestRingUserStatementsRunOnTheRingConnection(t *testing.T) {
 		{"alter user ada roles [writer@app, reader@logs]", []string{"DescribeUser"}, u52UserCall{method: "AlterUser", name: "ada", roles: grants("writer", "app", "reader", "logs")}},
 		{"alter user ada roles []", []string{"DescribeUser"}, u52UserCall{method: "AlterUser", name: "ada", roles: grants()}},
 		{"drop user ada", nil, u52UserCall{method: "DropUser", name: "ada"}},
-		{"grant role db-manager@app to ada", nil, u52UserCall{method: "GrantRole", name: "ada", grant: ringclient.UserGrant{Role: "db-manager", DB: "app"}}},
-		{"grant role reader to ada", nil, u52UserCall{method: "GrantRole", name: "ada", grant: ringclient.UserGrant{Role: "reader", DB: "*"}}},
-		{"revoke role writer@app from ada", nil, u52UserCall{method: "RevokeRole", name: "ada", grant: ringclient.UserGrant{Role: "writer", DB: "app"}}},
+		{"grant role db-manager@app to ada", nil, u52UserCall{method: "GrantRole", name: "ada", grant: ring.UserGrant{Role: "db-manager", DB: "app"}}},
+		{"grant role reader to ada", nil, u52UserCall{method: "GrantRole", name: "ada", grant: ring.UserGrant{Role: "reader", DB: "*"}}},
+		{"revoke role writer@app from ada", nil, u52UserCall{method: "RevokeRole", name: "ada", grant: ring.UserGrant{Role: "writer", DB: "app"}}},
 	}
 	for _, c := range cases {
 		session, fake := u80Session()
@@ -193,7 +193,7 @@ func TestRingCreateUserReadsTheDropFenceAndSendsIt(t *testing.T) {
 // create is the server's CONFLICT, passed through with its exit status, and nothing is created.
 func TestRingCreateUserAfterADropIsRefusedWithTheServersText(t *testing.T) {
 	session, fake := u80Session()
-	fake.failures["CreateUser"] = &ringclient.Error{Code: cluster.CodeConflict, Message: `create user "bob" was not applied: a user was dropped since the users were read`}
+	fake.failures["CreateUser"] = &ring.Error{Code: ringwire.CodeConflict, Message: `create user "bob" was not applied: a user was dropped since the users were read`}
 	_, err := session.Execute(context.Background(), "create user bob")
 	var failed *RingError
 	if !errors.As(err, &failed) || failed.Code != "CONFLICT" || failed.Exit != ExitUnavailable || !strings.Contains(failed.Message, "dropped since") {
@@ -219,7 +219,7 @@ func TestRingAlterUserReadsTheRevisionFirst(t *testing.T) {
 }
 
 // TestRingAlterUserPasswordDerivesLocally: the new password goes to the client's derivation
-// (ringclient.AlterUser), which sends only the credential; the statement prints no part of it.
+// (ring.AlterUser), which sends only the credential; the statement prints no part of it.
 func TestRingAlterUserPasswordDerivesLocally(t *testing.T) {
 	session, fake := u80Session()
 	u80WithAda(fake)
@@ -356,7 +356,7 @@ func TestRingAShortPasswordIsRefusedNamingTheMinimum(t *testing.T) {
 func TestRingPasswordIsNeverPrinted(t *testing.T) {
 	const secret = "never-print-this-pw"
 	for _, statement := range []string{"create user bob roles [reader@app]", "alter user ada password"} {
-		for _, failure := range []error{nil, &ringclient.Error{Code: cluster.CodeInvalidArgument, Message: "refused"}} {
+		for _, failure := range []error{nil, &ring.Error{Code: ringwire.CodeInvalidArgument, Message: "refused"}} {
 			session, fake := u52Session()
 			u80WithAda(fake)
 			if failure != nil {
@@ -427,20 +427,20 @@ func TestRingUserOutputKeepsTheShapeOfV1(t *testing.T) {
 func TestRingUserRefusalsPassTheServerTextAndExit(t *testing.T) {
 	cases := []struct {
 		statement string
-		code      cluster.Code
+		code      ringwire.Code
 		exit      int
 	}{
-		{"grant role writer@app to ada", cluster.CodePermissionDenied, ExitRefused},
-		{"drop user ada", cluster.CodeNotFound, ExitRefused},
-		{"revoke role writer@app from ada", cluster.CodeConflict, ExitUnavailable},
-		{"user describe ada", cluster.CodeNotFound, ExitRefused},
-		{"show users", cluster.CodePermissionDenied, ExitRefused},
+		{"grant role writer@app to ada", ringwire.CodePermissionDenied, ExitRefused},
+		{"drop user ada", ringwire.CodeNotFound, ExitRefused},
+		{"revoke role writer@app from ada", ringwire.CodeConflict, ExitUnavailable},
+		{"user describe ada", ringwire.CodeNotFound, ExitRefused},
+		{"show users", ringwire.CodePermissionDenied, ExitRefused},
 	}
 	method := map[string]string{"grant": "GrantRole", "drop": "DropUser", "revoke": "RevokeRole", "user": "DescribeUser", "show": "ShowUsers"}
 	for _, c := range cases {
 		session, fake := u80Session()
 		u80WithAda(fake)
-		fake.failures[method[strings.Fields(c.statement)[0]]] = &ringclient.Error{Code: c.code, Message: "the server's own text. Run 'show users'"}
+		fake.failures[method[strings.Fields(c.statement)[0]]] = &ring.Error{Code: c.code, Message: "the server's own text. Run 'show users'"}
 		_, err := session.Execute(context.Background(), c.statement)
 		var failed *RingError
 		if !errors.As(err, &failed) || failed.Exit != c.exit || failed.Message != "the server's own text. Run 'show users'" || failed.Code != c.code.String() {
@@ -538,5 +538,53 @@ func TestRingAPasswordLineTheStatementDidNotTakeIsNeverPrinted(t *testing.T) {
 	_, err := session.Execute(context.Background(), "frobnicate quoted-word")
 	if err == nil || !strings.Contains(err.Error(), "frobnicate") {
 		t.Fatalf("an ordinary parse error: %v", err)
+	}
+}
+
+// driverAdminNoAnswerText is the driver's text for a RING_ADMIN request whose answer did not come
+// before the deadline (ring/link.go, v0.1.3), the way a user change of unknown outcome ends.
+const driverAdminNoAnswerText = "ring: no answer to RING_ADMIN (request id 0a0b) before the deadline, so the server may or may not have applied it. " +
+	"To retry a write safely, pass WithRequestID(0a0b): context deadline exceeded"
+
+// TestAUserChangeOfUnknownOutcomeNamesUserDescribe: a user change whose
+// answer was lost exits 8 with advice a user can follow (user describe, or show users after a
+// drop), never the document read-back of a data write; the change was sent exactly once (L5); and
+// a data write on the same session keeps its read-back.
+func TestAUserChangeOfUnknownOutcomeNamesUserDescribe(t *testing.T) {
+	cases := []struct{ statement, method, advice string }{
+		{"create user ada", "CreateUser", "Run 'user describe ada' to see whether the change landed before running it again"},
+		{"alter user ada disable", "AlterUser", "Run 'user describe ada' to see whether the change landed before running it again"},
+		{"grant role writer@app to ada", "GrantRole", "Run 'user describe ada' to see whether the change landed before running it again"},
+		{"revoke role reader@app from ada", "RevokeRole", "Run 'user describe ada' to see whether the change landed before running it again"},
+		{"drop user ada", "DropUser", "Run 'show users' to see whether the change landed before running it again"},
+	}
+	for _, c := range cases {
+		session, fake := u80Session()
+		if c.method != "CreateUser" {
+			u80WithAda(fake)
+		}
+		fake.failures[c.method] = errors.New(driverAdminNoAnswerText)
+		_, err := session.Execute(context.Background(), c.statement)
+		var failed *RingError
+		if !errors.As(err, &failed) {
+			t.Fatalf("%s: %v, want a *RingError", c.statement, err)
+		}
+		if failed.Exit != ExitUnavailable || !strings.Contains(failed.Message, c.advice) || strings.Contains(failed.Message, "db.<bucket>") ||
+			strings.Contains(failed.Message, "WithRequestID") || !strings.Contains(failed.Message, "may or may not have applied it") {
+			t.Errorf("%s: exit %d, message %q; want exit %d and %q", c.statement, failed.Exit, failed.Message, ExitUnavailable, c.advice)
+		}
+		if sent := fake.changeCount(c.method); sent != 1 {
+			t.Errorf("%s: the fake was sent %s %d times, want exactly once", c.statement, c.method, sent)
+		}
+	}
+	session, fake := u80Session()
+	if _, err := u52Run(session, "create database app", "use app", "create bucket User { Name string }"); err != nil {
+		t.Fatal(err)
+	}
+	fake.failures["Insert"] = errors.New(driverAdminNoAnswerText)
+	_, err := session.Execute(context.Background(), `db.User.insert({_id_: "ada", Name: "Ada"})`)
+	var failed *RingError
+	if !errors.As(err, &failed) || failed.Exit != ExitUnavailable || !strings.Contains(failed.Message, unknownWriteReadBack) {
+		t.Fatalf("an insert of unknown outcome: %v (%+v), want exit %d and the document read-back", err, failed, ExitUnavailable)
 	}
 }

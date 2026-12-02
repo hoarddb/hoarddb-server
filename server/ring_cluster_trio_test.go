@@ -9,9 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hoarddb/hoarddb-go/ring"
+
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 	"github.com/hoarddb/hoarddb-server/config"
-	"github.com/hoarddb/hoarddb-server/ringclient"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -173,7 +174,7 @@ func (tr *trio) stop(ids ...string) {
 func (tr *trio) qs(id string) *Service { return tr.nodes[id].qs }
 
 // login logs user in on id, failing the test unless it works within timeout.
-func (tr *trio) login(id, user, password string, timeout time.Duration) *ringclient.Client {
+func (tr *trio) login(id, user, password string, timeout time.Duration) *ring.Client {
 	tr.t.Helper()
 	deadline := time.Now().Add(timeout)
 	for {
@@ -190,21 +191,21 @@ func (tr *trio) login(id, user, password string, timeout time.Duration) *ringcli
 }
 
 // dial is one login attempt by a default client.
-func (tr *trio) dial(id, user, password string) (*ringclient.Client, error) {
+func (tr *trio) dial(id, user, password string) (*ring.Client, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return ringclient.Dial(ctx, ringclient.Options{Addr: tr.nodes[id].driver, User: user, Password: password, Insecure: true})
+	return ring.Dial(ctx, ring.Options{Addr: tr.nodes[id].driver, User: user, Password: password, Insecure: true})
 }
 
 // join joins each id (data members) through root's session and waits until each holds the
 // cluster's password key and has installed what root's node has.
-func (tr *trio) join(root *ringclient.Client, ids ...string) {
+func (tr *trio) join(root *ring.Client, ids ...string) {
 	tr.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	for _, id := range ids {
 		node := tr.nodes[id]
-		if _, err := root.Join(ctx, id, node.listen, node.keyID, node.cfg.Cluster.Witness); err != nil {
+		if _, err := root.JoinWithKey(ctx, id, node.listen, node.keyID, node.cfg.Cluster.Witness); err != nil {
 			tr.t.Fatalf("join %s: %v", id, err)
 		}
 	}

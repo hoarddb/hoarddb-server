@@ -381,7 +381,8 @@ func (n *Node) runSeedDriver(ctx context.Context) {
 		case <-parts.wake:
 		case <-tick.C:
 		}
-		if err := n.driveSeeding(ctx); err != nil {
+		// A pass the closing node stopped is not news: the next start redoes it.
+		if err := n.driveSeeding(ctx); err != nil && ctx.Err() == nil {
 			n.cl.report(err)
 		}
 	}
@@ -394,7 +395,7 @@ func (n *Node) runSeedDriver(ctx context.Context) {
 // that pass and stays test-only); a witness holds no data and runs none. Until the first
 // pass a reseed is delayed, not wrong: the machine's world is unknown and the horizon row
 // answers nothing. The driver's context is passed into the pass, which checks it per
-// database, so a closing node stops a pass between databases.
+// slot, so a closing node stops a pass at the next slot (BUG-0998).
 func (n *Node) driveSeeding(ctx context.Context) error {
 	// First, before stateLoaded: a node that refused a committed entry holds a frozen state, and
 	// a pass against it retires the pairs of every database that state lacks, which with

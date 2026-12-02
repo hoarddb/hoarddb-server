@@ -115,12 +115,36 @@ type RingBucket interface {
 	Count(ctx context.Context, filter any) (int64, error)
 }
 
-// ringConnection adapts a *ring.Client to RingAPI. The user and role statements still run on
-// ringclient for now, over the lazily dialled users link (ringusers_api.go).
+// RingUsers is the part of a ring.Client the user and role statements use. A new password is
+// handed to CreateUser or AlterUser, which derive the credential in this process and send only
+// that.
+type RingUsers interface {
+	// CreateUser creates an account; expectDropSeq is the DropSeq of the user list read before it.
+	CreateUser(ctx context.Context, name, password string, roles []ring.UserGrant, expectDropSeq int64, options ...ring.CallOption) (ring.UserResult, error)
+	// AlterUser changes an account's password, enabled flag or whole role list.
+	AlterUser(ctx context.Context, name string, change ring.UserChange, options ...ring.CallOption) (ring.UserResult, error)
+	// DropUser removes an account.
+	DropUser(ctx context.Context, name string, expectSeq *int64, options ...ring.CallOption) (ring.UserResult, error)
+	// GrantRole adds one grant.
+	GrantRole(ctx context.Context, name string, grant ring.UserGrant, expectSeq *int64, options ...ring.CallOption) (ring.UserResult, error)
+	// RevokeRole removes one grant.
+	RevokeRole(ctx context.Context, name string, grant ring.UserGrant, expectSeq *int64, options ...ring.CallOption) (ring.UserResult, error)
+	// ShowUsers lists the accounts with the store's revision and drop fence.
+	ShowUsers(ctx context.Context) (ring.UserList, error)
+	// DescribeUser reads one account and the drop fence.
+	DescribeUser(ctx context.Context, name string) (ring.UserDescription, error)
+	// PasswordMinLength is the server's minimum new password length, as it reported at login.
+	PasswordMinLength() int
+}
+
+// ringConnection adapts a *ring.Client to RingAPI. The user and role statements run on the
+// embedded client itself, over the session's own connection pool: one login per session.
 type ringConnection struct {
 	*ring.Client
-	users *ringUsersLink
 }
+
+// The embedded client serves RingUsers with no adapter methods.
+var _ RingAPI = ringConnection{}
 
 // Bucket returns the client's bucket handle as a RingBucket.
 func (c ringConnection) Bucket(database, name string) RingBucket {
@@ -142,8 +166,7 @@ func (c ringConnection) ReplaceNode(ctx context.Context, id, addr, keyID string,
 	return c.ReplaceNodeWithKey(ctx, id, addr, keyID, acceptLoss)
 }
 
-// NewRingAPI wraps a connected driver client for a RingSession. users serves the user and role
-// statements; nil refuses them with the fix.
-func NewRingAPI(client *ring.Client, users *ringUsersLink) RingAPI {
-	return ringConnection{Client: client, users: users}
+// NewRingAPI wraps a connected driver client for a RingSession.
+func NewRingAPI(client *ring.Client) RingAPI {
+	return ringConnection{Client: client}
 }

@@ -93,6 +93,9 @@ const (
 	weightSlowDisk   = 5
 	idsPerClient     = 6
 	operationTimeout = 10 * time.Second
+	// scheduleSettle is how long the checks after a run keep re-reading, and so how long the
+	// loss set lets a write stay on its owner alone while every member is active.
+	scheduleSettle = 20 * time.Second
 )
 
 // Hold is how long a timed fault (a delay, dropped replies, a failed or slow disk) stays on,
@@ -524,11 +527,18 @@ type runner struct {
 	l *Ledger
 	s Schedule
 
+	audit *Audit
+	// watch records the members the cluster committed down during the run.
+	watch *MemberWatch
+
 	mu         sync.Mutex
+	stepsDone  int
+	lastFault  string
 	unavail    map[string]bool
 	spans      []span
 	kills      []killRecord
 	undos      []timedUndo
+	start      time.Time
 	killedNow  map[string]bool
 	stalledNow map[string]bool
 }
@@ -577,6 +587,51 @@ func (r *runner) client(i int, stop *atomic.Bool, wg *sync.WaitGroup) {
 	}
 }
 
+// stepWords says where the schedule is, for an audit failure to name: how many steps have been
+// applied and the last one, because the step a write was acknowledged in is what a bug report needs.
+func (r *runner) stepWords() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stepsDone == 0 {
+		return "before the first step"
+	}
+	return fmt.Sprintf("step %d of %d, after %s", r.stepsDone, len(r.s.Steps), r.lastFault)
+}
+
+// auditClient writes unique keys through the ring server entry until stop is set. It is a client
+// of its own, with its own stream, so adding it did not change what the ledger's clients draw.
+func (r *runner) auditClient(stop *atomic.Bool, wg *sync.WaitGroup) {
+	defer wg.Done()
+	stream := rand.New(rand.NewSource(r.s.Seed*1000 + 999))
+	for !stop.Load() {
+		pause := time.Duration(5+stream.Intn(26)) * time.Millisecond
+		via := stream.Intn(1 << 16)
+		<-time.After(pause)
+		entries := r.eligible()
+		if len(entries) == 0 {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
+		// A refusal is not an acknowledgement and is not audited; the audit counts them and
+		// reports the number, and fails when nothing at all was acknowledged.
+		_, _ = r.audit.Write(ctx, r.c, entries[via%len(entries)], r.stepWords())
+		cancel()
+	}
+}
+
+// liftDue lifts every timed fault whose hold has run out. The step loop lifts a fault between
+// two steps; a step that waits for the cluster (a restart, a heal) calls this while it waits,
+// so a timed fault never stays on longer than its hold because the step after it was slow.
+// Like the step loop it runs on the test's goroutine only.
+func (r *runner) liftDue() {
+	for len(r.undos) > 0 && time.Since(r.start) >= r.undos[0].due {
+		undo := r.undos[0]
+		r.undos = r.undos[1:]
+		r.l.Fault(undo.what)
+		undo.do()
+	}
+}
+
 func (r *runner) later(st Step, what string, do func()) {
 	r.undos = append(r.undos, timedUndo{due: st.At + r.s.Hold(), what: what, do: do})
 	sort.SliceStable(r.undos, func(a, b int) bool { return r.undos[a].due < r.undos[b].due })
@@ -585,7 +640,18 @@ func (r *runner) later(st Step, what string, do func()) {
 // apply performs one step against the cluster and records it as a fault.
 func (r *runner) apply(st Step) {
 	r.t.Helper()
-	r.l.Fault(st.String())
+	switch st.Kind {
+	case StepKill, StepStall:
+		r.l.FaultStopping(st.String(), st.Nodes[0])
+	case StepFailDisk:
+		r.l.DiskFailed(st.String(), st.Nodes[0])
+	default:
+		r.l.Fault(st.String())
+	}
+	r.mu.Lock()
+	r.stepsDone++
+	r.lastFault = st.String()
+	r.mu.Unlock()
 	r.t.Logf("apply %s", st)
 	switch st.Kind {
 	case StepKill:
@@ -598,7 +664,11 @@ func (r *runner) apply(st Step) {
 		r.c.Kill(id)
 	case StepRestart:
 		id := st.Nodes[0]
-		r.c.Restart(id)
+		// The restart waits for every running node to hold a lease. A timed fault still on can
+		// deny one of them its lease for as long as it lasts (a follower whose control replies
+		// from the leader are dropped or delayed past the quorum bound), so the wait lifts the
+		// faults whose hold runs out while it waits (BUG-0995).
+		r.c.restartWhile(id, r.liftDue)
 		r.mu.Lock()
 		delete(r.killedNow, id)
 		r.mu.Unlock()
@@ -638,7 +708,10 @@ func (r *runner) apply(st Step) {
 	case StepFailDisk:
 		id := st.Nodes[0]
 		r.c.FailDisk(id, true)
-		r.later(st, "undo fail-disk "+id, func() { r.c.FailDisk(id, false) })
+		r.later(st, "undo fail-disk "+id, func() {
+			r.c.FailDisk(id, false)
+			r.l.DiskRestored("disk of "+id+" restored", id)
+		})
 	case StepSlowDisk:
 		id := st.Nodes[0]
 		r.c.SlowDisk(id, st.D)
@@ -721,6 +794,7 @@ func (r *runner) awaitActive(after string) {
 			r.t.Errorf("finding: 30s after %s the members are %s and activating %v was refused: %v (seed %d)", after, report, down, refusal, r.s.Seed)
 			return
 		}
+		r.liftDue()
 		for _, id := range r.c.Running() {
 			if !r.c.Node(id).IsLeader() {
 				continue
@@ -761,8 +835,9 @@ func (r *runner) memberReport() (string, []string, bool) {
 // lossSet computes the declared loss set from what the clients were acknowledged and the
 // faults that were in force: the latest ack of an id is excused when it came through a node
 // on the minority side of a partition in force at the ack, or when the owner that ordered it
-// was killed afterwards with fewer than a majority of the copies confirmed. Everything else
-// must be readable.
+// was committed down afterwards with fewer than a majority of the copies confirmed and before
+// its copy could have caught up (MemberWatch.LostWithADownOwner). Everything else must be
+// readable: a kill alone excuses nothing.
 func (r *runner) lossSet(acks []Ack) map[string]string {
 	latest := map[string]Ack{}
 	for _, ack := range acks {
@@ -784,37 +859,67 @@ func (r *runner) lossSet(acks []Ack) map[string]string {
 		if _, done := lost[id]; done {
 			continue
 		}
-		if ack.RF == 0 || ack.Copies >= majority(ack.RF) {
+		if !heldByItsOwnerAlone(ack) {
 			continue
 		}
-		for _, k := range r.kills {
-			if k.node == ack.ServedBy && k.at.After(ack.At) {
-				lost[id] = fmt.Sprintf("acked by %s with %d of %d copies (%s), and %s was killed afterwards", ack.ServedBy, ack.Copies, ack.RF, ack.Outcome, k.node)
-				break
-			}
+		// The loss follows the commit, not the fault: a pair opens without a copy only once
+		// that copy is committed down. An owner the schedule killed and restarted inside
+		// failover_ms never is, so its short acks are in its log and must be served;
+		// one committed down with its process running is excused all the same (BUG-1001).
+		if reason, excused := r.watch.lostWithADownOwner(ack, r.s.Profile.StopBound(), scheduleSettle); excused {
+			lost[id] = reason
 		}
 	}
 	return lost
 }
 
+// killedNotDown lists the kills that no down commit of the same node followed before that node
+// was killed again or the run ended: restarts fast enough that the cluster never failed the
+// node over.
+func (r *runner) killedNotDown() []killRecord {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	downs := r.watch.Downs()
+	var kept []killRecord
+	for i, kill := range r.kills {
+		followed := slices.ContainsFunc(downs, func(down MemberDown) bool {
+			if down.Node != kill.node || down.At.Before(kill.at) {
+				return false
+			}
+			again := slices.IndexFunc(r.kills[i+1:], func(later killRecord) bool { return later.node == kill.node })
+			return again < 0 || down.At.Before(r.kills[i+1+again].at)
+		})
+		if !followed {
+			kept = append(kept, kill)
+		}
+	}
+	return kept
+}
+
 // Run applies the schedule to c while Clients clients write and read through l, then settles
-// the cluster and returns the ledger's six verdicts. The schedule is logged before the first
+// the cluster and returns the ledger's six verdicts and the audit's seventh. The schedule is logged before the first
 // step. The caller creates the database and the bucket the ledger names and fails the test on
 // a verdict that is not OK; a violation is a finding, never something Run repairs.
 func (s Schedule) Run(t *testing.T, c *Cluster, l *Ledger) []Verdict {
 	t.Helper()
 	t.Logf("%s\n%s", s.Header(), s)
 	r := &runner{t: t, c: c, l: l, s: s, unavail: map[string]bool{}, killedNow: map[string]bool{}, stalledNow: map[string]bool{}}
+	r.audit = NewAudit(l, AuditOptions{DB: l.opts.DB, Bucket: l.opts.Bucket, Seed: s.Seed})
+	r.watch = WatchMembers(c)
+	defer r.watch.Stop()
+	l.ExcuseLossesBy(r.watch, s.Profile.StopBound(), scheduleSettle)
 	l.Note(c, "before the first step")
 	var stop atomic.Bool
 	var wg sync.WaitGroup
+	wg.Add(1)
+	go r.auditClient(&stop, &wg)
 	for i := 0; i < s.Clients; i++ {
 		wg.Add(1)
 		go r.client(i, &stop, &wg)
 	}
-	start := time.Now()
+	r.start = time.Now()
 	sleepTo := func(at time.Duration) {
-		if wait := at - time.Since(start); wait > 0 {
+		if wait := at - time.Since(r.start); wait > 0 {
 			time.Sleep(wait)
 		}
 	}
@@ -838,9 +943,20 @@ func (s Schedule) Run(t *testing.T, c *Cluster, l *Ledger) []Verdict {
 	r.settle()
 	wg.Wait()
 	l.Note(c, "after settling")
+	r.watch.Stop()
+	if missed := r.watch.MissedEpochs(); len(missed) > 0 {
+		t.Logf("the member watch read no state of epochs %v: a member committed down and active again inside one is not in the loss set", missed)
+	}
+	for _, kill := range r.killedNotDown() {
+		t.Logf("%s was killed at %s and was back without being committed down: what it acknowledged with fewer copies than its concern is in its log and is not in the loss set", kill.node, kill.at.Format("15:04:05.000"))
+	}
 	lost := r.lossSet(l.Acks())
 	t.Logf("declared loss set: %d ids excused", len(lost))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	return l.Check(ctx, c, CheckOptions{Lost: lost, Settle: 20 * time.Second})
+	verdicts := l.Check(ctx, c, CheckOptions{Lost: lost, Settle: scheduleSettle})
+	// The audit's keys are judged by the same declared loss set as the ledger's, computed from
+	// the audit's own acknowledgements.
+	auditLost := r.lossSet(r.audit.Acks())
+	return append(verdicts, r.audit.Verify(ctx, c, scheduleSettle, auditLost))
 }

@@ -96,7 +96,7 @@ func TestU85ListShowsKeyThenElement(t *testing.T) {
 // TestU85HeapPagesShowEntryIDThenPriorityThenElement is checked on a hand-built page: no
 // client verb pushes to a heapStore yet.
 func TestU85HeapPagesShowEntryIDThenPriorityThenElement(t *testing.T) {
-	session := NewRingSession(NewRingAPI(nil, nil))
+	session := NewRingSession(NewRingAPI(nil))
 	element, err := bson.Marshal(bson.D{{Key: "job", Value: "x"}})
 	if err != nil {
 		t.Fatal(err)

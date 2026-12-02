@@ -55,6 +55,9 @@ type Faults struct {
 	// dropReplies holds the paths whose established connections lose what they read: the
 	// request is delivered and handled, the answer never arrives.
 	dropReplies map[faultPath]bool
+	// dead holds the nodes Cluster.Kill has killed and nothing has reopened: no dial from or to
+	// one is made, so a node that is still closing reaches nobody and nobody reaches it.
+	dead map[string]bool
 }
 
 type faultPath struct {
@@ -66,6 +69,7 @@ func newFaults() *Faults {
 	return &Faults{
 		blocked: map[[2]string]bool{}, oneWay: map[[2]string]bool{}, delay: map[faultPath]time.Duration{}, refuse: map[faultPath]int{},
 		conns: map[*faultConn]struct{}{}, addrs: map[string]string{}, stalled: map[string]bool{}, dropReplies: map[faultPath]bool{},
+		dead: map[string]bool{},
 	}
 }
 
@@ -111,6 +115,17 @@ func (f *Faults) BlockOneWay(from, to string, on bool) {
 	if on {
 		f.sever(func(c *faultConn) bool { return c.from == from && c.to == to })
 	}
+}
+
+// setDead marks node id killed (its dials and the dials to it are refused) or reopened.
+func (f *Faults) setDead(id string, dead bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if dead {
+		f.dead[id] = true
+		return
+	}
+	delete(f.dead, id)
 }
 
 // sever closes every live connection the filter picks.
@@ -206,11 +221,20 @@ func (f *Faults) dialer(from string, trust *peer.Trust) peer.Dialer {
 		path := faultPath{from, to, ch}
 		cut := f.blocked[pairOf(from, to)]
 		cutOneWay := f.oneWay[[2]string{from, to}]
-		refused := f.refuse[path] > 0
+		killed := ""
+		if f.dead[from] {
+			killed = from
+		} else if f.dead[to] {
+			killed = to
+		}
+		refused := killed == "" && f.refuse[path] > 0
 		if refused {
 			f.refuse[path]--
 		}
 		f.mu.Unlock()
+		if killed != "" {
+			return nil, fmt.Errorf("harness: %s cannot dial %s: %s was killed", from, to, killed)
+		}
 		if cut {
 			return nil, fmt.Errorf("harness: %s cannot reach %s (partitioned)", from, to)
 		}

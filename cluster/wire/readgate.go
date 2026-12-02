@@ -118,9 +118,9 @@ func (g *ReadGate) owner(slot uint16, rf int) (cluster.Member, bool) {
 	return g.cfg.Topology.Table().Owner(slot, rf)
 }
 
-// readBudget is the one re-admission conv §8 check 4 allows a read, spent by whichever
-// admission or confirmation needs it first. It lives as long as the read does.
-type readBudget struct{ refetched bool }
+// readBudget counts the re-admissions conv §8 check 4 allows a read (machine.MaxReAdmissions),
+// spent by whichever admission or confirmation needs them. It lives as long as the read does.
+type readBudget struct{ readmits int }
 
 // evaluation is one run of machine.Check with what the verdict needs of its inputs.
 type evaluation struct {
@@ -187,12 +187,12 @@ func (g *ReadGate) undecidedCause() string {
 // evaluate fills machine.Admission for one read and runs machine.Check on it. The
 // declaration is read first and ownership, the pair, the hold and the lease last, so
 // the decision reflects the newest state the node has at the moment it is made.
-func (g *ReadGate) evaluate(req ReadRequest, dbRow DatabaseInfo, readmitted bool) evaluation {
-	return g.evaluateAs(req, dbRow, readmitted, false)
+func (g *ReadGate) evaluate(req ReadRequest, dbRow DatabaseInfo, readmits int) evaluation {
+	return g.evaluateAs(req, dbRow, readmits, false)
 }
 
 // evaluateAs is evaluate for an owner (asCopy false) or for a ready copy answering as one.
-func (g *ReadGate) evaluateAs(req ReadRequest, dbRow DatabaseInfo, readmitted, asCopy bool) evaluation {
+func (g *ReadGate) evaluateAs(req ReadRequest, dbRow DatabaseInfo, readmits int, asCopy bool) evaluation {
 	view := g.cfg.Schema.View(req.DBID, req.BucketID)
 	table, version := machine.EffectiveTable(view.Decl, view.Published)
 	owner, held := g.owner(req.Slot, dbRow.RF)
@@ -236,7 +236,7 @@ func (g *ReadGate) evaluateAs(req ReadRequest, dbRow DatabaseInfo, readmitted, a
 		Decl:            view.Decl,
 		Seen:            view.Seen,
 		Published:       view.Published,
-		ReAdmitted:      readmitted,
+		ReAdmitted:      readmits >= machine.MaxReAdmissions,
 		PayloadBucketID: req.BucketID,
 		AdmittedVersion: version,
 		Hop:             req.Hop,
@@ -248,9 +248,9 @@ func (g *ReadGate) evaluateAs(req ReadRequest, dbRow DatabaseInfo, readmitted, a
 	return evaluation{decision: decision, view: view, table: table, owner: owner.ID, cause: cause, lease: lease}
 }
 
-// Admit is checks 1 to 4 for a read, with the one transparent re-admission of check 4:
-// a bump that left this bucket alone is refetched once and the read goes on, and a
-// second miss is the refusal. A refusal is a *cluster.Error; a read the node may not
+// Admit is checks 1 to 4 for a read, with the transparent re-admissions of check 4: after a
+// bump that left this bucket alone the declaration is refetched and the read goes on, up to
+// machine.MaxReAdmissions times, and the miss after the last one is the refusal. A refusal is a *cluster.Error; a read the node may not
 // answer yet is a verdict, not an error.
 func (g *ReadGate) Admit(ctx context.Context, req ReadRequest) (ReadVerdict, error) {
 	return g.admit(ctx, req, &readBudget{})
@@ -262,13 +262,14 @@ func (g *ReadGate) admit(ctx context.Context, req ReadRequest, budget *readBudge
 	if !ok {
 		return ReadVerdict{}, g.refusal(cluster.CodeNotFound, req)
 	}
-	run := g.evaluate(req, dbRow, budget.refetched)
-	if run.decision.ReAdmit {
-		budget.refetched = true
+	run := g.evaluate(req, dbRow, budget.readmits)
+	// The fence stops asking once the budget reaches the bound, so this loop ends.
+	for run.decision.ReAdmit {
 		if err := g.cfg.Schema.Refetch(ctx, req.DBID, req.BucketID); err != nil {
 			return ReadVerdict{}, g.refusal(refetchCode(err), req)
 		}
-		run = g.evaluate(req, dbRow, true)
+		budget.readmits++
+		run = g.evaluate(req, dbRow, budget.readmits)
 	}
 	return g.verdict(req, run)
 }
@@ -293,7 +294,7 @@ func (g *ReadGate) CopyVerdict(req ReadRequest) (ReadVerdict, bool) {
 	if !g.cfg.Slots.Serves(req.Slot, req.DBID) {
 		return ReadVerdict{}, false
 	}
-	run := g.evaluateAs(req, dbRow, false, true)
+	run := g.evaluateAs(req, dbRow, 0, true)
 	if run.decision.ReAdmit {
 		return ReadVerdict{}, false
 	}
@@ -320,6 +321,8 @@ func (g *ReadGate) holdsCopy(slot uint16, rf int) bool {
 
 func (g *ReadGate) verdict(req ReadRequest, run evaluation) (ReadVerdict, error) {
 	switch {
+	case run.decision.Code == cluster.CodeSchemaNotCurrent && run.decision.DatabaseMoved:
+		return ReadVerdict{}, schemaKeptMovingRefusal(g.cfg.Schema, g.cfg.Topology, req.DBID, req.BucketID)
 	case run.decision.Code != 0:
 		return ReadVerdict{}, g.refusalFor(run.decision.Code, req, run.lease)
 	case run.decision.Hold:

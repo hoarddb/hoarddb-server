@@ -642,3 +642,23 @@ func dumpClusterLogLevel() slog.Level {
 	}
 	return slog.LevelWarn
 }
+
+// ringUsersDial logs in as user on addr over the older client, failing the test unless it works
+// within timeout. The dump, join and route tests hand its client to code still on ringclient.
+func ringUsersDial(t *testing.T, addr, user, password string, timeout time.Duration) *ringclient.Client {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, User: user, Password: password, Insecure: true})
+		cancel()
+		if err == nil {
+			t.Cleanup(func() { _ = client.Close() })
+			return client
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s could not log in on %s within %v: %v", user, addr, timeout, err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}

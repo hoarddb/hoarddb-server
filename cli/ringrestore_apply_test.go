@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -618,6 +619,8 @@ type recordingRestoreTransport struct {
 	restoreTransport
 	ids   *[][16]byte
 	relay *droppingRelay
+	// sizes, when set, records how many operations each send carried.
+	sizes *[]int
 	// armAt is the number of the send, counting from 0 across every connection, whose reply
 	// the relay loses.
 	armAt int
@@ -628,6 +631,9 @@ func (r *recordingRestoreTransport) Send(ctx context.Context, ops []restoreOp, i
 		r.relay.DropNextReply()
 	}
 	*r.ids = append(*r.ids, id)
+	if r.sizes != nil {
+		*r.sizes = append(*r.sizes, len(ops))
+	}
 	return r.restoreTransport.Send(ctx, ops, id)
 }
 
@@ -688,7 +694,7 @@ type scriptedRestoreTransport struct {
 
 func (s *scriptedRestoreTransport) NextRequestID() [16]byte {
 	var id [16]byte
-	id[0] = byte(len(s.ids) + 1)
+	binary.BigEndian.PutUint16(id[:2], uint16(len(s.ids)+1))
 	return id
 }
 
@@ -958,11 +964,11 @@ func bigPurchaseRing(t *testing.T) string {
 }
 
 // TestRestoreWithALostReplyOnAStoreFrameOrALaterFrameDoesNotDuplicate loses the reply of the
-// second send (the first store frame, 255 pushes) and, in another run, of the third (the last
-// 45 pushes): the resend under the same request id is deduped and the fifo holds exactly 300,
-// in order.
+// second send (the first push) and, in another run, of the 301st (the last push): a store frame
+// holds one push of a queue (BUG-1009), so the 300 pushes are 300 frames. The resend under the
+// same request id is deduped and the fifo holds exactly 300, in order.
 func TestRestoreWithALostReplyOnAStoreFrameOrALaterFrameDoesNotDuplicate(t *testing.T) {
-	for _, armAt := range []int{1, 2} {
+	for _, armAt := range []int{1, 300} {
 		t.Run(fmt.Sprintf("send %d", armAt+1), func(t *testing.T) {
 			path := bigPurchaseRing(t)
 			targetAddr, target := newRingTestHost(t)
@@ -986,8 +992,8 @@ func TestRestoreWithALostReplyOnAStoreFrameOrALaterFrameDoesNotDuplicate(t *test
 			default:
 				t.Fatal("no reply was dropped")
 			}
-			if harness.sender.resends != 1 || len(ids) != 4 || ids[armAt] != ids[armAt+1] {
-				t.Errorf("resends %d, %d sends; want 1 resend, 4 sends and the same id on the resend", harness.sender.resends, len(ids))
+			if harness.sender.resends != 1 || len(ids) != 302 || ids[armAt] != ids[armAt+1] {
+				t.Errorf("resends %d, %d sends; want 1 resend, 302 sends and the same id on the resend", harness.sender.resends, len(ids))
 			}
 			if got := storeCount(t, target, "app", "big", "Purchases"); got != 300 {
 				t.Fatalf("Purchases holds %d, want 300", got)
@@ -1254,5 +1260,300 @@ func TestRestoreOfASameSizeDumpWrittenInPlaceIsCaughtOnlyByTheChecksumOfPassOne(
 	code, _, stderr := restoreOnHost(t, targetAddr, path)
 	if code != ExitUsage || !strings.Contains(stderr, "changed while it was being restored") || !strings.Contains(stderr, "no longer matches the checksum pass 1 verified") {
 		t.Fatalf("restore exited %d:\n%s", code, stderr)
+	}
+}
+
+// writeThreeStoreRestoreDump writes a dump of one entity holding a fifo of fifoElements, a lifo of
+// fifoElements and a heap of heapEntries elements, each as one elems record, with the dump writer.
+func writeThreeStoreRestoreDump(t *testing.T, fifoElements, heapEntries int) string {
+	t.Helper()
+	dir := t.TempDir()
+	writer, err := openDumpWriter(dir, "three.hoarddump")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scalars, err := bson.Marshal(bson.D{{Key: "Name", Value: "n"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	elementsOf := func(count int, prefix string) []bson.Raw {
+		elements := make([]bson.Raw, count)
+		for index := range elements {
+			raw, err := bson.Marshal(bson.D{{Key: "N", Value: fmt.Sprintf("%s%04d", prefix, index)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			elements[index] = raw
+		}
+		return elements
+	}
+	heapKeys, heapPrios := make([]string, heapEntries), make([]int64, heapEntries)
+	for index := range heapKeys {
+		heapKeys[index], heapPrios[index] = fmt.Sprintf("e%03d", index), int64(heapEntries-index)
+	}
+	fields := []dumpField{{Name: "Name", Type: "string"}, {Name: "Q", Type: "fifoStore"}, {Name: "L", Type: "lifoStore"}, {Name: "H", Type: "heapStore"}}
+	records := []any{
+		dumpTestHeader(),
+		&dumpDB{T: dumpKindDB, Name: "app", RF: 1, Storage: "disk"},
+		&dumpBucket{T: dumpKindBucket, DB: "app", Name: "User", Fields: fields, Aggregates: []dumpAggregate{}, Unsupported: []string{}},
+		&dumpDoc{T: dumpKindDoc, DB: "app", B: "User", ID: "u1", F: scalars},
+		&dumpElems{T: dumpKindElems, DB: "app", B: "User", ID: "u1", Field: "Q", Kind: "fifoStore", Els: elementsOf(fifoElements, "q")},
+		&dumpElems{T: dumpKindElems, DB: "app", B: "User", ID: "u1", Field: "L", Kind: "lifoStore", Els: elementsOf(fifoElements, "l")},
+		&dumpElems{T: dumpKindElems, DB: "app", B: "User", ID: "u1", Field: "H", Kind: "heapStore", Els: elementsOf(heapEntries, "h"), Keys: heapKeys, Prios: heapPrios},
+	}
+	for _, record := range records {
+		if err := writer.WriteRecord(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	counters := dumpCounters{Databases: 1, Buckets: 1, Entities: 1, Elements: int64(2*fifoElements + heapEntries)}
+	if err := writer.Close(counters); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dir, "three.hoarddump")
+}
+
+// TestARestoreFrameHoldsOneOrderedOperationPerStore (BUG-1009): the ring goes on after a refused
+// operation of a frame, so a frame that held two pushes of one queue could come back with the
+// first refused and the second applied, which a resend cannot repair. No frame the restore builds
+// holds two ordered operations of one store, so a refusal in the middle of a frame is resent and
+// every store ends in dump order.
+func TestARestoreFrameHoldsOneOrderedOperationPerStore(t *testing.T) {
+	const elements, heapEntries = 600, 20
+	path := writeThreeStoreRestoreDump(t, elements, heapEntries)
+	targetAddr, _ := newRingTestHost(t)
+	harness := newRestoreHarness(t, targetAddr, path, ringRestoreFlags{})
+	transient := &ringclient.Error{Code: cluster.CodeLeaseLapsed, Message: "the lease lapsed; nothing was written"}
+	appliedByID := map[[16]byte]map[int]bool{}
+	landed := map[string][]string{}
+	script := &scriptedRestoreTransport{}
+	script.answer = func(frame int, ops []restoreOp) []ringDocAnswer {
+		id := script.ids[frame]
+		done := appliedByID[id]
+		first := done == nil
+		if first {
+			done = map[int]bool{}
+			appliedByID[id] = done
+		}
+		seen := map[restoreOrderKeyOf]bool{}
+		for _, op := range ops {
+			if op.kind == restoreInsert {
+				continue
+			}
+			key := restoreOrderKey(op)
+			if seen[key] {
+				t.Fatalf("frame %d holds two ordered operations of field %q of id %q", frame, op.field, op.id)
+			}
+			seen[key] = true
+		}
+		answers := make([]ringDocAnswer, len(ops))
+		for index, op := range ops {
+			if first && len(ops) > 1 && index == len(ops)/2 {
+				answers[index].Err = transient
+				continue
+			}
+			if done[index] {
+				answers[index].Deduped = true
+				continue
+			}
+			done[index] = true
+			if op.kind != restoreInsert {
+				var text struct{ N string }
+				if err := bson.Unmarshal(op.element, &text); err != nil {
+					t.Error(err)
+				}
+				landed[op.field] = append(landed[op.field], text.N)
+			}
+		}
+		return answers
+	}
+	harness.sender.transport = script
+	if err := harness.applier.apply(); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	for field, count := range map[string]int{"Q": elements, "L": elements, "H": heapEntries} {
+		if len(landed[field]) != count {
+			t.Fatalf("field %s received %d elements, want %d", field, len(landed[field]), count)
+		}
+		for index, got := range landed[field] {
+			want := fmt.Sprintf("%s%04d", strings.ToLower(field), index)
+			if got != want {
+				t.Fatalf("field %s element %d is %q, want %q: the store is out of dump order", field, index, got, want)
+			}
+		}
+	}
+	if harness.sender.resends == 0 {
+		t.Errorf("no frame was resent, so the scripted refusal never ran")
+	}
+}
+
+// TestRestoreFrameCountsOfTypicalDumps pins what BUG-1009's frame rule costs: many entities still
+// fill frames across their queues (before the fix 16 frames), and one entity's three stores cost
+// one frame per element of its longest store plus the insert (before the fix 6 frames).
+func TestRestoreFrameCountsOfTypicalDumps(t *testing.T) {
+	cases := []struct {
+		name   string
+		path   string
+		frames int
+	}{
+		{"1000 entities of 3 queue elements", writeLargeRestoreDump(t, 1000, 1, 3, 10), 16},
+		{"one entity, 600+600+20 elements", writeThreeStoreRestoreDump(t, 600, 20), 601},
+	}
+	for _, tc := range cases {
+		name, path := tc.name, tc.path
+		targetAddr, _ := newRingTestHost(t)
+		harness := newRestoreHarness(t, targetAddr, path, ringRestoreFlags{})
+		script := &scriptedRestoreTransport{answer: func(_ int, ops []restoreOp) []ringDocAnswer { return make([]ringDocAnswer, len(ops)) }}
+		harness.sender.transport = script
+		if err := harness.applier.apply(); err != nil {
+			t.Fatalf("%s: apply: %v", name, err)
+		}
+		if len(script.frames) != tc.frames {
+			t.Errorf("%s: %d frames, want %d", name, len(script.frames), tc.frames)
+		}
+	}
+}
+
+// TestCuttingOneLongQueueScansAFewOperationsPerFrame (BUG-1009 review F1): one queue admits one
+// operation per frame, so cutting 20,000 pushes must not look at a lookahead window of later
+// pushes of the same queue for every frame. It counts the operations scanned, not time.
+func TestCuttingOneLongQueueScansAFewOperationsPerFrame(t *testing.T) {
+	const elements = 20000
+	ops := make([]restoreOp, elements)
+	for index := range ops {
+		ops[index] = restoreOp{kind: restorePush, database: "d", bucket: "b", id: "one", field: "Q", size: 64}
+	}
+	cutter := newStoreFrameCutter(ops)
+	frames := 0
+	for len(cutter.ops) > 0 {
+		if frame := cutter.next(); len(frame) != 1 {
+			t.Fatalf("frame %d holds %d operations, want 1", frames, len(frame))
+		}
+		frames++
+	}
+	if frames != elements {
+		t.Fatalf("%d frames, want %d", frames, elements)
+	}
+	if perFrame := float64(cutter.scanned) / float64(frames); perFrame > 4 {
+		t.Errorf("%.1f operations scanned per frame, want at most 4", perFrame)
+	}
+}
+
+// TestRestoreWithALostReplyOnAFrameOfSeveralStoresDoesNotDuplicate (BUG-1009 review F2): the first
+// store frame of a three-store entity holds one push per store (three operations of distinct
+// keys). Its reply is lost, the sender redials and resends it under the same request id, and
+// every operation answers Deduped, so no store holds a duplicate.
+func TestRestoreWithALostReplyOnAFrameOfSeveralStoresDoesNotDuplicate(t *testing.T) {
+	const elements, heapEntries = 40, 10
+	path := writeThreeStoreRestoreDump(t, elements, heapEntries)
+	targetAddr, target := newRingTestHost(t)
+	relay := newDroppingRelay(t, targetAddr)
+	harness := newRestoreHarness(t, relay.Addr(), path, ringRestoreFlags{})
+	var ids [][16]byte
+	var frameSizes []int
+	harness.sender.transport = &recordingRestoreTransport{restoreTransport: harness.sender.transport, ids: &ids, sizes: &frameSizes, relay: relay, armAt: 1}
+	fresh := harness.sender.redial
+	harness.sender.redial = func(ctx context.Context) (restoreTransport, error) {
+		next, err := fresh(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return &recordingRestoreTransport{restoreTransport: next, ids: &ids, sizes: &frameSizes, armAt: -1}, nil
+	}
+	if err := harness.applier.apply(); err != nil {
+		t.Fatalf("apply: %v\n%s", err, harness.stderr.String())
+	}
+	select {
+	case <-relay.Dropped():
+	default:
+		t.Fatal("no reply was dropped")
+	}
+	if harness.sender.resends != 1 || ids[1] != ids[2] || frameSizes[1] != 3 || frameSizes[2] != 3 {
+		t.Errorf("resends %d, frame sizes %v: want 1 resend of the same 3-operation frame under one id", harness.sender.resends, frameSizes[:3])
+	}
+	for field, want := range map[string]int64{"Q": elements, "L": elements, "H": heapEntries} {
+		if got := storeCount(t, target, "app", "u1", field); got != want {
+			t.Errorf("%s holds %d, want %d", field, got, want)
+		}
+	}
+}
+
+// TestARestoreFrameKeepsPutsOfOneKeyApartAndInOrder (BUG-1009 review F3): two entities each hold a
+// queue, a hash and a btree, and each keyed store puts one key twice. No frame holds two
+// operations of one store for a queue, or of one key for a put (the same field and key of
+// another entity is no conflict), and the two puts of the repeated key arrive in dump order.
+func TestARestoreFrameKeepsPutsOfOneKeyApartAndInOrder(t *testing.T) {
+	dir := t.TempDir()
+	writer, err := openDumpWriter(dir, "keyed.hoarddump")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scalars, err := bson.Marshal(bson.D{{Key: "Name", Value: "n"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	elementOf := func(text string) bson.Raw {
+		raw, err := bson.Marshal(bson.D{{Key: "N", Value: text}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	fields := []dumpField{{Name: "Name", Type: "string"}, {Name: "Q", Type: "fifoStore"}, {Name: "M", Type: "hashStore"}, {Name: "B", Type: "btreeStore"}}
+	records := []any{
+		dumpTestHeader(),
+		&dumpDB{T: dumpKindDB, Name: "app", RF: 1, Storage: "disk"},
+		&dumpBucket{T: dumpKindBucket, DB: "app", Name: "User", Fields: fields, Aggregates: []dumpAggregate{}, Unsupported: []string{}},
+	}
+	for _, id := range []string{"u1", "u2"} {
+		records = append(records,
+			&dumpDoc{T: dumpKindDoc, DB: "app", B: "User", ID: id, F: scalars},
+			&dumpElems{T: dumpKindElems, DB: "app", B: "User", ID: id, Field: "Q", Kind: dumpFifoStoreWord, Els: []bson.Raw{elementOf("q0"), elementOf("q1")}},
+			&dumpElems{T: dumpKindElems, DB: "app", B: "User", ID: id, Field: "M", Kind: dumpHashStoreWord, Keys: []string{"a", "b", "a"}, Els: []bson.Raw{elementOf("first"), elementOf("b"), elementOf("second")}},
+			&dumpElems{T: dumpKindElems, DB: "app", B: "User", ID: id, Field: "B", Kind: dumpBTreeStoreWord, Keys: []string{"a", "b", "a"}, Els: []bson.Raw{elementOf("first"), elementOf("b"), elementOf("second")}},
+		)
+	}
+	for _, record := range records {
+		if err := writer.WriteRecord(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(dumpCounters{Databases: 1, Buckets: 1, Entities: 2, Elements: 16}); err != nil {
+		t.Fatal(err)
+	}
+	targetAddr, _ := newRingTestHost(t)
+	harness := newRestoreHarness(t, targetAddr, filepath.Join(dir, "keyed.hoarddump"), ringRestoreFlags{})
+	landed := map[string][]string{}
+	script := &scriptedRestoreTransport{}
+	script.answer = func(frame int, ops []restoreOp) []ringDocAnswer {
+		seen := map[restoreOrderKeyOf]bool{}
+		for _, op := range ops {
+			if op.kind == restoreInsert {
+				continue
+			}
+			key := restoreOrderKey(op)
+			if seen[key] {
+				t.Errorf("frame %d holds two ordered operations of field %q key %q of id %q", frame, op.field, op.key, op.id)
+			}
+			seen[key] = true
+			var text struct{ N string }
+			if err := bson.Unmarshal(op.element, &text); err != nil {
+				t.Error(err)
+			}
+			landed[op.id+"/"+op.field+"/"+op.key] = append(landed[op.id+"/"+op.field+"/"+op.key], text.N)
+		}
+		return make([]ringDocAnswer, len(ops))
+	}
+	harness.sender.transport = script
+	if err := harness.applier.apply(); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	for _, id := range []string{"u1", "u2"} {
+		for _, field := range []string{"M", "B"} {
+			got := landed[id+"/"+field+"/a"]
+			if len(got) != 2 || got[0] != "first" || got[1] != "second" {
+				t.Errorf("%s field %s key a received %v, want [first second]", id, field, got)
+			}
+		}
 	}
 }

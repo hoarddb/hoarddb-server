@@ -346,43 +346,90 @@ func (l *endlessLog) ReadBatch(cur storage.WALCursor, _ uint64, _ int) ([]storag
 // TestAnAbandonedCatchUpStopsReadingWithinTheCallTimeout (BUG-0980 part B): the peer channel
 // hands every handler the server's lifetime context, so a catch-up whose caller gave up was read
 // to the end of the log and its answer thrown away. The handler bounds itself with the longest
-// time any caller waits for it, linkCallTimeout: the read ends then, with the deadline as its
-// error.
+// time its caller waits for it: catchUpServeTimeout when the owner serves one of its copies
+// (BUG-0993), linkCallTimeout for the handoff's request from the new owner, whose Tick gives up in
+// 250 ms. The read ends then, with the deadline as its error.
 // [BREAK: serveCatchUp passes the channel's context to the read unbounded]
 func TestAnAbandonedCatchUpStopsReadingWithinTheCallTimeout(t *testing.T) {
-	c := newCatchUpPinNode(t)
-	if !c.may("n2", t2Slot, t2DB) {
-		t.Fatalf("the fixture is wrong: n2 is not a copy of slot %d", t2Slot)
-	}
-	repl := c.node.cl.repl
-	// The source holds records the requester lacks, so the answer needs the log.
-	repl.cfg.Pairs.With(t2Slot, t2DB, func(pair *cluster.Pair) { pair.AppliedPos = cluster.Position{Epoch: 3, Seq: 9} })
-	stop := make(chan struct{})
-	repl.cfg.Log = &endlessLog{Log: repl.cfg.Log, stop: stop, other: storage.PositionKey(t2Slot+1, t2DB, storage.LogPosition(cluster.Position{Epoch: 3, Seq: 1}))}
+	for _, tc := range []struct {
+		name             string
+		owner, requester string
+		bound            time.Duration
+	}{
+		{"the owner serving its copy", "n1", "n2", catchUpServeTimeout},
+		{"the old owner serving the handoff", "n2", "n2", linkCallTimeout},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newCatchUpPinNode(t)
+			slot := c.slotOwnedBy(tc.owner, tc.requester, t2DB)
+			repl := c.node.cl.repl
+			// The source holds records the requester lacks, so the answer needs the log.
+			repl.cfg.Pairs.With(slot, t2DB, func(pair *cluster.Pair) { pair.AppliedPos = cluster.Position{Epoch: 3, Seq: 9} })
+			stop := make(chan struct{})
+			repl.cfg.Log = &endlessLog{Log: repl.cfg.Log, stop: stop, other: storage.PositionKey(slot+1, t2DB, storage.LogPosition(cluster.Position{Epoch: 3, Seq: 1}))}
 
-	// The channel server's context: it ends when the node stops, never when a caller leaves.
-	serverCtx := context.WithoutCancel(t.Context())
-	env := transport.Envelope{Epoch: 3, Slot: t2Slot, DBID: t2DB}
-	body := EncodeCatchUpReqBody(CatchUpRequest{From: cluster.Position{Epoch: 3, Seq: 1}})
-	returned := make(chan error, 1)
-	started := time.Now()
-	go func() {
-		_, err := c.node.serveCatchUp(serverCtx, transport.Handshake{NodeID: "n2"}, env, body)
-		returned <- err
-	}()
-	select {
-	case err := <-returned:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("the abandoned catch-up ended with %v, want its own deadline", err)
-		}
-		if took := time.Since(started); took < linkCallTimeout/2 {
-			t.Fatalf("the catch-up was cut after %s, well before the %s a caller may wait for it", took, linkCallTimeout)
-		}
-	case <-time.After(2 * linkCallTimeout):
-		close(stop)
-		t.Fatalf("the catch-up was still reading the log %s after it began, with no caller left to answer: want it stopped at %s (it ended with: %v)", 2*linkCallTimeout, linkCallTimeout, <-returned)
+			// The channel server's context: it ends when the node stops, never when a caller leaves.
+			serverCtx := context.WithoutCancel(t.Context())
+			env := transport.Envelope{Epoch: 3, Slot: slot, DBID: t2DB}
+			body := EncodeCatchUpReqBody(CatchUpRequest{From: cluster.Position{Epoch: 3, Seq: 1}})
+			returned := make(chan error, 1)
+			started := time.Now()
+			go func() {
+				_, err := c.node.serveCatchUp(serverCtx, transport.Handshake{NodeID: tc.requester}, env, body)
+				returned <- err
+			}()
+			select {
+			case err := <-returned:
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("the abandoned catch-up ended with %v, want its own deadline", err)
+				}
+				if took := time.Since(started); took < tc.bound/2 {
+					t.Fatalf("the catch-up was cut after %s, well before the %s its caller may wait for it", took, tc.bound)
+				}
+			case <-time.After(tc.bound + linkCallTimeout):
+				close(stop)
+				t.Fatalf("the catch-up was still reading the log %s after it began, with no caller left to answer: want it stopped at %s (it ended with: %v)", tc.bound+linkCallTimeout, tc.bound, <-returned)
+			}
+			if _, pinned := repl.PinnedFloor(); pinned {
+				t.Fatal("the stopped catch-up left its floor pinned")
+			}
+		})
 	}
-	if _, pinned := repl.PinnedFloor(); pinned {
-		t.Fatal("the stopped catch-up left its floor pinned")
+}
+
+// slotOwnedBy returns a slot of database db that owner owns at the committed epoch and that
+// requester may catch up.
+func (c *catchUpPinNode) slotOwnedBy(owner, requester string, db uint64) uint16 {
+	c.t.Helper()
+	for slot := range uint16(8192) { // the table's slots
+		if got, ok := c.node.ownerOf(slot, db); ok && got == owner && c.may(requester, slot, db) {
+			return slot
+		}
+	}
+	c.t.Fatalf("the fixture is wrong: no slot of database %d is owned by %s and copied by %s", db, owner, requester)
+	return 0
+}
+
+// TestTheOwnerReadsForItsCopyPastTheLinkBound is BUG-0993: the owner serving one of its copies
+// reads its log for longer than the 2 s that bounds a replication call, so a chunk that takes a
+// slow owner more than that is still read to its end, not cut by the read's own deadline.
+// [BREAK: bound every served catch-up by linkCallTimeout in serveCatchUp]
+func TestTheOwnerReadsForItsCopyPastTheLinkBound(t *testing.T) {
+	c := newCatchUpPinNode(t)
+	slot := c.slotOwnedBy("n1", "n2", t2DB)
+	repl := c.node.cl.repl
+	// The source holds records the requester lacks, so the answer needs the log, and the log's
+	// read ends 1 s after the link bound.
+	repl.cfg.Pairs.With(slot, t2DB, func(pair *cluster.Pair) { pair.AppliedPos = cluster.Position{Epoch: 3, Seq: 9} })
+	stop := make(chan struct{})
+	repl.cfg.Log = &endlessLog{Log: repl.cfg.Log, stop: stop, other: storage.PositionKey(slot+1, t2DB, storage.LogPosition(cluster.Position{Epoch: 3, Seq: 1}))}
+	timer := time.AfterFunc(linkCallTimeout+time.Second, func() { close(stop) })
+	defer timer.Stop()
+	env := transport.Envelope{Epoch: 3, Slot: slot, DBID: t2DB}
+	body := EncodeCatchUpReqBody(CatchUpRequest{From: cluster.Position{Epoch: 3, Seq: 1}})
+	started := time.Now()
+	_, err := c.node.serveCatchUp(context.WithoutCancel(t.Context()), transport.Handshake{NodeID: "n2"}, env, body)
+	if !errors.Is(err, errEndlessLogStopped) {
+		t.Fatalf("the owner's read for its copy ended after %s with %v, want it read until the log ended at %s", time.Since(started).Round(time.Millisecond), err, linkCallTimeout+time.Second)
 	}
 }

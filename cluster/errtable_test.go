@@ -62,6 +62,7 @@ var errtableCondition = map[string]struct {
 	"SCHEMA_NOT_CURRENT":                          {CodeSchemaNotCurrent, CondSchemaNotCurrent},
 	"SCHEMA_NOT_CURRENT (stale client header)":    {CodeSchemaNotCurrent, CondClientDeclarationStale},
 	"SCHEMA_NOT_CURRENT (bucket unnamed)":         {CodeSchemaNotCurrent, CondSchemaNotCurrentUnnamed},
+	"SCHEMA_NOT_CURRENT (database kept moving)":   {CodeSchemaNotCurrent, CondSchemaKeptMoving},
 	"BUCKET_DROPPING":                             {CodeBucketDropping, CondBucketDropping},
 	"DECL_UNAVAILABLE":                            {CodeDeclUnavailable, CondDeclUnavailable},
 	"BUCKET_EXISTS":                               {CodeBucketExists, CondBucketExists},
@@ -165,8 +166,8 @@ func errtableParse(t *testing.T) []errtableRow {
 		}
 		rows = append(rows, row)
 	}
-	if len(rows) != 46 {
-		t.Fatalf("parsed %d Errors rows from %s, want 46; the table moved or changed shape", len(rows), path)
+	if len(rows) != 47 {
+		t.Fatalf("parsed %d Errors rows from %s, want 47; the table moved or changed shape", len(rows), path)
 	}
 	return rows
 }

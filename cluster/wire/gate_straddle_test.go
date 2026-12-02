@@ -49,7 +49,7 @@ func newStraddle(t *testing.T) *straddle {
 func TestEvaluateJudgesAPairReadAfterTheFeedItsSettledAnswerSawBeforeIt(t *testing.T) {
 	s := newStraddle(t)
 	req := ReadRequest{Slot: s.slot, DBID: testDB}
-	run := s.gate.evaluate(req, DatabaseInfo{RF: 2}, false)
+	run := s.gate.evaluate(req, DatabaseInfo{RF: 2}, 0)
 	if !s.fed {
 		t.Fatal("setup: Settled was never asked")
 	}

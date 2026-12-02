@@ -103,6 +103,7 @@ var specConditions = []specCondition{
 	{CodeSchemaNotCurrent, CondSchemaNotCurrent, KindCLI},
 	{CodeSchemaNotCurrent, CondClientDeclarationStale, KindCLI},
 	{CodeSchemaNotCurrent, CondSchemaNotCurrentUnnamed, KindNone},
+	{CodeSchemaNotCurrent, CondSchemaKeptMoving, KindCLI},
 	{CodeBucketDropping, CondBucketDropping, KindCLI},
 	{CodeDeclUnavailable, CondDeclUnavailable, KindCLI},
 	{CodeBucketExists, CondBucketExists, KindCLI},

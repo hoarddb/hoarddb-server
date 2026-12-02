@@ -157,10 +157,6 @@ func ringFailure(err error) *RingError {
 	if errors.As(err, &refusal) {
 		return &RingError{Code: refusal.Code.String(), Message: refusal.Message, Exit: refusal.Code.Exit(), Err: err}
 	}
-	var dialFailed *usersDialError
-	if errors.As(err, &dialFailed) {
-		return &RingError{Message: driverConnectText(dialFailed.err, dialFailed.addr), Exit: ringConnectExit(dialFailed.err), Err: err}
-	}
 	if failed := ringclientFailure(err); failed != nil {
 		return failed
 	}

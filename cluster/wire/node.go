@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
@@ -235,7 +236,9 @@ type Node struct {
 	stopCtx   context.Context
 	stopReads context.CancelFunc
 	closeOnce sync.Once
-	closeErr  error
+	// abrupt is set by CloseAbruptly: this stop hands no leadership over.
+	abrupt   atomic.Bool
+	closeErr error
 
 	// floor is the log-floor tracker the advancers register first writes in and the store's
 	// syncs sample (store-vouched-cut-spec.md §3.6). Built in open before wire.
@@ -2045,6 +2048,9 @@ func (n *Node) List(ctx context.Context, db, bucket string, filter bson.D, limit
 func (n *Node) Close() error {
 	n.closeOnce.Do(func() {
 		var errs []error
+		if !n.abrupt.Load() {
+			n.handLeadershipOver()
+		}
 		n.stopReads()
 		if n.bootReplayStop != nil {
 			n.bootReplayStop()
@@ -2074,6 +2080,35 @@ func (n *Node) Close() error {
 		storage.ClearDirectoryAdvice(filepath.Join(n.cfg.Dir, "wal"))
 	})
 	return n.closeErr
+}
+
+// CloseAbruptly is Close without the leader handover: to the other voters it is a leader lost
+// without notice, which they answer with an election by timeout, as after a crash. The cluster
+// harness kills nodes with it, so its failure tests keep testing a lost leader; a server stops
+// with Close.
+func (n *Node) CloseAbruptly() error {
+	n.abrupt.Store(true)
+	return n.Close()
+}
+
+// handLeadershipOver is the first step of a clean stop: a node that leads the cluster names its
+// successor while it still serves, so the nodes that stay keep a leader to renew their leases
+// with (BUG-0998, leader-handover-on-stop note). A stop never fails or waits on it beyond the
+// handover's own bound; when nobody takes over, the others elect by timeout as before.
+func (n *Node) handLeadershipOver() {
+	if n.raft == nil || n.cl == nil {
+		return
+	}
+	began := time.Now()
+	successor, err := n.raft.HandOver()
+	switch {
+	case err != nil:
+		slog.Warn("this node led the cluster and could not hand leadership over before stopping; the other nodes elect a leader after their election timeout, and refuse reads and writes until then. Run 'nodes' on another node to see the new leader",
+			"node", n.cfg.NodeID, "took", time.Since(began).Round(time.Millisecond), "error", err)
+	case successor != "":
+		slog.Info("this node led the cluster and handed leadership to "+successor+" before stopping",
+			"node", n.cfg.NodeID, "successor", successor, "took", time.Since(began).Round(time.Millisecond))
+	}
 }
 
 // BumpSchema commits BUMP_SCHEMA{db_id, from, to}. It returns once this node's FSM has applied

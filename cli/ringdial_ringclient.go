@@ -10,8 +10,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/ringclient"
 )
 
-// The dials of this file are for the verbs still on the older client: dump, restore, ingest
-// and the users link still speak ringclient. They were moved here unchanged from ringdial.go, which now dials the
+// The dials of this file are for the verbs still on the older client: dump, restore and ingest
+// still speak ringclient. They were moved here unchanged from ringdial.go, which now dials the
 // hoarddb-go driver for the session and for the newer verbs.
 
 // ringFingerprintTwiceText refuses a pin on more than one server: a ring
@@ -138,38 +138,4 @@ func redialRing(ctx context.Context, dial ringclient.Options) (*ringclient.Clien
 		return nil, fmt.Errorf("re-dialing %s: %w", dial.Addr, err)
 	}
 	return client, nil
-}
-
-// usersDialError is the failure to open the users link's connection. ringFailure maps it like a
-// failed dial: a refused login is ExitAuth, anything else ExitConnect.
-type usersDialError struct {
-	addr string
-	err  error
-}
-
-func (failed *usersDialError) Error() string {
-	return "connecting for the user statements: " + driverConnectText(failed.err, failed.addr)
-}
-
-func (failed *usersDialError) Unwrap() error { return failed.err }
-
-// usersLinkFor builds the lazily dialled ringclient connection of the session's user statements
-// from the same address, credentials and pins as the session's own dial. Nothing is dialled
-// until a user statement runs, and the insecure warning is not repeated.
-func usersLinkFor(stderr io.Writer, flags *globalFlags, connection []CLIOption) *ringUsersLink {
-	resolved := NewCLI(connection...)
-	first, all := ringFingerprints(flags.fingerprints)
-	options := ringclient.Options{
-		Addr: resolved.addr, User: resolved.username, Password: resolved.password,
-		Insecure: flags.insecure, Fingerprint: first, Fingerprints: all, OnRetry: ringRetryNotice(stderr),
-	}
-	return newRingUsersLink(func(ctx context.Context) (ringUsersClient, error) {
-		dialCtx, cancel := context.WithTimeout(ctx, ringDialTimeout)
-		defer cancel()
-		client, err := ringclient.Dial(dialCtx, options)
-		if err != nil {
-			return nil, &usersDialError{addr: options.Addr, err: err}
-		}
-		return client, nil
-	})
 }

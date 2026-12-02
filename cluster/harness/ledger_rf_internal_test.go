@@ -35,3 +35,17 @@ func TestAKilledNodeIsNotRunningAndDoesNotEndTheTest(t *testing.T) {
 		t.Fatalf("n9 never existed but nodeIfRunning answered %v, %v", node, ok)
 	}
 }
+
+// TestTheReplicationFactorLookupSurvivesTheEntryNodeBeingKilled: rfOf asks the entry node and
+// then every running node, and a schedule can kill the entry node after the write was
+// acknowledged and before the lookup, so asking it must not Fatalf from the client's goroutine
+// (seed 269119033 of the first fault-gate run: `node "n1" is not running`).
+// [BREAK: rfOf calls c.Node for the entry node].
+func TestTheReplicationFactorLookupSurvivesTheEntryNodeBeingKilled(t *testing.T) {
+	c := NewCluster(t, 3, Options{})
+	l := NewLedger(t, LedgerOptions{DB: "app", Bucket: "users"})
+	c.Kill("n2")
+	if got := l.rfOf(c, "n2"); got != 0 {
+		t.Fatalf("no database exists and the entry node is down, rfOf answered %d, want 0", got)
+	}
+}

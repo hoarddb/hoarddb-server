@@ -88,3 +88,49 @@ func TestACatchUpDoesNotWaitBehindReplicationOnTheSameLane(t *testing.T) {
 	close(release)
 	<-writeDone
 }
+
+// TestACatchUpFromASlowOwnerIsAnsweredPastTheLinkBound is BUG-0993: a served catch-up is a log
+// read, and on an owner whose cache is cold after a restart and whose disk is busy it can take
+// longer than the 2 s that bounds a replication call. A copy's catch-up waits for it instead of
+// failing every time.
+// [BREAK: bound LaneCatchUp calls by linkCallTimeout in peerLinks.callOn]
+func TestACatchUpFromASlowOwnerIsAnsweredPastTheLinkBound(t *testing.T) {
+	const serveTime = linkCallTimeout + 500*time.Millisecond
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := peer.New(peer.Config{
+		Self: "n2", Listener: ln, Addr: func(string) (string, bool) { return "", false },
+		Hello: func() transport.Handshake { return transport.Handshake{NodeID: "n2", Incarnation: 1} },
+		Data: func(ctx context.Context, _ transport.Handshake, req transport.Message) (*transport.Message, error) {
+			select {
+			case <-time.After(serveTime):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			body, err := EncodeCatchUpChunkBody(CatchUpChunk{CaughtUp: true})
+			return &transport.Message{Env: transport.Envelope{Version: transport.EnvelopeVersion, Kind: 0x04}, Body: body}, err
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = owner.Close() })
+	addr := owner.Addr().String()
+	callerLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello := func() transport.Handshake { return transport.Handshake{NodeID: "n1", Incarnation: 1} }
+	caller, err := peer.New(peer.Config{Self: "n1", Listener: callerLn, Addr: func(string) (string, bool) { return addr, true }, Hello: hello})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = caller.Close() })
+	links := &peerLinks{self: "n1", net: caller, hello: hello, onAck: func(WriteAck) {}}
+	start := time.Now()
+	if _, err := links.CatchUp(context.Background(), "n2", CatchUpRequest{Slot: 7, DB: 1, Node: "n1", Epoch: 1}); err != nil {
+		t.Fatalf("a catch-up the owner answers in %s failed after %s: %v", serveTime, time.Since(start).Round(time.Millisecond), err)
+	}
+}

@@ -139,6 +139,11 @@ type HoldRelease struct {
 type holdWaiter struct {
 	done chan struct{}
 	rel  HoldRelease
+	// dropped says the pair's database was no longer in the committed state when the hold
+	// ended: the release carries no owner because the database left, not because every copy
+	// of the slot is down. The copies at release time cannot answer for it either way, so the
+	// answer is decided there and kept with the waiter (BUG-1006).
+	dropped bool
 }
 
 // handoffPair is the barrier wiring state of one (slot, database) pair, kept only while
@@ -497,9 +502,11 @@ func (h *Handoff) apply(key pairKey, hp *handoffPair, event machine.BarrierEvent
 // them. Callers hold h.mu.
 func (h *Handoff) release(key pairKey, hp *handoffPair) {
 	owner := h.ownerID(key.slot, hp.rf)
+	_, listed := h.rf[key.db]
 	release := HoldRelease{Owner: owner, Local: owner == h.cfg.Self}
 	for _, waiter := range hp.waiters {
 		waiter.rel = release
+		waiter.dropped = !listed
 		close(waiter.done)
 	}
 	hp.waiters = nil
@@ -2157,14 +2164,20 @@ func (h *Handoff) leave(key pairKey, waiter *holdWaiter, write bool) (HoldReleas
 		h.parkedWrites--
 		h.mu.Unlock()
 	}
-	release, err := h.released(key, waiter.rel)
+	release, err := h.released(key, waiter.rel, waiter.dropped)
 	return release, true, err
 }
 
 // released is what a parked caller is handed when its hold ends. A hold that ended
 // with no owner is refused like a settled pair with none: there is nobody to forward to.
-func (h *Handoff) released(key pairKey, rel HoldRelease) (HoldRelease, error) {
+// dropped says the pair's database left the committed state while the operation waited: no
+// copy of the slot is at fault, and the command that lists what exists is 'show databases'.
+func (h *Handoff) released(key pairKey, rel HoldRelease, dropped bool) (HoldRelease, error) {
 	if rel.Owner == "" {
+		if dropped {
+			return HoldRelease{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+				"database %d was dropped, so slot %d has no owner to send this operation to. Nothing was done. Run 'show databases' to see what exists", key.db, key.slot)}
+		}
 		return HoldRelease{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
 			"every copy of slot %d of database %d is down, so no node owns it. Nothing was done. Run 'nodes' to see which members are down", key.slot, key.db)}
 	}

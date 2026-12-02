@@ -198,8 +198,8 @@ func (r *Reconciler) pass1(run func() ([]Action, error)) error {
 // OnStateSeq reconciles after a commit changed what this node should hold
 // (member state, a database's RF, a database added or removed), and is the
 // first pass of a member that is not joining. It refuses to run before the
-// records are loaded. ctx is the driver's: the pass checks it between
-// databases, so a closing node does not finish an 8,192-slot sweep first.
+// records are loaded. ctx is the driver's: the pass checks it at every slot,
+// so a closing node does not finish an 8,192-slot sweep first.
 func (r *Reconciler) OnStateSeq(ctx context.Context, s cluster.ClusterState) error {
 	return r.pass1(func() ([]Action, error) {
 		if err := r.needLoaded("OnStateSeq"); err != nil {
@@ -1168,10 +1168,14 @@ func (r *Reconciler) reconcile(ctx context.Context, s cluster.ClusterState, forc
 	}
 	for _, db := range s.Databases {
 		known[uint64(db.ID)] = true
-		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("reconcile database %q: %w", db.Name, err)
-		}
 		for slot := 0; slot < storage.SlotCount; slot++ {
+			// Per slot, not per database: Node.Close waits for this pass before it shuts Raft
+			// down, and until then a closing leader still leads but grants no lease, so its
+			// followers refuse every request and cannot elect another (BUG-0998). What the pass
+			// committed so far stays, as after a full batch; the rest is redone by the next pass.
+			if err := ctx.Err(); err != nil {
+				return nil, fmt.Errorf("reconcile database %q stopped at slot %d: %w", db.Name, slot, err)
+			}
 			copies := table.Copies(uint16(slot), int(db.RF))
 			view := reconcileViewOf(reconcileViewRequest{
 				State: s, Self: r.cfg.NodeID, Key: reconcileKey{uint16(slot), uint64(db.ID)},
@@ -1191,6 +1195,9 @@ func (r *Reconciler) reconcile(ctx context.Context, s cluster.ClusterState, forc
 	}
 	r.mu.Unlock()
 	for _, key := range gone {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("reconcile of a dropped database %d stopped at slot %d: %w", key.db, key.slot, err)
+		}
 		// A database that is gone from the state: nothing is in its target set.
 		if err := visit(key, reconcileView{}); err != nil {
 			return nil, err

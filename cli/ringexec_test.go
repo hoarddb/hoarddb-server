@@ -932,3 +932,20 @@ func TestAggregatesWorkEndToEndOnARealServer(t *testing.T) {
 		t.Errorf("a typo'd sum was refused with %v, want AGGREGATE_NOT_DECLARED", err)
 	}
 }
+
+func TestRingFailureReadsADriverRefusal(t *testing.T) {
+	failure := ringFailure(&ring.Error{Code: ringwire.CodeNotFound, Message: "no such bucket"})
+	if failure.Code != "NOT_FOUND" || failure.Exit != ringwire.CodeNotFound.Exit() {
+		t.Fatalf("code %q exit %d, want NOT_FOUND and %d", failure.Code, failure.Exit, ringwire.CodeNotFound.Exit())
+	}
+	if failure.Message != "no such bucket" {
+		t.Fatalf("message %q", failure.Message)
+	}
+}
+
+func TestRingFailureStripsTheDriverPrefix(t *testing.T) {
+	failure := ringFailure(errors.New("ring: bucket handle is closed"))
+	if failure.Message != "bucket handle is closed" || failure.Exit != ExitRefused {
+		t.Fatalf("message %q exit %d", failure.Message, failure.Exit)
+	}
+}

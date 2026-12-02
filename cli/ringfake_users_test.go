@@ -6,8 +6,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // u52UserCall is one user change the fake was sent, with every argument the CLI chose.
@@ -15,9 +15,9 @@ type u52UserCall struct {
 	method    string
 	name      string
 	password  *string
-	roles     *[]ringclient.UserGrant
+	roles     *[]ring.UserGrant
 	enabled   *bool
-	grant     ringclient.UserGrant
+	grant     ring.UserGrant
 	dropFence int64
 	expectSeq *int64
 }
@@ -25,7 +25,7 @@ type u52UserCall struct {
 // u52Users is the fake's user store: what the zero-config binding keeps, enough for the
 // statements' output, fences and refusals.
 type u52Users struct {
-	accounts map[string]ringclient.UserInfo
+	accounts map[string]ring.UserInfo
 	revision int64
 	dropSeq  int64
 	// minLength is what PasswordMinLength reports, as the server's AUTH_OK does.
@@ -36,65 +36,65 @@ type u52Users struct {
 func (f *u52Fake) userStore() *u52Users {
 	if f.users == nil {
 		created := time.Date(2026, 9, 19, 6, 45, 1, 0, time.UTC)
-		f.users = &u52Users{revision: 1, minLength: 12, accounts: map[string]ringclient.UserInfo{
-			"root": {Name: "root", Roles: []ringclient.UserGrant{{Role: "root", DB: "*"}}, Enabled: true, Created: created, PasswordChanged: created, Revision: 1},
+		f.users = &u52Users{revision: 1, minLength: 12, accounts: map[string]ring.UserInfo{
+			"root": {Name: "root", Roles: []ring.UserGrant{{Role: "root", DB: "*"}}, Enabled: true, Created: created, PasswordChanged: created, Revision: 1},
 		}}
 	}
 	return f.users
 }
 
 func u52NoUser(name string) error {
-	return &ringclient.Error{Code: cluster.CodeNotFound, Message: fmt.Sprintf("there is no user %q. Run 'show users' to list the users.", name)}
+	return &ring.Error{Code: ringwire.CodeNotFound, Message: fmt.Sprintf("there is no user %q. Run 'show users' to list the users.", name)}
 }
 
 // change applies one recorded change: the fence and revision checks of the binding, then edit.
-func (f *u52Fake) change(call u52UserCall, edit func(*ringclient.UserInfo) error) (ringclient.UserResult, error) {
+func (f *u52Fake) change(call u52UserCall, edit func(*ring.UserInfo) error) (ring.UserResult, error) {
 	users := f.userStore()
 	users.changes = append(users.changes, call)
 	if err := f.fail(call.method); err != nil {
-		return ringclient.UserResult{}, err
+		return ring.UserResult{}, err
 	}
 	if call.expectSeq != nil && *call.expectSeq != users.revision {
-		return ringclient.UserResult{}, &ringclient.Error{Code: cluster.CodeConflict, Message: fmt.Sprintf(
+		return ring.UserResult{}, &ring.Error{Code: ringwire.CodeConflict, Message: fmt.Sprintf(
 			"%s was not applied: the user store changed since this user was read (revision %d, now %d). Run 'user describe %s' and repeat the change against what it shows.",
 			call.method, *call.expectSeq, users.revision, call.name)}
 	}
 	account, ok := users.accounts[call.name]
 	if !ok {
-		return ringclient.UserResult{}, u52NoUser(call.name)
+		return ring.UserResult{}, u52NoUser(call.name)
 	}
 	if err := edit(&account); err != nil {
-		return ringclient.UserResult{}, err
+		return ring.UserResult{}, err
 	}
 	users.revision++
 	account.Revision = users.revision
 	users.accounts[call.name] = account
-	return ringclient.UserResult{Revision: users.revision, Result: "done"}, nil
+	return ring.UserResult{Revision: users.revision, Result: "done"}, nil
 }
 
 // CreateUser is the request create user makes.
-func (f *u52Fake) CreateUser(_ context.Context, name, password string, roles []ringclient.UserGrant, expectDropSeq int64, _ ...ringclient.CallOption) (ringclient.UserResult, error) {
+func (f *u52Fake) CreateUser(_ context.Context, name, password string, roles []ring.UserGrant, expectDropSeq int64, _ ...ring.CallOption) (ring.UserResult, error) {
 	users := f.userStore()
 	users.changes = append(users.changes, u52UserCall{method: "CreateUser", name: name, password: &password, roles: &roles, dropFence: expectDropSeq})
 	if err := f.fail("CreateUser"); err != nil {
-		return ringclient.UserResult{}, err
+		return ring.UserResult{}, err
 	}
 	if _, ok := users.accounts[name]; ok {
-		return ringclient.UserResult{}, &ringclient.Error{Code: cluster.CodeUserExists, Message: fmt.Sprintf("user %q already exists; choose another name, or alter user %s ...", name, name)}
+		return ring.UserResult{}, &ring.Error{Code: ringwire.CodeUserExists, Message: fmt.Sprintf("user %q already exists; choose another name, or alter user %s ...", name, name)}
 	}
 	if expectDropSeq != users.dropSeq {
-		return ringclient.UserResult{}, &ringclient.Error{Code: cluster.CodeConflict, Message: fmt.Sprintf(
+		return ring.UserResult{}, &ring.Error{Code: ringwire.CodeConflict, Message: fmt.Sprintf(
 			"create user %q was not applied: a user was dropped since the users were read (drop at %d, read at %d)", name, users.dropSeq, expectDropSeq)}
 	}
 	users.revision++
-	users.accounts[name] = ringclient.UserInfo{Name: name, Roles: roles, Enabled: true, Revision: users.revision}
-	return ringclient.UserResult{Revision: users.revision, Result: "done"}, nil
+	users.accounts[name] = ring.UserInfo{Name: name, Roles: roles, Enabled: true, Revision: users.revision}
+	return ring.UserResult{Revision: users.revision, Result: "done"}, nil
 }
 
 // AlterUser is the request alter user makes.
-func (f *u52Fake) AlterUser(_ context.Context, name string, change ringclient.UserChange, _ ...ringclient.CallOption) (ringclient.UserResult, error) {
+func (f *u52Fake) AlterUser(_ context.Context, name string, change ring.UserChange, _ ...ring.CallOption) (ring.UserResult, error) {
 	return f.change(u52UserCall{method: "AlterUser", name: name, password: change.Password, roles: change.Roles, enabled: change.Enabled, expectSeq: change.ExpectSeq},
-		func(account *ringclient.UserInfo) error {
+		func(account *ring.UserInfo) error {
 			if change.Enabled != nil {
 				account.Enabled = *change.Enabled
 				account.Epoch++
@@ -110,8 +110,8 @@ func (f *u52Fake) AlterUser(_ context.Context, name string, change ringclient.Us
 }
 
 // DropUser is the request drop user makes.
-func (f *u52Fake) DropUser(_ context.Context, name string, expectSeq *int64, _ ...ringclient.CallOption) (ringclient.UserResult, error) {
-	result, err := f.change(u52UserCall{method: "DropUser", name: name, expectSeq: expectSeq}, func(*ringclient.UserInfo) error { return nil })
+func (f *u52Fake) DropUser(_ context.Context, name string, expectSeq *int64, _ ...ring.CallOption) (ring.UserResult, error) {
+	result, err := f.change(u52UserCall{method: "DropUser", name: name, expectSeq: expectSeq}, func(*ring.UserInfo) error { return nil })
 	if err == nil {
 		delete(f.users.accounts, name)
 		f.users.dropSeq++
@@ -120,8 +120,8 @@ func (f *u52Fake) DropUser(_ context.Context, name string, expectSeq *int64, _ .
 }
 
 // GrantRole is the request grant role makes.
-func (f *u52Fake) GrantRole(_ context.Context, name string, grant ringclient.UserGrant, expectSeq *int64, _ ...ringclient.CallOption) (ringclient.UserResult, error) {
-	return f.change(u52UserCall{method: "GrantRole", name: name, grant: grant, expectSeq: expectSeq}, func(account *ringclient.UserInfo) error {
+func (f *u52Fake) GrantRole(_ context.Context, name string, grant ring.UserGrant, expectSeq *int64, _ ...ring.CallOption) (ring.UserResult, error) {
+	return f.change(u52UserCall{method: "GrantRole", name: name, grant: grant, expectSeq: expectSeq}, func(account *ring.UserInfo) error {
 		for _, held := range account.Roles {
 			if held == grant {
 				return nil
@@ -133,8 +133,8 @@ func (f *u52Fake) GrantRole(_ context.Context, name string, grant ringclient.Use
 }
 
 // RevokeRole is the request revoke role makes.
-func (f *u52Fake) RevokeRole(_ context.Context, name string, grant ringclient.UserGrant, expectSeq *int64, _ ...ringclient.CallOption) (ringclient.UserResult, error) {
-	return f.change(u52UserCall{method: "RevokeRole", name: name, grant: grant, expectSeq: expectSeq}, func(account *ringclient.UserInfo) error {
+func (f *u52Fake) RevokeRole(_ context.Context, name string, grant ring.UserGrant, expectSeq *int64, _ ...ring.CallOption) (ring.UserResult, error) {
+	return f.change(u52UserCall{method: "RevokeRole", name: name, grant: grant, expectSeq: expectSeq}, func(account *ring.UserInfo) error {
 		kept := account.Roles[:0:0]
 		for _, held := range account.Roles {
 			if held != grant {
@@ -147,12 +147,12 @@ func (f *u52Fake) RevokeRole(_ context.Context, name string, grant ringclient.Us
 }
 
 // ShowUsers lists the accounts in name order, as the server does.
-func (f *u52Fake) ShowUsers(context.Context) (ringclient.UserList, error) {
+func (f *u52Fake) ShowUsers(context.Context) (ring.UserList, error) {
 	users := f.userStore()
 	if err := f.fail("ShowUsers"); err != nil {
-		return ringclient.UserList{}, err
+		return ring.UserList{}, err
 	}
-	list := ringclient.UserList{Revision: users.revision, DropSeq: users.dropSeq}
+	list := ring.UserList{Revision: users.revision, DropSeq: users.dropSeq}
 	for _, account := range users.accounts {
 		account.Revision = users.revision
 		list.Users = append(list.Users, account)
@@ -162,18 +162,30 @@ func (f *u52Fake) ShowUsers(context.Context) (ringclient.UserList, error) {
 }
 
 // DescribeUser reads one account.
-func (f *u52Fake) DescribeUser(_ context.Context, name string) (ringclient.UserDescription, error) {
+func (f *u52Fake) DescribeUser(_ context.Context, name string) (ring.UserDescription, error) {
 	users := f.userStore()
 	if err := f.fail("DescribeUser"); err != nil {
-		return ringclient.UserDescription{}, err
+		return ring.UserDescription{}, err
 	}
 	account, ok := users.accounts[name]
 	if !ok {
-		return ringclient.UserDescription{}, u52NoUser(name)
+		return ring.UserDescription{}, u52NoUser(name)
 	}
 	account.Revision = users.revision
-	return ringclient.UserDescription{User: account, DropSeq: users.dropSeq}, nil
+	return ring.UserDescription{User: account, DropSeq: users.dropSeq}, nil
 }
 
 // PasswordMinLength is the minimum the fake server reported at login.
 func (f *u52Fake) PasswordMinLength() int { return f.userStore().minLength }
+
+// changeCount is how many times the fake was sent the user change method, refused or not, so a
+// test can see that the CLI sent a change exactly once.
+func (f *u52Fake) changeCount(method string) int {
+	count := 0
+	for _, call := range f.userStore().changes {
+		if call.method == method {
+			count++
+		}
+	}
+	return count
+}

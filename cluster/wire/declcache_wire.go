@@ -93,12 +93,29 @@ func (s *CacheSchema) Refetch(ctx context.Context, db, bucketID uint64) error {
 			return fmt.Errorf("bucket id %d is not declared in database %d: %w: %w", bucketID, db, ErrReverseMissing, ErrBucketNotFound)
 		}
 	}
-	entry, err := s.fetcher.Lookup(ctx, db, name, published)
-	if err != nil {
-		return fmt.Errorf("refetching bucket %q: %w", name, err)
+	for range refetchAttempts {
+		entry, err := s.fetcher.Lookup(ctx, db, name, published)
+		if err != nil {
+			return fmt.Errorf("refetching bucket %q: %w", name, err)
+		}
+		if entry.Decl.State == machine.StateDropping {
+			return fmt.Errorf("bucket %q is being dropped: %w", name, ErrBucketDropping)
+		}
+		// The cache keeps a fetch only when the database's schema_version did not move while
+		// it ran, so after a bump of any bucket in the database the entry just read is not in
+		// the cache. Reporting success then would send the caller's one re-admission to an
+		// empty cache, which the fence refuses as SCHEMA_NOT_CURRENT (BUG-0999): read again
+		// at the version now in force.
+		current := s.fetcher.cfg.Published(db)
+		if current == published {
+			return nil
+		}
+		published = current
 	}
-	if entry.Decl.State == machine.StateDropping {
-		return fmt.Errorf("bucket %q is being dropped: %w", name, ErrBucketDropping)
-	}
-	return nil
+	return fmt.Errorf("%w: the schema_version of database %d moved during each of %d reads of the declaration of bucket %q, so none could be kept", ErrDeclUnavailable, db, refetchAttempts, name)
 }
+
+// refetchAttempts bounds the reads one Refetch makes when bumps of the database keep
+// overtaking them. A bump is one alter or drop of a bucket, so more than a few in the time
+// of as many keyed reads is a burst of schema changes, and the caller is told to retry.
+const refetchAttempts = 4

@@ -76,6 +76,9 @@ app.users is not writable: its declaration is at schema version 2 and the databa
 == SCHEMA_NOT_CURRENT (stale client header) 0x20 exit=8
 app.users changed after this client read it: the client holds declaration version 2 and the table in force is version V_s, so a field may have been added or retired and this write might use the wrong ones. Nothing was written. Read the bucket again and send the write once more, which the hoardDB drivers do by themselves: 'describe bucket users in app' shows the fields in force
 
+== SCHEMA_NOT_CURRENT (database kept moving) 0x20 exit=8
+app.users was not served: other buckets of database "app" were altered or dropped while this request waited, 5 times in a row, and this node re-read the declaration of users each time (the database's schema_version is now V_s). Nothing was changed, and users itself did not change, so it is safe to send the same request again. Run 'describe bucket users in app' to see its fields
+
 == BUCKET_DROPPING 0x21 exit=8
 bucket "users" in database "app" is being dropped (5 of 8192 slots swept), and a dropping bucket accepts no reads or writes. Run 'show buckets in app' to watch it leave the list; the name is free when the sweep finishes and the declaration is deleted
 

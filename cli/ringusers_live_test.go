@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 const u80RootPassword = "live-test-password"
@@ -128,7 +128,7 @@ func TestU80LivePipedSessionReadsThePasswordFromTheScript(t *testing.T) {
 		t.Fatalf("status %d\nstdout %q\nstderr %q", status, out.String(), errOut.String())
 	}
 	// The new user can log in with that password.
-	client, err := ringclient.Dial(context.Background(), ringclient.Options{Addr: addr, User: "alice", Password: "alice-s3cret-pw", Insecure: true})
+	client, err := ring.Dial(context.Background(), ring.Options{Addr: addr, User: "alice", Password: "alice-s3cret-pw", Insecure: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestRingLivePasswordFlagsReachTheRingSession(t *testing.T) {
 		t.Fatalf("file run printed\n%s\n%s", stdout, stderr)
 	}
 	for user, password := range map[string]string{"bob": "bob-stdin-password", "carol": "carol-file-password"} {
-		client, err := ringclient.Dial(context.Background(), ringclient.Options{Addr: addr, User: user, Password: password, Insecure: true})
+		client, err := ring.Dial(context.Background(), ring.Options{Addr: addr, User: user, Password: password, Insecure: true})
 		if err != nil {
 			t.Fatalf("%s cannot log in with the password the CLI read: %v", user, err)
 		}
@@ -193,12 +193,12 @@ func TestRingLiveAlterPasswordReplacesTheCredential(t *testing.T) {
 	u52Transcript(t, ctx, create, "create user dora")
 	alter, ctx2 := u80Live(t, addr, "root", u80RootPassword, u80Passwords(t, "second-password-2"))
 	u52Transcript(t, ctx2, alter, "alter user dora password")
-	client, err := ringclient.Dial(ctx2, ringclient.Options{Addr: addr, User: "dora", Password: "second-password-2", Insecure: true})
+	client, err := ring.Dial(ctx2, ring.Options{Addr: addr, User: "dora", Password: "second-password-2", Insecure: true})
 	if err != nil {
 		t.Fatalf("the new password does not log in: %v", err)
 	}
 	_ = client.Close()
-	if old, err := ringclient.Dial(ctx2, ringclient.Options{Addr: addr, User: "dora", Password: "first-password-1", Insecure: true}); err == nil {
+	if old, err := ring.Dial(ctx2, ring.Options{Addr: addr, User: "dora", Password: "first-password-1", Insecure: true}); err == nil {
 		_ = old.Close()
 		t.Fatal("the old password still logs in after alter user password")
 	}

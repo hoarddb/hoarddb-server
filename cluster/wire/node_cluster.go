@@ -245,12 +245,13 @@ func (c *clusterParts) notePepper(line string) {
 
 // noteCatchUp writes a progress line of the copy catch-up queue at Info: when a node starts catching
 // pairs up after a restart or a storm of gaps, while it still is, and when it is done (BUG-0991).
+// The lines do not name the queue: the logger does (BUG-0993 printed it twice).
 func (c *clusterParts) noteCatchUp(line string) {
-	logger := c.opts.RaftLogger
-	if logger == nil {
-		logger = hclog.New(&hclog.LoggerOptions{Name: "catch-up", Level: hclog.Info, Output: os.Stderr})
+	if c.opts.RaftLogger != nil {
+		c.opts.RaftLogger.Named("catch-up").Info(line)
+		return
 	}
-	logger.Info(line)
+	hclog.New(&hclog.LoggerOptions{Name: "catch-up", Level: hclog.Info, Output: os.Stderr}).Info(line)
 }
 
 func (c *clusterParts) report(err error) {
@@ -986,6 +987,12 @@ func (n *Node) stopCluster() error {
 		return nil
 	}
 	c.serving.Store(false)
+	// From here this node refuses what its copies send, so a write still waiting for an
+	// acknowledgement would wait for nothing and then blame the copy (BUG-1003). A node whose
+	// open was refused closes before its writer exists.
+	if n.writer != nil {
+		n.writer.StopWaiting()
+	}
 	if parts := c.seeding.Load(); parts != nil {
 		parts.puller.Close()
 	}

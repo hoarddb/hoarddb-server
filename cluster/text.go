@@ -85,6 +85,7 @@ const (
 	CondBucketIndexLost
 	CondBucketIndexLostRead
 	CondStaleSeedReport
+	CondSchemaKeptMoving
 )
 
 // Kind says what a text's fix is, so the grammar check knows what to hold it
@@ -251,6 +252,10 @@ var refusalTexts = map[Code]map[Condition]conditionText{
 		// dropped the entry, or the bucket was dropped meanwhile): it still carries both versions
 		// and says what to do, and names no id because an id is not something a developer typed.
 		CondSchemaNotCurrentUnnamed: {KindNone, `a bucket this operation addressed is not writable: its declaration is at schema version <d> and the database's schema_version is <s>, so a field may have been added, retired or removed since it was read and this operation would use the wrong ones. Nothing was written. This node cannot name the bucket now, which usually means it was dropped; list your database's buckets with show buckets, check the one you wrote to with describe bucket, and send the operation again`},
+		// The owner re-admitted the request MaxReAdmissions times and each time another alter or
+		// drop in the database had moved schema_version again, while the request's own bucket
+		// never changed. A retry is the fix, so the text says so and blames no table.
+		CondSchemaKeptMoving: {KindCLI, `<db>.<bucket> was not served: other buckets of database "<db>" were altered or dropped while this request waited, <n> times in a row, and this node re-read the declaration of <bucket> each time (the database's schema_version is now <s>). Nothing was changed, and <bucket> itself did not change, so it is safe to send the same request again. Run 'describe bucket <bucket> in <db>' to see its fields`},
 		// The ring handler's own refusal of a write built on a declaration the bucket has since left
 		// behind: the client learns the bucket again and sends the write once more.
 		CondClientDeclarationStale: {KindCLI, `<db>.<bucket> changed after this client read it: the client holds declaration version <d> and the table in force is version <s>, so a field may have been added or retired and this write might use the wrong ones. Nothing was written. Read the bucket again and send the write once more, which the hoardDB drivers do by themselves: 'describe bucket <bucket> in <db>' shows the fields in force`},

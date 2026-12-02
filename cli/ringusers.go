@@ -4,24 +4,25 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // ringGrant reads a role the grammar accepted: <role>@<db>, or a bare <role>, which is every database.
-func ringGrant(text string) ringclient.UserGrant {
+func ringGrant(text string) ring.UserGrant {
 	role, database, found := strings.Cut(text, "@")
 	if !found {
-		return ringclient.UserGrant{Role: role, DB: "*"}
+		return ring.UserGrant{Role: role, DB: "*"}
 	}
-	return ringclient.UserGrant{Role: role, DB: database}
+	return ring.UserGrant{Role: role, DB: database}
 }
 
 // ringGrants reads the roles list of create user and alter user roles; an empty list is a
 // non-nil empty slice, which alter user takes as "remove every grant".
-func ringGrants(st Statement) []ringclient.UserGrant {
-	grants := []ringclient.UserGrant{}
+func ringGrants(st Statement) []ring.UserGrant {
+	grants := []ring.UserGrant{}
 	roles, _ := st.Arg("roles")
 	for _, text := range strings.Split(roles.Text, ",") {
 		if text = strings.TrimSpace(text); text != "" {
@@ -29,6 +30,33 @@ func ringGrants(st Statement) []ringclient.UserGrant {
 		}
 	}
 	return grants
+}
+
+// The reads that show whether a user change of unknown outcome landed. They replace the driver's
+// "pass WithRequestID" advice, which a command line user cannot follow, and the document read-back
+// the data writes print, which says nothing about an account. Their quoted statements are parsed by
+// TestOneGrammarForEveryQuotedFix.
+const (
+	userChangeDescribeAdvice = "Run 'user describe <name>' to see whether the change landed before running it again"
+	userDropListAdvice       = "Run 'show users' to see whether the change landed before running it again"
+)
+
+// userChangeFailure gives a user change whose answer was lost (the driver's unknown-outcome text)
+// the advice of a user statement and exit 8, so a script does not resend it blindly. Any other error
+// is returned as it is, for ringFailure. Building the error here keeps the data writes' read-back.
+func userChangeFailure(err error, verb, name string) error {
+	if !strings.Contains(err.Error(), driverUnknownOutcomeMarker) {
+		return err
+	}
+	if !ringNameOK(name) {
+		name = strconv.Quote(name)
+	}
+	advice := strings.Replace(userChangeDescribeAdvice, "<name>", name, 1)
+	if verb == "drop user" {
+		advice = userDropListAdvice
+	}
+	message := driverAdviceText(driverRequestIDAdvice.ReplaceAllLiteralString(err.Error(), advice))
+	return &RingError{Message: message, Exit: ExitUnavailable, Err: err}
 }
 
 // userStatement runs a user or role statement on the session's own connection. Every refusal
@@ -45,21 +73,21 @@ func (s *RingSession) userStatement(ctx context.Context, st Statement) (RingOutp
 		return s.alterUser(ctx, users, st, name)
 	case "drop user":
 		if _, err := users.DropUser(ctx, name, nil); err != nil {
-			return RingOutput{}, err
+			return RingOutput{}, userChangeFailure(err, st.Verb, name)
 		}
 		return ringLines(fmt.Sprintf("user %q dropped", name)), nil
 	case "grant role":
 		grant := ringGrant(ringText(st, "role"))
 		result, err := users.GrantRole(ctx, name, grant, nil)
 		if err != nil {
-			return RingOutput{}, err
+			return RingOutput{}, userChangeFailure(err, st.Verb, name)
 		}
 		return ringLines(fmt.Sprintf("granted %s@%s to %q (revision %d)", grant.Role, grant.DB, name, result.Revision)), nil
 	case "revoke role":
 		grant := ringGrant(ringText(st, "role"))
 		result, err := users.RevokeRole(ctx, name, grant, nil)
 		if err != nil {
-			return RingOutput{}, err
+			return RingOutput{}, userChangeFailure(err, st.Verb, name)
 		}
 		return ringLines(fmt.Sprintf("revoked %s@%s from %q (revision %d)", grant.Role, grant.DB, name, result.Revision)), nil
 	case "user describe":
@@ -102,7 +130,7 @@ func (s *RingSession) createUser(ctx context.Context, users RingUsers, st Statem
 	}
 	result, err := users.CreateUser(ctx, name, password, ringGrants(st), list.DropSeq)
 	if err != nil {
-		return RingOutput{}, err
+		return RingOutput{}, userChangeFailure(err, st.Verb, name)
 	}
 	return ringLines(fmt.Sprintf("user %q created (revision %d)", name, result.Revision)), nil
 }
@@ -114,7 +142,7 @@ func (s *RingSession) alterUser(ctx context.Context, users RingUsers, st Stateme
 	if err != nil {
 		return RingOutput{}, err
 	}
-	change := ringclient.UserChange{ExpectSeq: &described.User.Revision}
+	change := ring.UserChange{ExpectSeq: &described.User.Revision}
 	switch action := ringText(st, "action"); {
 	case st.Verb == "alter user roles":
 		grants := ringGrants(st)
@@ -131,13 +159,13 @@ func (s *RingSession) alterUser(ctx context.Context, users RingUsers, st Stateme
 	}
 	result, err := users.AlterUser(ctx, name, change)
 	if err != nil {
-		return RingOutput{}, err
+		return RingOutput{}, userChangeFailure(err, st.Verb, name)
 	}
 	return ringLines(fmt.Sprintf("user %q altered (revision %d)", name, result.Revision)), nil
 }
 
 // ringRoleList renders grants as role@db, sorted, or empty when there are none.
-func ringRoleList(grants []ringclient.UserGrant, empty string) string {
+func ringRoleList(grants []ring.UserGrant, empty string) string {
 	roles := make([]string, 0, len(grants))
 	for _, grant := range grants {
 		roles = append(roles, grant.Role+"@"+grant.DB)
@@ -150,7 +178,7 @@ func ringRoleList(grants []ringclient.UserGrant, empty string) string {
 }
 
 // ringDescribeUser renders one account as v1.0 did, never with credential material.
-func ringDescribeUser(user ringclient.UserInfo) RingOutput {
+func ringDescribeUser(user ring.UserInfo) RingOutput {
 	status := "enabled"
 	if !user.Enabled {
 		status = "disabled"

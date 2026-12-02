@@ -30,11 +30,7 @@ func runRingSession(inv Invocation, flags *globalFlags, connection []CLIOption) 
 	if client == nil {
 		return exit
 	}
-	users := usersLinkFor(inv.Stderr, flags, connection)
 	defer func() {
-		if closeErr := users.Close(); closeErr != nil {
-			_, _ = fmt.Fprintf(inv.Stderr, "closing the user connection: %v\n", closeErr)
-		}
 		if closeErr := client.Close(); closeErr != nil && !errors.Is(closeErr, ctx.Err()) {
 			_, _ = fmt.Fprintf(inv.Stderr, "closing the connection: %v\n", closeErr)
 		}
@@ -50,7 +46,7 @@ func runRingSession(inv Invocation, flags *globalFlags, connection []CLIOption) 
 		options = append(options, WithRingNoPager())
 	}
 	options = append(options, WithRingPasswordSource(flags.passwordFile, flags.passwordStdin, inv.Stderr))
-	session := NewRingSession(NewRingAPI(client, users), options...)
+	session := NewRingSession(NewRingAPI(client), options...)
 	if inv.StdinIsTerminal {
 		return session.RunInteractive(ctx, inv.Stdout, !stdoutTTY || !terminalCanTakeEscapes())
 	}

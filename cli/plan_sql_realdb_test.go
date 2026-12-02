@@ -154,7 +154,7 @@ func runRealDatabaseCase(t *testing.T, database *realDatabase) {
 	}
 
 	address, client := newRingDriverHost(t)
-	session := NewRingSession(NewRingAPI(client, nil))
+	session := NewRingSession(NewRingAPI(client))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	for _, statement := range append([]string{"create database app", "use app"}, planPrimaryStatements(plan)...) {

@@ -68,7 +68,7 @@ with different people or vaults holding their passwords. A cluster cannot reset 
 password offline: `hoarddb-server -reset-password` refuses on a node with
 `cluster.enabled`, writes nothing, and says to log in on any node as another
 administrator and run `alter user <name> password` (or, from a program,
-`ringclient`'s `AlterUser` with a new password).
+the Go driver's `AlterUser` with a new password).
 
 If every administrator is locked out, the cluster's users cannot be recovered and
 the cluster must be rebuilt: stop every node, start each on a new, empty data
@@ -347,7 +347,7 @@ does not count. A lockout is not recoverable through the CLI.
 
 ## Managing users from a program
 
-The Go client (`ringclient`) manages users over the same connection it reads and
+The Go driver's `ring` package (`github.com/hoarddb/hoarddb-go/ring`) manages users over the same connection it reads and
 writes with: `CreateUser`, `AlterUser`, `DropUser`, `GrantRole`, `RevokeRole`,
 `ShowUsers` and `DescribeUser`. Each needs a session holding `user-manager@*` or
 `root@*`; a grant on one database is not enough. The password never leaves the
@@ -363,14 +363,14 @@ if err != nil {
 	return err
 }
 _, err = client.CreateUser(ctx, "ada", password,
-	[]ringclient.UserGrant{{Role: "reader", DB: "app"}}, list.DropSeq)
+	[]ring.UserGrant{{Role: "reader", DB: "app"}}, list.DropSeq)
 ```
 
 - `CreateUser` takes the `DropSeq` of the last `ShowUsers` or `DescribeUser`. If a
   user was dropped since that read, the create is refused (`CONFLICT`) and nothing
   is created: read the users again and create with the new value. To retry a
   create whose answer you did not get, send it again with the same
-  `ringclient.WithRequestID` and the same `DropSeq`: it is applied at most once and
+  `ring.WithRequestID` and the same `DropSeq`: it is applied at most once and
   never brings back an account dropped in between.
 - `AlterUser`, `DropUser`, `GrantRole` and `RevokeRole` take an optional
   revision (`Revision` from `ShowUsers` or `DescribeUser`). With one, a change to
@@ -389,7 +389,7 @@ _, err = client.CreateUser(ctx, "ada", password,
   `CreateUser` or `AlterUser`, as the CLI does.
 
 - An account holds at most 64 grants; a grant beyond that is refused.
-- In a cluster, a change retried with the same `ringclient.WithRequestID` is
+- In a cluster, a change retried with the same `ring.WithRequestID` is
   answered as done while the cluster remembers that request id: until 256 later
   user changes have been made in the cluster (a driver retrying inside its own
   deadline is well within that, unless a script makes hundreds of user changes
@@ -403,7 +403,7 @@ _, err = client.CreateUser(ctx, "ada", password,
 - In a cluster the request id alone names a remembered change: the cluster does
   not compare the retried command or account with the first. A program that
   reused a request id for a different change would be answered as done with
-  nothing applied, so draw a new id for every change (ringclient does) and reuse
+  nothing applied, so draw a new id for every change (the driver does) and reuse
   one only to retry that same change. An all-zero id is refused. A change that found no majority answers
   `UNAVAILABLE` with one of the two texts of
   [Where user changes run](#where-user-changes-run); the server answers within

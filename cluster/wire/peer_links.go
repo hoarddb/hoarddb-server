@@ -54,6 +54,18 @@ func (l *peerLinks) envelope(kind byte, epoch uint64, slot uint16, db uint64) tr
 // client request keeps the client's own deadline.
 const linkCallTimeout = 2 * time.Second
 
+// catchUpServeTimeout bounds the log read an owner does for one CATCHUP_REQ of one of its copies,
+// and catchUpCallTimeout the copy's wait for its answer: the read plus a link bound, so an owner
+// whose read ran out sends that answer before the copy stops waiting. A served catch-up reads the
+// log back from the pair's tail (BUG-0980), and on an owner whose cache is cold after a restart and
+// whose disk is busy with its own ship walks one chunk can take longer than linkCallTimeout; with
+// that bound it failed every time, and the copy stayed behind for hours (BUG-0993). The catch-up
+// lane has connections of its own (BUG-0991), so a long call holds no replication.
+const (
+	catchUpServeTimeout = 10 * time.Second
+	catchUpCallTimeout  = catchUpServeTimeout + linkCallTimeout
+)
+
 func (l *peerLinks) call(ctx context.Context, target string, lane peer.Lane, env transport.Envelope, body []byte, wantKind byte) (*transport.Message, error) {
 	return l.callOn(ctx, transport.ChannelData, target, lane, env, body, wantKind)
 }
@@ -61,13 +73,22 @@ func (l *peerLinks) call(ctx context.Context, target string, lane peer.Lane, env
 // callOn is call on channel ch: the data channel for replication and handoff, the seed
 // channel for a pull.
 func (l *peerLinks) callOn(ctx context.Context, ch transport.Channel, target string, lane peer.Lane, env transport.Envelope, body []byte, wantKind byte) (*transport.Message, error) {
-	// Only the data channel's replication, handoff and declaration-read calls are bounded
-	// here. A seed call has its own bound (dialSeed): the register's 2 s, the stream's
+	// Only the data channel's replication, handoff, catch-up and declaration-read calls are
+	// bounded here. A seed call has its own bound (dialSeed): the register's 2 s, the stream's
 	// seed_idle_seconds.
-	if (lane == peer.LaneMain || lane == peer.LaneDecl || lane == peer.LaneCatchUp) && ch == transport.ChannelData {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, linkCallTimeout)
-		defer cancel()
+	if ch == transport.ChannelData {
+		bound := time.Duration(0)
+		switch lane {
+		case peer.LaneMain, peer.LaneDecl:
+			bound = linkCallTimeout
+		case peer.LaneCatchUp:
+			bound = catchUpCallTimeout
+		}
+		if bound > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, bound)
+			defer cancel()
+		}
 	}
 	reply, err := l.net.Call(ctx, target, ch, lane, transport.Message{Env: env, Body: body})
 	if err != nil {

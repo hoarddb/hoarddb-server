@@ -78,7 +78,7 @@ func TestARestartedOwnerShipsAnAcknowledgedRecordToTheCopyThatNeverGotIt(t *test
 // restart can also become a failover whose Opened hook repairs the copy, so the down-to-active
 // trigger itself is pinned by TestAMemberThatWasDownAndIsActiveIsNoticed in cluster/wire.
 func TestACopyThatWasDownWhenTheOwnerRestartedGetsTheTailWhenItIsActive(t *testing.T) {
-	t.Skip("BUG-0746: replication tail; run alone this gives up waiting for every running node to hold a valid lease and a fresh quorum round while one copy is cut off (9 of 10 runs); skipped during the feature freeze (owner 2026-11-21), to be fixed in the replication rework")
+	t.Skip("BUG-1015: the test waits for a lease on the copy it has itself cut off; failed 3 of 3 under -race on a test VM")
 	c := harness.NewCluster(t, 3, harness.Options{FastDetection: true, WCTimeout: 5 * time.Second})
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
 	if _, err := leader.CreateDatabaseRF(proofCtx(t), "rf3", 3); err != nil {

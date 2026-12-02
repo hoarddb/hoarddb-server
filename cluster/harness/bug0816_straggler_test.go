@@ -82,7 +82,6 @@ func stragglerPair(t *testing.T, c *harness.Cluster, leader string) (seed, owner
 // red about one run in four, and the scripted failing-first test is
 // wire.TestAStragglingCatchUpDoesNotResetANodeThatBecameOwner.
 func TestAPromotedCopyWithAStragglingCatchUpKeepsServingItsPair(t *testing.T) {
-	t.Skip("BUG-0816: straggling catch-up; the interleaving is timed, not scripted, so the setup checks fail on a loaded machine (the lagging copy never starts its catch-up); skipped during the feature freeze (owner 2026-11-21), to be fixed in the replication rework; the scripted test wire.TestAStragglingCatchUpDoesNotResetANodeThatBecameOwner still runs")
 	c := harness.NewCluster(t, 3, harness.Options{FastDetection: true, CatchUpChunkRecords: 2})
 	leaderID := c.AwaitLeader(10 * time.Second)
 	leader := c.Node(leaderID)

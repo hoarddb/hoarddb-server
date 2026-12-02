@@ -69,6 +69,10 @@ type WriteState struct {
 	// LeaseValidAtAnswer is the lease read immediately before the answer is
 	// handed to the transport (conventions §15), not the one read at admission.
 	LeaseValidAtAnswer bool
+	// StoppedWaiting is true when the wait ended short of the level because
+	// this node began to stop: it no longer hears its copies, so a missing
+	// acknowledgement says nothing about them (BUG-1003).
+	StoppedWaiting bool
 
 	// Level is the concern the write asked for.
 	Level Concern
@@ -123,6 +127,7 @@ func levelReallyMet(state WriteState) bool {
 //
 //	A  durable, owner now, level met, lease valid          applied
 //	B  durable, owner now, level missed, lease valid       applied_degraded
+//	B' durable, owner now, level missed, node stopping     unknown
 //	C  durable, not owner, drained or acked, level met     applied
 //	D  durable, not owner, drained or acked, level missed  applied_degraded
 //	E  durable, not owner, not drained, not acked          unknown
@@ -140,7 +145,9 @@ func Answer(state WriteState) (Outcome, cluster.Code) {
 	if state.OwnerNow {
 		// The lease is re-read in the same step as the answer: a node that
 		// lost it while the concern waited may already have been replaced.
-		cannotVouch = !state.LeaseValidAtAnswer
+		// A node that stopped waiting because it is stopping cannot say the
+		// level was missed: its copies may hold the write and it did not hear.
+		cannotVouch = !state.LeaseValidAtAnswer || (state.StoppedWaiting && !levelReallyMet(state))
 	} else {
 		cannotVouch = !state.DrainedOrAcked
 	}

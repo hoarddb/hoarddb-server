@@ -487,15 +487,15 @@ func TestReadRefusalsAndTheOneReAdmission(t *testing.T) {
 			t.Fatalf("%d refetches, want exactly the one re-admission", got)
 		}
 	})
-	t.Run("a second miss is the refusal", func(t *testing.T) {
+	t.Run("the miss after the last re-admission is the refusal", func(t *testing.T) {
 		world := newU36World(t)
 		world.fx.mustWrite(world.slot, "p1")
 		world.fx.schema.published = testSeen + 1
 		world.fx.schema.staleAfter = true
 		_, err := world.get("p1")
 		u36Refusal(t, err, cluster.CodeSchemaNotCurrent)
-		if got := world.fx.schema.refetchCount(); got != 1 {
-			t.Fatalf("%d refetches, want one", got)
+		if got := world.fx.schema.refetchCount(); got != machine.MaxReAdmissions {
+			t.Fatalf("%d refetches, want the bound of %d", got, machine.MaxReAdmissions)
 		}
 	})
 	t.Run("an absent document", func(t *testing.T) {
@@ -688,9 +688,9 @@ func TestAReadNeverLoopsOnAMovingDeclaration(t *testing.T) {
 		base := world.fx.schema.viewCount()
 		_, err := u36Bounded(t, func() (Document, error) { return world.get("p1") })
 		u36Refusal(t, err, cluster.CodeSchemaNotCurrent)
-		// Three for the admission and its confirmations, one more for the names in the refusal text (BUG-0748).
-		if views := world.fx.schema.viewCount() - base; views > 4 {
-			t.Fatalf("%d declaration reads for one refused read, want at most 4", views)
+		// One for the admission, one after each re-admission, one more for the names in the refusal text (BUG-0748).
+		if views := world.fx.schema.viewCount() - base; views > machine.MaxReAdmissions+2 {
+			t.Fatalf("%d declaration reads for one refused read, want at most %d", views, machine.MaxReAdmissions+2)
 		}
 	})
 	t.Run("a bump lands between admission and the confirmation on every pass", func(t *testing.T) {
@@ -704,12 +704,13 @@ func TestAReadNeverLoopsOnAMovingDeclaration(t *testing.T) {
 		}
 		_, err := u36Bounded(t, func() (Document, error) { return world.get("p1") })
 		u36Refusal(t, err, cluster.CodeSchemaNotCurrent)
-		// Three for the admission and its confirmations, one more for the names in the refusal text (BUG-0748).
-		if views := world.fx.schema.viewCount() - base; views > 4 {
-			t.Fatalf("%d declaration reads for one refused read, want at most 4", views)
+		// The admission, its confirmations and one evaluation after each re-admission, and one
+		// more for the names in the refusal text (BUG-0748).
+		if views := world.fx.schema.viewCount() - base; views > machine.MaxReAdmissions+4 {
+			t.Fatalf("%d declaration reads for one refused read, want at most %d", views, machine.MaxReAdmissions+4)
 		}
-		if refetches := world.fx.schema.refetchCount(); refetches > 1 {
-			t.Fatalf("%d refetches, check 4 allows the one", refetches)
+		if refetches := world.fx.schema.refetchCount(); refetches > machine.MaxReAdmissions {
+			t.Fatalf("%d refetches, check 4 allows %d", refetches, machine.MaxReAdmissions)
 		}
 	})
 }
@@ -996,26 +997,42 @@ func TestAReleaseWithNoOwnerIsRefusedNotForwarded(t *testing.T) {
 	}
 }
 
-func TestOneReAdmissionPerReadNotPerAdmit(t *testing.T) {
-	world := newU36World(t)
-	world.fx.mustWrite(world.slot, "p1")
-	base := world.fx.schema.viewCount()
-	// A bump lands before the admission and again before the confirmation. The read has
-	// the one refetch of check 4 and has spent it by then.
-	world.fx.schema.beforeView = func(n int, s *fakeSchema) {
-		if n == base+1 || n == base+3 {
-			s.published++
+// TestAReadsReAdmissionsAreCountedPerReadNotPerAdmit: the bound of check 4 belongs to the read.
+// A bump before the admission and another before the confirmation are two re-admissions of
+// one read, which is served; a bump before every evaluation spends the bound once, across the
+// admission and the confirmations together, and is then the refusal.
+func TestAReadsReAdmissionsAreCountedPerReadNotPerAdmit(t *testing.T) {
+	t.Run("two bumps are two re-admissions and the read is served", func(t *testing.T) {
+		world := newU36World(t)
+		world.fx.mustWrite(world.slot, "p1")
+		base := world.fx.schema.viewCount()
+		world.fx.schema.beforeView = func(n int, s *fakeSchema) {
+			if n == base+1 || n == base+3 {
+				s.published++
+			}
 		}
-	}
-	_, err := u36Bounded(t, func() (Document, error) { return world.get("p1") })
-	u36Refusal(t, err, cluster.CodeSchemaNotCurrent)
-	if refetches := world.fx.schema.refetchCount(); refetches > 1 {
-		t.Fatalf("%d refetches for one read, check 4 allows the one", refetches)
-	}
-	// Three for the admission and its confirmations, one more for the names in the refusal text (BUG-0748).
-	if views := world.fx.schema.viewCount() - base; views > 4 {
-		t.Fatalf("%d declaration reads for one refused read, want at most 4", views)
-	}
+		if _, err := u36Bounded(t, func() (Document, error) { return world.get("p1") }); err != nil {
+			t.Fatalf("a read that met two bumps of other buckets: %v", err)
+		}
+		if refetches := world.fx.schema.refetchCount(); refetches != 2 {
+			t.Fatalf("%d refetches for one read, want 2", refetches)
+		}
+	})
+	t.Run("a bump before every evaluation spends the bound once", func(t *testing.T) {
+		world := newU36World(t)
+		world.fx.mustWrite(world.slot, "p1")
+		base := world.fx.schema.viewCount()
+		world.fx.schema.beforeView = func(n int, s *fakeSchema) {
+			if n > base {
+				s.published++
+			}
+		}
+		_, err := u36Bounded(t, func() (Document, error) { return world.get("p1") })
+		u36Refusal(t, err, cluster.CodeSchemaNotCurrent)
+		if refetches := world.fx.schema.refetchCount(); refetches != machine.MaxReAdmissions {
+			t.Fatalf("%d refetches for one read, check 4 allows %d", refetches, machine.MaxReAdmissions)
+		}
+	})
 }
 
 // u36ChurningSchema reports an effective declaration version that is different on every

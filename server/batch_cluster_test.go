@@ -2,13 +2,10 @@ package server
 
 import (
 	"errors"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/ring"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
@@ -16,74 +13,6 @@ import (
 // The batch-request spec's cluster tests (§9 T-C1 to T-C14, and T-5, T-9,
 // T-15 on a cluster). Buckets are User_<id> in testDatabase, each declaring
 // Feed (fifo), Inbox (fifo) and Posts (hash), with the user's document.
-
-func createClusterUser(t *testing.T, tc *testCluster, u int) {
-	t.Helper()
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: userBucket(u), Type: BucketTypeHash,
-		Options: storesOption(StoreDeclaration{Name: "Feed", Engine: "fifoStore"}, StoreDeclaration{Name: "Inbox", Engine: "fifoStore"},
-			StoreDeclaration{Name: "Posts", Engine: "hashStore"})})
-	tc.ok(0, transport.OpPut, InsertRequest{Database: testDatabase, Bucket: userBucket(u), Key: userKey(u),
-		Data: map[string]interface{}{"name": userKey(u), "posts_n": int64(0)}, WriteConcern: "all"})
-}
-
-func clusterUserField(u int, field string) FieldRequest {
-	return FieldRequest{Database: testDatabase, Bucket: userBucket(u), Key: userKey(u), Field: field}
-}
-
-func clusterPush(t testing.TB, u int, document map[string]interface{}) BatchItem {
-	req := clusterUserField(u, "Feed")
-	req.Data = document
-	return batchItemOf(t, transport.OpFieldPush, req)
-}
-
-// newBatchCluster is count nodes at factor rf with users 1..users.
-func newBatchCluster(t *testing.T, count, rf, users int, configure func(int, *config.Config)) *testCluster {
-	t.Helper()
-	tc := newTestClusterWith(t, count, rf, configure)
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	for u := 1; u <= users; u++ {
-		createClusterUser(t, tc, u)
-	}
-	return tc
-}
-
-// sendClusterBatch sends a batch to node index and returns its answers.
-func sendClusterBatch(t *testing.T, tc *testCluster, index int, req BatchRequest) []BatchAnswer {
-	t.Helper()
-	frame := tc.frame(index, transport.OpBatch, req)
-	if frame.Opcode != transport.OpBatchOK {
-		t.Fatalf("node %d answered the batch %s: %s", index+1, frame.Opcode, frame.Payload)
-	}
-	var resp BatchResponse
-	if err := bson.Unmarshal(frame.Payload, &resp); err != nil {
-		t.Fatalf("decoding BATCH_OK: %v", err)
-	}
-	if len(resp.Answers) != len(req.Items) {
-		t.Fatalf("%d answers for %d items", len(resp.Answers), len(req.Items))
-	}
-	return resp.Answers
-}
-
-// ownerOfUser is the index of the node owning User_<u>.
-func ownerOfUser(t *testing.T, tc *testCluster, u int) int {
-	t.Helper()
-	return ownerIndexOf(t, tc, userBucket(u))
-}
-
-// usersOwnedBy is up to want users of 1..users whose bucket node index owns.
-func usersOwnedBy(t *testing.T, tc *testCluster, index, users, want int) []int {
-	t.Helper()
-	var owned []int
-	for u := 1; u <= users && len(owned) < want; u++ {
-		if ownerOfUser(t, tc, u) == index {
-			owned = append(owned, u)
-		}
-	}
-	if len(owned) < want {
-		t.Fatalf("only %d of users 1..%d are owned by node %d; the test needs %d", len(owned), users, index+1, want)
-	}
-	return owned
-}
 
 // TestClusterBatchSubBatchAnswersAcrossBuilds is the rest of T-C11, on the
 // coordinator's mapping: a refusal without a mark makes every write unknown,
@@ -140,35 +69,6 @@ func TestClusterBatchRelayedAnswerDepth(t *testing.T) {
 	}
 	if err := refuseDeepPeerAnswer(&ReplPushResponse{Responses: resp.BatchAnswers[0].Responses}); err == nil {
 		t.Fatal("the lone relayed scan accepted the same answer")
-	}
-}
-
-// TestClusterBatchGroupCommits is T-10's cluster half: 21 pushes to 21
-// buckets one owner holds, in one batch, share the owner's log fsyncs on a
-// disk whose sync takes 5 ms: at most 3, not one each. Break: run the items
-// one after another, and each waits out its own sync (21).
-func TestClusterBatchGroupCommits(t *testing.T) {
-	t.Skip("BUG-0725: this legacy-engine fixture needs node 1 to own 21 of users 1..64, and a node's ring id is a kernel-assigned port, so the count varies from run to run; skipped during the feature freeze (owner 2026-11-21), it goes away when the legacy engine is deleted")
-	tc := newBatchCluster(t, 2, 2, 64, nil)
-	owned := usersOwnedBy(t, tc, 0, 64, 21)
-	owner := tc.nodes[0].server.core
-	var fsyncs atomic.Int64
-	// A disk that takes 5 ms to sync, so the appends that arrive while one
-	// sync runs are what the next one covers; a test machine's own fsync can
-	// return before the next append arrives, which proves nothing either way.
-	owner.wal.SetFsyncHook(func() {
-		fsyncs.Add(1)
-		time.Sleep(5 * time.Millisecond)
-	})
-	t.Cleanup(func() { owner.wal.SetFsyncHook(nil) })
-	items := make([]BatchItem, 0, len(owned))
-	for _, u := range owned {
-		items = append(items, clusterPush(t, u, map[string]interface{}{"n": u}))
-	}
-	fsyncs.Store(0)
-	sendClusterBatch(t, tc, 0, BatchRequest{Items: items})
-	if got := fsyncs.Load(); got > 3 {
-		t.Fatalf("21 pushes in one batch cost the owner %d log fsyncs; concurrent appends share group commits (at most 3)", got)
 	}
 }
 

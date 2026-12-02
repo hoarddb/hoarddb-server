@@ -90,7 +90,7 @@ docs-links:
 	@bash $(SCRIPTS)/docs-link-check.sh
 
 ifneq ($(PRIVATE_TREE),)
-.PHONY: perf-gate leak-lint docs-fast docs-check docs-sync docs-selftest docs-audience docs-defaults docs-env docs-names docs-store-layout binary-names docs-all hygiene docker-smoke-selftest publish-tree-check export-tool-selftest encryption-acceptance-selftest ring-encryption-acceptance-selftest durability-drill durability-drill-selftest test-shards test-shards-selftest check check-selftest vectors vectors-check bson-vectors bson-vectors-check trust-vectors trust-vectors-check routing-vectors routing-vectors-check bug-close-check bug-close-check-selftest
+.PHONY: perf-gate leak-lint docs-fast docs-check docs-sync docs-selftest docs-audience docs-defaults docs-env docs-names docs-store-layout binary-names docs-all hygiene docker-smoke-selftest publish-tree-check export-tool-selftest encryption-acceptance-selftest ring-encryption-acceptance-selftest durability-drill durability-drill-selftest test-shards test-shards-selftest check check-selftest vectors vectors-check bson-vectors bson-vectors-check trust-vectors trust-vectors-check routing-vectors routing-vectors-check bug-close-check bug-close-check-selftest cluster-fault-seeds cluster-fault-nightly cluster-fault-seeds-selftest
 
 # The driver wire vectors (clients/handbook/testing.md section 1): regenerate
 # clients/testdata/driver-vectors/v1.json: the ring vectors are built from the
@@ -253,6 +253,21 @@ leak-lint:
 cluster-sleep-lint:
 	@bash $(SCRIPTS)/cluster-sleep-lint-selftest.sh >/dev/null || { bash $(SCRIPTS)/cluster-sleep-lint-selftest.sh | grep -v '^PASS'; exit 1; }
 	@bash $(SCRIPTS)/cluster-sleep-lint.sh
+
+# The cluster fault matrix and the seeded random schedule with the acknowledged-write audit
+# (scripts/cluster-fault-seeds.sh; they skip unless HOARDDB_HARNESS_FAULT is set). The per-merge
+# form is 3 seeds and the matrix rows (about 3.5 minutes measured on a VM, longer on a loaded host: run it with scripts/vm-run.sh);
+# the nightly form is 20 or more seeds and is the entry point for a cron or VM job:
+#   make cluster-fault-seeds ARGS="--seeds 5 --seeds-only"
+#   make cluster-fault-nightly                       (HOARDDB_FAULT_NIGHTLY_SEEDS=40 for more)
+cluster-fault-seeds:
+	@bash $(SCRIPTS)/cluster-fault-seeds.sh $(ARGS)
+
+cluster-fault-nightly:
+	@bash $(SCRIPTS)/cluster-fault-seeds.sh --nightly $(ARGS)
+
+cluster-fault-seeds-selftest:
+	@bash $(SCRIPTS)/cluster-fault-seeds-selftest.sh
 
 # The performance gate (ci.sh gate 16): one loopback node on a real disk, a seed
 # and a 20 s leg, several minutes. Not part of docs-all or lint.

@@ -10,10 +10,9 @@ import (
 	"testing"
 )
 
-// ringclientImporters are the files that still use the older client: dump, restore, ingest,
-// members and users. They keep importing hoardDB/ringclient until they move to the driver.
+// ringclientImporters are the files that still use the older client: dump, restore, ingest
+// and members. They keep importing hoardDB/ringclient until they move to the driver.
 var ringclientImporters = []string{
-	"cli/ring_users_cluster_test.go",
 	"cli/ringadmin_stub_test.go",
 	"cli/ringdump.go",
 	"cli/ringdump_catalog_retry_test.go",
@@ -43,7 +42,6 @@ var ringclientImporters = []string{
 	"cli/ringdump_stub_test.go",
 	"cli/ringdump_test.go",
 	"cli/ringdump_verify_test.go",
-	"cli/ringfake_users_test.go",
 	"cli/ringid_test.go",
 	"cli/ringingest_guard_test.go",
 	"cli/ringingest_report_test.go",
@@ -71,18 +69,14 @@ var ringclientImporters = []string{
 	"cli/ringrestore_target_test.go",
 	"cli/ringretry_notice.go",
 	"cli/ringretry_notice_test.go",
-	"cli/ringusers.go",
-	"cli/ringusers_live_test.go",
-	"cli/ringusers_test.go",
 }
 
 // ringclientOptionalImporters are further files allowed to use the older client, with their
 // tests. They are listed even when absent, so adding one needs no edit to this guard.
 var ringclientOptionalImporters = []string{
 	"cli/ringdial_ringclient.go",
-	"cli/ringusers_api.go",
-	"cli/ringusers_api_test.go",
-	"cli/ringapi_driver_test.go",
+	"cli/ringclient_bridge.go",
+	"cli/ringclient_bridge_test.go",
 	"cli/ringhost_ringclient_test.go",
 }
 

@@ -142,10 +142,10 @@ func (n *Node) serveCatchUp(ctx context.Context, from transport.Handshake, env t
 		})}
 	}
 	// ctx is the channel server's, which ends when the node stops and not when the caller does
-	// (transport.ChannelServer.answer). No caller waits longer than linkCallTimeout for this
-	// answer, so a read still running then is for nobody: on a long log it used to run to the
-	// end, and a joiner that gave up every 250 ms kept its sources busy with it (BUG-0980).
-	readCtx, cancel := context.WithTimeout(ctx, linkCallTimeout)
+	// (transport.ChannelServer.answer), so the read is bounded by the longest its caller waits: a
+	// read still running then is for nobody, and on a long log it used to run to the end while a
+	// joiner that gave up every 250 ms kept its sources busy with it (BUG-0980).
+	readCtx, cancel := context.WithTimeout(ctx, n.catchUpReadBound(req))
 	defer cancel()
 	chunk, err := n.answerCatchUp(readCtx, req)
 	if err != nil {
@@ -157,6 +157,20 @@ func (n *Node) serveCatchUp(ctx context.Context, from transport.Handshake, env t
 		return nil, err
 	}
 	return n.reply(0x04, env, raw), nil
+}
+
+// catchUpReadBound is how long this node reads its log for req. The owner serving one of its
+// copies reads for catchUpServeTimeout, which the copy waits for (BUG-0993). Every other request
+// keeps linkCallTimeout: the handoff's, which the old owner serves to the new one inside a 250 ms
+// budget, and a seed's closing round, so neither leaves a long read behind for nobody.
+func (n *Node) catchUpReadBound(req CatchUpRequest) time.Duration {
+	if owner, ok := n.ownerOf(req.Slot, req.DB); !ok || owner != n.cfg.NodeID {
+		return linkCallTimeout
+	}
+	if n.cl.seed != nil && n.cl.seed.Holds(req.Slot, req.DB, req.Node) {
+		return linkCallTimeout
+	}
+	return catchUpServeTimeout
 }
 
 // answerCatchUp serves the requester of a live seed pin as the pin's closing round and every

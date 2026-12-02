@@ -166,6 +166,30 @@ func h3ReadServed(t *testing.T, l *harness.Ledger, c *harness.Cluster, via, clie
 	t.Fatalf("acknowledged write %s is not readable through %s within %s: %v", id, via, budget, last)
 }
 
+// h3NothingWritten holds a refused write to its word: the ledger has no acknowledgement of id,
+// and a read of it through via, once the cluster serves again, answers NOT_FOUND.
+func h3NothingWritten(t *testing.T, l *harness.Ledger, c *harness.Cluster, via, id string) {
+	t.Helper()
+	for _, ack := range l.Acks() {
+		if ack.ID == id {
+			t.Errorf("the refused write %s is in the ledger as acknowledged %v/%d through %s", id, ack.Outcome, ack.Copies, ack.Via)
+		}
+	}
+	var last error
+	// sleep-lint:allow polling interval in the loop header, which carries the quorumFailoverBudget deadline
+	for until := time.Now().Add(quorumFailoverBudget); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+		seq, err := h3Read(l, c, via, "r-refused", id, 3*time.Second)
+		if err == nil {
+			t.Errorf("the refused write %s is readable through %s (seq %d): a NO_QUORUM refusal must write nothing", id, via, seq)
+			return
+		}
+		if last = err; h3Code(err) == cluster.CodeNotFound {
+			return
+		}
+	}
+	t.Errorf("a read of the refused write %s through %s never answered NOT_FOUND within %s: %v", id, via, quorumFailoverBudget, last)
+}
+
 // h3Code is the cluster code of err, or 0 when it carries none (a bare deadline or transport error).
 func h3Code(err error) cluster.Code {
 	var coded *cluster.Error
@@ -285,11 +309,17 @@ func h3MemberIs(c *harness.Cluster, watcher, member string, state cluster.Member
 	return false
 }
 
-// h3NoServeBeforeBound checks the restart hold: a node that has just booted must not serve a
-// read of a pair it owns before bound after its boot. Restart returns only after the node has
-// converged and holds a lease, which can already be past the bound; then there is nothing left
-// to observe and the check says so instead of passing silently.
-func h3NoServeBeforeBound(t *testing.T, c *harness.Cluster, node string, booted time.Time, bound time.Duration, ids []string) {
+// h3NoServeBeforeBound checks the restart hold of a node that was killed and restarted with no
+// membership commit in between: it boots into the state it left, owns its pairs in it and cannot
+// name a previous owner, so it must not serve a read of a pair it owns before bound after its boot
+// (BUG-0743). leftAt is the committed epoch before the kill. A serve inside the bound fails the
+// test only while the node's own committed epoch is still leftAt: once the membership moved (the
+// node was committed down and returned, or another member's state changed), the pair may have come
+// to it by a move it applied, whose proof is the predecessor's stop and not this bound (BUG-0996,
+// h3ServesOnlyWhatItProved), and this check cannot tell which; it says so and leaves the read to
+// the ledger. Restart returns only after the node has converged and holds a lease, which can
+// already be past the bound; then there is nothing left to observe and the check says that too.
+func h3NoServeBeforeBound(t *testing.T, c *harness.Cluster, node string, booted time.Time, bound time.Duration, leftAt uint64, ids []string) {
 	t.Helper()
 	if time.Since(booted) >= bound {
 		t.Logf("restart of %s took %s, past the %s hold: the hold is not observable at this profile", node, time.Since(booted).Round(time.Millisecond), bound)
@@ -300,11 +330,123 @@ func h3NoServeBeforeBound(t *testing.T, c *harness.Cluster, node string, booted 
 			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 			doc, err := c.Node(node).Get(ctx, proofDB, proofBucket, id)
 			cancel()
-			if err == nil && doc.ServedBy == node {
-				t.Errorf("%s served %s %s after its boot, before the %s hold", node, id, time.Since(booted).Round(time.Millisecond), bound)
+			if err != nil || doc.ServedBy != node {
+				continue
+			}
+			after := time.Since(booted).Round(time.Millisecond)
+			if now := h3Epoch(c, node); now != leftAt {
+				t.Logf("%s served %s %s after its boot at epoch %d, and it was killed at epoch %d: the membership moved, so the bound from boot is not what this read is judged by", node, id, after, now, leftAt)
 				return
 			}
+			t.Errorf("%s served %s %s after its boot, before the %s hold, at epoch %d, the epoch it was killed at: it owns the pair in the state it booted into and only the bound proves it", node, id, after, bound, leftAt)
+			return
 		}
+	}
+}
+
+// h3ReturnedOwner is a node that was committed down, lost its pairs to other members and then
+// restarted, for h3ServesOnlyWhatItProved.
+type h3ReturnedOwner struct {
+	node string
+	// booted is taken before the restart, so the time since it is never shorter than the node's own.
+	booted time.Time
+	bound  time.Duration
+	// awayEpoch is a committed epoch at which the node was down.
+	awayEpoch uint64
+	// interim maps each id the node owned before it went down to the member that owned it at
+	// awayEpoch. Every id was acknowledged before the restart.
+	interim map[string]string
+}
+
+// h3JudgedServes is the least number of reads the returned node must serve for
+// h3ServesOnlyWhatItProved to have judged anything, and h3JudgeBudget how long it may take.
+const (
+	h3JudgedServes = 40
+	h3JudgeBudget  = 20 * time.Second
+)
+
+// h3ServesOnlyWhatItProved checks what a node that returns from committed down may serve, from
+// the moment the caller's restart returns. The pairs are not its own in the state it comes back into, so the bound
+// counted from boot (the restart hold of a pair owned at boot, BUG-0743) is not what proves
+// them: the commit that makes it active moves each pair back from a named predecessor, and that
+// predecessor's HANDOFF_STOPPED with a catch-up to the old copies is the proof (conventions 8,
+// BUG-0996; wire.TestARestartedNodeGivenAPairByAMoveServesOnItsPredecessorsStop is the rule at
+// the Handoff). So a read the node serves, inside the bound or after it, is right only when all of
+// this holds, and each is checked on every such read:
+//
+//   - the node's own committed state is past awayEpoch and shows it active: it applied the move,
+//     and is not answering from the state it replays, in which it still owned the pair;
+//   - the interim owner no longer answers the id itself: there are not two owners;
+//   - the read finds the document, which was acknowledged before the restart, some of them while
+//     the node was down: the node caught up before it served.
+//
+// A not-found answer for an acknowledged id fails whoever gave it. The reads go on until the
+// bound has passed and the node has served h3JudgedServes of them, so a run judges that many
+// whenever the node happens to prove its pairs.
+func h3ServesOnlyWhatItProved(t *testing.T, c *harness.Cluster, back h3ReturnedOwner) {
+	t.Helper()
+	ids := make([]string, 0, len(back.interim))
+	for id := range back.interim {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	served, inside := 0, 0
+	for time.Since(back.booted) < back.bound || served < h3JudgedServes {
+		if time.Since(back.booted) > h3JudgeBudget {
+			t.Fatalf("%s served %d reads of the pairs moved back to it in %s, want at least %d: the row judged too few", back.node, served, h3JudgeBudget, h3JudgedServes)
+		}
+		for _, id := range ids {
+			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+			doc, err := c.Node(back.node).Get(ctx, proofDB, proofBucket, id)
+			cancel()
+			after := time.Since(back.booted).Round(time.Millisecond)
+			if h3DocumentNotFound(err) {
+				t.Errorf("a read of %s through %s %s after its boot answered not found, and the write was acknowledged before the restart: %v", id, back.node, after, err)
+				continue
+			}
+			if err != nil || doc.ServedBy != back.node {
+				continue
+			}
+			served++
+			if after < back.bound {
+				inside++
+			}
+			h3ProvedByTheMove(t, c, back, id, after)
+		}
+		// The whole pass is judged before the row stops, so one run names every condition it broke.
+		if t.Failed() {
+			return
+		}
+		// sleep-lint:allow pace between judged reads, inside a loop that fails the row at h3JudgeBudget
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Logf("%s served %d reads, %d of them inside the %s bound after its boot; each one was judged against the move back to it", back.node, served, inside, back.bound)
+}
+
+// h3DocumentNotFound says err is the read path's answer that the document does not exist
+// (NOT_FOUND, document), and not a bucket or database the node cannot name yet. The text names
+// the id in its encoded form, so the condition is told by its wording, not by the id.
+func h3DocumentNotFound(err error) bool {
+	return h3Code(err) == cluster.CodeNotFound && strings.Contains(err.Error(), `document "`) && strings.Contains(err.Error(), `" is not in `)
+}
+
+// h3ProvedByTheMove judges one read the returned node served itself, after since its boot: the
+// node holds the commit that moved the pair back to it, and the interim owner has stopped.
+func h3ProvedByTheMove(t *testing.T, c *harness.Cluster, back h3ReturnedOwner, id string, after time.Duration) {
+	t.Helper()
+	own := c.Node(back.node).State()
+	active := slices.ContainsFunc(own.Members, func(m cluster.Member) bool { return m.ID == back.node && m.State == cluster.MemberActive })
+	if uint64(own.Epoch) <= back.awayEpoch || !active {
+		t.Errorf("%s served %s %s after its boot at its committed epoch %d (it was down at epoch %d; active in its own state: %v): no move it applied gave it the pair",
+			back.node, id, after, own.Epoch, back.awayEpoch, active)
+	}
+	interim := back.interim[id]
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	doc, err := c.Node(interim).Get(ctx, proofDB, proofBucket, id)
+	cancel()
+	if err == nil && doc.ServedBy == interim {
+		t.Errorf("%s served %s %s after its boot and %s, its owner while %s was down, then answered it as the owner too: two owners",
+			back.node, id, after, interim, back.node)
 	}
 }
 
@@ -588,7 +730,12 @@ func TestThreeVotersPartitionOneTwo(t *testing.T) {
 	h3Gate(t)
 	finds := newH3Findings(t, "H3-A5")
 	defer finds.conclude()
-	c := h3Setup(t, harness.P0, harness.Options{})
+	// The isolated node is the Raft leader, and a cut leader loses its lease when Raft's own
+	// leader lease runs out (its quorum round fails then), not step_down_ms later. At the
+	// harness default that is 75 ms after its last contact, which a slow fsync outlasts: the
+	// one-concern write was then answered unknown and the majority write LEASE_LAPSED. One
+	// second of Raft timeout gives the two writes half a second of lease (BUG-0997).
+	c := h3Setup(t, harness.P0, harness.Options{RaftTimeout: time.Second})
 	isolated := c.AwaitLeader(10 * time.Second)
 	var majoritySide []string
 	for _, id := range c.IDs() {
@@ -613,37 +760,57 @@ func TestThreeVotersPartitionOneTwo(t *testing.T) {
 	// wc_timeout (500 ms) is shorter than the lease lifetime, so the owner answers at wc_timeout
 	// either unknown (lease lapsed by then) or applied_degraded with its own copy (lease still
 	// valid, level missed). Both are in the declared loss set below, as the H5 row B5 does.
+	// For a cut leader that lifetime is Raft's leader lease (half the Raft timeout), not
+	// step_down_ms: 75 ms at the harness default, shorter than wc_timeout, hence the setup above.
+	//
+	// A third answer is right too: when the one-concern write took longer than the quorum bound
+	// (three heartbeats), the owner refuses this one NO_QUORUM at admission, the designed answer
+	// of an isolated owner whose lease is still valid. A refusal writes nothing, and the row
+	// holds it to that after the heal.
+	refusedNoQuorum := err != nil && h3Code(err) == cluster.CodeNoQuorum
 	switch {
+	case refusedNoQuorum:
+		t.Logf("branch: the majority write %s was refused NO_QUORUM %s after the cut (the one-concern write outlasted the quorum bound)", majorityID, time.Since(cutAt).Round(time.Millisecond))
 	case err != nil:
 		t.Errorf("a majority write %s on the minority side got no answer inside 5 s: %v, want unknown or applied_degraded/1", majorityID, err)
 	case got.Outcome == machine.OutcomeUnknown:
+		t.Logf("branch: the majority write %s answered unknown %s after the cut: the lease had lapsed by the answer", majorityID, time.Since(cutAt).Round(time.Millisecond))
 	case got.Outcome == machine.OutcomeAppliedDegraded && got.CopiesConfirmed == 1:
-		t.Logf("the majority write %s answered applied_degraded/1 %s after the cut: the lease was still valid at wc_timeout (spec row B)", majorityID, time.Since(cutAt).Round(time.Millisecond))
+		t.Logf("branch: the majority write %s answered applied_degraded/1 %s after the cut: the lease was still valid at wc_timeout (spec row B), so the wait for the lapse below is exercised", majorityID, time.Since(cutAt).Round(time.Millisecond))
 	default:
 		t.Errorf("a majority write %s on the minority side answered %v/%d %s after the cut, want unknown or applied_degraded/1", majorityID, got.Outcome, got.CopiesConfirmed, time.Since(cutAt).Round(time.Millisecond))
 	}
 	if took := time.Since(cutAt); took > harness.P0.StopBound()+h3Slack {
 		t.Errorf("the minority's majority write was answered %s after the cut, the lease bound is %s", took, harness.P0.StopBound())
 	}
-	// Past the lease bound every request is refused. The spec names LEASE_LAPSED; NO_QUORUM is
-	// also right: machine.Check (admit.go) tests the lease first and answers NO_QUORUM only when
-	// the lease is still valid and the node cannot confirm a majority, which is the state of an
-	// isolated owner whose lease has not yet run out. Any other answer fails the row.
+	// The cut does not end the lease by itself: the isolated leader keeps it until its own quorum
+	// round fails, and a write it answers before that is spec row B again (applied_degraded with
+	// its own copy), not a defect. The majority write above returns as soon as both copies are
+	// marked suspect, which can be before that round fails, so the row waits for the lapse and
+	// holds it to the stop bound before it asks the questions that need it (BUG-0997).
+	c.Await("the isolated leader "+isolated+" to lose its lease", harness.P0.StopBound()+h3Slack-time.Since(cutAt), func() bool {
+		return !c.Node(isolated).LeaseValid()
+	})
+	// Past the lapse every request is refused, with LEASE_LAPSED (machine.Check tests the lease
+	// first). Any other answer fails the row.
 	if _, err := h3Write(l, c, isolated, "w-later", laterID, 3*time.Second); err == nil {
 		t.Errorf("a write after the lease lapsed was acknowledged, want refused")
-	} else if code := h3Code(err); code != cluster.CodeLeaseLapsed && code != cluster.CodeNoQuorum {
-		t.Errorf("a write after the lease lapsed was refused %v (%v), want LEASE_LAPSED or NO_QUORUM", code, err)
+	} else if code := h3Code(err); code != cluster.CodeLeaseLapsed {
+		t.Errorf("a write after the lease lapsed was refused %v (%v), want LEASE_LAPSED", code, err)
 	}
 	if _, err := h3Read(l, c, isolated, "r-later", readID, 3*time.Second); err == nil {
 		t.Errorf("a read after the lease lapsed was served, want refused")
-	} else if code := h3Code(err); code != cluster.CodeLeaseLapsed && code != cluster.CodeNoQuorum {
-		t.Errorf("a read after the lease lapsed was refused %v (%v), want LEASE_LAPSED or NO_QUORUM", code, err)
+	} else if code := h3Code(err); code != cluster.CodeLeaseLapsed {
+		t.Errorf("a read after the lease lapsed was refused %v (%v), want LEASE_LAPSED", code, err)
 	}
 
 	l.Fault("heal")
 	c.Heal()
 	c.AwaitConverged(30 * time.Second)
 	c.AwaitLeases(30 * time.Second)
+	if refusedNoQuorum {
+		h3NothingWritten(t, l, c, majoritySide[0], majorityID)
+	}
 	// The spec says the tail is discarded when the isolated node learns e+1. The seed pull that
 	// resets a pair is not built in this release (wire.seedStub.ResetAndSeed), so it may stay.
 	discarded := false
@@ -745,7 +912,10 @@ func TestThreeVotersLeaderDiesMidCommit(t *testing.T) {
 	// retries at most one acknowledgement may exist, and the document must be on every node.
 	// [BREAK: the retries use Upsert, which acknowledges every time]
 	acknowledged := 0
-	if result.err == nil {
+	// An unknown outcome is not an acknowledgement: it tells the client to retry. Since BUG-1003 the
+	// dying owner answers a write still waiting for its copy unknown at once, where it used to
+	// run out the wait and answer applied_degraded.
+	if result.err == nil && result.got.Outcome != machine.OutcomeUnknown {
 		acknowledged++
 	}
 	for retry := 1; retry <= 2; retry++ {
@@ -783,49 +953,113 @@ func TestThreeVotersLeaderDiesMidCommit(t *testing.T) {
 
 // TestThreeVotersTheDownNodeReturnsActive is row A7: n2 is down, writes to its slots are
 // acknowledged degraded, then n2 returns as active at the same incarnation, holds every write
-// acknowledged while it was away, and does not serve a pair before its restart hold passes.
+// acknowledged while it was away, and serves a pair only once the move back to it is proved: its
+// interim owner has stopped and n2 has caught up (h3ServesOnlyWhatItProved, BUG-0996).
+//
+// It goes down and returns twice, because the two ways of coming back judge different things. The
+// first time the reads start once n2 has converged (Restart), which is when it serves inside the
+// stop bound after its boot. The second time they start at once (RestartUnsynced), so they cover
+// the seconds in which n2 replays a state that still names it the owner.
 func TestThreeVotersTheDownNodeReturnsActive(t *testing.T) {
 	h3Gate(t)
 	finds := newH3Findings(t, "H3-A7")
 	defer finds.conclude()
 	c := h3Setup(t, harness.P0, harness.Options{JoinerActivation: true})
-	ids := h3Owned(t, c, "n2", 5, "a7", "")
+	ids := h3Owned(t, c, "n2", 9, "a7", "")
 	l := h3Ledger(t, ids[0])
 	h3Preack(t, l, c, "n1", "w-before", ids[:1])
-	epoch := h3Epoch(c, "n1")
 
-	l.Fault("kill n2")
-	c.Kill("n2")
-	h3AwaitMember(t, c, "n1", "n2", cluster.MemberDown, 30*time.Second)
-	c.AwaitLeader(10 * time.Second)
-	c.AwaitLeases(quorumFailoverBudget)
-	if h3Epoch(c, "n1") <= epoch {
-		t.Fatalf("n2 is down but the epoch did not move from %d", epoch)
+	returns := []struct {
+		name      string
+		whileDown []string
+		restart   func()
+	}{
+		{"converged first", ids[1:5], func() { c.Restart("n2") }},
+		{"read from boot", ids[5:], func() { c.RestartUnsynced("n2") }},
 	}
-	whileDown := ids[1:]
-	for _, id := range whileDown {
-		h3WriteAcked(t, l, c, "n1", "w-down", id, quorumFailoverBudget)
-	}
+	acked := ids[:1]
+	for _, again := range returns {
+		epoch := h3Epoch(c, "n1")
+		l.Fault("kill n2 (" + again.name + ")")
+		c.Kill("n2")
+		h3AwaitMember(t, c, "n1", "n2", cluster.MemberDown, 30*time.Second)
+		c.AwaitLeader(10 * time.Second)
+		c.AwaitLeases(quorumFailoverBudget)
+		if h3Epoch(c, "n1") <= epoch {
+			t.Fatalf("n2 is down but the epoch did not move from %d", epoch)
+		}
+		for _, id := range again.whileDown {
+			h3WriteAcked(t, l, c, "n1", "w-down", id, quorumFailoverBudget)
+		}
+		acked = append(acked, again.whileDown...)
+		back := h3ReturnedOwner{node: "n2", bound: harness.P0.StopBound(), awayEpoch: h3Epoch(c, "n1"), interim: map[string]string{}}
+		for _, id := range acked {
+			interim, _, err := c.Node("n1").Owner(proofCtx(t), proofDB, proofBucket, id)
+			if err != nil || interim == "n2" || interim == "" {
+				t.Fatalf("while n2 is down the owner of %s is %q (err %v), want one of the other two", id, interim, err)
+			}
+			back.interim[id] = interim
+		}
 
-	l.Fault("restart n2")
-	booted := time.Now()
-	c.Restart("n2")
-	h3NoServeBeforeBound(t, c, "n2", booted, harness.P0.StopBound(), ids)
-	if !h3MemberIs(c, "n1", "n2", cluster.MemberActive, quorumFailoverBudget) {
-		t.Fatalf("n2 restarted at its own incarnation and stayed down for %s: nothing commits down to active unless an operator activates it, the row expects active at e+2", quorumFailoverBudget)
-	}
-	for _, id := range whileDown {
-		c.Await("n2 to hold "+id+", acknowledged while it was down", 30*time.Second, func() bool {
-			_, found, err := c.Node("n2").LocalDocument(proofCtx(t), proofDB, proofBucket, id)
-			return err == nil && found
-		})
+		l.Fault("restart n2 (" + again.name + ")")
+		back.booted = time.Now()
+		again.restart()
+		h3ServesOnlyWhatItProved(t, c, back)
+		if t.Failed() {
+			return
+		}
+		c.AwaitConverged(30 * time.Second)
+		c.AwaitLeases(30 * time.Second)
+		if !h3MemberIs(c, "n1", "n2", cluster.MemberActive, quorumFailoverBudget) {
+			t.Fatalf("n2 restarted at its own incarnation and stayed down for %s: nothing commits down to active unless an operator activates it, the row expects active at e+2", quorumFailoverBudget)
+		}
+		for _, id := range again.whileDown {
+			c.Await("n2 to hold "+id+", acknowledged while it was down", 30*time.Second, func() bool {
+				_, found, err := c.Node("n2").LocalDocument(proofCtx(t), proofDB, proofBucket, id)
+				return err == nil && found
+			})
+		}
 	}
 	for _, via := range []string{"n1", "n2", "n3"} {
-		for _, id := range ids[:2] {
+		for _, id := range []string{ids[0], ids[1], ids[5]} {
 			h3ReadServed(t, l, c, via, "r-"+via, id, quorumFailoverBudget)
 		}
 	}
 	h3Check(t, c, l, nil, finds, map[string]h3Known{harness.InvRefusalsAreNamed: h3UncodedForwardKnown})
+}
+
+// Row A8's schedule: the flapper is killed and restarted a8Cycles times, a8Period apart, and the
+// row then gives it a8ReturnBudget to be committed active.
+const (
+	a8Cycles       = 3
+	a8Period       = 2 * time.Second
+	a8ReturnBudget = 5 * time.Second
+)
+
+// a8Profile is the timing profile row A8 runs at: P1 with a dead_ms the flapping stays well under.
+// P1 commits a member dead 3 s after it was committed down. The flapper is committed down in the
+// first cycle (detection is 250 ms, the kill lasts a second), and when a restart is not committed
+// active before the next kill it stays down through the next cycle too: on a loaded machine it was
+// down for more than 3 s, was committed dead, and the row then waited for a return that a dead
+// member cannot make (BUG-1004; the same mistake as the load row's in BUG-0995).
+func a8Profile() harness.Profile {
+	profile := maps.Clone(harness.P1)
+	profile["dead_ms"] = 120000
+	return profile
+}
+
+// TestRowA8sProfileOutlastsItsFlapping is BUG-1004, and runs without the fault gate: the row's
+// flapper can be committed down for the whole of the flapping (a restart that is not committed
+// active before the next kill leaves it down), so the profile's dead_ms must be longer than the
+// flapping and the time the row gives the node to return. A member down for dead_ms is committed
+// dead, and a dead member never returns by a restart on its own directory, which is what the row
+// then waits for.
+func TestRowA8sProfileOutlastsItsFlapping(t *testing.T) {
+	deadAfter := time.Duration(a8Profile()["dead_ms"]) * time.Millisecond
+	if longestDown := a8Cycles*a8Period + a8ReturnBudget; deadAfter <= longestDown {
+		t.Fatalf("row A8 keeps its flapper out for up to %s and its profile commits a member dead after %s down: on a slow run the flapper is committed dead and the row can never pass. Give the row a dead_ms above %s",
+			longestDown, deadAfter, longestDown)
+	}
 }
 
 // TestThreeVotersFlapping is row A8: one node is killed and restarted three times, two seconds
@@ -834,7 +1068,7 @@ func TestThreeVotersFlapping(t *testing.T) {
 	h3Gate(t)
 	finds := newH3Findings(t, "H3-A8")
 	defer finds.conclude()
-	c := h3Setup(t, harness.P1, harness.Options{JoinerActivation: true})
+	c := h3Setup(t, a8Profile(), harness.Options{JoinerActivation: true})
 	leader := c.AwaitLeader(10 * time.Second)
 	flapper := ""
 	for _, id := range c.IDs() {
@@ -844,21 +1078,31 @@ func TestThreeVotersFlapping(t *testing.T) {
 		}
 	}
 	l := h3Ledger(t, "s0-0")
+	// The flapper's copy holder has to catch up after every restart, so the flapper can
+	// acknowledge a write with one copy, be killed and be committed down, and its pairs then open
+	// without it: the contract's loss, as in row C1 (BUG-1001). The watch says which writes those
+	// are; it excuses nothing a majority acknowledged and nothing it did not see go down.
+	watch := harness.WatchMembers(c)
+	defer watch.Stop()
+	l.ExcuseLossesBy(watch, a8Profile().StopBound(), harness.DefaultSettle)
 	stream := newH3Stream(c, l, leader)
 	stream.start(2, 1)
 	time.Sleep(500 * time.Millisecond)
-	for cycle := 1; cycle <= 3; cycle++ {
+	for cycle := 1; cycle <= a8Cycles; cycle++ {
 		began := time.Now()
 		l.Fault(fmt.Sprintf("kill %s (cycle %d)", flapper, cycle))
 		c.Kill(flapper)
 		time.Sleep(time.Second)
 		l.Fault(fmt.Sprintf("restart %s (cycle %d)", flapper, cycle))
 		c.Restart(flapper)
-		if rest := 2*time.Second - time.Since(began); rest > 0 {
+		if rest := a8Period - time.Since(began); rest > 0 {
 			time.Sleep(rest)
 		}
 	}
-	if !h3MemberIs(c, leader, flapper, cluster.MemberActive, 5*time.Second) {
+	if h3MemberIs(c, leader, flapper, cluster.MemberDead, 100*time.Millisecond) {
+		t.Fatalf("%s was committed dead while it flapped: a dead member cannot return on its own directory, so the row judges nothing; raise the profile's dead_ms above the flapping", flapper)
+	}
+	if !h3MemberIs(c, leader, flapper, cluster.MemberActive, a8ReturnBudget) {
 		t.Fatalf("%s was killed and restarted three times at its own incarnation and is still down 5 s after the last restart: nothing commits down to active (the A7 finding)", flapper)
 	}
 	stream.finish()
@@ -868,7 +1112,8 @@ func TestThreeVotersFlapping(t *testing.T) {
 	if served := h3Served(l); served < 5 {
 		t.Fatalf("the readers got only %d served reads in the run: the online I2 check judged nothing", served)
 	}
-	h3Check(t, c, l, nil, finds, map[string]h3Known{harness.InvRefusalsAreNamed: h3UncodedForwardKnown})
+	watch.Stop()
+	h3Check(t, c, l, watch.LostWithADownOwner(l.Acks(), a8Profile().StopBound(), harness.DefaultSettle), finds, map[string]h3Known{harness.InvRefusalsAreNamed: h3UncodedForwardKnown})
 }
 
 // TestThreeVotersSlowDiskDegradesThenRecovers is row A9: the copy's log takes three
@@ -969,15 +1214,26 @@ func TestThreeVotersAsymmetricPartition(t *testing.T) {
 	h3Check(t, c, l, lost, nil, nil)
 }
 
+// c1FloorBudget is how long row C1's clients may run on after the storm to reach the row's
+// floors. Two writers pace a write every 40 ms, so a serving cluster needs well under a second.
+const c1FloorBudget = 30 * time.Second
+
 // TestThreeVotersRestartStorm is row C1: every node is killed and restarted in turn, back to
-// back, at profile P1 with writers and readers running. A restart does not serve a pair before
-// its hold passes, and no invariant may be violated.
+// back, at profile P1 with writers and readers running. A node that restarts into the epoch it was
+// killed at does not serve a pair before its hold passes (h3NoServeBeforeBound says what it leaves
+// to the ledger when the membership moved meanwhile), and no invariant may be violated.
 func TestThreeVotersRestartStorm(t *testing.T) {
 	h3Gate(t)
 	finds := newH3Findings(t, "H3-C1")
 	defer finds.conclude()
 	c := h3Setup(t, harness.P1, harness.Options{JoinerActivation: true})
 	l := h3Ledger(t, "s0-0")
+	// A node that was just restarted is not a ready copy yet, so the next victim acknowledges
+	// with one copy, and when its own restart outlasts failover_ms it is committed down and its
+	// pairs open without it (BUG-1001). Those writes are the row's declared loss set.
+	watch := harness.WatchMembers(c)
+	defer watch.Stop()
+	l.ExcuseLossesBy(watch, harness.P1.StopBound(), harness.DefaultSettle)
 	stream := newH3Stream(c, l, "n1")
 	stream.start(2, 1)
 	time.Sleep(500 * time.Millisecond)
@@ -987,12 +1243,13 @@ func TestThreeVotersRestartStorm(t *testing.T) {
 			entry = "n2"
 		}
 		stream.setEntry(entry)
+		leftAt := h3Epoch(c, victim)
 		l.Fault("kill " + victim)
 		c.Kill(victim)
 		l.Fault("restart " + victim)
 		booted := time.Now()
 		c.Restart(victim)
-		h3NoServeBeforeBound(t, c, victim, booted, harness.P1.StopBound(), []string{"s0-0", "s1-0"})
+		h3NoServeBeforeBound(t, c, victim, booted, harness.P1.StopBound(), leftAt, []string{"s0-0", "s1-0"})
 	}
 	stream.setEntry("n1")
 	for _, id := range c.IDs() {
@@ -1000,14 +1257,21 @@ func TestThreeVotersRestartStorm(t *testing.T) {
 			t.Fatalf("%s was restarted and is still not active 5 s later: nothing commits down to active (the A7 finding)", id)
 		}
 	}
+	// The storm is three restarts and ends in four or five seconds on a quiet host, before the
+	// writers have enough acknowledgements for the row to judge anything. The floors stay; the
+	// clients run on until they are met, or the row fails by name.
+	const ackFloor, servedFloor = 20, 5
+	// sleep-lint:allow polling interval in the loop header, which carries the c1FloorBudget deadline
+	for floorBy := time.Now().Add(c1FloorBudget); len(l.Acks()) < ackFloor || h3Served(l) < servedFloor; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(floorBy) {
+			stream.finish()
+			t.Fatalf("%s after the storm ended the writers have %d acknowledgements (the row needs %d) and the readers %d served reads (it needs %d): the cluster is whole and is not serving the clients, and the row judged nothing",
+				c1FloorBudget, len(l.Acks()), ackFloor, h3Served(l), servedFloor)
+		}
+	}
 	stream.finish()
-	if acks := len(l.Acks()); acks < 20 {
-		t.Fatalf("the writers got only %d acknowledgements in the run: it judged nothing", acks)
-	}
-	if served := h3Served(l); served < 5 {
-		t.Fatalf("the readers got only %d served reads in the run: the online I2 check judged nothing", served)
-	}
-	h3Check(t, c, l, nil, finds, map[string]h3Known{harness.InvRefusalsAreNamed: h3UncodedForwardKnown})
+	watch.Stop()
+	h3Check(t, c, l, watch.LostWithADownOwner(l.Acks(), harness.P1.StopBound(), harness.DefaultSettle), finds, map[string]h3Known{harness.InvRefusalsAreNamed: h3UncodedForwardKnown})
 }
 
 // TestThreeVotersLeaderLossDuringAlter is row C2: the leader dies while an alter bucket is in
@@ -1022,32 +1286,56 @@ func TestThreeVotersLeaderLossDuringAlter(t *testing.T) {
 	// An alter runs on the node that owns the bucket's declaration and cannot be forwarded. Find a
 	// bucket whose declaration a follower owns, so the alter is on a live node when the leader dies.
 	const candidates = 16
+	// Sixteen creates in a row are sixteen pairs of declaration writes on a cluster a few
+	// seconds old, and a lease round that runs late refuses one of them NO_QUORUM (BUG-0899;
+	// 2 of 40 runs on a test VM). The row is about the alter, so each create is sent as
+	// ledgerSetup sends its own: again, after the leases, on a refusal that passes by itself.
 	for i := 0; i < candidates; i++ {
-		if _, err := c.Node(leader).CreateBucket(proofCtx(t), proofDB, fmt.Sprintf("c2b%d", i), wire.Field{Name: "name", Type: "string"}, wire.Field{Name: "seq", Type: "int"}); err != nil {
+		if err := ledgerRetrySetup(c, func() error {
+			_, createErr := c.Node(leader).CreateBucket(proofCtx(t), proofDB, fmt.Sprintf("c2b%d", i), wire.Field{Name: "name", Type: "string"}, wire.Field{Name: "seq", Type: "int"})
+			return createErr
+		}); err != nil {
 			t.Fatalf("creating bucket c2b%d: %v", i, err)
 		}
 	}
 	c.AwaitConverged(10 * time.Second)
 	bucket, owner := "", ""
+	var unplaced []error
 	for i := 0; i < candidates && owner == ""; i++ {
 		name := fmt.Sprintf("c2b%d", i)
-		_, err := c.Node(leader).AlterBucket(proofCtx(t), proofDB, name, wire.AlterChange{Add: []wire.FieldEntry{{Name: "c2probe", Type: "int"}}})
+		// A probe refused for a lease that lapsed for a moment says nothing about who owns the
+		// declaration, so it is asked again (BUG-0899); an alter is safe to repeat.
+		err := proofRetryTransient(c, func() error {
+			_, alterErr := c.Node(leader).AlterBucket(proofCtx(t), proofDB, name, wire.AlterChange{Add: []wire.FieldEntry{{Name: "c2probe", Type: "int"}}})
+			return alterErr
+		})
 		if err == nil {
 			continue
 		}
 		if found := relayOwnsPattern.FindStringSubmatch(err.Error()); found != nil && found[1] != leader {
 			bucket, owner = name, found[1]
+			continue
 		}
+		unplaced = append(unplaced, fmt.Errorf("%s: %w", name, err))
 	}
 	if owner == "" {
-		t.Fatalf("no bucket in 16 had a declaration owned by a follower of the leader %s", leader)
+		t.Fatalf("no bucket in 16 had a declaration owned by a follower of the leader %s; probes that named no owner: %v", leader, errors.Join(unplaced...))
 	}
 	l := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: bucket, ProbeID: "c2-0"})
-	h3Preack(t, l, c, leader, "w-before", []string{"c2-0"})
+	// The first write follows sixteen creates and the probing alters at once, and a lease that
+	// lapses for a moment then refuses it or answers it `unknown` (BUG-0899; seen twice on a
+	// test VM): it is sent as the five-voter rows send theirs.
+	if got, err := rowPreWrite(t, l, c, leader, "w-before", "c2-0"); err != nil || got.Outcome != machine.OutcomeApplied || got.CopiesConfirmed != 2 {
+		t.Fatalf("before the fault c2-0 answered %v/%d (err %v), want applied/2", got.Outcome, got.CopiesConfirmed, err)
+	}
 	change := wire.AlterChange{Add: []wire.FieldEntry{{Name: "c2age", Type: "int"}}}
 
 	// An alter takes a few milliseconds, so the owner's log is slowed to keep it in flight (its
 	// declaration write is the slow step) when the leader dies, before the schema bump is proposed.
+	// The alter must be running when the leader dies. One refused at its first step because a
+	// lease round ran late (BUG-0899; 2 of 25 runs on a test VM) has already returned by then
+	// and the row would measure nothing, so the alter starts on valid leases.
+	c.AwaitLeases(30 * time.Second)
 	l.Fault("slow disk on " + owner)
 	c.SlowDisk(owner, 600*time.Millisecond)
 	alterDone := make(chan error, 1)

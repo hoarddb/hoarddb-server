@@ -362,6 +362,9 @@ type WriterConfig struct {
 // every pair's state is in Pairs and is touched under that pair's lock only.
 type Writer struct {
 	cfg WriterConfig
+	// stopping ends when the node begins to stop (StopWaiting); every concern wait ends with it.
+	stopping    context.Context
+	stopWaiting context.CancelFunc
 }
 
 // NewWriter returns a Writer over cfg.
@@ -374,8 +377,16 @@ func NewWriter(cfg WriterConfig) *Writer {
 	if cfg.WallMillis == nil {
 		cfg.WallMillis = func() int64 { return time.Now().UnixMilli() }
 	}
-	return &Writer{cfg: cfg}
+	stopping, stopWaiting := context.WithCancel(context.Background())
+	return &Writer{cfg: cfg, stopping: stopping, stopWaiting: stopWaiting}
 }
+
+// StopWaiting ends every wait for a copy's acknowledgement, now and from now on. A node calls it
+// as the first step of its stop, the step that also makes it refuse what its copies send: from
+// then on a wait can only run out, and a write answered at the end of one would be reported
+// applied_degraded for a copy that did nothing wrong (BUG-1003). The writes it ends are answered
+// unknown. It is safe to call twice.
+func (w *Writer) StopWaiting() { w.stopWaiting() }
 
 // maxBatchOps is the op index width of conv §18.
 const maxBatchOps = 255
@@ -511,11 +522,11 @@ func writtenFieldIDs(op cluster.Op) []uint16 {
 // admission reads the world once and fills machine.Admission for checks 1 to 5. Dedupe
 // and the precondition are not read here: they are I/O and run only for an operation
 // that got that far (see evaluate).
-func (w *Writer) admission(p cluster.Pair, req WriteRequest, dbRow DatabaseInfo, readmitted bool) machine.Admission {
+func (w *Writer) admission(p cluster.Pair, req WriteRequest, dbRow DatabaseInfo, readmits int) machine.Admission {
 	rank1 := w.rank1(req.Slot, dbRow.RF)
 	view := w.cfg.Schema.View(req.DBID, req.Op.BucketID)
 	seen := req.Op.SchemaVersionSeen
-	if readmitted {
+	if readmits > 0 {
 		seen = view.Seen
 	}
 	lease := w.leaseDecision()
@@ -535,7 +546,7 @@ func (w *Writer) admission(p cluster.Pair, req WriteRequest, dbRow DatabaseInfo,
 		Decl:            view.Decl,
 		Seen:            seen,
 		Published:       view.Published,
-		ReAdmitted:      readmitted,
+		ReAdmitted:      readmits >= machine.MaxReAdmissions,
 		PayloadBucketID: req.Op.BucketID,
 		AdmittedVersion: req.Op.DeclVersion,
 		WrittenFieldIDs: writtenFieldIDs(req.Op),
@@ -543,44 +554,46 @@ func (w *Writer) admission(p cluster.Pair, req WriteRequest, dbRow DatabaseInfo,
 	}
 }
 
-// admitAndReEnterOnce is checks 1 to 5 with the one transparent re-admission of check 4:
-// when the miss is only schema_version_seen < s, it leaves the section, refetches the
-// declaration outside it and evaluates once more with the new seen. No position is
-// taken, so nothing is undone. A refetch that fails is DECL_UNAVAILABLE, whose text is
-// the whole contract; the cause is the ring's and is not this path's to decide.
-func (w *Writer) admitAndReEnterOnce(ctx context.Context, req WriteRequest) (machine.Admission, machine.AdmissionResult) {
+// admitAndReEnter is checks 1 to 5 with the transparent re-admissions of check 4: while the
+// miss is only schema_version_seen < s (or a cold cache), it leaves the section, refetches the
+// declaration outside it and evaluates again with the new seen, at most
+// machine.MaxReAdmissions times. No position is taken, so nothing is undone. It returns how
+// many re-admissions it made: the write's later evaluations draw on the same bound. A refetch
+// that fails is DECL_UNAVAILABLE, whose text is the whole contract; the cause is the ring's
+// and is not this path's to decide.
+func (w *Writer) admitAndReEnter(ctx context.Context, req WriteRequest) (machine.Admission, machine.AdmissionResult, int) {
 	dbRow, ok := w.cfg.Topology.Database(req.DBID)
 	if !ok {
-		return machine.Admission{}, machine.AdmissionResult{Code: cluster.CodeNotFound}
+		return machine.Admission{}, machine.AdmissionResult{Code: cluster.CodeNotFound}, 0
 	}
 	var adm machine.Admission
 	var res machine.AdmissionResult
-	check := func(p *cluster.Pair, readmitted bool) {
-		adm = w.admission(*p, req, dbRow, readmitted)
+	check := func(p *cluster.Pair, readmits int) {
+		adm = w.admission(*p, req, dbRow, readmits)
 		res = machine.Check(adm)
 		w.noteBehind(req, res)
 	}
-	evaluate := func(readmitted bool) {
+	evaluate := func(readmits int) {
 		if _, pipelined := w.pipelinedAdvancer(dbRow); pipelined {
 			// Checks 1 to 5 read flags and the committed state only, and the section orders nothing,
 			// so it must not wait for the pair's pending writes: the first section decides again.
 			w.cfg.Pairs.WithPipeline(req.Slot, req.DBID, func(p *cluster.Pair, _ *cluster.Pipeline) bool {
-				check(p, readmitted)
+				check(p, readmits)
 				return true
 			})
 			return
 		}
-		w.cfg.Pairs.With(req.Slot, req.DBID, func(p *cluster.Pair) { check(p, readmitted) })
+		w.cfg.Pairs.With(req.Slot, req.DBID, func(p *cluster.Pair) { check(p, readmits) })
 	}
-	evaluate(false)
-	if !res.ReAdmit {
-		return adm, res
+	readmits := 0
+	// The fence stops asking once the bound is reached, so this loop ends.
+	for evaluate(readmits); res.ReAdmit; evaluate(readmits) {
+		if err := w.cfg.Schema.Refetch(ctx, req.DBID, req.Op.BucketID); err != nil {
+			return adm, machine.AdmissionResult{Code: refetchCode(err)}, readmits
+		}
+		readmits++
 	}
-	if err := w.cfg.Schema.Refetch(ctx, req.DBID, req.Op.BucketID); err != nil {
-		return adm, machine.AdmissionResult{Code: refetchCode(err)}
-	}
-	evaluate(true)
-	return adm, res
+	return adm, res, readmits
 }
 
 // ordered is what the critical section hands to the answer.
@@ -623,8 +636,8 @@ func preconditionOf(applier Applier, slot uint16, db uint64, op cluster.Op) (pre
 // evaluate is checks 1 to 6a under the pair lock, with Published re-read at this
 // instant: the second evaluation of the fence, immediately before the append. applier reads
 // check 6a and the guard: the Writer's own, or one over the pair's pending state.
-func (w *Writer) evaluate(p cluster.Pair, req WriteRequest, dbRow DatabaseInfo, readmitted bool, applier Applier) (machine.AdmissionResult, *machine.DedupeEntry, preconditionVerdict, machine.Admission, *GuardVerdict, error) {
-	adm := w.admission(p, req, dbRow, readmitted)
+func (w *Writer) evaluate(p cluster.Pair, req WriteRequest, dbRow DatabaseInfo, readmits int, applier Applier) (machine.AdmissionResult, *machine.DedupeEntry, preconditionVerdict, machine.Admission, *GuardVerdict, error) {
+	adm := w.admission(p, req, dbRow, readmits)
 	res := machine.Check(adm)
 	w.noteBehind(req, res)
 	if !res.Admitted() {
@@ -711,9 +724,9 @@ func (w *Writer) preconditionRefusal(verdict preconditionVerdict, req WriteReque
 // path §2 rows 1 to 10). The advancer takes the pair lock, runs stage under it and
 // releases it before the answer waits; the writer never holds the lock when it calls the
 // advancer, because the lock is not reentrant.
-func (w *Writer) order(ctx context.Context, req WriteRequest, dbRow DatabaseInfo, readmitted bool) (ordered, error) {
+func (w *Writer) order(ctx context.Context, req WriteRequest, dbRow DatabaseInfo, readmits int) (ordered, error) {
 	if advancer, pipelined := w.pipelinedAdvancer(dbRow); pipelined {
-		return w.orderPipelined(ctx, advancer, req, dbRow, readmitted)
+		return w.orderPipelined(ctx, advancer, req, dbRow, readmits)
 	}
 	var out ordered
 	var refusal error
@@ -727,7 +740,7 @@ func (w *Writer) order(ctx context.Context, req WriteRequest, dbRow DatabaseInfo
 		Stage: func(batch storage.KVBatch, p *cluster.Pair) (AdvanceTo, error) {
 			pair, staged = p, true
 			var to AdvanceTo
-			out, to, refusal = w.stage(p, batch, req, dbRow, readmitted)
+			out, to, refusal = w.stage(p, batch, req, dbRow, readmits)
 			if refusal != nil || !out.durable || out.applyFailure != nil {
 				return AdvanceTo{}, errNothingStaged
 			}
@@ -768,8 +781,8 @@ func (w *Writer) order(ctx context.Context, req WriteRequest, dbRow DatabaseInfo
 
 // stage is the body of the critical section, run under the pair lock by the advancer. A
 // durable result with no applyFailure has filled batch and names the record to move to.
-func (w *Writer) stage(p *cluster.Pair, batch storage.KVBatch, req WriteRequest, dbRow DatabaseInfo, readmitted bool) (ordered, AdvanceTo, error) {
-	plan, out, proceed, err := w.planStage(p, req, dbRow, readmitted, pendingView{applier: w.cfg.Applier}, w.cfg.Topology.Committed)
+func (w *Writer) stage(p *cluster.Pair, batch storage.KVBatch, req WriteRequest, dbRow DatabaseInfo, readmits int) (ordered, AdvanceTo, error) {
+	plan, out, proceed, err := w.planStage(p, req, dbRow, readmits, pendingView{applier: w.cfg.Applier}, w.cfg.Topology.Committed)
 	if !proceed {
 		return out, AdvanceTo{}, err
 	}
@@ -833,7 +846,7 @@ type stagePlan struct {
 // none of which takes a position, and out and err are what stage returns for it. over is what the checks
 // are judged over when writes of the pair are appended and not applied yet. committedNow is read once,
 // where the epoch is assigned, so a caller that decided something on an epoch can hand the same value in.
-func (w *Writer) planStage(p *cluster.Pair, req WriteRequest, dbRow DatabaseInfo, readmitted bool, over pendingView, committedNow func() uint64) (plan stagePlan, out ordered, proceed bool, err error) {
+func (w *Writer) planStage(p *cluster.Pair, req WriteRequest, dbRow DatabaseInfo, readmits int, over pendingView, committedNow func() uint64) (plan stagePlan, out ordered, proceed bool, err error) {
 	if req.Rewrite != nil {
 		fields, err := req.Rewrite()
 		if err != nil {
@@ -848,7 +861,7 @@ func (w *Writer) planStage(p *cluster.Pair, req WriteRequest, dbRow DatabaseInfo
 	attemptNow := w.cfg.WallMillis()
 	probe := req
 	probe.Op.ExpireNow = attemptNow
-	res, entry, precondition, admitted, verdict, err := w.evaluate(view, probe, dbRow, readmitted, over.applier)
+	res, entry, precondition, admitted, verdict, err := w.evaluate(view, probe, dbRow, readmits, over.applier)
 	if errors.Is(err, errRequestIDReused) {
 		return stagePlan{}, ordered{}, false, err
 	}
@@ -857,7 +870,7 @@ func (w *Writer) planStage(p *cluster.Pair, req WriteRequest, dbRow DatabaseInfo
 	}
 	switch {
 	case res.Code != 0:
-		return stagePlan{}, ordered{}, false, w.refusalFor(res.Code, req, cluster.Position{}, nil, admitted.Lease)
+		return stagePlan{}, ordered{}, false, w.admissionRefusal(res, req, admitted.Lease)
 	case res.ReAdmit:
 		return stagePlan{}, ordered{readmit: true}, false, nil
 	case res.Hold:
@@ -1077,10 +1090,10 @@ func (w *Writer) Write(ctx context.Context, req WriteRequest) (WriteAnswer, erro
 			"slot %d of database %d is %s on this node, so it orders no write. Nothing was written. Run 'status seeding' to see its progress, then retry: a retry with the same request id is safe", req.Slot, req.DBID, why)}
 	}
 
-	adm, res := w.admitAndReEnterOnce(ctx, req)
+	adm, res, readmits := w.admitAndReEnter(ctx, req)
 	switch {
 	case res.Code != 0:
-		return WriteAnswer{}, w.refusalFor(res.Code, req, cluster.Position{}, nil, adm.Lease)
+		return WriteAnswer{}, w.admissionRefusal(res, req, adm.Lease)
 	case res.Hold:
 		return WriteAnswer{Held: true}, nil
 	case res.Forward:
@@ -1088,22 +1101,22 @@ func (w *Writer) Write(ctx context.Context, req WriteRequest) (WriteAnswer, erro
 	}
 	req.Op.SchemaVersionSeen = adm.Seen
 
-	readmitted := adm.ReAdmitted
 	for {
-		out, err := w.order(ctx, req, dbRow, readmitted)
+		out, err := w.order(ctx, req, dbRow, readmits)
 		if err != nil {
 			return WriteAnswer{}, err
 		}
 		if !out.readmit {
 			return w.conclude(ctx, req, dbRow, out)
 		}
-		// A bump landed between the first evaluation and the append and left the
-		// bucket's own table alone: the one re-admission, outside the section.
+		// A bump landed between the last evaluation and the append and left the bucket's own
+		// table alone: one more re-admission, outside the section. The fence asks for it only
+		// while readmits is under machine.MaxReAdmissions, so the loop ends.
 		if err := w.cfg.Schema.Refetch(ctx, req.DBID, req.Op.BucketID); err != nil {
 			return WriteAnswer{}, w.refusal(refetchCode(err), req, cluster.Position{}, nil)
 		}
 		req.Op.SchemaVersionSeen = w.cfg.Schema.View(req.DBID, req.Op.BucketID).Seen
-		readmitted = true
+		readmits++
 	}
 }
 
@@ -1171,11 +1184,16 @@ func (w *Writer) conclude(ctx context.Context, req WriteRequest, dbRow DatabaseI
 		if need := target - 1; need > 0 {
 			budget := w.waitBudget(req)
 			waitCtx, cancel := context.WithTimeout(ctx, budget)
+			// No goroutine: the callback is only registered, and runs if the node stops meanwhile.
+			unregister := context.AfterFunc(w.stopping, cancel)
 			acked = w.cfg.Replication.Await(waitCtx, req.Slot, req.DBID, out.pos, need)
+			unregister()
+			state.StoppedWaiting = acked < need && w.stopping.Err() != nil
 			// Only a wait that ran the whole wc_timeout is evidence about a copy: Await also returns
 			// early (every missing copy already suspect or not a copy), and a client deadline ended
-			// first says nothing about a peer. Reporting either would extend a hold with no new evidence.
-			if acked < need && budget == w.cfg.WCTimeout && ctx.Err() == nil && waitCtx.Err() != nil {
+			// first, or this node's own stop, says nothing about a peer. Reporting any of those would
+			// extend a hold with no new evidence.
+			if acked < need && !state.StoppedWaiting && budget == w.cfg.WCTimeout && ctx.Err() == nil && waitCtx.Err() != nil {
 				w.cfg.Replication.NoteWaitTimeout(req.Slot, req.DBID, out.pos, budget)
 			}
 			cancel()
@@ -1428,6 +1446,35 @@ var refusalConditions = map[cluster.Code]cluster.Condition{
 	cluster.CodeDocumentExists:   cluster.CondDocumentExists,
 	cluster.CodeDeclUnavailable:  cluster.CondDeclUnavailable,
 	cluster.CodeUnavailable:      cluster.CondPoisonedLog,
+}
+
+// schemaKeptMovingRefusal is the SCHEMA_NOT_CURRENT of a request that spent its re-admissions
+// while only other buckets of its database changed (machine.FenceResult.DatabaseMoved): it
+// says that, and that a retry is safe. The names come from the declaration cache and the
+// database row, as fillSchemaNotCurrent's do; an id it cannot name stays an id in the text.
+func schemaKeptMovingRefusal(schema Schema, topo Topology, dbID, bucketID uint64) error {
+	view := schema.View(dbID, bucketID)
+	args := map[string]string{
+		"db":     strconv.FormatUint(dbID, 10),
+		"bucket": strconv.FormatUint(bucketID, 10),
+		"n":      strconv.Itoa(machine.MaxReAdmissions),
+		"s":      strconv.FormatInt(view.Published, 10),
+	}
+	if row, ok := topo.Database(dbID); ok && row.Name != "" {
+		args["db"] = row.Name
+	}
+	if view.Name != "" {
+		args["bucket"] = view.Name
+	}
+	return &cluster.Error{Code: cluster.CodeSchemaNotCurrent, Message: cluster.CodeSchemaNotCurrent.Text(cluster.CondSchemaKeptMoving, args)}
+}
+
+// admissionRefusal is the coded error of a write the admission checks refused.
+func (w *Writer) admissionRefusal(res machine.AdmissionResult, req WriteRequest, lease machine.LeaseDecision) error {
+	if res.Code == cluster.CodeSchemaNotCurrent && res.DatabaseMoved {
+		return schemaKeptMovingRefusal(w.cfg.Schema, w.cfg.Topology, req.DBID, req.Op.BucketID)
+	}
+	return w.refusalFor(res.Code, req, cluster.Position{}, nil, lease)
 }
 
 // fillSchemaNotCurrent sets the arguments of the owner-fence SCHEMA_NOT_CURRENT text and

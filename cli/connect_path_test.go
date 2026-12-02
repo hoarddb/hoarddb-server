@@ -21,9 +21,9 @@ var connectCallSites = map[string][]string{
 	// ringclient connection; ringdial_ringclient.go:dialRingVerb does the same for the verbs
 	// (dialRingForVerb, dialRingForVerbUser and dialRingForMembers wrap it; dump and restore need the
 	// dial options to reach every member). ringdial.go:dialDriverSession and
-	// ringdial.go:dialDriverForVerbUser are the same two (ringdial_ringclient.go:usersLinkFor reads the session's credentials again for the users link, D1) for the hoarddb-go driver;
+	// ringdial.go:dialDriverForVerbUser are the same two for the hoarddb-go driver;
 	// U54 deletes the legacy engine and with it this entry.
-	"NewCLI":              {"connect.go:connectSession", "run.go:runSession", "ringdial.go:dialDriverSession", "ringdial.go:dialDriverForVerbUser", "ringdial_ringclient.go:dialRingVerb", "ringdial_ringclient.go:usersLinkFor"},
+	"NewCLI":              {"connect.go:connectSession", "run.go:runSession", "ringdial.go:dialDriverSession", "ringdial.go:dialDriverForVerbUser", "ringdial_ringclient.go:dialRingVerb"},
 	"dialAndAuthenticate": {"connect.go:connectSession", "cli.go:Connect"},
 }
 

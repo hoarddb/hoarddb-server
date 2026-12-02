@@ -268,8 +268,8 @@ func runSeededSchedule(t *testing.T, seed int64, steps int) {
 	if running := c.Running(); len(running) != 3 {
 		t.Errorf("seed %d: after settling, only %v are running: the runner must leave the cluster whole before the ledger judges it", seed, running)
 	}
-	if len(verdicts) != 6 {
-		t.Fatalf("seed %d: the ledger returned %d verdicts, want 6", seed, len(verdicts))
+	if len(verdicts) != 7 {
+		t.Fatalf("seed %d: the ledger and the audit returned %d verdicts, want 7", seed, len(verdicts))
 	}
 	for _, v := range verdicts {
 		if !v.OK {

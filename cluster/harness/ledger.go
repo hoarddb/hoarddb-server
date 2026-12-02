@@ -64,6 +64,13 @@ type Event struct {
 	Positions map[string]cluster.Position
 	// Sampled is true for a Note and false for a fault the test injected.
 	Sampled bool
+	// Stops is the node a fault took out of service (a kill, a stall), empty otherwise. I5 ends
+	// that node's row of refusals there: what it refused before and what it refuses once it is
+	// back are not one stretch of a running node refusing.
+	Stops string
+	// DiskFails is the node a fail-disk step failed the disk of, DiskRestores the node whose
+	// failed disk the undo restored. Between the two I5 bounds none of that node's refusals.
+	DiskFails, DiskRestores string
 }
 
 // Verdict is one invariant's judgement. After names the last event before the first violation.
@@ -91,8 +98,9 @@ type CheckOptions struct {
 	Lost map[string]string
 	// Settle is how long I1 keeps re-reading (default 15 s, the quorumFailoverBudget precedent).
 	Settle time.Duration
-	// MaxRefused is I5's bound on consecutive refusals a live node may give (default 50).
-	MaxRefused int
+	// MaxRefusedFor is I5's bound on how long a live node may refuse every request in a row
+	// (default 3 s, defaultMaxRefusedFor).
+	MaxRefusedFor time.Duration
 }
 
 // ackRec and obsRec remember how many events had been recorded when they were, so an
@@ -128,6 +136,58 @@ type Ledger struct {
 	monotone monotoneState
 	// rf is the last replication factor any node reported for the ledger's database.
 	rf uint8
+	// watch, lease and repair are set by ExcuseLossesBy; a nil watch excuses no stale read.
+	watch         *MemberWatch
+	lease, repair time.Duration
+}
+
+// ExcuseLossesBy lets I2 excuse the one stale read the contract allows: a client read a value
+// that only its owner held (its acknowledgement says fewer copies than a majority), the owner
+// was committed down, and the pair opened without it, as the ring does for a member committed down, so a
+// later read is older or NOT_FOUND. watch says which members were committed down and when;
+// lease is the profile's stop bound and repair the settle budget, as in
+// MemberWatch.LostWithADownOwner. A value a majority acknowledged, and one with no
+// acknowledgement on record, is never excused. Call it before the clients start.
+func (l *Ledger) ExcuseLossesBy(watch *MemberWatch, lease, repair time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.watch, l.lease, l.repair = watch, lease, repair
+}
+
+// lostWithItsServer says why a read that went backwards from prev to o is the contract's
+// loss, or "" when it is not. The value prev read must have an acknowledgement on record that
+// says it was short, and none from a majority: a write with no acknowledgement at all (it timed
+// out) may have reached every copy, so nothing says it could be lost. The node that served prev
+// must have been committed down before o, and not after every member had been active for one
+// repair time since prev, when the copy holds the value too. Callers hold the ledger's lock or
+// pass a snapshot's acks.
+func (l *Ledger) lostWithItsServer(prev, o Obs, acks []ackRec) string {
+	if l.watch == nil {
+		return ""
+	}
+	short := false
+	for _, rec := range acks {
+		if rec.ID != prev.ID || rec.Client != prev.Writer || rec.Seq != prev.Seq {
+			continue
+		}
+		if !heldByItsOwnerAlone(rec.Ack) {
+			return ""
+		}
+		short = true
+	}
+	if !short {
+		return ""
+	}
+	for _, down := range l.watch.Downs() {
+		if down.Node != prev.ServedBy || down.At.Before(prev.At.Add(-l.lease)) || !down.At.Before(o.At) {
+			continue
+		}
+		if l.watch.wholeBetween(prev.At, down.At, l.repair) {
+			continue
+		}
+		return fmt.Sprintf("seq %d of %q was served by %s and acknowledged by fewer copies than a majority, and %s was committed down at epoch %d before the later read", prev.Seq, prev.Writer, prev.ServedBy, down.Node, down.Epoch)
+	}
+	return ""
 }
 
 // NewLedger returns an empty ledger that reports through tb.
@@ -168,6 +228,11 @@ func (l *Ledger) write(ctx context.Context, c *Cluster, via, client, id string, 
 	} else {
 		err = fmt.Errorf("node %s is not running", via)
 	}
+	if err == nil && !c.answeredAlive(via, node) {
+		// The harness calls the node in-process, so a node that Kill is stopping can still hand
+		// back an answer; a client of a process that died gets none (BUG-1000).
+		err = fmt.Errorf("node %s was killed before it answered the write of %s (it returned %v with %d copies, which no client of a dead process receives)", via, id, got.Outcome, got.CopiesConfirmed)
+	}
 	if err != nil {
 		l.recordRefusal(client, id, via, err, upBefore && slices.Contains(c.Running(), via))
 		return wire.Inserted{}, err
@@ -192,6 +257,9 @@ func (l *Ledger) Read(ctx context.Context, c *Cluster, via, client, id string) (
 		doc, err = node.Get(ctx, l.opts.DB, l.opts.Bucket, id)
 	} else {
 		err = fmt.Errorf("node %s is not running", via)
+	}
+	if err == nil && !c.answeredAlive(via, node) {
+		err = fmt.Errorf("node %s was killed before it answered the read of %s", via, id)
 	}
 	if err != nil {
 		l.recordRefusal(client, id, via, err, upBefore && slices.Contains(c.Running(), via))
@@ -230,7 +298,12 @@ func (l *Ledger) recordRefusal(client, id, via string, err error, viaRunning boo
 // applied_degraded ack as "needs fewer than 1 copy".
 func (l *Ledger) rfOf(c *Cluster, via string) uint8 {
 	for _, id := range append([]string{via}, c.Running()...) {
-		for _, database := range c.Node(id).State().Databases {
+		// A node killed since Running was read is skipped: Node would Fatalf from the caller's goroutine.
+		node, up := c.nodeIfRunning(id)
+		if !up {
+			continue
+		}
+		for _, database := range node.State().Databases {
 			if database.Name == l.opts.DB && database.RF != 0 {
 				return l.settleRF(uint8(database.RF))
 			}
@@ -265,10 +338,18 @@ func (l *Ledger) FeedObs(o Obs) {
 	l.mu.Lock()
 	l.obs = append(l.obs, obsRec{Obs: o, events: len(l.events), order: l.recorded})
 	l.recorded++
-	regression := l.monotone.read(o)
+	regression, prev := l.monotone.read(o)
 	after := eventBefore(l.events, len(l.events))
-	l.mu.Unlock()
+	excuse := ""
 	if regression != "" {
+		excuse = l.lostWithItsServer(prev, o, l.acks)
+	}
+	l.mu.Unlock()
+	switch {
+	case regression == "":
+	case excuse != "":
+		l.tb.Logf("reads-monotone-per-client: %s%s; excused: %s", regression, afterText(after), excuse)
+	default:
 		l.tb.Errorf("reads-monotone-per-client: %s%s", regression, afterText(after))
 	}
 }
@@ -278,6 +359,29 @@ func (l *Ledger) Fault(what string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.events = append(l.events, Event{At: time.Now(), What: what})
+}
+
+// FaultStopping is Fault for a fault that takes node out of service, a kill or a stall: no
+// request reaches the node until it returns, so the time it is away is not time it refused.
+func (l *Ledger) FaultStopping(what, node string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.events = append(l.events, Event{At: time.Now(), What: what, Stops: node})
+}
+
+// DiskFailed is Fault for a fail-disk step on node: the node runs and refuses every write until
+// DiskRestored, which is the fault working, so I5 starts no row for it in between (BUG-0998).
+func (l *Ledger) DiskFailed(what, node string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.events = append(l.events, Event{At: time.Now(), What: what, DiskFails: node})
+}
+
+// DiskRestored records that node's failed disk is back; I5 bounds its refusals again from here.
+func (l *Ledger) DiskRestored(what, node string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.events = append(l.events, Event{At: time.Now(), What: what, DiskRestores: node})
 }
 
 // Note samples the committed epoch and state_seq, and the probe pair's position, on every

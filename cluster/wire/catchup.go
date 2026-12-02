@@ -409,7 +409,18 @@ func (r *Replicator) serveCatchUp(ctx context.Context, req CatchUpRequest, pinHo
 	if r.catchUpHook != nil {
 		r.catchUpHook()
 	}
-	records, divergent, err := r.readBack(ctx, req, key, held, chunk.SourceAppended, r.appendedCursor(key, chunk.SourceAppended), start)
+	// A requester that holds at least what this node has applied lacks only records it appended and has
+	// not applied. The pipeline write path appends before the fsync and applies after it, so those
+	// records sit past the record at AppliedPos in the log and may not be readable yet (BUG-0982): an
+	// empty read then means "not durable yet", not "truncated". Nothing it lacks lies at or below the
+	// applied record's cursor, so the read starts past it and costs the in-flight tail, not the log.
+	floor := start
+	p := r.cfg.Pairs.Snapshot(key.slot, key.db)
+	inFlight := !held.Less(p.AppliedPos)
+	if inFlight && p.TailCursor >= floor {
+		floor = p.TailCursor + 1
+	}
+	records, divergent, err := r.readBack(ctx, req, key, held, chunk.SourceAppended, r.appendedCursor(key, chunk.SourceAppended), floor)
 	if errors.Is(err, storage.ErrBelowHorizon) {
 		// A read that raced a truncation: a chunk that is not caught up, so the requester asks again
 		// and gets the horizon. The pin makes this a backstop: no window starts below it.
@@ -424,6 +435,14 @@ func (r *Replicator) serveCatchUp(ctx context.Context, req CatchUpRequest, pinHo
 	}
 	if divergent {
 		return CatchUpChunk{SourceAppended: chunk.SourceAppended, Divergent: true}, nil
+	}
+	if len(records) == 0 {
+		if inFlight {
+			// Not caught up and no records: the requester asks again, and after the fsync it is read.
+			return chunk, nil
+		}
+		// The requester is behind the source's tail and the log holds none of the records between.
+		return CatchUpChunk{}, r.belowHorizon(req, chunk.SourceAppended)
 	}
 	chunk.Records = records
 	chunk.LastPosition = records[len(records)-1].Pos
@@ -479,8 +498,9 @@ func (r *Replicator) appendedCursor(key pairKey, upTo cluster.Position) uint64 {
 //     cut to the chunk's caps from the end, exactly what a capped forward read returns;
 //   - it is an opener whose PrevEnd is below held: divergent, whichever window it came from, since a
 //     record between held and that opener would sit at or below PrevEnd, which is below held;
-//   - otherwise, or no record above held yet: the next window, and LOG_BELOW_HORIZON once the
-//     window that started at first has been read, as the full read answered.
+//   - otherwise, or no record above held yet: the next window. Once the window that started at first
+//     has been read, a run whose front is unproved is LOG_BELOW_HORIZON, as the full read answered,
+//     and no run at all is no records and no error, for the caller to answer.
 //
 // Two windows join only when the new one's last record is below the run's first, the check one read
 // makes of its own records. A window that stopped at a cap left out records at its end; the run then
@@ -525,8 +545,9 @@ func (r *Replicator) readBack(ctx context.Context, req CatchUpRequest, key pairK
 		}
 		if from <= first {
 			if len(run) == 0 {
-				// The requester is behind the source's tail and the log holds none of the records between.
-				return nil, false, r.belowHorizon(req, upTo)
+				// No record above held from first on: whether that is the horizon or a tail not yet
+				// fsynced is the caller's to say (serveCatchUp, BUG-0982).
+				return nil, false, nil
 			}
 			return nil, false, r.belowHorizon(req, run[0].Pos)
 		}
@@ -613,6 +634,22 @@ func (r *Replicator) firstRecordFollows(req CatchUpRequest, held cluster.Positio
 // maxCatchUpStalls is how many requests in a row may move the copy nowhere before the
 // catch-up reports it. A truncation that raced one read is answered by the next.
 const maxCatchUpStalls = 3
+
+// catchUpStallError is a catch-up that stopped after maxCatchUpStalls requests the source answered
+// without moving the copy: an owner whose next record waits for its fsync answers so (BUG-0982).
+// The source answered every request, so the copy catch-up queue does not count it as silent
+// (BUG-0993 review F1).
+type catchUpStallError struct {
+	slot         uint16
+	db           uint64
+	source       string
+	at, sourceAt cluster.Position
+	stalls       int
+}
+
+func (e *catchUpStallError) Error() string {
+	return fmt.Sprintf("catch-up of slot %d of database %d from %s made no progress past %s in %d requests: the source is at %s and its last chunk was not current", e.slot, e.db, e.source, e.at, e.stalls, e.sourceAt)
+}
 
 // ErrResetAndSeed is returned by CatchUp when the Seeder was told to reset and seed the pair:
 // a record showed the copy holds a tail nobody owns, or the source's log no longer holds what
@@ -830,7 +867,7 @@ func (r *Replicator) runCatchUp(ctx context.Context, key pairKey, cursor uint64,
 		if start.Less(now) {
 			stalls = 0
 		} else if stalls++; stalls >= maxCatchUpStalls {
-			return fmt.Errorf("catch-up of slot %d of database %d from %s made no progress at %s in %d requests: the source is at %s and its last chunk was not current", slot, db, source, now, stalls, chunk.SourceAppended)
+			return &catchUpStallError{slot: slot, db: db, source: source, at: now, sourceAt: chunk.SourceAppended, stalls: stalls}
 		}
 		from = cluster.Position{Epoch: now.Epoch, Seq: now.Seq + 1}
 	}
@@ -877,7 +914,7 @@ func (r *Replicator) CatchUpInto(ctx context.Context, req CatchUpIntoRequest) (c
 		}
 		if start == now {
 			if stalls++; stalls >= maxCatchUpStalls {
-				return cluster.Position{}, fmt.Errorf("catch-up of slot %d of database %d from %s made no progress past %s in %d requests: the source is at %s and its last chunk was not current", req.Slot, req.DB, req.Source, now, stalls, chunk.SourceAppended)
+				return cluster.Position{}, &catchUpStallError{slot: req.Slot, db: req.DB, source: req.Source, at: now, sourceAt: chunk.SourceAppended, stalls: stalls}
 			}
 			continue
 		}

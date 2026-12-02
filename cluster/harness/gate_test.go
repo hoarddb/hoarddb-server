@@ -95,7 +95,7 @@ func gateLeaderless(t *testing.T, c *harness.Cluster, leader, owner, copyNode st
 // state held still.
 // [BREAK: in runSeedDriver call a pass on every wake and tick, skipping the unchanged check]
 func TestReportsRunOnePassPerStateSeq(t *testing.T) {
-	t.Skip("BUG-0808: the state_seq sampler (500 us apart) misses commits under load, so two passes can count as one value, and a pass with no state_seq change is by design; skipped during the feature freeze (owner 2026-11-21), to be fixed in the seeding rework")
+	t.Skip("BUG-1014: with this skip removed it passed 1 of 3 under -race on a test VM; the others did not see the joiner seeded within the 90 s stall bound")
 	c, _ := t3Cluster(t, 2, 6, harness.Options{Seed: wire.SeedOptions{SlotsInFlight: 8}})
 	added := c.AddNode()
 	node := c.Node(added)
@@ -161,7 +161,7 @@ func TestReportsRunOnePassPerStateSeq(t *testing.T) {
 // elected the clear commits and the record flips.
 // [BREAK: have the BeforeReset hook in startCluster return nil when the clear fails]
 func TestAReseedWaitsForALeaderToTakeItsClear(t *testing.T) {
-	t.Skip("BUG-0808: seeding activation family; the copy's pair is not ready again within a minute and the data-channel calls fail with closed connections, in about one run in three alone on this tree and one in four on the pre-merge base; skipped during the feature freeze (owner 2026-11-21), to be fixed in the replication rework")
+	t.Skip("BUG-1013: with this skip removed it failed 3 of 3 under -race on a test VM: the copy's pair is not ready again within a minute, or an insert is refused for want of a majority")
 	c := proofSetup(t, harness.Options{NoDetection: true, RaftTimeout: gateRaftTimeout, ProposalBudget: 5 * time.Second, Seed: wire.SeedOptions{ChunkEntries: 2}})
 	leader := c.AwaitLeader(10 * time.Second)
 	seed, owner, copyNode := gateIDLedBy(t, c, leader, "wait")

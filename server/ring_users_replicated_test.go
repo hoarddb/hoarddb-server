@@ -19,7 +19,6 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 	"github.com/hoarddb/hoarddb-server/clusterpepper"
 	"github.com/hoarddb/hoarddb-server/config"
-	"github.com/hoarddb/hoarddb-server/ringclient"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -382,8 +381,8 @@ func TestAFenceRefusalAfterAnUndecidedAttemptAnswersMayHaveBeenApplied(t *testin
 // seconds, under the client's default request timeout, so a default client reads the server's
 // text rather than its own deadline. Break: set the deadline to 30 s; red.
 func TestTheUserProposalDeadlineIsBelowTheClientDefault(t *testing.T) {
-	if userProposalDeadline >= ringclient.DefaultRequestTimeout {
-		t.Fatalf("the user proposal deadline %v is not below the client's default %v", userProposalDeadline, ringclient.DefaultRequestTimeout)
+	if userProposalDeadline >= driverDefaultRequestTimeout {
+		t.Fatalf("the user proposal deadline %v is not below the client's default %v", userProposalDeadline, driverDefaultRequestTimeout)
 	}
 	binding, node, ctx := scriptedBinding(t, func(ctx context.Context, _ byte, _ []byte) (cluster.Result, error) {
 		return cluster.Result{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: "no Raft leader answered in time"}

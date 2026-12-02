@@ -123,40 +123,6 @@ func TestMismatchTextListsEachPinOnce(t *testing.T) {
 	}
 }
 
-// TestUsersLinkDialFailureSpeaksCLIAndExitsConnect: a user statement whose second connection
-// cannot be made names no inner "ringclient: " prefix and exits 6.
-func TestUsersLinkDialFailureSpeaksCLIAndExitsConnect(t *testing.T) {
-	flags := &globalFlags{insecure: true}
-	link := usersLinkFor(&bytes.Buffer{}, flags, []CLIOption{WithAddress("localhost:1"), WithCredentials("root", "x")})
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	_, err := link.get(ctx)
-	if err == nil {
-		t.Fatal("the dial of a closed port succeeded")
-	}
-	failed := ringFailure(err)
-	if strings.Contains(failed.Message, "ringclient: ") || failed.Exit != ExitConnect {
-		t.Errorf("exit %d, message %q; want ExitConnect and no ringclient prefix", failed.Exit, failed.Message)
-	}
-}
-
-// TestUsersLinkRefusedLoginExitsAuth: a wrong password on the users link is exit 7.
-func TestUsersLinkRefusedLoginExitsAuth(t *testing.T) {
-	addr := u52LiveServer(t)
-	flags := &globalFlags{insecure: true}
-	link := usersLinkFor(&bytes.Buffer{}, flags, []CLIOption{WithAddress(addr), WithCredentials("root", "not-the-password")})
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	_, err := link.get(ctx)
-	if err == nil {
-		t.Fatal("a wrong password dialled")
-	}
-	failed := ringFailure(err)
-	if failed.Exit != ExitAuth || strings.Contains(failed.Message, "ringclient: ") || strings.Contains(failed.Message, "Options") {
-		t.Errorf("exit %d, message %q; want ExitAuth and CLI wording", failed.Exit, failed.Message)
-	}
-}
-
 // keepDefaultLogger restores the slog default after a test that replaces it.
 func keepDefaultLogger(t *testing.T) {
 	t.Helper()

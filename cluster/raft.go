@@ -2464,9 +2464,18 @@ func (r *Raft) ReenterAsJoiner(id, addr string) error {
 // and the log file. It is safe to call twice.
 func (r *Raft) Close() error {
 	r.closeOnce.Do(func() {
+		// The library's shutdown waits for every call it has out, and it cannot abort one: a
+		// heartbeat to a peer that has stopped answering holds it for the transport's whole
+		// timeout. So the shutdown is signalled first, which starts nothing new, then every
+		// outbound connection is closed and every dial given up, and only then is the shutdown
+		// waited for. The stream layer itself closes after it: the library releases its
+		// handlers of accepted connections when its shutdown completes, and the layer's Close
+		// waits for them.
 		var shutdownErr error
 		if r.raft != nil {
-			shutdownErr = r.raft.Shutdown().Error()
+			shutdown := r.raft.Shutdown()
+			r.stream.endOutbound()
+			shutdownErr = shutdown.Error()
 		}
 		r.closeErr = errors.Join(shutdownErr, r.stream.Close(), r.store.Close())
 	})

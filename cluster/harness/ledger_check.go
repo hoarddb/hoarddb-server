@@ -15,6 +15,9 @@ import (
 )
 
 // The invariant names the fault tables print.
+// DefaultSettle is how long Ledger.Check keeps re-reading when CheckOptions.Settle is zero.
+const DefaultSettle = 15 * time.Second
+
 const (
 	InvNoAckedWriteLost   = "no-acked-write-lost"
 	InvReadsMonotone      = "reads-monotone-per-client"
@@ -25,17 +28,31 @@ const (
 )
 
 const (
-	defaultSettle     = 15 * time.Second
-	defaultMaxRefused = 50
+	defaultSettle = DefaultSettle
+	// defaultMaxRefusedFor is how long a running node may refuse every request through it before
+	// I5 calls it "forever". It is a time, not a count of requests, because a count is as long as
+	// the client is slow: 50 refusals were 0.9 s for the seeded schedule's clients and would be
+	// 9 s for a client ten times slower (BUG-0998). Three seconds is the default stop bound,
+	// step_down_ms + heartbeat_ms = 2.1 s, plus 0.9 s. The stop bound is how long a restarted
+	// node holds the pairs it owns by design, so a shorter figure calls a correct hold a
+	// violation (with a bound of 2 s, six of 24 replays of one seed failed on rows of 2.02 to
+	// 2.33 s behind a restart); the 0.9 s is for what follows a hold or a lost leader before a
+	// request is served again: the copies' answers and a catch-up, or an election (0.4 to 1.0 s
+	// on the test VMs). cmd/faultctl's verify uses the same figure (--max-refused-ms).
+	defaultMaxRefusedFor = 3 * time.Second
 )
 
 // namedRefusals are the codes a running node may answer with while a fault is on (I5).
 var namedRefusals = []cluster.Code{
-	cluster.CodeLeaseLapsed, cluster.CodeNoQuorum, cluster.CodeNotOwner, cluster.CodeDocumentExists, cluster.CodeStateMoved,
+	cluster.CodeLeaseLapsed, cluster.CodeNoQuorum, cluster.CodeNotOwner, cluster.CodeStateMoved,
 	cluster.CodeRFUnsupported, cluster.CodeInvalidArgument, cluster.CodeOwnerDown, cluster.CodeUnavailable,
 	// STALE_EPOCH is the fence's client face while a membership change commits
 	// (the entry ring conventions spec section 7); the run-length bound still guards "not forever".
 	cluster.CodeStaleEpoch,
+	// DECL_UNAVAILABLE is what a node with no cached declaration answers while the node that
+	// stores the declaration is out (conventions section 20, "When the declaration owner is
+	// down"): a restarted node's cache is empty, so a restart beside a kill causes it (BUG-1002).
+	cluster.CodeDeclUnavailable,
 }
 
 // Check judges everything recorded against the six invariants and returns one Verdict each,
@@ -44,8 +61,8 @@ func (l *Ledger) Check(ctx context.Context, c *Cluster, opts CheckOptions) []Ver
 	if opts.Settle <= 0 {
 		opts.Settle = defaultSettle
 	}
-	if opts.MaxRefused <= 0 {
-		opts.MaxRefused = defaultMaxRefused
+	if opts.MaxRefusedFor <= 0 {
+		opts.MaxRefusedFor = defaultMaxRefusedFor
 	}
 	l.mu.Lock()
 	snap := ledgerSnapshot{acks: slices.Clone(l.acks), obs: slices.Clone(l.obs), events: slices.Clone(l.events), ledger: l}
@@ -58,11 +75,11 @@ func (l *Ledger) Check(ctx context.Context, c *Cluster, opts CheckOptions) []Ver
 		snap.checkMonotone(opts.Lost),
 		snap.checkOneTail(),
 		snap.checkVocabulary(),
-		snap.checkRefusals(opts.MaxRefused),
+		snap.checkRefusals(opts.MaxRefusedFor),
 		l.checkQuiescence(ctx, c, opts.Settle),
 	}
 	for i := range verdicts {
-		verdicts[i].Excused = excused
+		verdicts[i].Excused = slices.Concat(excused, verdicts[i].Excused)
 	}
 	l.logRun(snap, verdicts, excused, present)
 	return verdicts
@@ -225,21 +242,29 @@ func (s ledgerSnapshot) checkMonotone(lost map[string]string) Verdict {
 	}
 	slices.SortFunc(steps, func(a, b step) int { return a.order - b.order })
 	state := newMonotoneState()
-	var problems []string
+	var problems, excused []string
 	var after *Event
 	for _, st := range steps {
 		if st.ack != nil {
 			state.ack(st.ack.Ack)
 			continue
 		}
-		if detail := state.read(st.obs.Obs); detail != "" {
-			if after == nil {
-				after = s.eventBefore(st.obs.events)
-			}
-			problems = append(problems, detail)
+		detail, prev := state.read(st.obs.Obs)
+		if detail == "" {
+			continue
 		}
+		if excuse := s.ledger.lostWithItsServer(prev, st.obs.Obs, s.acks); excuse != "" {
+			excused = append(excused, detail+"; excused: "+excuse)
+			continue
+		}
+		if after == nil {
+			after = s.eventBefore(st.obs.events)
+		}
+		problems = append(problems, detail)
 	}
-	return verdictOf(InvReadsMonotone, problems, after)
+	verdict := verdictOf(InvReadsMonotone, problems, after)
+	verdict.Excused = excused
+	return verdict
 }
 
 // monotoneState is what I2 remembers. Seq is a per-writer counter, so served reads compare per
@@ -270,22 +295,25 @@ func (m *monotoneState) ack(a Ack) {
 	m.own[key] = max(m.own[key], a.Seq)
 }
 
-// read records o and returns what went backwards, or "" when nothing did.
-func (m *monotoneState) read(o Obs) string {
+// read records o and returns what went backwards, or "" when nothing did, and the earlier read
+// it went backwards from (zero for a read below the client's own applied ack, which has none).
+func (m *monotoneState) read(o Obs) (string, Obs) {
 	idKey := [2]string{o.Client, o.ID}
 	if o.Code == cluster.CodeNotFound {
 		if prev, seen := m.served[idKey]; seen {
 			return fmt.Sprintf("client %q read %s as NOT_FOUND through %s after reading seq %d of %q through %s (served by %s)",
-				o.Client, o.ID, o.Via, prev.Seq, prev.Writer, prev.Via, prev.ServedBy)
+				o.Client, o.ID, o.Via, prev.Seq, prev.Writer, prev.Via, prev.ServedBy), prev
 		}
-		return ""
+		return "", Obs{}
 	}
 	if o.Code != 0 || o.Seq < 0 {
-		return ""
+		return "", Obs{}
 	}
 	var detail string
+	var from Obs
 	key := [3]string{o.Client, o.ID, o.Writer}
 	if prev, seen := m.last[key]; seen && o.Seq < prev.Seq {
+		from = prev
 		detail = fmt.Sprintf("client %q read %s at seq %d through %s (served by %s) after reading seq %d through %s (served by %s)",
 			o.Client, o.ID, o.Seq, o.Via, o.ServedBy, prev.Seq, prev.Via, prev.ServedBy)
 	} else if acked := m.own[idKey]; o.Writer == o.Client && o.Seq < acked {
@@ -294,7 +322,7 @@ func (m *monotoneState) read(o Obs) string {
 	}
 	m.last[key] = o
 	m.served[idKey] = o
-	return detail
+	return detail, from
 }
 
 // checkOneTail is I3. Two owners acknowledging one id at one epoch are two tails; and no
@@ -395,9 +423,26 @@ func (s ledgerSnapshot) checkVocabulary() Verdict {
 	return verdictOf(InvAckVocabularySound, problems, after)
 }
 
-// checkRefusals is I5: a running node answers with a named code, and not forever.
-func (s ledgerSnapshot) checkRefusals(maxRefused int) Verdict {
-	run := map[string]int{}
+// checkRefusals is I5: a running node answers with a named code, and not forever. "Not forever"
+// is a bound on how long one entry node refuses every request in a row, from the first refusal
+// of the row to the latest, and any answer that shows the node served ends the row: a read that
+// found its document or NOT_FOUND, DOCUMENT_EXISTS (the owner read the pair under a valid lease
+// and said the insert's id is taken) and an applied or applied_degraded acknowledgement. An
+// unknown outcome ends none: nothing says it was served. A fault that takes the node out of
+// service (Ledger.FaultStopping) ends its row too, because the time a node is killed or stalled
+// is not time it refused, and a node whose disk the schedule failed (Ledger.DiskFailed) starts
+// no row until the disk is restored: it refuses because of the fault. Before BUG-0998 the bound
+// was a count and only a read ended a row, so the refusals of separate faults were added up
+// across every write between them.
+func (s ledgerSnapshot) checkRefusals(maxRefusedFor time.Duration) Verdict {
+	type row struct {
+		since   time.Time
+		count   int
+		flagged bool
+	}
+	rows := map[string]*row{}
+	// diskFailed is the nodes whose disk a fail-disk step has failed and not yet restored.
+	diskFailed := map[string]bool{}
 	var problems []string
 	var after *Event
 	flag := func(rec obsRec, format string, args ...any) {
@@ -406,24 +451,58 @@ func (s ledgerSnapshot) checkRefusals(maxRefused int) Verdict {
 		}
 		problems = append(problems, fmt.Sprintf(format, args...))
 	}
+	// acks and obs are each in recorded order, and order is their shared counter; rec.events is
+	// how many events had been recorded when the observation was.
+	nextAck, nextEvent := 0, 0
 	for _, rec := range s.obs {
-		refused := rec.Text != "" || (rec.Code != 0 && rec.Code != cluster.CodeNotFound)
+		for ; nextEvent < rec.events && nextEvent < len(s.events); nextEvent++ {
+			event := s.events[nextEvent]
+			if event.Stops != "" {
+				delete(rows, event.Stops)
+			}
+			if event.DiskFails != "" {
+				diskFailed[event.DiskFails] = true
+				delete(rows, event.DiskFails)
+			}
+			if event.DiskRestores != "" {
+				delete(diskFailed, event.DiskRestores)
+			}
+		}
+		for ; nextAck < len(s.acks) && s.acks[nextAck].order < rec.order; nextAck++ {
+			if ack := s.acks[nextAck]; ack.Outcome != machine.OutcomeUnknown {
+				delete(rows, ack.Via)
+			}
+		}
+		refused := rec.Text != "" || (rec.Code != 0 && rec.Code != cluster.CodeNotFound && rec.Code != cluster.CodeDocumentExists)
 		if !refused {
-			run[rec.Via] = 0
+			delete(rows, rec.Via)
 			continue
 		}
 		if !rec.ViaRunning {
+			// The node was down for this request, so its row of refusals as a running node ended.
+			delete(rows, rec.Via)
 			continue
 		}
-		run[rec.Via]++
 		switch {
 		case rec.Code == 0:
 			flag(rec, "running node %s answered %q for %s with no code: a bare deadline or transport error", rec.Via, rec.Text, rec.ID)
 		case !slices.Contains(namedRefusals, rec.Code):
 			flag(rec, "running node %s answered %s for %s, which is not a refusal a fault may cause", rec.Via, rec.Code, rec.ID)
 		}
-		if run[rec.Via] == maxRefused+1 {
-			flag(rec, "running node %s refused %d requests in a row", rec.Via, run[rec.Via])
+		if diskFailed[rec.Via] {
+			// The schedule failed this node's disk: refusing is what it must do until the disk is
+			// back, so the time is not bounded, but the code above still had to be a named one.
+			continue
+		}
+		current := rows[rec.Via]
+		if current == nil {
+			current = &row{since: rec.At}
+			rows[rec.Via] = current
+		}
+		current.count++
+		if lasted := rec.At.Sub(current.since); lasted > maxRefusedFor && !current.flagged {
+			current.flagged = true
+			flag(rec, "running node %s refused every request for %s (%d in a row), longer than %s", rec.Via, lasted.Round(time.Millisecond), current.count, maxRefusedFor)
 		}
 	}
 	return verdictOf(InvRefusalsAreNamed, problems, after)

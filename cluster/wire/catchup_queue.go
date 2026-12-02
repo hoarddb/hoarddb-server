@@ -8,8 +8,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
 	"github.com/hoarddb/hoarddb-server/cluster/peer"
+	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // The copy's own catch-up (BUG-0972 part B, the slot machine's T5 seam).
@@ -153,6 +155,10 @@ type catchUpQueueConfig struct {
 	// pair current (Replicator.IsCurrent).
 	Run     func(ctx context.Context, key pairKey) error
 	Current func(key pairKey) bool
+	// Applied is the copy's applied position for the pair (cluster.Pair.AppliedPos): a run that
+	// moved it got records from the owner, whatever it returned. nil reads none, for a test's
+	// queue.
+	Applied func(key pairKey) cluster.Position
 }
 
 // catchUpEntry is one queued pair: 40 bytes, plus its map slot. due is in Unix nanoseconds (a
@@ -385,15 +391,15 @@ func (q *catchUpQueue) progressLocked(now time.Time) string {
 		if !ended.reported {
 			return ""
 		}
-		return fmt.Sprintf("catch-up: done. %d pairs of this node's copies caught up from their owners in %s (%d runs, %d of them failed and were retried)",
+		return fmt.Sprintf("done. %d pairs of this node's copies caught up from their owners in %s (%d runs, %d of them failed and were retried)",
 			q.stats.Current-ended.base.Current, now.Sub(ended.began).Round(time.Second), q.stats.Started-ended.base.Started, q.stats.Failed-ended.base.Failed)
 	case queued > 0 && !episode.reported && now.Sub(episode.began) >= catchUpNoteAfter:
 		episode.reported, episode.noted = true, now
-		return fmt.Sprintf("catch-up: %d pairs of this node's copies are behind their owners (after a restart, or records this node missed); catching them up %d at a time. A line follows when they are done",
+		return fmt.Sprintf("%d pairs of this node's copies are behind their owners (after a restart, or records this node missed); catching them up %d at a time. A line follows when they are done",
 			queued, q.cfg.Workers)
 	case queued > 0 && episode.reported && now.Sub(episode.noted) >= catchUpNoteEvery:
 		episode.noted = now
-		line := fmt.Sprintf("catch-up: %d pairs still behind after %s; %d caught up so far, %d runs failed and were retried",
+		line := fmt.Sprintf("%d pairs still behind after %s; %d caught up so far, %d runs failed and were retried",
 			queued, now.Sub(episode.began).Round(time.Second), q.stats.Current-episode.base.Current, q.stats.Failed-episode.base.Failed)
 		if q.stats.Failed > episode.base.Failed {
 			line += fmt.Sprintf(" (last: %s). If the count does not fall, run 'nodes' to check that every member is up", q.stats.LastError)
@@ -434,17 +440,17 @@ func (q *catchUpQueue) handOutLocked(owner string) {
 	view.handed++
 }
 
-// finishedLocked ends a handed pair of owner: ran says a run took place, current and failed how it
-// ended. A failed run opens the owner's wait, or doubles it while it stays failing; a run that left
-// its pair current closes it.
-func (q *catchUpQueue) finishedLocked(owner string, ran, current, failed bool) {
+// finishedLocked ends a handed pair of owner: ran says a run took place, answered and failed how it
+// ended. A failed run the owner did not answer opens the owner's wait, or doubles it while it stays
+// failing; a run the owner answered closes it.
+func (q *catchUpQueue) finishedLocked(owner string, ran, answered, failed bool) {
 	view := q.owners[owner]
 	if owner == "" || view == nil {
 		return
 	}
 	view.handed--
 	switch {
-	case ran && current:
+	case ran && answered:
 		view.failing, view.backoff = false, q.cfg.BackoffMin
 	case ran && failed:
 		if view.failing {
@@ -523,7 +529,15 @@ func (q *catchUpQueue) runOne(ctx context.Context, job catchUpJob) {
 	case catchUpDrop:
 		q.mu.Lock()
 		q.finishedLocked(job.owner, false, false, false)
+		again := entry.again
+		entry.again = false
 		q.mu.Unlock()
+		if again {
+			// A gap offered after the verdict was read (a reset's pull may have made the pair
+			// ready since): judge the pair again rather than leave the gap to the next push.
+			q.rerun(entry)
+			return
+		}
 		q.forget(entry, false)
 		return
 	case catchUpWait:
@@ -537,15 +551,21 @@ func (q *catchUpQueue) runOne(ctx context.Context, job catchUpJob) {
 	q.stats.Running++
 	q.stats.PeakRunning = max(q.stats.PeakRunning, q.stats.Running)
 	q.mu.Unlock()
+	before := q.applied(entry.key)
 	err := q.cfg.Run(ctx, entry.key)
 	reset := errors.Is(err, ErrResetAndSeed)
 	// A gap's run that returns without an error is done, as the gap path's own catch-up was: a
 	// nil also means the node owns the pair now or another flight (the handoff's, a reset) holds
 	// it, and either answers the gap.
 	done := !reset && (q.cfg.Current(entry.key) || (gap && err == nil))
+	// The owner answered when the run ended done, applied records, or failed on a peer's refusal:
+	// such a run says the owner is slow or the pair is not servable yet, not that the owner is
+	// silent, so it neither opens the owner's probe wait nor keeps one open (BUG-0993). The pair's
+	// own backoff still grows when it failed.
+	answered := done || before.Less(q.applied(entry.key)) || peerAnswered(err)
 	q.mu.Lock()
 	q.stats.Running--
-	q.finishedLocked(job.owner, true, done, err != nil && !reset && ctx.Err() == nil)
+	q.finishedLocked(job.owner, true, answered, err != nil && !reset && ctx.Err() == nil)
 	again := entry.again
 	entry.again = false
 	q.mu.Unlock()
@@ -563,6 +583,25 @@ func (q *catchUpQueue) runOne(ctx context.Context, job catchUpJob) {
 	default:
 		q.requeue(entry, err)
 	}
+}
+
+// applied is the copy's applied position for key, the zero position when the queue reads none.
+func (q *catchUpQueue) applied(key pairKey) cluster.Position {
+	if q.cfg.Applied == nil {
+		return cluster.Position{}
+	}
+	return q.cfg.Applied(key)
+}
+
+// peerAnswered says whether err carries a peer's answer: an error frame from across the data
+// channel, a coded refusal, or a run the source kept answering without records (catchUpStallError,
+// review F1). Each proves the peer that sent it is alive, as Network.Call counts it; a deadline, a
+// dial or a reset connection does not.
+func peerAnswered(err error) bool {
+	var frame *transport.WireError
+	var coded *cluster.Error
+	var stalled *catchUpStallError
+	return errors.As(err, &frame) || errors.As(err, &coded) || errors.As(err, &stalled)
 }
 
 // rerun puts back a pair a gap was offered for while its run was out, due now and with its
@@ -654,6 +693,7 @@ func (n *Node) newCatchUpQueue() *catchUpQueue {
 			return c.repl.CatchUpAsCopy(ctx, key.slot, key.db)
 		},
 		Current: func(key pairKey) bool { return c.repl.IsCurrent(key.slot, key.db) },
+		Applied: func(key pairKey) cluster.Position { return c.repl.cfg.Pairs.Snapshot(key.slot, key.db).AppliedPos },
 	})
 }
 
