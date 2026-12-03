@@ -340,3 +340,22 @@ func TestABuildThatStillWritesTheV11LevelIsRefused(t *testing.T) {
 		t.Fatalf("this build %+v and a node %+v that writes level 1 accept each other", own, peer)
 	}
 }
+
+// TestTheSingleVersionSentenceNamesOnlyARangeOfOne (RU-1 T3): "This build runs state version N
+// only" is true of a node that declares one version and false of one that reads two. The refusing
+// node's range decides it, not the build's global Min, so the persona {6, 7, 6} that the rolling
+// tests stand in for the next release never says it, and a {6, 6, 6} node still says today's text.
+func TestTheSingleVersionSentenceNamesOnlyARangeOfOne(t *testing.T) {
+	v11 := StateRange{Min: 1, Max: 1, Writes: 1}
+	for name, peer := range map[string]StateRange{"a v1.1 peer": v11, "a peer that sends no range": {}} {
+		if text := StateRangeRefusal("data", "n2", StateRange{Min: 6, Max: 7, Writes: 6}, peer); strings.Contains(text, "runs state version") {
+			t.Errorf("%s: a node that reads 6 and 7 says it runs one version: %s", name, text)
+		}
+		// Today's sentence, byte for byte: a v1.2 or v1.3 build declares {6, 6, 6} and its text
+		// does not move.
+		const today = " This build runs state version 6 only, so a node on a build that does not run it cannot join: start it on a build whose state_range includes 6 (hoarddb-server -v prints it), or move its data with dump and restore."
+		if text := StateRangeRefusal("data", "n2", StateRange{Min: 6, Max: 6, Writes: 6}, peer); !strings.HasSuffix(text, today) {
+			t.Errorf("%s: the refusal of a {6, 6, 6} node does not end with today's sentence: %s", name, text)
+		}
+	}
+}

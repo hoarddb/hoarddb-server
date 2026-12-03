@@ -6,8 +6,8 @@ import "strings"
 // what the catalog records and what the index manager is built from.
 //
 // Unique is a constraint the write path enforces, not a kind of index: a
-// unique index's entries are laid out and read exactly like any other's
-// (build doc RD-1), which is why there is no IndexType for it.
+// unique index's entries are laid out and read exactly like any other's,
+// which is why there is no IndexType for it.
 type IndexSpec struct {
 	// ID is written into every entry of the index. It is stable for the life
 	// of the index and never reused within the bucket; for an index declared

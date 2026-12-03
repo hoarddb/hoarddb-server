@@ -101,13 +101,15 @@ A node that votes is promoted by the join while the cluster has a free voter slo
 | `HOARDDB_WRITE_CONCERN` | per RF | `1` (or `one`), `majority` or `all`; default is `majority` for RF>1, `one` otherwise. Any other value stops the server at start and names these |
 | `HOARDDB_TTL_SWEEP_SECONDS` | `60` | Seconds between TTL sweeps (YAML `server.ttl_sweep_seconds`). A document in a bucket with a TTL index can be read for up to one interval after it expires, plus the time a backlog takes to drain. `0` disables the sweeper: nothing expires. See [indexes.md](indexes.md). |
 | `HOARDDB_TTL_SWEEP_BUDGET_SECONDS` | `5` | Longest one TTL sweep runs (YAML `server.ttl_sweep_budget_seconds`). A sweep that ends on its budget with expired documents left starts the next one at once. `0` or less uses the default. |
-| `HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS` | `60` | Seconds between the entry-ring node's retention checks (YAML `replication.retention_check_seconds`, 1 to 3600). Each tick also sweeps the dedupe entries that have left `replication.dedupe_window`, on the `storage.reclaim_keys_per_second` budget every background sweep shares. A value outside the range stops the server at start, naming the key. |
-| `HOARDDB_WAL_RETENTION_INTERVAL` | `60` | Seconds between WAL retention passes: each prunes segments every other member has confirmed and every local store has been synced past, so a lagging or stopped member always stays repairable from the log. `0` disables the loop (log grows for the life of the node). |
+| `HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS` | `60` | Seconds between the entry-ring node's background reclaim ticks (YAML `replication.retention_check_seconds`, 1 to 3600). Each tick sweeps the dedupe entries that have left `replication.dedupe_window`, retired fields, dropped buckets and expired records, on the `storage.reclaim_keys_per_second` budget every background sweep shares. A tick does not remove write-ahead log segments, and nothing else does ([Replication](replication.md#the-log-only-grows)). A value outside the range stops the server at start, naming the key. |
+| `HOARDDB_WAL_RETENTION_INTERVAL` | `60` | Nothing on a ring node: it set the retention pass of the earlier stack, which a ring node never runs. No pass removes a ring node's write-ahead log segments, so the log grows for as long as the node takes writes ([Replication](replication.md#the-log-only-grows)). (`server.wal_retention_seconds`) |
 | `HOARDDB_DISK_HIGH_WATER` | `85` | Used-disk percent (0-100) at or above which this node copies in no bucket it does not already hold and votes against a new cluster member: an mmap-backed write into a full disk crashes the node (SIGBUS). A bucket it refuses stays on its other copies, and is unwritable if this node is its owner, until space is freed. `0` disables the guard. |
 | `HOARDDB_AUTO_REBALANCE` | `true` | No effect on a node this build starts: it belonged to a replicated mode without cluster mode, which is refused at start. YAML: `server.auto_rebalance`. |
 
-Write concern and retention apply to replicated (multi-node) deployments; a single node
-serves with no WAL and no replication. See [replication.md](replication.md).
+Write concern applies to a database with more than one copy. No log retention runs on a
+ring node: every ring node keeps a write-ahead log and nothing removes its segments in
+this build, so the log grows with writes even on a single node
+([Replication](replication.md#the-log-only-grows)).
 
 A cluster with exactly two members can permanently lose the ability to change
 membership at all if either node dies (a majority of 2 is 2) — this is logged
@@ -297,12 +299,12 @@ node and restart it, wait until `hoarddb_replication_peers_not_in_sync` is 0 and
 change the log's format: every node with a log writes segment format 2.
 
 **What the 128 MiB moves.** With preallocation in effect (the default on ext2/3/4, or `on`), an idle node already holds about 128 MiB
-of log, so `hoarddb_node_data_bytes{part="wal"}` reads that much at rest, and
-the disk high-water mark (`server.disk_high_water_pct`) is reached 128 MiB sooner.
+of log at rest, so the disk high-water mark (`server.disk_high_water_pct`) is reached 128 MiB sooner.
 A node that cannot make its next segment because the disk has no room refuses
 writes, and `status`, `HEALTH_CHECK` and `/ready` say so with the fix: free
-space, or turn preallocation off. Each start begins a new log segment, which
-retention removes later.
+space, or turn preallocation off. Each start begins a new log segment and nothing removes
+the old ones in this build, so the log keeps growing with writes
+([Replication](replication.md#the-log-only-grows)).
 
 **What each start logs** (INFO, with the fields `mode`, `configured`,
 `filesystem` and `reason`):

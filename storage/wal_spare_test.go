@@ -438,7 +438,7 @@ func mustReadFrom(t *testing.T, w *WAL, seq uint64) []WALEntry {
 
 // TestWALRotationWaitsForTheInFlightFill (-race): a rotation that finds the
 // background fill running waits for it with mu held and takes that spare; it
-// never starts a fill of its own beside it (owner D11). The filler is held in
+// never starts a fill of its own beside it. The filler is held in
 // the middle of its zeros; a forced rotation must not return, and no other
 // wal_spare.tmp may be created, until the filler is let go; then the new
 // segment is the held fill's file and every acknowledged entry reads back.

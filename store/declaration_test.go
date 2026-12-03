@@ -1017,9 +1017,9 @@ func TestReferencesRefuseWhatHasNoEncoding(t *testing.T) {
 	}
 }
 
-// TestIdleReferencesAddNoResidentBytes: [GUARD rule 11: a bucket with no reference carries no
-// reference bytes on disk or on the heap beyond the slice header every cached declaration has
-// (24 B, by the type); a reference costs 10 B on disk and 16 B on the heap].
+// TestIdleReferencesAddNoResidentBytes: a bucket with no reference carries no reference bytes on
+// disk or on the heap beyond the slice header every cached declaration has (24 B, by the type);
+// a reference costs 10 B on disk and 16 B on the heap.
 func TestIdleReferencesAddNoResidentBytes(t *testing.T) {
 	decl := machine.SystemDeclaration()
 	decl.BucketID = 78

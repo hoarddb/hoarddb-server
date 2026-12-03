@@ -10,8 +10,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage/kvfault"
 )
 
-// The raw-byte unique differential (bson-codec-spec 7.2, build doc step 7a,
-// path "unique (store)"). A conflicted unique index's refusal names the value
+// The raw-byte unique differential (bson-codec-spec 7.2, path "unique
+// (store)"). A conflicted unique index's refusal names the value
 // two documents hold, rendered from the first holder's stored document, which
 // the map path decoded whole. The oracle below is that map path, copied from
 // store/unique.go:(*IndexManager).conflictedIndexError as it stood before the

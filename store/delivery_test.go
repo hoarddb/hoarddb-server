@@ -1894,8 +1894,8 @@ func TestHardCapRefusalCommitsTheReturnStep(t *testing.T) {
 	s.invariants()
 }
 
-// TestClaimEntryHeadroomHoldsAtTheFloor (§4.4 Edge 2, build doc step 7 item
-// 11): a heap element with an 8 KiB id whose delivery footprint is exactly
+// TestClaimEntryHeadroomHoldsAtTheFloor (§4.4 Edge 2): a heap element with an
+// 8 KiB id whose delivery footprint is exactly
 // maxClaimEntryBytes goes round to its K-th return on Badger at the floor. Every
 // apply commits, and the most any one of them adds beyond maxClaimEntryBytes,
 // with Badger's per-key charge, is the headroom a claimed entry needs; it must

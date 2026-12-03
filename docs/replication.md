@@ -34,6 +34,42 @@ and [Configuration](configuration.md#replication-factor) names the settings that
   that joined without one, and `nodes` and `status` show the members, the leader
   and the epoch. [Configuration](configuration.md#cluster-mode) has the steps.
 
+## The log only grows
+
+Every ring node keeps a write-ahead log, in `wal/` inside `ring/` under its data
+directory, and appends each write to it. Nothing removes a segment in this build:
+no pass, statement or flag shortens the log, so it grows for as long as the node
+takes writes, and a restart does not reset it (each start begins a new segment
+and leaves the old ones in place). The log is also replayed at every start from
+the earliest position any of the node's copies still needs, so a long log is a
+slower start too.
+
+Three settings near this page do not change that:
+
+- `replication.retained_log_seconds` (`HOARDDB_REPLICATION_RETAINED_LOG_SECONDS`)
+  and `replication.log_max_bytes` (`HOARDDB_REPLICATION_LOG_MAX_BYTES`) are
+  accepted and bound nothing.
+- `HOARDDB_WAL_RETENTION_INTERVAL` (`server.wal_retention_seconds`) set a
+  retention pass in the earlier stack, which a ring node never runs.
+- `replication.retention_check_seconds` (`HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS`)
+  sets the tick of the node's background reclaim work (dedupe entries past
+  `replication.dedupe_window`, retired fields, dropped buckets, expired records),
+  and that tick removes no log segment.
+
+What an operator can do about it today:
+
+- Measure it. No metric reads the ring log's size in this build: it is the size of
+  `ring/wal/` under the data directory. `hoarddb_node_disk_used_bytes` shows the
+  filesystem filling, log included.
+- Free space on this node, or grow its volume, before the disk high-water mark of
+  `server.disk_high_water_pct` (85 by default). At that mark the node copies in no
+  bucket it does not already hold and votes against a new member, though it keeps
+  writing to the buckets it holds. Adding a member does not free space on this one.
+
+A node whose disk fills cannot append to its log or commit to its store, and stops
+taking writes. Plan for the log in the node's disk budget: there is no setting
+that caps it.
+
 ## What does not work yet
 
 A cluster cannot shrink while it holds data, and a database with more

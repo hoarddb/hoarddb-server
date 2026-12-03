@@ -26,7 +26,7 @@ import (
 // failed-apply carry, which the caller owns: it outlives the engine (Carry).
 //
 // A verb added to this engine later must call ReclaimVerbHook in the same
-// change (build doc §1 trap 5).
+// change.
 type HeapStore struct {
 	owed       *OwedApplies
 	kv         storage.KV
@@ -112,9 +112,8 @@ type pendingPush struct {
 
 func preparePush(h *HeapStore, priority int64, value interface{}) (pendingPush, error) {
 	// The complement key has no overflow at math.MinInt64, but the value stays
-	// refused as a reserved sentinel (build doc Step 11, rev 5.2.2): heaps
-	// written before this layout never held it, and admitting it now would be
-	// an API change no step asks for.
+	// refused as a reserved sentinel: heaps written before this layout never
+	// held it, and admitting it now would be an API change no step asks for.
 	if priority == math.MinInt64 {
 		return pendingPush{}, fmt.Errorf("priority must be in range [%d, %d], got %d", math.MinInt64+1, math.MaxInt64, priority)
 	}

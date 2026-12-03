@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// TestIdleConnectionTimesOutAfterItsLastResponse is the build doc's RF-2
-// test (query-pipelining spec §3.4 step 3): idle is measured from the moment
+// TestIdleConnectionTimesOutAfterItsLastResponse is the idle-timeout test
+// (query-pipelining spec §3.4 step 3): idle is measured from the moment
 // the connection last had nothing in flight. A request that runs longer than
 // the idle timeout is answered, and the connection then has a whole idle
 // timeout, jitter included, before the server closes it: neither at once,

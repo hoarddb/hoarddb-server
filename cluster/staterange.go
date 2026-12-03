@@ -37,9 +37,9 @@ func StateRangeRefusal(channel, node string, cluster, peer StateRange) string {
 	clusterLevel := cluster.Writes
 	if peer == (StateRange{}) {
 		if release := ReleaseOf(clusterLevel); release != "" {
-			return fmt.Sprintf("refused %s connection from node %q: it sends no state version, so it is a build from before this check; upgrade it to %s or later. This cluster runs version %d.%s", channel, node, release, clusterLevel, singleVersionSentence())
+			return fmt.Sprintf("refused %s connection from node %q: it sends no state version, so it is a build from before this check; upgrade it to %s or later. This cluster runs version %d.%s", channel, node, release, clusterLevel, singleVersionSentence(cluster))
 		}
-		return fmt.Sprintf("refused %s connection from node %q: it sends no state version, so it is a build from before this check; start %s on the build the cluster runs (hoarddb-server -v prints state_level on each). This cluster runs version %d.%s", channel, node, node, clusterLevel, singleVersionSentence())
+		return fmt.Sprintf("refused %s connection from node %q: it sends no state version, so it is a build from before this check; start %s on the build the cluster runs (hoarddb-server -v prints state_level on each). This cluster runs version %d.%s", channel, node, node, clusterLevel, singleVersionSentence(cluster))
 	}
 	// A peer that writes above this build's Max has seen a version this build cannot run. This node
 	// cannot tell from the handshake whether the cluster moved past it or the peer's build is too
@@ -64,18 +64,20 @@ func StateRangeRefusal(channel, node string, cluster, peer StateRange) string {
 		upgrade = fmt.Sprintf(" Upgrade %s to %s or later;", node, release)
 	}
 	return fmt.Sprintf("refused %s connection from node %q: it speaks state versions %d-%d (writes %d) and this cluster runs version %d %s, which it cannot act at.%s hoarddb-server -v prints state_level on each.%s",
-		channel, node, peer.Min, peer.Max, peer.Writes, clusterLevel, releaseClause(clusterLevel, node), upgrade, singleVersionSentence())
+		channel, node, peer.Min, peer.Max, peer.Writes, clusterLevel, releaseClause(clusterLevel, node), upgrade, singleVersionSentence(cluster))
 }
 
-// singleVersionSentence closes the range refusals while this build runs one version only
-// (Min == Max): a node of any other version cannot join it. It names the two ways out, because a
-// v1.1 directory is not opened by this build and the node's data has to be moved. From the first
-// build that runs a range of versions on, the sentence is dropped (cluster-version spec 7.6).
-func singleVersionSentence() string {
-	if MinStateLevel() != StateLevel {
+// singleVersionSentence closes the range refusals of a node that runs one version only
+// (own.Min == own.Max): a node of any other version cannot join it. It names the two ways out,
+// because a v1.1 directory is not opened by this build and the node's data has to be moved. own is
+// the refusing node's declared range, not the build's: a node that declares two versions (the
+// persona of the rolling tests, or the first level-raising release) does not run one version only,
+// and the sentence is dropped (cluster-version spec 7.6).
+func singleVersionSentence(own StateRange) string {
+	if own.Min != own.Max {
 		return ""
 	}
-	return fmt.Sprintf(" This build runs state version %d only, so a node on a build that does not run it cannot join: start it on a build whose state_range includes %d (hoarddb-server -v prints it), or move its data with dump and restore.", StateLevel, StateLevel)
+	return fmt.Sprintf(" This build runs state version %d only, so a node on a build that does not run it cannot join: start it on a build whose state_range includes %d (hoarddb-server -v prints it), or move its data with dump and restore.", own.Max, own.Max)
 }
 
 // peerWritesAboveMaxRefusal is StateRangeRefusal's text for a peer whose Writes is above this

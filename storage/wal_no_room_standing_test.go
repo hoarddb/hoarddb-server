@@ -93,7 +93,7 @@ func TestWALActivationFailureAfterR0Poisons(t *testing.T) {
 	}
 }
 
-// A failed rename or dir fsync at open still fails the open: the segment may have a name a crash can lose (build doc E20).
+// A failed rename or dir fsync at open still fails the open: the segment may have a name a crash can lose.
 func TestWALOpenNamingFailureFailsTheOpen(t *testing.T) {
 	for _, which := range []string{"rename", "syncDir"} {
 		t.Run(which, func(t *testing.T) {

@@ -59,8 +59,8 @@ func TestLoadRefusesBlobCapOutsideItsRange(t *testing.T) {
 	}
 }
 
-// assertBlobCapRefusal checks Rule 3: the error names the key, the allowed
-// range and the fix.
+// assertBlobCapRefusal checks the refusal names the key, the allowed range
+// and the fix.
 func assertBlobCapRefusal(t *testing.T, err error) {
 	t.Helper()
 	if err == nil {

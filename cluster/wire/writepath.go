@@ -1495,13 +1495,32 @@ func fillSchemaNotCurrent(args map[string]string, schema Schema, topo Topology, 
 
 // voterFigure is the "<v>" of the NO_QUORUM text: the number of voters the committed state
 // lists, when the topology can say (a ClusterTopology does), and the member count otherwise,
-// which is the same number in a cluster whose members all vote. "<n>" is the literal "too few":
-// a node that has lost its quorum knows that fewer than a majority answered, not how many.
+// which is the same number in a cluster whose members all vote.
 func voterFigure(topology Topology) string {
 	if counted, ok := topology.(interface{ Voters() int }); ok {
 		return strconv.Itoa(counted.Voters())
 	}
 	return strconv.Itoa(topology.Members())
+}
+
+// quorumUndated is the "<age>" of the NO_QUORUM text when the lease cannot date its last
+// confirmed round: the bound is known to the code, the figure is not.
+var quorumUndated = fmt.Sprintf("more than %d heartbeats ago, and this node cannot date it more closely", quorumAgeHeartbeats)
+
+// quorumAgeFigure is the "<age>" of the NO_QUORUM text: how long ago this node last confirmed
+// a voter majority, with the bound it must confirm within. The refusal fires on that age, so
+// it is what the node knows; a count of answers was never known and read as a voter that is
+// down (BUG-1016). A lease that cannot report the age says so instead of leaving a placeholder.
+func quorumAgeFigure(lease ServeChecker) string {
+	reporter, ok := lease.(QuorumReporter)
+	if !ok {
+		return quorumUndated
+	}
+	age, bound, dated := reporter.QuorumAge()
+	if !dated {
+		return quorumUndated
+	}
+	return fmt.Sprintf("%d ms ago, and the bound is %d ms", age.Milliseconds(), bound.Milliseconds())
 }
 
 // refusal is the coded error of a write that took no position. The owner path holds
@@ -1525,7 +1544,7 @@ func (w *Writer) refusalFor(code cluster.Code, req WriteRequest, pos cluster.Pos
 		"epoch":  strconv.FormatUint(w.cfg.Topology.Committed(), 10),
 		"seq":    strconv.FormatUint(pos.Seq, 10),
 	}
-	args["v"], args["n"] = voterFigure(w.cfg.Topology), "too few"
+	args["v"], args["age"] = voterFigure(w.cfg.Topology), quorumAgeFigure(w.cfg.Lease)
 	if seen != 0 {
 		args["e_seen"], args["kind"], args["owner"] = strconv.FormatUint(seen, 10), "request", w.cfg.Topology.Self()
 	}
@@ -1568,6 +1587,9 @@ func (w *Writer) refusalFor(code cluster.Code, req WriteRequest, pos cluster.Pos
 type QuorumReporter interface {
 	// QuorumLost reports that no voter majority was confirmed within the quorum bound.
 	QuorumLost() bool
+	// QuorumAge reports how long ago a voter majority was last confirmed and the bound
+	// QuorumLost tests that age against. dated is false when no round has been confirmed.
+	QuorumAge() (age, bound time.Duration, dated bool)
 }
 
 func (w *Writer) quorumLost() bool {

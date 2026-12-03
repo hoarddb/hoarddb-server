@@ -61,9 +61,10 @@ type WALCursor struct {
 	offset       int64
 	nextSeq      uint64
 	// lastSeq is the sequence of the entry the cursor last passed, 0 when it
-	// has passed none. A v2 entry after it must rise above it (spec §3.3 rule
-	// 5), across segments and across ReadBatch calls: a call that started
-	// from nothing would skip a lower entry as one below the sequence wanted.
+	// has passed none. A v2 entry after it must rise above it (spec §3.3's
+	// rising-sequence rule), across segments and across ReadBatch calls: a
+	// call that started from nothing would skip a lower entry as one below the
+	// sequence wanted.
 	lastSeq uint64
 }
 
@@ -375,7 +376,7 @@ func (w *WAL) readBatchOnce(cur WALCursor, upTo uint64, maxBytes int) ([]WALEntr
 		}
 		position++
 		// The last sequence read goes with the cursor, so an empty segment
-		// between two does not reset rule 5.
+		// between two does not reset the check.
 		cur = WALCursor{segmentIndex: snapshot.segments[position].index, offset: 0, nextSeq: cur.nextSeq, lastSeq: cur.lastSeq}
 	}
 }

@@ -151,7 +151,7 @@ func runService(srv ringService, register func(chan<- os.Signal), logger *slog.L
 // the node's newest snapshot was written by a build this one cannot read, or its data directory is
 // at a cluster version this build cannot run (the same "wrong build, do not restart" meaning as a
 // divergence found in the log), or its CLUSTER_VERSION marker is not a line this build writes (a
-// restart cannot fix the file), or its ring directory was written in another ring format (every
+// restart cannot fix the file), or its ring directory was written in another ring format, or is behind the format its cluster version needs (every
 // directory of an earlier build, which a restart cannot change either), or its ring store's sync
 // marker was written by another build (the same case, one file down), 1 otherwise.
 func startFailureExitCode(err error) int {
@@ -159,9 +159,10 @@ func startFailureExitCode(err error) int {
 	var unrunnable *cluster.ClusterVersionError
 	var unreadable *cluster.ClusterVersionMarkerError
 	var otherFormat *wire.RingFormatRefusal
+	var behindFormat *wire.RingFormatBehindRefusal
 	var otherMarker *storage.VouchedMarkerFormatError
 	if errors.As(err, &foreign) || errors.As(err, &unrunnable) || errors.As(err, &unreadable) || errors.As(err, &otherFormat) ||
-		errors.As(err, &otherMarker) {
+		errors.As(err, &behindFormat) || errors.As(err, &otherMarker) {
 		return cluster.DivergedExitCode
 	}
 	return 1

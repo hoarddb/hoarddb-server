@@ -178,29 +178,13 @@ func TestOnDiskGoldenRecordsTheHiddenFormats(t *testing.T) {
 	}
 }
 
-// ringFormatAtLevel records the ring FORMAT number each StateLevel was released with. The level
-// numbering restarted at 1 in the first release (1.1), which moved the format from the development
-// builds' 8 to 9 without a level bump, so that the marker refuses their directories. Until the
-// "not loaded while ClusterVersion() < Min" hold exists (cluster-version spec 4.4, step 3c), the only
-// thing that stops a build from loading a directory written below its level is ensureRingFormat, so
-// every StateLevel bump must come with a ringFormat bump. A row is added in the same commit as the
-// bump; this table cannot be regenerated, which is the point.
-var ringFormatAtLevel = map[uint8]int{
-	1: 9,
-	2: 10,
-	3: 11,
-	4: 12,
-	5: 13,
-	6: 14,
-}
-
 // TestEveryStateLevelBumpBumpsTheRingFormat enforces that rule: the build's level has a row, the
 // row names the build's ringFormat, and a higher level never reuses a lower level's format.
 // Against: StateLevel bumped with ringFormat left alone (the row is missing, or names the old format).
 func TestEveryStateLevelBumpBumpsTheRingFormat(t *testing.T) {
-	format, ok := ringFormatAtLevel[cluster.StateLevel]
+	format, ok := ringFormatOfLevel[cluster.StateLevel]
 	if !ok {
-		t.Fatalf("StateLevel is %d and ringFormatAtLevel has no row for it: add the row together with a ringFormat bump, so an older directory is refused by ensureRingFormat", cluster.StateLevel)
+		t.Fatalf("StateLevel is %d and ringFormatOfLevel has no row for it: add the row together with a ringFormat bump, so an older directory is refused by ensureRingFormat", cluster.StateLevel)
 	}
 	if format != ringFormat {
 		t.Fatalf("StateLevel %d is recorded with ring format %d but ringFormat is %d: a level bump must bump the ring format (and a format bump the row)", cluster.StateLevel, format, ringFormat)
@@ -208,13 +192,13 @@ func TestEveryStateLevelBumpBumpsTheRingFormat(t *testing.T) {
 	// The numbering restarted at 1 in the first release: a row above the build's level is a stale
 	// row of the development levels before it, and would let a later bump to that level pass with
 	// the old format.
-	for level := range ringFormatAtLevel {
+	for level := range ringFormatOfLevel {
 		if level > cluster.StateLevel {
-			t.Fatalf("ringFormatAtLevel has a row for level %d, above StateLevel %d: drop the rows of the levels before the reset", level, cluster.StateLevel)
+			t.Fatalf("ringFormatOfLevel has a row for level %d, above StateLevel %d: drop the rows of the levels before the reset", level, cluster.StateLevel)
 		}
 	}
-	for level, lowerFormat := range ringFormatAtLevel {
-		for higher, higherFormat := range ringFormatAtLevel {
+	for level, lowerFormat := range ringFormatOfLevel {
+		for higher, higherFormat := range ringFormatOfLevel {
 			if higher > level && higherFormat <= lowerFormat {
 				t.Fatalf("level %d reuses ring format %d of level %d: every level bump must move the ring format up", higher, higherFormat, level)
 			}

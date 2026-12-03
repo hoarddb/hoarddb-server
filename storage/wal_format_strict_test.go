@@ -78,7 +78,7 @@ func TestWALv2HeaderParserIsStrict(t *testing.T) {
 // of the next non-empty segment must still rise above it (spec §3.3).
 // The image: segment 1 (1..a), an empty segment 2, a segment 3 holding only a
 // repeat of sequence a, then segment 4 continuing at a+1. Mutation M07b: the
-// cursor's rule 5 reset at a segment boundary, which skips the repeat as a
+// cursor's sequence reset at a segment boundary, which skips the repeat as a
 // sequence below the one wanted and reads on as if the log were whole.
 func TestWALCursorCarriesRule5AcrossAnEmptySegment(t *testing.T) {
 	dir := t.TempDir()
@@ -201,12 +201,12 @@ func staleEntryFromAnotherLog(t *testing.T, keys WALKeySource, segment []byte, s
 	return nil
 }
 
-// TestWALCursorCarriesRule5AcrossReadBatchCalls: rule 5 holds between two
-// ReadBatch calls, not only within one. The first call reads segment 1 to its
+// TestWALCursorCarriesRule5AcrossReadBatchCalls: the rising-sequence check
+// holds between two ReadBatch calls, not only within one. The first call reads segment 1 to its
 // end; a segment 2 that appears afterwards starting below what the cursor
 // already read is damage to the second call, not a run of entries below the
 // one wanted to skip silently. Fails while the cursor forgets the last
-// sequence it read: each call started rule 5 from nothing.
+// sequence it read: each call started the check from nothing.
 func TestWALCursorCarriesRule5AcrossReadBatchCalls(t *testing.T) {
 	dir := t.TempDir()
 	first := writeLog(t, dir, nil, 3)
@@ -238,7 +238,7 @@ func TestWALCursorCarriesRule5AcrossReadBatchCalls(t *testing.T) {
 
 // TestWALCursorBoundedReadsResumeAtTheEntryTheyStoppedAt: a ReadBatch that a
 // bound stops (upTo, or maxBytes) has read the next entry without consuming
-// it; the next call reads it again, and rule 5 must not compare it to itself.
+// it; the next call reads it again, and the check must not compare it to itself.
 // The guard for the cursor's last sequence moving only with its offset.
 func TestWALCursorBoundedReadsResumeAtTheEntryTheyStoppedAt(t *testing.T) {
 	for _, mode := range walKeyModes {

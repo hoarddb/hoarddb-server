@@ -39,7 +39,7 @@ const (
 // engine (Carry).
 //
 // A verb added to this engine later must call ReclaimVerbHook in the same
-// change (build doc §1 trap 5).
+// change.
 type QueueStore struct {
 	owed       *OwedApplies
 	kv         storage.KV

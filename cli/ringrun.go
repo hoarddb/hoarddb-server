@@ -247,6 +247,11 @@ func (s *RingSession) RunPiped(ctx context.Context, in io.Reader, out, errOut io
 			_, _ = fmt.Fprintln(out, "Goodbye.")
 			return ExitOK
 		}
+		if errors.Is(err, errSessionEnded) {
+			// The statement's success line and the notice are printed; the
+			// server has ended the session, so the rest of the script cannot run.
+			return ExitOK
+		}
 		if err != nil {
 			_, _ = fmt.Fprintf(errOut, "%s %s\n", s.theme.errorPrefix(), terminalSafeText(err.Error()))
 			return ringExit(err)
@@ -297,6 +302,9 @@ func (s *RingSession) RunInteractive(ctx context.Context, out io.Writer, plain b
 		s.show(out, output)
 		if errors.Is(err, ErrExit) {
 			_, _ = fmt.Fprintln(out, "Goodbye.")
+			return ExitOK
+		}
+		if errors.Is(err, errSessionEnded) {
 			return ExitOK
 		}
 		if err != nil {

@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -946,5 +949,171 @@ func TestABootstrapAboveMaxSaysTheClusterWasBootstrappedThere(t *testing.T) {
 		!strings.HasPrefix(text, "the cluster version is 2 and this build runs versions 1 to 1: the cluster was bootstrapped at a version past this build. ") ||
 		!strings.HasSuffix(text, "Keep the data directory. Exit code 70.") {
 		t.Fatalf("the BOOTSTRAP refusal says %q", text)
+	}
+}
+
+// TestMinStateLevelNeverGoesBelowTheFirstRollingLevel (RU-1 T2): the floor applies to any table
+// and level, not only the build's own. v1.2 and v1.3 both run at 6 and must declare Min 6, though
+// the table's answer for them is 1 (v1.1); from the first release after 6 the table's answer is
+// above the floor and wins (contract R10: one release at a time).
+func TestMinStateLevelNeverGoesBelowTheFirstRollingLevel(t *testing.T) {
+	released := []StateVersionRow{{1, "1.1"}, {2, ""}, {3, ""}, {4, ""}, {5, ""}, {6, "1.2"}}
+	cases := []struct {
+		name  string
+		rows  []StateVersionRow
+		level uint8
+		want  uint8
+	}{
+		{"v1.2 at 6", released, 6, 6},
+		{"v1.3 at 6", released, 6, 6},
+		{"a development build at 7", append(append([]StateVersionRow(nil), released...), StateVersionRow{7, ""}), 7, 6},
+		{"v1.4 released at 7", append(append([]StateVersionRow(nil), released...), StateVersionRow{7, "1.4"}), 7, 6},
+		{"a release at 8 after 7 was released", append(append([]StateVersionRow(nil), released...), StateVersionRow{7, "1.4"}, StateVersionRow{8, "1.5"}), 8, 7},
+	}
+	for _, c := range cases {
+		if got := minStateLevelFor(c.rows, c.level); got != c.want {
+			t.Errorf("%s: Min %d, want %d", c.name, got, c.want)
+		}
+	}
+	if MinStateLevel() != minStateLevelFor(stateVersions, StateLevel) {
+		t.Fatal("MinStateLevel is not minStateLevelFor over the build's table")
+	}
+}
+
+// TestAMarkerThatCannotBeWrittenKeepsTheOldVersionPublishedAndIsRetried (RU-1 T10, M5): with
+// RaiseFormat failing, a finalize to 2 applies (the state is at 2) and the published version stays
+// at 1, so no writer gated on it picks the new vocabulary over markers that say the old one; the
+// next applied entry retries the raise and, once it succeeds, publishes 2. Against: the version
+// published before the markers are durable.
+func TestAMarkerThatCannotBeWrittenKeepsTheOldVersionPublishedAndIsRetried(t *testing.T) {
+	var mu sync.Mutex
+	failing, raised := true, []uint8{}
+	r := cvReopened(t, t.TempDir(), 2, func(cfg *RaftConfig) {
+		cfg.RaiseFormat = func(version uint8) error {
+			mu.Lock()
+			defer mu.Unlock()
+			raised = append(raised, version)
+			if failing && version == 2 {
+				return errors.New("injected: the format marker could not be written")
+			}
+			return nil
+		}
+	})
+	waitFor(t, func() bool { return r.ClusterVersion() == 1 })
+	if err := cvFinalize(r, 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	if r.State().ClusterVersion != 2 || r.ClusterVersion() != 1 {
+		t.Fatalf("after a failed raise the state is at %d and %d is published; want 2 and 1", r.State().ClusterVersion, r.ClusterVersion())
+	}
+	mu.Lock()
+	failing = false
+	mu.Unlock()
+	createDatabase(t, r, "app", 1)
+	if r.ClusterVersion() != 2 {
+		t.Fatalf("the next entry did not retry: %d is published", r.ClusterVersion())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if n := len(raised); n < 3 || raised[n-1] != 2 || raised[n-2] != 2 {
+		t.Fatalf("RaiseFormat was called with %v, want the failed 2 and its retry last", raised)
+	}
+}
+
+// TestASnapshotAtAHigherVersionRaisesBothMarkersInOrder (RU-1 T13, M4 and M5): a Restore of a
+// snapshot at 7 on a directory at 6 writes CLUSTER_VERSION, then raises FORMAT, then publishes:
+// RaiseFormat sees the marker at 7 and the version still at 6. Against: the version published first,
+// or no raise on Restore.
+func TestASnapshotAtAHigherVersionRaisesBothMarkersInOrder(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeClusterVersionMarker(dir, 6); err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	fsm := &clusterFSM{levels: StateRange{Min: 6, Max: 7, Writes: 6}, markerDir: dir, markerAt: 6, logger: hclog.NewNullLogger()}
+	fsm.version.Store(6)
+	fsm.raiseFormat = func(version uint8) error {
+		order = append(order, fmt.Sprintf("raise %d: marker %q, published %d", version, cvMarker(t, dir), fsm.version.Load()))
+		return nil
+	}
+	raw, err := EncodeSnapshot(cvState(t, 7, fsm.levels))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fsm.Restore(nopCloser{bytes.NewReader(raw)}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{`raise 7: marker "hoarddb cluster version 7\n", published 6`}
+	if !reflect.DeepEqual(order, want) || fsm.version.Load() != 7 {
+		t.Fatalf("the Restore did %q and published %d, want %q then 7", order, fsm.version.Load(), want)
+	}
+}
+
+// TestALaggingMemberRaisesItsFormatWhenItCatchesUpOnTheBuildThatWroteIt (RU-1 T15, the catch-up
+// half; review F2): the behind-format refusal tells the operator of a member that was down through
+// a finalize to start the release that wrote its directory once. That release, on the same
+// directory, applies the finalize from the leader, and its two markers rise in order: CLUSTER_VERSION
+// to 2, then the format raise for 2, then 2 is published. The FORMAT file itself is cluster/wire's
+// (TestALaggingMembersBehindFormatKeepsItsDirectoryAndNamesTheRelease), so the raise is recorded
+// here. Against: no raise on a version a member learns from the leader's log.
+func TestALaggingMemberRaisesItsFormatWhenItCatchesUpOnTheBuildThatWroteIt(t *testing.T) {
+	leader := cvUpgradeLeader(t)
+	dir := t.TempDir()
+	cfg := quickRaft(t, dir, "n2")
+	cfg.Bootstrap = false
+	cfg.StateRange = cvRange(1, 2)
+	addr := cfg.Listener.Addr().String()
+	member, err := OpenRaft(cfg)
+	if err != nil {
+		t.Fatalf("OpenRaft n2: %v", err)
+	}
+	member.Admit()
+	cvJoin(t, leader, cfg)
+	waitFor(t, func() bool { row, ok := fsmMember(member.State(), "n2"); return ok && row.State == MemberActive })
+	if err := member.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cvFinalize(leader, 1, 2); err != nil {
+		t.Fatalf("finalize while n2 is down: %v", err)
+	}
+	var listener net.Listener
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		listener, err = net.Listen("tcp", addr)
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("listening again on n2's address %s: %v", addr, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	var mu sync.Mutex
+	var raised []string
+	var restarted atomic.Pointer[Raft]
+	cfg = quickRaft(t, dir, "n2")
+	if err := cfg.Listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Listener, cfg.Bootstrap, cfg.StateRange = listener, false, cvRange(1, 2)
+	published := func() uint32 {
+		if r := restarted.Load(); r != nil {
+			return r.fsm.version.Load()
+		}
+		return 0
+	}
+	cfg.RaiseFormat = func(version uint8) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if version == 2 {
+			raised = append(raised, fmt.Sprintf("raise 2: marker %q, published %d", cvMarker(t, dir), published()))
+		}
+		return nil
+	}
+	restarted.Store(openOrFail(t, cfg))
+	cvCaughtUp(t, restarted.Load(), 2)
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{`raise 2: marker "hoarddb cluster version 2\n", published 1`}; !reflect.DeepEqual(raised, want) {
+		t.Fatalf("the catch-up raised %q, want %q", raised, want)
 	}
 }

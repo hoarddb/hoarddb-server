@@ -63,7 +63,7 @@ func (b *BTreeStore) documentPrefix() []byte {
 }
 
 // encodeUserKey is spec §3.8's encoding of a btree key, refused at write
-// time with rule 3's message.
+// time with the unindexable-value message.
 func encodeUserKey(key interface{}) ([]byte, error) {
 	encoded, err := EncodeComponent(key)
 	if err != nil {

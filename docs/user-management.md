@@ -320,6 +320,14 @@ user "alice" altered (revision 8)
 A password change bumps the user's `epoch`, which refuses every token minted
 before it at the next refresh. The old password stops working immediately.
 
+If a session changes **its own** password (`alter user` naming the account it is
+logged in as), the server answers first and then ends the session, because a
+session opened with the old password must not outlive the change. The CLI prints
+the success line, then `session ended: ...`, and stops with exit 0; the same
+happens after `alter user <your own name> disable` and `drop user <your own
+name>`. Log in again with the new password. In a script, the statements after
+the change do not run.
+
 ## Drop a user
 
 ```
@@ -344,6 +352,10 @@ does not count. A lockout is not recoverable through the CLI.
   cluster, sessions the same user has open on other nodes are not touched. In a
   cluster every member ends its own sessions of that user when it applies the
   change.
+- **The session that makes such a change to its own account** is answered first
+  and ended after that answer: it reads the success line, then `session ended:
+  ...`, and the CLI stops with exit 0. The rest of a piped script does not run;
+  log in again with the new password to continue.
 
 ## Managing users from a program
 

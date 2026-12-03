@@ -530,7 +530,16 @@ func (c *Cluster) seedingProgress() [2]int {
 // the quorum bound (three heartbeats), and a loaded VM can make a round that late.
 func (c *Cluster) AwaitLeases(timeout time.Duration) {
 	c.tb.Helper()
-	c.awaitLeasesWhile(timeout, func() {})
+	c.awaitLeasesAmong(nil, timeout, func() {})
+}
+
+// AwaitLeasesOn is AwaitLeases over only the given nodes. A test that has cut a node off names
+// the nodes it still expects to serve: a node the test has partitioned away cannot reach the
+// leader and so cannot hold a valid lease, and AwaitLeases would wait on it until it gave up.
+// An id that is not running is skipped, as AwaitLeases skips it.
+func (c *Cluster) AwaitLeasesOn(ids []string, timeout time.Duration) {
+	c.tb.Helper()
+	c.awaitLeasesAmong(ids, timeout, func() {})
 }
 
 // awaitLeasesWhile is AwaitLeases that calls waiting between two looks (see awaitWhile). When
@@ -538,13 +547,27 @@ func (c *Cluster) AwaitLeases(timeout time.Duration) {
 // leader: which node it is says whether a fault in force explains it.
 func (c *Cluster) awaitLeasesWhile(timeout time.Duration, waiting func()) {
 	c.tb.Helper()
+	c.awaitLeasesAmong(nil, timeout, waiting)
+}
+
+// awaitLeasesAmong is the wait behind AwaitLeases, AwaitLeasesOn and awaitLeasesWhile: every
+// running node when only is nil, otherwise those of the given ids that are running.
+func (c *Cluster) awaitLeasesAmong(only []string, timeout time.Duration, waiting func()) {
+	c.tb.Helper()
+	what := "every running node"
+	if only != nil {
+		what = fmt.Sprintf("the running nodes of %s", strings.Join(only, ", "))
+	}
 	var missing []string
 	c.awaitWhile(func() string {
-		return fmt.Sprintf("every running node to hold a valid lease and a fresh quorum round (still without: %s; leader: %s; members: %s)",
-			strings.Join(missing, ", "), strings.Join(c.leaders(), ", "), c.memberStates())
+		return fmt.Sprintf("%s to hold a valid lease and a fresh quorum round (still without: %s; leader: %s; members: %s)",
+			what, strings.Join(missing, ", "), strings.Join(c.leaders(), ", "), c.memberStates())
 	}, timeout, func() bool {
 		missing = missing[:0]
 		for _, id := range c.Running() {
+			if only != nil && !slices.Contains(only, id) {
+				continue
+			}
 			node := c.Node(id)
 			switch {
 			case !node.LeaseValid():
@@ -629,6 +652,7 @@ func (c *Cluster) openErr(id string, listener net.Listener, join bool) error {
 			MembershipLocked: slices.Contains(c.opts.LockMembership, id), HoldActivation: !c.opts.JoinerActivation, HoldSeedReports: c.opts.HoldSeedReports,
 			UngatedDeferredPairsTestOnly: c.opts.NoDeferredGate,
 			StateRange:                   c.stateRangeOf(id),
+			RingFormats:                  standInRingFormats(c.stateRangeOf(id)),
 			Listener:                     m.trust.Listener(listener), TLS: func(_, addr string) (*tls.Config, error) { return m.trust.ClientConfig(addr) }, TLSAny: m.trust.ClientConfigAny, BindTrust: m.trust.BindCommitted, Dial: c.faults.dialer(id, m.trust), Join: join,
 			WCTimeout: c.opts.WCTimeout, RaftTimeout: c.raftTimeout(), RaftLogger: c.raftLogger(),
 			WrapLog:  func(log wire.Log) wire.Log { return faultyLog{Log: log, fault: m.disk} },
@@ -700,6 +724,27 @@ func (c *Cluster) stateRangeOf(id string) *cluster.StateRange {
 		return &r
 	}
 	return nil
+}
+
+// standInRingFormats gives every level of a stand-in's declared range that the build's table
+// lacks a ring format, one above the build's per level, so a node that stands in for a later build
+// can open (RU-1 2.2); nil when the build knows every declared level.
+func standInRingFormats(r *cluster.StateRange) map[uint8]int {
+	if r == nil || *r == (cluster.StateRange{}) {
+		return nil
+	}
+	own, _ := wire.RingFormatOfLevel(cluster.StateLevel)
+	var rows map[uint8]int
+	for level := int(r.Min); level <= int(r.Max); level++ {
+		if _, ok := wire.RingFormatOfLevel(uint8(level)); ok {
+			continue
+		}
+		if rows == nil {
+			rows = map[uint8]int{}
+		}
+		rows[uint8(level)] = own + level - int(cluster.StateLevel)
+	}
+	return rows
 }
 
 func (c *Cluster) clientAddrOf(id, dataAddr string) string {

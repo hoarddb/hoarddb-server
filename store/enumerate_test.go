@@ -443,7 +443,7 @@ func TestIterateDumpListsDeadEntriesInKeyOrder(t *testing.T) {
 	}
 }
 
-// TestIterateDumpReadsNoDeadKeyWhenNothingIsDead (rule 11, §7.4): a bucket with
+// TestIterateDumpReadsNoDeadKeyWhenNothingIsDead (§7.4): a bucket with
 // no dead entry opens no iterator on the 'x' range; one with a dead entry opens
 // one.
 func TestIterateDumpReadsNoDeadKeyWhenNothingIsDead(t *testing.T) {

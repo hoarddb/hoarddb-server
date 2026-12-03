@@ -19,8 +19,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage/kvfault"
 )
 
-// The raw-byte hash store differential (bson-codec-spec 7.2, build doc step
-// 7a, path "hash store"). The hash store decoded every stored document it
+// The raw-byte hash store differential (bson-codec-spec 7.2, path "hash
+// store"). The hash store decoded every stored document it
 // indexed, unindexed or checked for expiry into a map, although an index
 // reads only its own top-level fields. The oracle below is that map path,
 // copied from store/hash.go as it stood before the move (next at bbf315c7),

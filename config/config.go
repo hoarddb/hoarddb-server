@@ -1010,7 +1010,7 @@ func applyEnvOverrides(cfg *Config) error {
 	return errors.Join(badVariables...)
 }
 
-// applySecretFileOverrides implements the spec 7.1 rule 4 _FILE indirection:
+// applySecretFileOverrides implements the _FILE indirection:
 // an environment variable is readable through /proc/<pid>/environ, docker
 // inspect and most orchestrator manifests, while a path is readable only by
 // whoever can read the file. When both are set the file wins, with a warning

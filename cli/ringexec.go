@@ -112,6 +112,9 @@ func (s *RingSession) Execute(ctx context.Context, line string) (RingOutput, err
 	}
 	out, err := s.run(ctx, statement)
 	if err != nil {
+		if errors.Is(err, errSessionEnded) {
+			return out, err
+		}
 		return out, ringFailure(err)
 	}
 	return out, nil

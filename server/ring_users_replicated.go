@@ -286,7 +286,12 @@ func (r *ringUsersReplicated) AlterUser(ctx context.Context, request [16]byte, u
 	if user.Credential != nil {
 		changed = append(changed, "credentials")
 	}
-	return r.apply(ctx, userChange{request: request, kind: cluster.CommandUserAlter, statement: statement, name: user.Name,
+	endsSessions := user.Credential != nil || (user.Enabled != nil && !*user.Enabled)
+	var own *transport.Session
+	if endsSessions {
+		own = ownSessionEndsAfterReply(ctx, user.Name)
+	}
+	outcome, err := r.apply(ctx, userChange{request: request, kind: cluster.CommandUserAlter, statement: statement, name: user.Name,
 		event: EventUserAlter, audit: "changed: " + strings.Join(changed, ","), line: fmt.Sprintf("user %s altered (%s)", clipQuoted(user.Name), strings.Join(changed, ", ")),
 		body: func(view cluster.UserView, actor userActor, key clusterpepper.Key, kid string) ([]byte, error) {
 			row, _, fence := r.target(ctx, view, user.Name, user.ExpectSeq)
@@ -309,12 +314,18 @@ func (r *ringUsersReplicated) AlterUser(ctx context.Context, request [16]byte, u
 			}
 			return body.Encode(), nil
 		}})
+	if err != nil {
+		undoEndAfterReply(own)
+		return wire.UserOutcome{}, err
+	}
+	return outcome, nil
 }
 
 // DropUser proposes USER_DROP. A name the cluster does not hold is refused NOT_FOUND by the leader.
 func (r *ringUsersReplicated) DropUser(ctx context.Context, request [16]byte, user wire.RingUserRequest) (wire.UserOutcome, error) {
 	statement := "drop user " + clipQuoted(user.Name)
-	return r.apply(ctx, userChange{request: request, kind: cluster.CommandUserDrop, statement: statement, name: user.Name,
+	own := ownSessionEndsAfterReply(ctx, user.Name)
+	outcome, err := r.apply(ctx, userChange{request: request, kind: cluster.CommandUserDrop, statement: statement, name: user.Name,
 		event: EventUserDrop, audit: "ok", line: "user " + clipQuoted(user.Name) + " dropped",
 		body: func(view cluster.UserView, actor userActor, _ clusterpepper.Key, _ string) ([]byte, error) {
 			row, _, fence := r.target(ctx, view, user.Name, user.ExpectSeq)
@@ -323,6 +334,11 @@ func (r *ringUsersReplicated) DropUser(ctx context.Context, request [16]byte, us
 			}
 			return cluster.UserDropBody{Request: request, By: actor.by, BySeq: actor.bySeq, Name: user.Name, ExpectSeq: fence}.Encode(), nil
 		}})
+	if err != nil {
+		undoEndAfterReply(own)
+		return wire.UserOutcome{}, err
+	}
+	return outcome, nil
 }
 
 // GrantRole proposes USER_GRANT; a grant already held succeeds and changes nothing.

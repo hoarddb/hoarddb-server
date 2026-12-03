@@ -78,7 +78,7 @@ func TestARestartedOwnerShipsAnAcknowledgedRecordToTheCopyThatNeverGotIt(t *test
 // restart can also become a failover whose Opened hook repairs the copy, so the down-to-active
 // trigger itself is pinned by TestAMemberThatWasDownAndIsActiveIsNoticed in cluster/wire.
 func TestACopyThatWasDownWhenTheOwnerRestartedGetsTheTailWhenItIsActive(t *testing.T) {
-	t.Skip("BUG-1015: the test waits for a lease on the copy it has itself cut off; failed 3 of 3 under -race on a test VM")
+	t.Skip("BUG-1015: the lease wait this test needed is fixed (c.AwaitLeasesOn), so it no longer gives up on the cut-off copy, but with the skip removed it still fails under -race at a later assertion, 3 of 6 runs on HEAD 0a82c428a: 'n2 got the second record before it was activated', i.e. the tail reaches the copy between c.Heal() and the by-hand Activate. One run in six also fails earlier, with the second insert refused because its pair is held while a handoff or a replay finishes. Whether the product may legitimately ship the tail there is not established, so the bug is open for a replication investigation; TestAMemberThatWasDownAndIsActiveIsNoticed in cluster/wire still pins the down-to-active trigger itself")
 	c := harness.NewCluster(t, 3, harness.Options{FastDetection: true, WCTimeout: 5 * time.Second})
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
 	if _, err := leader.CreateDatabaseRF(proofCtx(t), "rf3", 3); err != nil {
@@ -129,7 +129,9 @@ func TestACopyThatWasDownWhenTheOwnerRestartedGetsTheTailWhenItIsActive(t *testi
 	if err := c.Node(c.AwaitLeader(10*time.Second)).SetSetting(proofCtx(t), "probe_failures", 1000); err != nil {
 		t.Fatalf("setting probe_failures: %v", err)
 	}
-	c.AwaitLeases(20 * time.Second)
+	// far is cut off from the leader but its process runs on, and a node that cannot reach the
+	// leader cannot renew its lease: wait only for the two nodes the test still expects to serve.
+	c.AwaitLeasesOn([]string{owner, copies[1]}, 20*time.Second)
 	if got, err := c.Node(owner).Insert(proofCtx(t), "rf3", proofBucket, bson.D{{Key: "_id_", Value: second}, {Key: "name", Value: "Ada"}}); err != nil || got.CopiesConfirmed < 2 {
 		t.Fatalf("second insert through %s: copies %d err %v, want an acknowledged write", owner, got.CopiesConfirmed, err)
 	}

@@ -202,7 +202,7 @@ func ranWithATruncatedLog(t *testing.T) (string, uint64) {
 // and it opens. The guard's signals are the Raft state and the log, not those two files.
 func TestARealFirstStartStillOpens(t *testing.T) {
 	dir := t.TempDir()
-	if err := ensureRingFormat(dir); err != nil {
+	if _, err := ensureRingFormat(dir, ringFormatRule{reads: []int{ringFormat}, rows: ringFormatOfLevel}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := nextIncarnation(NodeConfig{Dir: dir, Now: time.Now}); err != nil {

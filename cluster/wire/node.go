@@ -166,24 +166,26 @@ type Node struct {
 	expandStats ExpandStats
 	cfg         NodeConfig
 	raft        *cluster.Raft
-	kv          *storage.BadgerKV
-	docCache    *docCache // nil when DocumentCacheMB is 0; the observer of kv when set
-	wal         *storage.WAL
-	pairs       *cluster.PairSet
-	bumps       *cluster.BumpApplier
-	topology    *ClusterTopology
-	handoff     *Handoff
-	fetcher     *Fetcher
-	schema      *CacheSchema
-	writer      *Writer
-	reader      *Reader
-	scanner     *SlotScanner
-	creator     *CreateBucket
-	alterer     *AlterBucket
-	dropper     *DropBucket
-	coord       *Coordinator
-	own         *PairOwnership
-	progress    joinerProgressCache // pairs-ready counts per state_seq (membership_facts.go)
+	// format is the ring FORMAT the directory holds, raised by the Raft's RaiseFormat (RU-1 M4).
+	format   *formatState
+	kv       *storage.BadgerKV
+	docCache *docCache // nil when DocumentCacheMB is 0; the observer of kv when set
+	wal      *storage.WAL
+	pairs    *cluster.PairSet
+	bumps    *cluster.BumpApplier
+	topology *ClusterTopology
+	handoff  *Handoff
+	fetcher  *Fetcher
+	schema   *CacheSchema
+	writer   *Writer
+	reader   *Reader
+	scanner  *SlotScanner
+	creator  *CreateBucket
+	alterer  *AlterBucket
+	dropper  *DropBucket
+	coord    *Coordinator
+	own      *PairOwnership
+	progress joinerProgressCache // pairs-ready counts per state_seq (membership_facts.go)
 	// restarted is true when a previous process of this node had joined a cluster (BUG-0743).
 	restarted bool
 	tail      *TailScanner
@@ -277,10 +279,17 @@ func OpenNode(ctx context.Context, cfg NodeConfig) (*Node, error) {
 	if cfg.RetentionCheck <= 0 {
 		cfg.RetentionCheck = defaultRetentionCheck
 	}
-	// The marker is read before anything touches the directory: an older format is refused
-	// with nothing read, changed or deleted, and a fresh directory gets the marker as its
+	// A declared level with no ring format is a build or test error, named before the directory is
+	// touched (RU-1 2.2), so no apply can meet it later.
+	formats, err := newRingFormatRule(declaredRange(cfg.Cluster), ringFormatsOf(cfg.Cluster))
+	if err != nil {
+		return nil, fmt.Errorf("refusing to open the ring directory %s: %w", cfg.Dir, err)
+	}
+	// The marker is read before anything touches the directory: a format this node does not read
+	// is refused with nothing read, changed or deleted, and a fresh directory gets the marker as its
 	// first durable write (storage-format spec §5.1).
-	if err := ensureRingFormat(cfg.Dir); err != nil {
+	formatAt, err := ensureRingFormat(cfg.Dir, formats)
+	if err != nil {
 		var refusal *RingFormatRefusal
 		if errors.As(err, &refusal) {
 			refusal.Member = cfg.Cluster != nil
@@ -304,7 +313,7 @@ func OpenNode(ctx context.Context, cfg NodeConfig) (*Node, error) {
 		return nil, fmt.Errorf("refusing the data directory: %w", err)
 	}
 	stopCtx, stopReads := context.WithCancel(context.Background())
-	node := &Node{stopCtx: stopCtx, stopReads: stopReads, cfg: cfg, pairs: &cluster.PairSet{}, bumps: &cluster.BumpApplier{}, bucketIDs: newBucketIDCache(bucketIDCacheSize), retire: NewRetireSweep(), reclaim: newReclaimBudget(reclaimBudgetConfig{KeysPerSecond: cfg.ReclaimKeysPerSecond})}
+	node := &Node{stopCtx: stopCtx, stopReads: stopReads, cfg: cfg, format: &formatState{at: formatAt, rows: formats.rows}, pairs: &cluster.PairSet{}, bumps: &cluster.BumpApplier{}, bucketIDs: newBucketIDCache(bucketIDCacheSize), retire: NewRetireSweep(), reclaim: newReclaimBudget(reclaimBudgetConfig{KeysPerSecond: cfg.ReclaimKeysPerSecond})}
 	incarnation, err := nextIncarnation(cfg)
 	if err != nil {
 		return nil, err
@@ -719,7 +728,8 @@ func (n *Node) openRaft() error {
 	raftConfig := cluster.RaftConfig{
 		NodeID: n.cfg.NodeID, Dir: n.cfg.Dir, Incarnation: n.incarnation, Bootstrap: true, Member: n.cfg.Cluster != nil, NodeKey: nodeKey, Anchor: n.cfg.Anchor,
 		HeartbeatTimeout: 200 * time.Millisecond, ElectionTimeout: 200 * time.Millisecond, LeaderLease: 100 * time.Millisecond,
-		Schema: schemaPublisher{bumps: n.bumps, pairs: n.pairs, retire: n.retire},
+		Schema:      schemaPublisher{bumps: n.bumps, pairs: n.pairs, retire: n.retire},
+		RaiseFormat: func(version uint8) error { return raiseRingFormat(n.cfg.Dir, n.format, version) },
 	}
 	var listener net.Listener
 	if n.cl != nil {

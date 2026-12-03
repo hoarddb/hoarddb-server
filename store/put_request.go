@@ -60,8 +60,8 @@ func (e *DocumentExistsError) Error() string {
 	return fmt.Sprintf("document %v already exists (batch positions %s)", e.Key, strings.Join(positions, ", "))
 }
 
-// OwnerDecision is a replica's copy of its owner's verdict on an insert
-// (document-placement build doc BD-4): a replica and a replay follow it
+// OwnerDecision is a replica's copy of its owner's verdict on an insert: a
+// replica and a replay follow it
 // instead of deciding again against their own copy.
 type OwnerDecision uint8
 

@@ -73,8 +73,8 @@ type LeaseArgs struct {
 	LeaveBytes, LeaveKeys int
 }
 
-// DeliveryReport is what a delivery apply did besides its verb's own work
-// (build doc B-3), for the answer, the metrics and the sync decision.
+// DeliveryReport is what a delivery apply did besides its verb's own work, for
+// the answer, the metrics and the sync decision.
 type DeliveryReport struct {
 	// Returned is how many entries the return step wrote back to the queue.
 	Returned int
@@ -92,7 +92,7 @@ type DeliveryReport struct {
 	ClockStep int64
 }
 
-// PopResult is what PopN did (build doc B-3): how many entries it removed, and
+// PopResult is what PopN did: how many entries it removed, and
 // what its return step did first.
 type PopResult struct {
 	Removed  int
@@ -330,8 +330,8 @@ const returnCountKeyBytes = scopeBytes + 1 + 1
 // prefix, the namespace and kind bytes, and a heap's dead sequence.
 const returnReserveKeyBytes = scopeBytes + 1 + 1 + 8
 
-// claimTaker is a claim's per-entry work, the composed visitor of build doc
-// B-4: the store's checks first, then the server's visitor, then the move.
+// claimTaker is a claim's per-entry work, the composed visitor: the store's
+// checks first, then the server's visitor, then the move.
 type claimTaker struct {
 	expired func(entry []byte) bool
 	discard func(position uint64, entry []byte)

@@ -94,7 +94,7 @@ var ErrDeclarationUnusable = errors.New("the bucket's typed-field declaration ca
 // authorization rule declares. It reaches the wire as UNSUPPORTED_VERSION, not
 // INTERNAL: the request is well formed and this node is older than the caller,
 // so the answer is "upgrade this node", and INTERNAL is the one code a driver
-// never retries (BUG-0735, docs/specs/rolling-upgrades-spec.md section 2.1).
+// never retries (BUG-0735).
 var ErrOpcodeNotImplemented = errors.New("this build does not implement the opcode")
 
 // ErrAdmittedSetByClient is E-12: a client request carrying the internal

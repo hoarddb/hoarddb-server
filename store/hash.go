@@ -73,7 +73,7 @@ func (h *HashStore) apply(info ApplyInfo, op func(storage.KVSnapshot, *BucketSta
 // st: a new key grows entries, an overwrite does not and replaces the old
 // version's index entries, and the logical size follows the key and value
 // lengths (spec §11 Q22). The fields every index the bucket declares reads
-// are read once, from the bytes being stored (build doc Step 3, C-57).
+// are read once, from the bytes being stored.
 func (h *HashStore) putDocument(snap storage.KVSnapshot, claims *UniqueClaims, st *BucketState, b storage.KVBatch, doc hashDocument) error {
 	key, encoded, version := doc.key, doc.encoded, doc.version
 	if doc.check.refusedUnread() {

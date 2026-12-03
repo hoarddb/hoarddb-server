@@ -45,8 +45,8 @@ func MajorFromALPN(negotiated string) (uint8, bool) {
 
 // SupportedALPN lists every ALPN identifier this build serves. It feeds the
 // refusal message for a connection whose negotiated ALPN is not one we
-// serve, so a developer does not have to guess the version (AGENTS.md rule
-// 3: errors explain the fix, not just the failure).
+// serve, so a developer does not have to guess the version (errors explain
+// the fix, not just the failure).
 func SupportedALPN() []string {
 	return []string{ALPNFor(ProtocolMajor)}
 }

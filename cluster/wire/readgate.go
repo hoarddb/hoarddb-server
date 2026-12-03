@@ -464,8 +464,8 @@ func (g *ReadGate) refusalFor(code cluster.Code, req ReadRequest, lease machine.
 	if seen != 0 {
 		args["e_seen"], args["kind"] = strconv.FormatUint(seen, 10), "request"
 	}
-	// The same two figures the writer prints (BUG-0965): a dump's reads reach this text.
-	args["v"], args["n"] = voterFigure(g.cfg.Topology), "too few"
+	// The same two figures the writer prints (BUG-0965, BUG-1016): a dump's reads reach this text.
+	args["v"], args["age"] = voterFigure(g.cfg.Topology), quorumAgeFigure(g.cfg.Lease)
 	condition := refusalConditions[code]
 	if _, dbKnown := g.cfg.Topology.Database(req.DBID); code == cluster.CodeNotFound && dbKnown {
 		condition = bucketIDNotFound(args, req.BucketID)

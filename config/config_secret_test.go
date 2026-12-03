@@ -6,9 +6,8 @@ import (
 	"testing"
 )
 
-// TestRootPasswordFileOverridesEnv is spec 7.1 rule 4: a file path is
-// readable only by whoever can read the file, so the _FILE form wins when
-// both are set.
+// TestRootPasswordFileOverridesEnv: a file path is readable only by whoever
+// can read the file, so the _FILE form wins when both are set.
 func TestRootPasswordFileOverridesEnv(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rootpw")
 	if err := os.WriteFile(path, []byte("from-file-password\n"), 0600); err != nil {

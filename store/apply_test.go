@@ -67,7 +67,7 @@ func stateOf(t *testing.T, kv storage.KV) BucketState {
 	return st
 }
 
-// TestApplyCarriesAStoreFailureAndNotARefusal is spec §4.4 rule 5's "what
+// TestApplyCarriesAStoreFailureAndNotARefusal is spec §4.4's "what
 // counts as a failure": the store failing is carried, the operation's own
 // refusal is consumed, and nothing is carried where recording is off.
 func TestApplyCarriesAStoreFailureAndNotARefusal(t *testing.T) {
@@ -132,7 +132,7 @@ func TestApplyFoldsTheCarryIntoTheNextWritesBatch(t *testing.T) {
 	}
 }
 
-// TestApplyDropsARecordedSequenceBelowTheLogFloor is rule 5's prune (d): a
+// TestApplyDropsARecordedSequenceBelowTheLogFloor is the drop at the log floor: a
 // recorded sequence the log no longer holds cannot be replayed, and the next
 // batch that writes the state document removes it.
 func TestApplyDropsARecordedSequenceBelowTheLogFloor(t *testing.T) {

@@ -58,6 +58,12 @@ type RaftConfig struct {
 	// Dir is the node's data directory; the Raft log, stable store and
 	// snapshots live under <Dir>/raft.
 	Dir string
+	// RaiseFormat raises the node's on-disk format marker to the format of version, durably, when
+	// it is below it (RU-1 M4); nil when the node has no format to raise. It runs on the FSM
+	// goroutine after CLUSTER_VERSION is durable and before the version is published (M5), and an
+	// error keeps the old version published until a later entry's retry succeeds. The marker and
+	// its table live in cluster/wire, which imports this package, hence the callback.
+	RaiseFormat func(version uint8) error
 	// Listener carries the Raft channel. The caller binds it, so a test can
 	// use port 0.
 	Listener net.Listener
@@ -319,6 +325,8 @@ type clusterFSM struct {
 	// library starts and on the FSM goroutine.
 	markerDir string
 	markerAt  uint8
+	// raiseFormat is RaftConfig.RaiseFormat; nil raises nothing.
+	raiseFormat func(version uint8) error
 	// unrunnable is the refusal of a BOOTSTRAP, a SET_CLUSTER_VERSION or a snapshot at a cluster
 	// version this node cannot run, when one stopped it; OpenRaft returns it, typed, when the open
 	// itself fails on it.
@@ -371,24 +379,52 @@ func (f *clusterFSM) levelRange() StateRange {
 	return f.levels
 }
 
-// followVersion records the applied cluster version after the state was replaced and rewrites
-// the marker when it rose above what the marker records. It runs on the FSM goroutine with no lock
-// held. The marker never moves down: a replay passes through versions below the one the log ends
-// at (its own older snapshot, a BOOTSTRAP), and the marker is a lower bound of that final one. A
-// marker that cannot be written is logged and left behind: the Restore and Apply checks still
-// judge the version once the stores are open.
+// afterClusterVersionMarker, when set, runs in followVersion between the CLUSTER_VERSION write and
+// the format raise: the seam the order tests read both markers and the published version at. Nil
+// in production.
+var afterClusterVersionMarker func(version uint8)
+
+// followVersion records the applied cluster version after the state was replaced, raising the
+// on-disk markers first when it rose above the published one (rolling-upgrades contract R8, RU-1
+// M4 and M5): (1) CLUSTER_VERSION durably, when the marker is below the version; (2) the format
+// raise, whatever step 1 found on disk, so a crash between the two writes is finished by the
+// replay rather than skipped; (3) the version is published, so nothing gated on it writes a new
+// format into a directory whose markers still say the old one. A step that fails is logged and the
+// old version stays published; every later applied entry retries (one integer compare per entry),
+// and so does the next open's replay. It runs on the FSM goroutine with no lock held. A version at
+// or below the published one is published directly: the markers never move down (a replay passes
+// through versions below the one the log ends at, its own older snapshot or a BOOTSTRAP, and the
+// markers are a lower bound of that final one), while a restored older snapshot still moves the
+// published version down.
 func (f *clusterFSM) followVersion(version uint8) {
-	f.version.Store(uint32(version))
-	if f.markerDir == "" || version <= f.markerAt {
+	if f.markerDir == "" || uint32(version) <= f.version.Load() {
+		f.version.Store(uint32(version))
 		return
 	}
-	if err := writeClusterVersionMarker(f.markerDir, version); err != nil {
-		if f.logger != nil {
-			f.logger.Error("the cluster version marker was not rewritten; the version is still checked from the raft state at the next start", "cluster_version", version, "error", err)
+	if version > f.markerAt {
+		if err := writeClusterVersionMarker(f.markerDir, version); err != nil {
+			f.logMarkerFailure("the cluster version marker was not rewritten; this node keeps the previous cluster version published and retries at the next applied entry or start", version, err)
+			return
 		}
-		return
+		f.markerAt = version
 	}
-	f.markerAt = version
+	if afterClusterVersionMarker != nil {
+		afterClusterVersionMarker(version)
+	}
+	if f.raiseFormat != nil {
+		if err := f.raiseFormat(version); err != nil {
+			f.logMarkerFailure("the ring format marker was not raised; this node keeps the previous cluster version published and retries at the next applied entry or start", version, err)
+			return
+		}
+	}
+	f.version.Store(uint32(version))
+}
+
+// logMarkerFailure logs a marker write that failed in followVersion.
+func (f *clusterFSM) logMarkerFailure(line string, version uint8, err error) {
+	if f.logger != nil {
+		f.logger.Error(line, "cluster_version", version, "error", err)
+	}
 }
 
 // divergedChan is the channel closed at the first divergence.
@@ -807,7 +843,7 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 		return nil, errors.Join(fmt.Errorf("open snapshot store: %w", err), store.Close())
 	}
 
-	node := &Raft{cfg: cfg, fsm: &clusterFSM{schema: cfg.Schema, onApply: cfg.OnApply, logger: cfg.Logger, markerDir: cfg.Dir}, store: store}
+	node := &Raft{cfg: cfg, fsm: &clusterFSM{schema: cfg.Schema, onApply: cfg.OnApply, logger: cfg.Logger, markerDir: cfg.Dir, raiseFormat: cfg.RaiseFormat}, store: store}
 	node.fsm.levels = node.Range()
 	node.fsm.expectedAnchor = node.expectedIdentity
 	if node.fsm.markerAt, err = readClusterVersionMarker(cfg.Dir); err != nil {

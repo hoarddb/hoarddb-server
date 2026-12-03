@@ -606,7 +606,7 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 	fatal := func(requestID [RequestIDLen]byte, handlerErr error) {
 		// TCP has no RST_STREAM: a fatal handler error is answered with one
 		// OpError frame echoing the failing request, and the connection is
-		// closed (build doc step 4). Not at once: the other requests in flight
+		// closed. Not at once: the other requests in flight
 		// may have applied already, a pop's removal among them, and their
 		// answers are the only copy of what they did (BUG-0563). The
 		// connection stops reading and the reader, which is not a dispatch and
@@ -810,8 +810,8 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 			}()
 			// The write mutex lives inside the writer, so concurrent
 			// dispatches run their handlers in parallel and only the frame
-			// writes serialize on the wire (build doc step 4: serialize
-			// WriteFrame, never the dispatch itself).
+			// writes serialize on the wire: serialize WriteFrame, never the
+			// dispatch itself.
 			var serveErr error
 			if frame.Opcode == OpAuth {
 				// The ledger is updated inside serveAuthFrame, before the
@@ -862,6 +862,18 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 			if serveErr != nil {
 				l.logger.Error("handler error", "addr", addr, "opcode", frame.Opcode, "error", serveErr)
 				fatal(frame.RequestID, serveErr)
+				return
+			}
+
+			// A change to this session's own account is answered before the
+			// session ends (BUG-1007): the reply above carries the outcome, and
+			// the connection closes now, after it. The change's own close pass
+			// left this session out for exactly this reason.
+			if sess.TakeEndAfterReply() {
+				l.logger.Info("closing connection: the session changed its own account", "addr", addr, "opcode", frame.Opcode)
+				_ = tc.NetConn().Close()
+				connCancel()
+				win.close()
 				return
 			}
 
@@ -998,7 +1010,7 @@ func (l *TCPListener) answerOversizeRequest(br *bufio.Reader, writes io.Writer, 
 // mutexWriter serializes response writes on one connection. ServeFrame is
 // called without holding any write lock, so concurrent dispatches run their
 // handlers in parallel and only the frame writes themselves wait — building
-// block for the pipelining window (build doc step 4). The write deadline is
+// block for the pipelining window. The write deadline is
 // refreshed immediately before each write so a slow handler does not eat
 // into the next response's budget.
 type mutexWriter struct {

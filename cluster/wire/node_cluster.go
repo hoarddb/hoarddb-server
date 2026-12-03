@@ -63,6 +63,10 @@ type ClusterOptions struct {
 	// StateRange overrides the state-level range the node declares; nil takes the build's.
 	// A test sets it to stand in for a build at another level.
 	StateRange *cluster.StateRange
+	// RingFormats adds ring format numbers for state levels the build's table has no row for, or
+	// replaces rows; nil takes the build's table. A test sets it beside StateRange to stand in for
+	// a build that declares a level above this build's (RU-1 2.2).
+	RingFormats map[uint8]int
 	// InsecureTestOnly lets a test run without TLS or key binding. A node refuses to open
 	// without TLS and TLSAny unless it is set.
 	InsecureTestOnly bool
@@ -425,6 +429,22 @@ func declaredRange(opts *ClusterOptions) cluster.StateRange {
 		return *opts.StateRange
 	}
 	return cluster.BuildStateRange()
+}
+
+// ringFormatsOf is the level-to-format table a node opens with: the build's, with the test
+// override on top.
+func ringFormatsOf(opts *ClusterOptions) map[uint8]int {
+	if opts == nil || opts.RingFormats == nil {
+		return ringFormatOfLevel
+	}
+	rows := make(map[uint8]int, len(ringFormatOfLevel)+len(opts.RingFormats))
+	for level, format := range ringFormatOfLevel {
+		rows[level] = format
+	}
+	for level, format := range opts.RingFormats {
+		rows[level] = format
+	}
+	return rows
 }
 
 // RefusedPeers lists the peers this node's acceptors turned away for a state range that does not
@@ -917,6 +937,17 @@ func (l *controlLease) QuorumLost() bool {
 
 // noteQuorum records that a voter majority was confirmed just now.
 func (l *controlLease) noteQuorum() { l.quorumAt.Store(int64(l.clock.BootNow())) }
+
+// QuorumAge implements QuorumReporter: how long ago a voter majority was last confirmed and the
+// bound QuorumLost tests that age against, so the NO_QUORUM text can print both (BUG-1016).
+func (l *controlLease) QuorumAge() (age, bound time.Duration, dated bool) {
+	bound = quorumAgeHeartbeats * l.cfg().Heartbeat
+	at := l.quorumAt.Load()
+	if at == 0 {
+		return 0, bound, false
+	}
+	return l.clock.BootNow() - time.Duration(at), bound, true
+}
 
 // Serve implements ServeChecker.
 func (l *controlLease) Serve(check machine.ServeCheck) machine.LeaseDecision {

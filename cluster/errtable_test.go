@@ -286,6 +286,7 @@ var errtableSamples = map[string]string{
 	"bucket": "users", "db": "app", "id": "u-1", "node": "n2", "owner": "n1", "slot": "17",
 	"e": "3", "e_seen": "2", "op": "create bucket", "n": "5", "m": "4", "c": "1", "rf": "3",
 	"v": "3", "d": "2", "addr": "192.0.2.1:7000", "state": "active",
+	"age": "412 ms ago, and the bound is 300 ms",
 }
 
 // errtableArgs gives every placeholder a fixed sample value: a known name its

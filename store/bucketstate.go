@@ -14,7 +14,7 @@ import (
 // ErrApplyOutOfOrder is a live apply at or below its bucket's applied_seq. It
 // means applies left sequence order, and it is an error rather than a skip:
 // a silent skip on the live path would turn every future ordering bug into
-// silent loss (build doc §1, trap 4).
+// silent loss.
 var ErrApplyOutOfOrder = errors.New("apply out of sequence order")
 
 // BucketState is a bucket's one state document, at [s][id][0x05]
@@ -30,7 +30,7 @@ type BucketState struct {
 	Entries      int64  `bson:"entries"`
 	AppliedSeq   uint64 `bson:"applied_seq"`
 	LogicalBytes int64  `bson:"logical_bytes"`
-	// FailedSeqs is spec §4.4 rule 5's record: the sequences at or below
+	// FailedSeqs is spec §4.4's record: the sequences at or below
 	// AppliedSeq whose store apply failed and which replay still owes. It is
 	// sorted, holds no duplicate, and is absent from the document when empty,
 	// so a bucket with no failure pays nothing for it.

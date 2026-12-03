@@ -331,6 +331,25 @@ func TestDisablingAUserOverTheRingClosesItsSessions(t *testing.T) {
 	}
 }
 
+// TestChangingYourOwnPasswordIsAnsweredBeforeTheSessionEnds (BUG-1007): the node answers the
+// session that changes its own password, then ends it. The change's close pass leaves that session
+// to its reply; without that, the reply never reaches the requester and it reads a lost connection.
+func TestChangingYourOwnPasswordIsAnsweredBeforeTheSessionEnds(t *testing.T) {
+	_, _, root := ringComposeServer(t)
+	credential, err := NewRingCredential("admin-password-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := u1Do(t, root, wire.RingAdminRequest{Cmd: wire.AdminAlterUser,
+		User: &wire.RingUserRequest{Name: "admin", Credential: credential}})
+	if reply.Users == nil || !strings.Contains(reply.Users.Result, "admin") {
+		t.Fatalf("the session that changed its own password was answered %+v, want a success line", reply.Users)
+	}
+	if !u1Closed(root) {
+		t.Fatal("the session that changed its own password was not ended after its reply")
+	}
+}
+
 // TestAUserChangeInTheInstantAfterItsLoginClosesTheConnection: the account is disabled, given a
 // new password or dropped after the node answered its login and before the node registered the
 // session, so the change's own close finds nothing to close. The node must still close that

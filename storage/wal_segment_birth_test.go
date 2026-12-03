@@ -16,8 +16,8 @@ import (
 
 // segmentBirthWatch records every open's and rotation's calls and, at each
 // rename to a wal_N.log name, checks the file being named: it must already
-// have a parseable v2 header, fsynced after its last write (spec §2.1, owner
-// D9). A name a pre-change build scans must never point at a headerless file.
+// have a parseable v2 header, fsynced after its last write (spec §2.1).
+// A name a pre-change build scans must never point at a headerless file.
 type segmentBirthWatch struct {
 	recorder walSyscallRecorder
 	mu       sync.Mutex

@@ -35,7 +35,7 @@ const (
 var walGeneration = randomWALGeneration
 
 // randomWALGeneration returns 8 random bytes, never zero. The generation
-// guards nothing reachable without recycling (owner D2), but a zero one would
+// guards nothing reachable without recycling, but a zero one would
 // read as "no generation" to a later build that recycles. crypto/rand.Read
 // cannot fail since Go 1.24 (it aborts the process instead), and go.mod is
 // above that, so there is no failure to return.

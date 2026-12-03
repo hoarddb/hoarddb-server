@@ -203,3 +203,41 @@ func TestRingLiveAlterPasswordReplacesTheCredential(t *testing.T) {
 		t.Fatal("the old password still logs in after alter user password")
 	}
 }
+
+// TestChangingYourOwnPasswordReportsTheChange (BUG-1007): a session that changes the password of
+// the account it is logged in as is answered before the server ends it, so the run prints the
+// success line and then says the session ended and how to get back in. It does not print a bare
+// connection error, and a following statement of the same script is not read as a refused login.
+func TestChangingYourOwnPasswordReportsTheChange(t *testing.T) {
+	addr := u52LiveServer(t)
+	const newPassword = "rotated-s3cret-pw"
+	var out, errOut bytes.Buffer
+	status := RunMain(Invocation{
+		Args:   []string{"-insecure", "-address", addr, "-user", "root", "-password=" + u80RootPassword, "-password-file", u80Passwords(t, newPassword)},
+		Stdin:  strings.NewReader("alter user root password\nshow users\n"),
+		Stdout: &out, Stderr: &errOut, Getenv: func(string) string { return "" },
+	})
+	got := out.String()
+	if status != ExitOK {
+		t.Fatalf("status %d\nstdout %q\nstderr %q", status, got, errOut.String())
+	}
+	if !strings.Contains(got, `user "root" altered (revision `) {
+		t.Errorf("stdout lacks the success line:\n%s", got)
+	}
+	if !strings.Contains(got, "session ended") || !strings.Contains(got, "log in again with the new password") {
+		t.Errorf("stdout does not say the session ended and how to log in again:\n%s", got)
+	}
+	if strings.Contains(got+errOut.String(), "rejected the login") {
+		t.Errorf("the run continues into a refused login:\nstdout %s\nstderr %s", got, errOut.String())
+	}
+	if strings.Contains(got+errOut.String(), newPassword) {
+		t.Errorf("the new password was printed:\nstdout %s\nstderr %s", got, errOut.String())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	client, err := ring.Dial(ctx, ring.Options{Addr: addr, User: "root", Password: newPassword, Insecure: true})
+	if err != nil {
+		t.Fatalf("the change the CLI reported as applied did not land: the new password does not log in: %v", err)
+	}
+	_ = client.Close()
+}

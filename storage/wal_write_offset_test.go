@@ -52,7 +52,7 @@ func requireSeqs(t *testing.T, how string, entries []WALEntry, n int) {
 	}
 }
 
-// TestWALv2ReadersStopAtTheWriteOffset, the write-offset half (build doc S2):
+// TestWALv2ReadersStopAtTheWriteOffset, the write-offset half:
 // bytes past the log's write offset in its active segment are never read, by
 // ReadFrom, by OpenCursor and ReadBatch, or by FirstSequence and Truncate. The
 // file size stops being the bound once a segment can be longer than its entries

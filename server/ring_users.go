@@ -12,6 +12,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
+	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // This file binds the ring user commands (cluster/wire/ringusers.go) to this node's AuthManager:
@@ -153,6 +154,30 @@ func (r *ringUsers) closeSessions(name, why string) {
 	}
 }
 
+// ownSessionEndsAfterReply marks the requesting session, when it is the account being changed, to
+// be closed after its reply rather than by this change's close pass: the requester learns the
+// outcome and its session still ends (BUG-1007). A nil return means the change is another
+// account's, so nothing special applies.
+func ownSessionEndsAfterReply(ctx context.Context, name string) *transport.Session {
+	if name == "" || sessionUser(ctx) != name {
+		return nil
+	}
+	sess, ok := transport.SessionFromContext(ctx)
+	if !ok || sess == nil {
+		return nil
+	}
+	sess.EndAfterReply()
+	return sess
+}
+
+// undoEndAfterReply clears the mark of a change that was refused: nothing happened, so the
+// session goes on as before.
+func undoEndAfterReply(sess *transport.Session) {
+	if sess != nil {
+		sess.UndoEndAfterReply()
+	}
+}
+
 // CreateUser creates the account. The drop fence is judged after the name: a create of a name that
 // exists answers "exists" whatever its fence.
 func (r *ringUsers) CreateUser(ctx context.Context, request [16]byte, user wire.RingUserRequest) (wire.UserOutcome, error) {
@@ -203,10 +228,16 @@ func (r *ringUsers) AlterUser(ctx context.Context, request [16]byte, user wire.R
 		spec.Credential = &material
 		changed = append(changed, "credentials")
 	}
+	endsSessions := (user.Enabled != nil && !*user.Enabled) || user.Credential != nil
+	var own *transport.Session
+	if endsSessions {
+		own = ownSessionEndsAfterReply(ctx, user.Name)
+	}
 	if _, err := r.server.auth.AlterUser(spec); err != nil {
+		undoEndAfterReply(own)
 		return wire.UserOutcome{}, ringUserRefusal(err)
 	}
-	if (user.Enabled != nil && !*user.Enabled) || user.Credential != nil {
+	if endsSessions {
 		r.closeSessions(user.Name, "closed sessions for a user whose access was revoked")
 	}
 	return r.done(ctx, request, wire.AdminAlterUser, EventUserAlter, user.Name, "changed: "+strings.Join(changed, ","), fmt.Sprintf("user %s altered (%s)", clipQuoted(user.Name), strings.Join(changed, ", "))), nil
@@ -224,7 +255,9 @@ func (r *ringUsers) DropUser(ctx context.Context, request [16]byte, user wire.Ri
 	if err := r.checkRevisionLocked(statement, user); err != nil {
 		return wire.UserOutcome{}, err
 	}
+	own := ownSessionEndsAfterReply(ctx, user.Name)
 	if err := r.server.auth.DropUserAs(requestGrantor(ctx), user.Name); err != nil {
+		undoEndAfterReply(own)
 		if errors.Is(err, ErrUserNotFound) {
 			return wire.UserOutcome{}, &cluster.Error{Code: cluster.CodeNotFound, Message: fmt.Sprintf(
 				"%s was not applied: there is no user %s. Run 'show users' to list the users.", statement, clipQuoted(user.Name))}

@@ -154,6 +154,22 @@ func TestRoundTripPreservesEveryStoreType(t *testing.T) {
 	}
 
 	ctx := restoreTestContext(t)
+	// A format 2 dump carries every declared field, the blob one included, and the restore
+	// creates the bucket from that record: a restore that dropped the blob field shows here,
+	// and not only in the byte equality of the two dumps at the end.
+	restored, err := target.DescribeBucket(ctx, "app", "User")
+	if err != nil {
+		t.Fatalf("describing the restored bucket: %v", err)
+	}
+	blobFields := 0
+	for _, field := range restored.Fields {
+		if field.Name == "Data" && field.Type == "blobStore" {
+			blobFields++
+		}
+	}
+	if blobFields != 1 {
+		t.Errorf("the restored bucket declares %d Data blobStore fields, want the one the dump carried: %v", blobFields, restored.Fields)
+	}
 	for _, id := range restoreUserIDs {
 		before, err := source.Bucket("app", "User").GetFields(ctx, id, []string{"Name", "Age", "Joined"})
 		if err != nil {

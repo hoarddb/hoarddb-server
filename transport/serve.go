@@ -98,6 +98,11 @@ type Session struct {
 	// has been used. It is claimed before the derivation runs so concurrent
 	// pipelined AUTH frames cannot each pay for one (spec 3.8).
 	passwordAuthClaimed bool
+	// endAfterReply is set by a change the session made to its own account
+	// (password, disable, drop): the reply is written first and the connection
+	// is closed after it, so the requester learns the outcome and the session
+	// still ends (BUG-1007). Read only by the connection's own dispatch.
+	endAfterReply atomic.Bool
 	// peerNode is the member node id this internode connection speaks for:
 	// the sender named by its first request that names one (BindPeerNode).
 	// Guarded by mu. One string per connection, nothing per bucket.
@@ -272,6 +277,32 @@ func (s *Session) IsAuthenticated() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.Authenticated
+}
+
+// EndAfterReply asks the connection to write its current reply and then close:
+// the session changed its own account, so it must learn the outcome before the
+// server ends it (BUG-1007). The session registry leaves such a session out of
+// the close pass, because that pass runs before the reply is written.
+func (s *Session) EndAfterReply() {
+	s.endAfterReply.Store(true)
+}
+
+// UndoEndAfterReply clears a request to end after the reply, for a change that
+// was refused: nothing happened, so the session goes on.
+func (s *Session) UndoEndAfterReply() {
+	s.endAfterReply.Store(false)
+}
+
+// EndsAfterReply reports whether the session is waiting for its reply before
+// it is closed. The registry reads it; the connection's dispatch consumes it.
+func (s *Session) EndsAfterReply() bool {
+	return s.endAfterReply.Load()
+}
+
+// TakeEndAfterReply reports whether the session is waiting for its reply and
+// clears the mark, so one reply ends the connection once.
+func (s *Session) TakeEndAfterReply() bool {
+	return s.endAfterReply.Swap(false)
 }
 
 // ServeFrame applies the per-connection auth gate to one decoded frame and

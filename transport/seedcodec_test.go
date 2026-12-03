@@ -374,7 +374,7 @@ func TestSeedChunkRefusesANonCanonicalLength(t *testing.T) {
 	}
 }
 
-// seedMutationRuns is the build doc's bar for every decoder.
+// seedMutationRuns is the mutation bar for every decoder.
 const seedMutationRuns = 20000
 
 func TestSeedDecodersSurviveMutation(t *testing.T) {

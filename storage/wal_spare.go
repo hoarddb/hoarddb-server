@@ -74,7 +74,7 @@ var errSpareUnusable = errors.New("the ready spare segment is not usable")
 
 // beginFill claims the spare for one fill, from idle only: the background
 // filler and a rotation's synchronous fill both claim it here, so two fills
-// never exist and none writes into a file a rotation has taken (owner D11).
+// never exist and none writes into a file a rotation has taken.
 func (w *WAL) beginFill() (*spareFill, bool) {
 	w.spareMu.Lock()
 	defer w.spareMu.Unlock()

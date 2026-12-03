@@ -8,11 +8,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The engine-independent apply (shared-storage spec §4.4, build doc Step 8
-// item 10). Every mutation of a bucket on the shared store goes through Apply:
+// The engine-independent apply (shared-storage spec §4.4). Every mutation of a
+// bucket on the shared store goes through Apply:
 // it loads the state document, gates the entry, runs the engine's operation
 // into one batch together with the state document, and commits. It is also
-// where rule 5's failed-apply record lives, so no engine can forget it.
+// where the failed-apply record of spec §4.4 lives, so no engine forgets it.
 
 // ErrApplyFailed marks an apply the store itself did not carry out — a read of
 // the state or the range failed, or a batch operation or its commit did. It is
@@ -27,8 +27,8 @@ var ErrApplyFailed = errors.New("the store failed to apply the write")
 // ERROR and counts it.
 var ErrNotReplayedOutOfOrder = errors.New("a recorded failed write was not replayed: applying it now would not match its replicas")
 
-// The receiver's rule in the store (replication spec §20.8.3, R-7; build doc
-// step 10b.2). A replica's live apply of an entry of its owner's stream is
+// The receiver's rule in the store (replication spec §20.8.3, R-7). A
+// replica's live apply of an entry of its owner's stream is
 // judged against the copy's lineage in the batch that would carry its effect:
 // an entry is applied only when it is of the term the copy follows and its
 // origin sequence is above the copy's position. Each is meaningful only within
@@ -50,7 +50,7 @@ var (
 
 // ApplyFaultHook, when set, runs immediately before an apply's batch commits,
 // and a non-nil return fails the apply as the store failing. It is the one
-// place a test can fail an apply inside the store (build doc §1 trap 4): a
+// place a test can fail an apply inside the store: a
 // failure injected above the engine skips the carry, which is the code under
 // test. kv lets an in-process multi-node test target one node. Nil in
 // production. It is exported because the server's tests set it.
@@ -145,7 +145,7 @@ type OwedApplies struct {
 }
 
 // Unreplayable returns the recorded failures the last apply dropped because
-// they are below the log's first sequence (rule 5 prune (d)).
+// they are below the log's first sequence.
 func (o *OwedApplies) Unreplayable() []uint64 { return o.unreplayable }
 
 // Recorded is the number of failures the bucket's state document holds, as
@@ -604,7 +604,7 @@ func (b failureBatch) Delete(key []byte) error {
 // pop, peek, DeleteAtPosition and DeleteAtID; the queue verbs; hash and btree
 // DeleteAtPosition. The reclaimer deletes a dropped bucket's keys with the
 // store's plain Delete and must reach none of these (spec §5.2.5); its test
-// counts the calls (build doc Step 15, T-26(d)). It lives here, beside the
+// counts the calls. It lives here, beside the
 // engines, because the server package that the reclaimer is in cannot be
 // reached from them. A verb added to any engine later must call it in the same
 // change. Nil in production.

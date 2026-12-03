@@ -36,8 +36,8 @@ const defaultMaxFileSize int64 = 64 * 1024 * 1024
 var walSegmentPattern = regexp.MustCompile(`^wal_(\d+)\.log$`)
 
 // walSpareTmpName is the name every segment is born under: it gets its header,
-// is fsynced, and only then is renamed to its wal_N.log name (spec §2.1, owner
-// D9). It never matches walSegmentPattern, so no reader, WAL.Truncate or
+// is fsynced, and only then is renamed to its wal_N.log name (spec §2.1).
+// It never matches walSegmentPattern, so no reader, WAL.Truncate or
 // pre-change build ever takes a segment still being born for a segment.
 const walSpareTmpName = "wal_spare.tmp"
 
@@ -669,8 +669,8 @@ type segmentBelow struct {
 
 // firstSequenceBelow is the first sequence of the nearest segment below
 // position candidate that holds an entry, or 0 when none does. It is what the
-// open compares a v2 candidate's first entry against (spec §3.3 rule 5 at
-// open): one frame read, never the whole segment below.
+// open compares a v2 candidate's first entry against (the rising-sequence
+// check of spec §3.3, at open): one frame read, never the whole segment below.
 func (w *WAL) firstSequenceBelow(segments []segmentRef, candidate int, below *segmentBelow) (uint64, error) {
 	if below.searched && below.position < candidate {
 		return below.firstSeq, nil
@@ -859,8 +859,8 @@ func (w *WAL) prepareSegment(idx int) (seg bornSegment, waited bool, err error) 
 	return seg, false, err
 }
 
-// prepareGrowingSegment is the off mode's birth (spec §2.1, owner D9, B1, B4
-// and B6): under walSpareTmpName, it writes the full v2 header in this open's
+// prepareGrowingSegment is the off mode's birth (spec §2.1): under
+// walSpareTmpName, it writes the full v2 header in this open's
 // key mode and epoch and fsyncs it, derives the file key, and opens the file
 // for writing. A failure removes the wal_spare.tmp, so it holds no disk, and
 // leaves nothing else changed: a rotation that cannot prepare its next segment

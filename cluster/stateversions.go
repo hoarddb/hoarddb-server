@@ -62,6 +62,11 @@ func ReleaseOf(level uint8) string {
 // build runs a cluster version or opens a directory below it, whatever the release table says.
 const firstRollingLevel uint8 = 6
 
+// FirstRollingLevel is the level v1.2 shipped at, below which no build runs a cluster version or
+// opens a directory. The ring format check reads it to tell a directory one release behind, which
+// the cluster can bring up, from one of the v1.1 line, which only dump and restore moves.
+func FirstRollingLevel() uint8 { return firstRollingLevel }
+
 // MinStateLevel is the lowest cluster version this build runs: the level of the previous release,
 // which is the newest row below StateLevel that records a release, or StateLevel itself when no
 // earlier release is recorded, and never below firstRollingLevel. A level is not a release: the
@@ -69,7 +74,13 @@ const firstRollingLevel uint8 = 6
 // levels, and only a released level is a cluster version an operator can have left a directory at
 // (cluster-version spec 4.1).
 func MinStateLevel() uint8 {
-	return max(firstRollingLevel, minStateLevelOf(stateVersions, StateLevel))
+	return minStateLevelFor(stateVersions, StateLevel)
+}
+
+// minStateLevelFor is MinStateLevel over a given table and level: the table's answer raised to
+// firstRollingLevel, so the floor is testable for a level and a table other than the build's.
+func minStateLevelFor(rows []StateVersionRow, level uint8) uint8 {
+	return max(firstRollingLevel, minStateLevelOf(rows, level))
 }
 
 // minStateLevelOf is MinStateLevel over a given table and current level, for the test of the rule.

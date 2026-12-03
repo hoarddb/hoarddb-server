@@ -179,10 +179,10 @@ Copying data between nodes is not a promise end to end yet ([Limitations](limita
 | `HOARDDB_REPLICATION_FACTOR` | `1` | Refused above `1` at start, in every mode: without `HOARDDB_CLUSTER_ENABLED=true` it selected the old replicated mode, which is gone, and the ring would ignore it. A database gets its copies from `create database <name> { replication_factor: N }` and has one copy when it names none. (`server.replication_factor`) |
 | `HOARDDB_WRITE_CONCERN` | (empty): `majority` when the factor is above 1, otherwise `one` | How many copies a write waits for: `one`, `majority` or `all`. (`server.write_concern`) |
 | `HOARDDB_AUTO_REBALANCE` | `true` | Start moving data as soon as the membership changes. (`server.auto_rebalance`) |
-| `HOARDDB_WAL_RETENTION_INTERVAL` | `60` | Seconds between passes that prune the write-ahead log. `0` turns it off. (`server.wal_retention_seconds`) |
-| `HOARDDB_REPLICATION_RETAINED_LOG_SECONDS` | `1800` | Seconds of write-ahead log kept for a node that falls behind. (`replication.retained_log_seconds`) |
-| `HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS` | `60` | Seconds between retention checks, from 1 to 3600. (`replication.retention_check_seconds`) |
-| `HOARDDB_REPLICATION_LOG_MAX_BYTES` | `4294967296` (4 GiB) | The most write-ahead log kept. (`replication.log_max_bytes`) |
+| `HOARDDB_WAL_RETENTION_INTERVAL` | `60` | Nothing on a ring node: the earlier stack's log-retention pass, which a ring node never runs. No pass removes the ring node's log segments, so the log grows with writes ([Replication](replication.md#the-log-only-grows)). (`server.wal_retention_seconds`) |
+| `HOARDDB_REPLICATION_RETAINED_LOG_SECONDS` | `1800` | Accepted and bounds nothing: the write-ahead log is not trimmed by age. (`replication.retained_log_seconds`) |
+| `HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS` | `60` | Seconds between the ring node's background reclaim ticks, from 1 to 3600: dedupe entries past `replication.dedupe_window`, retired fields, dropped buckets and expired records. A tick removes no log segment. (`replication.retention_check_seconds`) |
+| `HOARDDB_REPLICATION_LOG_MAX_BYTES` | `4294967296` (4 GiB) | Accepted and bounds nothing: the write-ahead log is not capped, and it grows until the disk does. (`replication.log_max_bytes`) |
 | `HOARDDB_REPLICATION_REPL_WINDOW` | `64` | Records in flight to a copy at once, from 1 to 4096. (`replication.repl_window`) |
 | `HOARDDB_REPLICATION_DEDUPE_WINDOW` | `8192` | Applied records remembered, so a repeated request is not applied twice. (`replication.dedupe_window`) |
 | `HOARDDB_REPLICATION_DEDUPE_BYTES` | `536870912` (512 MiB) | The size limit of those remembered records. (`replication.dedupe_bytes`) |

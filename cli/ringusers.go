@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -59,6 +60,29 @@ func userChangeFailure(err error, verb, name string) error {
 	return &RingError{Message: message, Exit: ExitUnavailable, Err: err}
 }
 
+// errSessionEnded stops a run whose session the server ended because the statement changed the
+// account it was logged in as. The success line and the notice are already printed, so it ends the
+// run without an error and without exit 8: the change landed (BUG-1007).
+var errSessionEnded = errors.New("the session ended")
+
+// ringSelfChangeNotice says that the session ended because it changed its own account, and what to
+// do next: the server ends every session of an account whose password changed or which was
+// disabled or dropped, this one included, after answering it.
+func ringSelfChangeNotice(name, action string) string {
+	quoted := strconv.Quote(name)
+	switch action {
+	case "password":
+		return "session ended: this session changed its own password, so the server ends every session of the account. " +
+			"To continue, log in again with the new password, then run 'user describe " + quoted + "' to check the change."
+	case "disable":
+		return "session ended: this session disabled its own account, so the server ends every session of it. " +
+			"Log in again after an administrator runs 'alter user " + quoted + " enable'."
+	default:
+		return "session ended: this session dropped its own account, so the server ends every session of it. " +
+			"Ask an administrator to run 'create user " + quoted + "' if it is still needed."
+	}
+}
+
 // userStatement runs a user or role statement on the session's own connection. Every refusal
 // is the server's text and code (ringFailure); the CLI adds only its own checks of the password.
 // Each run draws a fresh request id, and nothing here retries: a statement run again reads its
@@ -75,7 +99,12 @@ func (s *RingSession) userStatement(ctx context.Context, st Statement) (RingOutp
 		if _, err := users.DropUser(ctx, name, nil); err != nil {
 			return RingOutput{}, userChangeFailure(err, st.Verb, name)
 		}
-		return ringLines(fmt.Sprintf("user %q dropped", name)), nil
+		out := ringLines(fmt.Sprintf("user %q dropped", name))
+		if name == s.user {
+			out.Lines = append(out.Lines, ringSelfChangeNotice(name, "drop"))
+			return out, errSessionEnded
+		}
+		return out, nil
 	case "grant role":
 		grant := ringGrant(ringText(st, "role"))
 		result, err := users.GrantRole(ctx, name, grant, nil)
@@ -143,7 +172,8 @@ func (s *RingSession) alterUser(ctx context.Context, users RingUsers, st Stateme
 		return RingOutput{}, err
 	}
 	change := ring.UserChange{ExpectSeq: &described.User.Revision}
-	switch action := ringText(st, "action"); {
+	action := ringText(st, "action")
+	switch {
 	case st.Verb == "alter user roles":
 		grants := ringGrants(st)
 		change.Roles = &grants
@@ -161,7 +191,12 @@ func (s *RingSession) alterUser(ctx context.Context, users RingUsers, st Stateme
 	if err != nil {
 		return RingOutput{}, userChangeFailure(err, st.Verb, name)
 	}
-	return ringLines(fmt.Sprintf("user %q altered (revision %d)", name, result.Revision)), nil
+	out := ringLines(fmt.Sprintf("user %q altered (revision %d)", name, result.Revision))
+	if name == s.user && (action == "password" || action == "disable") {
+		out.Lines = append(out.Lines, ringSelfChangeNotice(name, action))
+		return out, errSessionEnded
+	}
+	return out, nil
 }
 
 // ringRoleList renders grants as role@db, sorted, or empty when there are none.
