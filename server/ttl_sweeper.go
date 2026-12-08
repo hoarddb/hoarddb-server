@@ -15,7 +15,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The TTL sweeper (GAP-14 build doc Step 17, spec §6.1–§6.2). One goroutine
+// The TTL sweeper (spec §6.1–§6.2). One goroutine
 // per node, on Server rather than Cluster, because a standalone node — most
 // users — has no Cluster (§4 F-8). A pass visits the buckets that declare a
 // TTL index, never every bucket (S-9): at 10^6 buckets it costs what the
@@ -217,9 +217,6 @@ func (s *Server) sweepTTL(ctx context.Context, now time.Time) ttlPass {
 		if time.Now().After(deadline) {
 			pass.exhausted = true
 			return pass
-		}
-		if s.cluster != nil && s.cluster.Enabled() && !s.cluster.ownsBucket(placementOf(named.database, named.bucket)) {
-			continue
 		}
 		pass.visited++
 		if !s.sweepBucket(ctx, named, now, deadline, &pass) {

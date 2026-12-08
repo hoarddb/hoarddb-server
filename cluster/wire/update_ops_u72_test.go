@@ -10,10 +10,13 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
+	"github.com/hoarddb/hoarddb-server/store"
 )
 
 // u72Node serves a node with the bucket Item and the document i1. Qty is an int, Price a
-// double, Tags an array, Label and Alias strings, Spare an int, Seen a datetime.
+// double, Tags an array, Label and Alias strings, Spare an int, Seen any (a max of a document and of
+// a number is staged on it, which a datetime field would refuse at the door, BUG-0280), and Wild any
+// (TestU72MinMax compares values of every type in it).
 func u72Node(t *testing.T) *Node {
 	t.Helper()
 	node, _ := u30iFresh(t)
@@ -21,7 +24,7 @@ func u72Node(t *testing.T) *Node {
 	if _, err := node.CreateBucket(ctx, u30iDB, "Item",
 		Field{Name: "Qty", Type: "int"}, Field{Name: "Price", Type: "double"}, Field{Name: "Tags", Type: "array"},
 		Field{Name: "Label", Type: "string"}, Field{Name: "Alias", Type: "string"}, Field{Name: "Spare", Type: "int"},
-		Field{Name: "Seen", Type: "datetime"}, Field{Name: "Log", Type: "fifoStore"}); err != nil {
+		Field{Name: "Seen", Type: "any"}, Field{Name: "Log", Type: "fifoStore"}, Field{Name: "Wild", Type: "any"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := node.Insert(ctx, u30iDB, "Item", bson.D{{Key: "_id_", Value: "i1"}, {Key: "Label", Value: "a"}}); err != nil {
@@ -48,14 +51,36 @@ func u72Position(node *Node) any {
 	return node.pairs.Snapshot(node.slotOf(u30iDB, "Item", "i1"), 1)
 }
 
-// u72Put replaces a field with any value, or removes it when value is nil.
+// u72Put replaces a field with any value, or removes it when value is nil. It writes past the
+// declared-type check of the door (BUG-0280): these tests stage a stored value of another type
+// to prove what each operator does to it, as a document written before the check would hold.
 func u72Put(t *testing.T, node *Node, field string, value any) {
 	t.Helper()
-	req := UpdateRequest{Set: bson.D{{Key: field, Value: value}}}
 	if value == nil {
-		req = UpdateRequest{Unset: []string{field}}
+		if _, err := u72Update(node, UpdateRequest{Unset: []string{field}}); err != nil {
+			t.Fatal(err)
+		}
+		return
 	}
-	if _, err := u72Update(node, req); err != nil {
+	ctx := context.Background()
+	ref, err := node.bucket(ctx, u30iDB, "Item")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ops, err := ref.documentFieldOps(bson.D{{Key: field, Value: value}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range ops {
+		ops[i].OpCode = cluster.UpdateSet
+	}
+	encID, err := store.EncodeComponent("i1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := ref.template()
+	op.Class, op.Fields = cluster.OpUpdate, ops
+	if _, err := node.send(ctx, ref, encID, op, writeOptions{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -167,11 +192,11 @@ func TestU72MinMax(t *testing.T) {
 			req  func(any) UpdateRequest
 			want any
 		}{
-			{"min", func(v any) UpdateRequest { return UpdateRequest{Min: bson.D{{Key: "Qty", Value: v}}} }, tc.min},
-			{"max", func(v any) UpdateRequest { return UpdateRequest{Max: bson.D{{Key: "Qty", Value: v}}} }, tc.max},
+			{"min", func(v any) UpdateRequest { return UpdateRequest{Min: bson.D{{Key: "Wild", Value: v}}} }, tc.min},
+			{"max", func(v any) UpdateRequest { return UpdateRequest{Max: bson.D{{Key: "Wild", Value: v}}} }, tc.max},
 		} {
 			label := operator.word + " " + tc.name
-			u72Put(t, node, "Qty", tc.stored)
+			u72Put(t, node, "Wild", tc.stored)
 			if tc.refused != "" {
 				u72Refused(t, node, label, operator.req(tc.with), operator.word, tc.refused)
 				continue
@@ -184,14 +209,14 @@ func TestU72MinMax(t *testing.T) {
 			if want == nil {
 				want = tc.stored
 			}
-			u72Same(t, label, u72Item(t, node).Lookup("Qty"), want)
+			u72Same(t, label, u72Item(t, node).Lookup("Wild"), want)
 		}
 	}
-	u72Put(t, node, "Qty", nil)
-	if _, err := u72Update(node, UpdateRequest{Min: bson.D{{Key: "Qty", Value: "first"}}}); err != nil {
+	u72Put(t, node, "Wild", nil)
+	if _, err := u72Update(node, UpdateRequest{Min: bson.D{{Key: "Wild", Value: "first"}}}); err != nil {
 		t.Fatal(err)
 	}
-	u72Same(t, "min on a missing field", u72Item(t, node).Lookup("Qty"), "first")
+	u72Same(t, "min on a missing field", u72Item(t, node).Lookup("Wild"), "first")
 }
 
 // u72Tags reads the elements of the Tags array of i1.
@@ -354,7 +379,7 @@ func TestU72Rename(t *testing.T) {
 		t.Fatal(err)
 	}
 	u72Same(t, "Alias overwritten", u72Item(t, node).Lookup("Alias"), "from")
-	// A value of another BSON type moves too: the ring does not enforce declared types on writes.
+	// A stored value of another BSON type, staged past the door check by u72Put, moves too.
 	u72Put(t, node, "Spare", "odd")
 	if _, err := u72Update(node, rename("Spare", "Qty")); err != nil {
 		t.Fatal(err)

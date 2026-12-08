@@ -58,6 +58,12 @@ type RaftConfig struct {
 	// Dir is the node's data directory; the Raft log, stable store and
 	// snapshots live under <Dir>/raft.
 	Dir string
+	// RaiseFormat raises the node's on-disk format marker to the format of version, durably, when
+	// it is below it (RU-1 M4); nil when the node has no format to raise. It runs on the FSM
+	// goroutine after CLUSTER_VERSION is durable and before the version is published (M5), and an
+	// error keeps the old version published until a later entry's retry succeeds. The marker and
+	// its table live in cluster/wire, which imports this package, hence the callback.
+	RaiseFormat func(version uint8) error
 	// Listener carries the Raft channel. The caller binds it, so a test can
 	// use port 0.
 	Listener net.Listener
@@ -187,6 +193,10 @@ type Raft struct {
 	voterMu sync.Mutex
 	// orphans are the configured voters with no member row already reported by ReconcileVoters; guarded by voterMu.
 	orphans map[string]bool
+	// openedVersion is the cluster version the CLUSTER_VERSION marker recorded when this process
+	// opened the directory: a lower bound of the version the node applied before it stopped, 0 for a
+	// node that never applied one. Set before the stream starts and never written again.
+	openedVersion uint8
 	// hadState is true when the Raft directory held state before this process opened it.
 	hadState bool
 	// awaitingAdmission is the BUG-0870 guard's latch: true from an open with no Raft state in join
@@ -201,6 +211,14 @@ type Raft struct {
 	openedLastCommand uint64
 	// loadGate backs StateLoaded.
 	loadGate loadGate
+	// declared is the range this node declares (RaftConfig.StateRange, else the build's), read once at
+	// open: MinStateLevel scans the release table, and the rules that read it run on every handshake.
+	// Range derives what the node advertises from it (StateRange.WritingAt).
+	declared StateRange
+	// stopHoldWarn ends the goroutine that warns while the node is held below its Min; holdWarnDone
+	// closes when it has returned.
+	stopHoldWarn chan struct{}
+	holdWarnDone chan struct{}
 	// joinsMu guards joins: the ids whose join is running on this leader, between the library's
 	// AddNonvoter and the end of the registration, so the orphan sweep leaves them alone.
 	joinsMu sync.Mutex
@@ -223,7 +241,7 @@ type Raft struct {
 	pushedLedger Ledger
 	// pushedBy is the node that pushed pushedLedger. pushConflict is set when a push conflicted
 	// with the accepted one (neither continues the other): from then on this node believes no
-	// pushed table and takes no push until it is restarted (owner ruling 2026-11-24).
+	// pushed table and takes no push until it is restarted.
 	pushedBy     string
 	pushConflict bool
 	// reachedOnce latches reached: set the first time the applied state commits this node's own
@@ -256,6 +274,8 @@ type Raft struct {
 	// stops new readers, so the record cannot be starved. Lock order: voterMu, then stampGate;
 	// nothing that holds stampGate takes voterMu or proposes again.
 	stampGate sync.RWMutex
+	// termReads is the leader's once-per-term barrier behind ReadIndex (raft_readindex.go).
+	termReads termReads
 }
 
 // applyOutcome is what the FSM returns to the proposer's ApplyFuture:
@@ -319,6 +339,8 @@ type clusterFSM struct {
 	// library starts and on the FSM goroutine.
 	markerDir string
 	markerAt  uint8
+	// raiseFormat is RaftConfig.RaiseFormat; nil raises nothing.
+	raiseFormat func(version uint8) error
 	// unrunnable is the refusal of a BOOTSTRAP, a SET_CLUSTER_VERSION or a snapshot at a cluster
 	// version this node cannot run, when one stopped it; OpenRaft returns it, typed, when the open
 	// itself fails on it.
@@ -371,24 +393,52 @@ func (f *clusterFSM) levelRange() StateRange {
 	return f.levels
 }
 
-// followVersion records the applied cluster version after the state was replaced and rewrites
-// the marker when it rose above what the marker records. It runs on the FSM goroutine with no lock
-// held. The marker never moves down: a replay passes through versions below the one the log ends
-// at (its own older snapshot, a BOOTSTRAP), and the marker is a lower bound of that final one. A
-// marker that cannot be written is logged and left behind: the Restore and Apply checks still
-// judge the version once the stores are open.
+// afterClusterVersionMarker, when set, runs in followVersion between the CLUSTER_VERSION write and
+// the format raise: the seam the order tests read both markers and the published version at. Nil
+// in production.
+var afterClusterVersionMarker func(version uint8)
+
+// followVersion records the applied cluster version after the state was replaced, raising the
+// on-disk markers first when it rose above the published one (rolling-upgrades contract R8, RU-1
+// M4 and M5): (1) CLUSTER_VERSION durably, when the marker is below the version; (2) the format
+// raise, whatever step 1 found on disk, so a crash between the two writes is finished by the
+// replay rather than skipped; (3) the version is published, so nothing gated on it writes a new
+// format into a directory whose markers still say the old one. A step that fails is logged and the
+// old version stays published; every later applied entry retries (one integer compare per entry),
+// and so does the next open's replay. It runs on the FSM goroutine with no lock held. A version at
+// or below the published one is published directly: the markers never move down (a replay passes
+// through versions below the one the log ends at, its own older snapshot or a BOOTSTRAP, and the
+// markers are a lower bound of that final one), while a restored older snapshot still moves the
+// published version down.
 func (f *clusterFSM) followVersion(version uint8) {
-	f.version.Store(uint32(version))
-	if f.markerDir == "" || version <= f.markerAt {
+	if f.markerDir == "" || uint32(version) <= f.version.Load() {
+		f.version.Store(uint32(version))
 		return
 	}
-	if err := writeClusterVersionMarker(f.markerDir, version); err != nil {
-		if f.logger != nil {
-			f.logger.Error("the cluster version marker was not rewritten; the version is still checked from the raft state at the next start", "cluster_version", version, "error", err)
+	if version > f.markerAt {
+		if err := writeClusterVersionMarker(f.markerDir, version); err != nil {
+			f.logMarkerFailure("the cluster version marker was not rewritten; this node keeps the previous cluster version published and retries at the next applied entry or start", version, err)
+			return
 		}
-		return
+		f.markerAt = version
 	}
-	f.markerAt = version
+	if afterClusterVersionMarker != nil {
+		afterClusterVersionMarker(version)
+	}
+	if f.raiseFormat != nil {
+		if err := f.raiseFormat(version); err != nil {
+			f.logMarkerFailure("the ring format marker was not raised; this node keeps the previous cluster version published and retries at the next applied entry or start", version, err)
+			return
+		}
+	}
+	f.version.Store(uint32(version))
+}
+
+// logMarkerFailure logs a marker write that failed in followVersion.
+func (f *clusterFSM) logMarkerFailure(line string, version uint8, err error) {
+	if f.logger != nil {
+		f.logger.Error(line, "cluster_version", version, "error", err)
+	}
 }
 
 // divergedChan is the channel closed at the first divergence.
@@ -807,8 +857,9 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 		return nil, errors.Join(fmt.Errorf("open snapshot store: %w", err), store.Close())
 	}
 
-	node := &Raft{cfg: cfg, fsm: &clusterFSM{schema: cfg.Schema, onApply: cfg.OnApply, logger: cfg.Logger, markerDir: cfg.Dir}, store: store}
-	node.fsm.levels = node.Range()
+	node := &Raft{cfg: cfg, fsm: &clusterFSM{schema: cfg.Schema, onApply: cfg.OnApply, logger: cfg.Logger, markerDir: cfg.Dir, raiseFormat: cfg.RaiseFormat}, store: store}
+	node.declared = declaredStateRange(cfg)
+	node.fsm.levels = node.declared
 	node.fsm.expectedAnchor = node.expectedIdentity
 	if node.fsm.markerAt, err = readClusterVersionMarker(cfg.Dir); err != nil {
 		return nil, errors.Join(err, store.Close())
@@ -817,11 +868,30 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 	if cfg.ApplyGate != nil {
 		node.fsm.applyGate.Store(&cfg.ApplyGate)
 	}
-	// Held until the open has read the Raft directory (BUG-0870 guard, review F1): the listener was
-	// bound before OpenRaft ran and a leader redials a restarted voter continuously, so a connection
-	// can be waiting in the backlog when the stream starts, and an admitted Raft connection is
-	// long-lived. The decision below opens the latch for a node that bootstraps or holds state.
-	node.awaitingAdmission.Store(true)
+	// The BUG-0870 guard is decided from the disk before the stream accepts anything (review F1): the
+	// listener was bound before OpenRaft ran and a leader redials a restarted voter continuously, so a
+	// connection can be waiting in the backlog when the stream starts, and an admitted Raft connection
+	// is long-lived. Guard one: the library's own record of existing state. Guard two: the operator's
+	// intent, and no seed list. A node that loses <Dir>/raft passes guard one, which is why the
+	// cluster id travels inside BOOTSTRAP and a second bootstrap is refused CLUSTER_MISMATCH. A node
+	// that opens to join with no Raft state cannot tell from its disk whether it is new or a member
+	// whose ring directory was moved aside; the second, caught up by the leader as the voter it was, is
+	// counted at its old match index (the library never lowers it) and has forgotten its term and
+	// vote, so the cluster can lose a committed entry. Its peers are refused until a member's identity
+	// request admits it, which only a join (and a replace) sends. Deciding before the start also
+	// keeps a restarted member from refusing its leader, during its own open, with the text of a node
+	// that holds no state.
+	hasState, err := hraft.HasExistingState(store, store, snaps)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("check for existing raft state: %w", err), store.Close())
+	}
+	node.hadState = hasState
+	mayBootstrap := cfg.Bootstrap && len(cfg.SeedNodes) == 0
+	node.awaitingAdmission.Store(!mayBootstrap && !hasState)
+	// A state whose version is still 0 (the open, before the snapshot is restored, or a log not yet
+	// replayed) is judged at the version the marker records (checkStateRange). Read once here, before
+	// the stream starts, because the FSM goroutine rewrites markerAt.
+	node.openedVersion = node.fsm.markerAt
 	// The disk's keys are read before the stream accepts anything: AdmitPeer reads them from the
 	// accept goroutines, and a write after start would race those reads. BootstrapCluster below
 	// adds a configuration entry only, which stateOnDisk does not read.
@@ -829,7 +899,7 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("list the raft snapshots: %w", err), store.Close())
 	}
-	onDisk := stateOnDisk(snaps, diskMetas, store, node.Range())
+	onDisk := stateOnDisk(snaps, diskMetas, store, node.declared)
 	node.diskKeys, node.diskLedger, node.diskAnchor = memberKeyIDs(onDisk), onDisk.TrustLedger(), onDisk.AnchorKeyID()
 	if err := node.checkIdentityAtOpen(); err != nil {
 		return nil, errors.Join(err, store.Close())
@@ -871,22 +941,6 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 		conf.LeaderLeaseTimeout = cfg.LeaderLease
 	}
 
-	hasState, err := hraft.HasExistingState(store, store, snaps)
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("check for existing raft state: %w", err), trans.Close(), store.Close())
-	}
-	// Guard one: the library's own record of existing state. Guard two: the
-	// operator's intent, and no seed list. A node that loses <Dir>/raft
-	// passes guard one, which is why the cluster id travels inside
-	// BOOTSTRAP and a second bootstrap is refused CLUSTER_MISMATCH.
-	node.hadState = hasState
-	mayBootstrap := cfg.Bootstrap && len(cfg.SeedNodes) == 0
-	// The BUG-0870 guard. A node that opens to join with no Raft state cannot tell from its disk whether
-	// it is new or a member whose ring directory was moved aside; the second, caught up by the leader
-	// as the voter it was, is counted at its old match index (the library never lowers it) and has
-	// forgotten its term and vote, so the cluster can lose a committed entry. Its peers are refused
-	// until a member's identity request admits it, which only a join (and a replace) sends.
-	node.awaitingAdmission.Store(!mayBootstrap && !hasState)
 	if mayBootstrap && !hasState {
 		seat := hraft.Configuration{Servers: []hraft.Server{{
 			Suffrage: hraft.Voter, ID: conf.LocalID, Address: ownSeat,
@@ -905,7 +959,7 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 	// Check 4 of cluster-version spec 4.4, the second line of defence behind OpenNode's: a
 	// directory at a cluster version this build cannot run is refused before the library replays
 	// anything, with the text that names the build to start.
-	if err := CheckDataDirClusterVersion(cfg.Dir, node.Range()); err != nil {
+	if err := CheckDataDirClusterVersion(cfg.Dir, node.declared); err != nil {
 		return nil, errors.Join(err, trans.Close(), store.Close())
 	}
 	if len(metas) > 0 {
@@ -933,6 +987,8 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 	if refusal := node.fsm.unrunnable.Load(); refusal != nil {
 		return nil, errors.Join(refusal, node.Close())
 	}
+	node.stopHoldWarn, node.holdWarnDone = make(chan struct{}), make(chan struct{})
+	go node.warnWhileHeld()
 	return node, nil
 }
 
@@ -996,7 +1052,7 @@ func (r *Raft) commitBootstrap() error {
 	}
 	// The cluster starts at this build's highest level (cluster-version spec Q7), as CockroachDB's
 	// bootstrap does: a new cluster has no older member to wait for.
-	if _, err := r.Propose(Command{Version: CommandVersion, Kind: CommandBootstrap, Body: BootstrapBody(clusterID, self, r.Range().Max, genesis, genesisSig)}); err != nil {
+	if _, err := r.Propose(Command{Version: CommandVersion, Kind: CommandBootstrap, Body: BootstrapBody(clusterID, self, r.declared.Max, genesis, genesisSig)}); err != nil {
 		return fmt.Errorf("commit BOOTSTRAP: %w", err)
 	}
 	return nil
@@ -1138,12 +1194,27 @@ func (r *Raft) Identity() transport.Handshake {
 // vocabulary, which every member reads.
 func (r *Raft) ClusterVersion() uint8 { return uint8(r.fsm.version.Load()) }
 
-// Range is the state-level range this node declares and holds peers to.
-func (r *Raft) Range() StateRange {
-	if r.cfg.StateRange != nil {
-		return *r.cfg.StateRange
+// declaredStateRange is the range a node opened with cfg declares: the override, else the build's.
+func declaredStateRange(cfg RaftConfig) StateRange {
+	if cfg.StateRange != nil {
+		return *cfg.StateRange
 	}
 	return BuildStateRange()
+}
+
+// Range is the state-level range this node advertises in a handshake and holds peers to: what it
+// declares, with Writes derived from the cluster version it has applied (StateRange.WritingAt, R1 of
+// the rolling-upgrades contract). It reads the published version, never the state's, so a node whose
+// format marker could not be raised still writes the version its markers say.
+func (r *Raft) Range() StateRange { return r.declared.WritingAt(r.ClusterVersion()) }
+
+// heldBelowMin reports whether this node holds a state at a cluster version below its own Min: a
+// build that was upgraded past a release the cluster never finalized (R6). It cannot act at that
+// version, so it serves nothing (LoadedNow) and refuses a leader writing below its Min until the
+// cluster's entries bring it to Min. A node that holds no state (version 0) is not held.
+func (r *Raft) heldBelowMin() bool {
+	version := r.ClusterVersion()
+	return version > 0 && version < r.declared.Min
 }
 
 // CheckPeer applies the handshake rules to a peer on any channel: a different cluster id
@@ -1372,6 +1443,25 @@ func (r *Raft) LogHandedToFSM() bool { return r.raft.AppliedIndex() >= r.openedL
 // hold yet (seeding-completion plan §0.3, "after the committed state is loaded").
 func (r *Raft) LogApplied() bool {
 	return r.fsm.diverged.Load() == nil && r.appliedFloor() >= r.openedLastCommand
+}
+
+// AppliedCommitted reports whether this node has applied every committed entry that could change
+// what exists: the last command at or below the commit index the leader last told it. Only a
+// command creates or drops a database or a bucket, so a configuration entry or a no-op above the
+// FSM's position cannot hide one and must not make a settled node look behind. A commit index of
+// 0 means the node has heard no leader and has no position to judge by, which is not current. A
+// log read that fails or runs past its scan bound is not current either: the answer errs toward
+// "may be behind".
+func (r *Raft) AppliedCommitted() bool {
+	commit := r.raft.CommitIndex()
+	if commit == 0 {
+		return false
+	}
+	target, err := lastCommandAtOrBelow(r.store, commit)
+	if err != nil {
+		return false
+	}
+	return r.appliedFloor() >= target
 }
 
 // AppendWithoutDryRun appends raw command bytes to the log exactly as a leader of another build
@@ -2464,9 +2554,24 @@ func (r *Raft) ReenterAsJoiner(id, addr string) error {
 // and the log file. It is safe to call twice.
 func (r *Raft) Close() error {
 	r.closeOnce.Do(func() {
+		// The library's shutdown waits for every call it has out, and it cannot abort one: a
+		// heartbeat to a peer that has stopped answering holds it for the transport's whole
+		// timeout. So the shutdown is signalled first, which starts nothing new, then every
+		// outbound connection is closed and every dial given up, and only then is the shutdown
+		// waited for. The stream layer itself closes after it: the library releases its
+		// handlers of accepted connections when its shutdown completes, and the layer's Close
+		// waits for them.
+		if r.stopHoldWarn != nil {
+			close(r.stopHoldWarn)
+			<-r.holdWarnDone
+		}
 		var shutdownErr error
 		if r.raft != nil {
-			shutdownErr = r.raft.Shutdown().Error()
+			shutdown := r.raft.Shutdown()
+			r.stream.endOutbound()
+			shutdownErr = shutdown.Error()
+			// The shutdown answered every barrier future, so a term barrier's goroutine ends.
+			r.termReads.wg.Wait()
 		}
 		r.closeErr = errors.Join(shutdownErr, r.stream.Close(), r.store.Close())
 	})

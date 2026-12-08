@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -19,9 +18,6 @@ import (
 // this node cannot check a password now (no users yet, the key not fetched, a witness).
 type clusterPasswordKey interface {
 	PasswordKey() (clusterpepper.Key, string, error)
-	// ClusterID is the id of the cluster whose state this node applies; a token of a cluster row
-	// names it (M2b review F-2).
-	ClusterID() [16]byte
 }
 
 // clusterKeySource holds the key source in an atomic pointer: set once the ring node opens.
@@ -56,33 +52,6 @@ func (am *AuthManager) passwordKey() (clusterpepper.Key, string, error) {
 		return clusterpepper.Key{}, "", errClusterKeyNotOpen
 	}
 	return held.source.PasswordKey()
-}
-
-// tokenClusterID is the cluster id a token of an account with incarnation createdSeq names: the
-// hex id of this node's cluster for a row of the cluster's table, "" for a users.json record.
-func (am *AuthManager) tokenClusterID(createdSeq int64) string {
-	if createdSeq == 0 {
-		return ""
-	}
-	held := am.clusterKey.Load()
-	if held == nil {
-		return ""
-	}
-	id := held.source.ClusterID()
-	return hex.EncodeToString(id[:])
-}
-
-// passwordLoginRefusal is the text a password AUTH is refused with before anything is checked, or
-// "": a cluster member without the cluster's key refuses with the case's text (spec 6.2), and
-// never runs Argon2 for it.
-func (am *AuthManager) passwordLoginRefusal() string {
-	if !am.clusterMember {
-		return ""
-	}
-	if _, _, err := am.passwordKey(); err != nil {
-		return err.Error()
-	}
-	return ""
 }
 
 // refuseInCluster is the guard of every path that would write the store directly.

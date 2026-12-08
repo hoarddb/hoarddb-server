@@ -65,7 +65,7 @@ func startLiveServer(t *testing.T) string {
 func liveClient(t *testing.T) *ringclient.Client {
 	t.Helper()
 	client, err := ringclient.Dial(liveContext(t), ringclient.Options{
-		Addr: startLiveServer(t), User: "root", Password: "live-test-password", Insecure: true,
+		Addr: startLiveServer(t), Login: ringclient.NewLogin("root", "live-test-password"), Insecure: true,
 	})
 	if err != nil {
 		t.Fatal(err)

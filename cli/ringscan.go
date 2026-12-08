@@ -86,7 +86,7 @@ func (e *fieldNameRefusal) Error() string {
 	return fmt.Sprintf("field %q cannot be declared on the ring: %s", e.Name, e.Reason)
 }
 
-// fileText is the refusal with the file named and the fix said (build plan 4.3).
+// fileText is the refusal with the file named and the fix said.
 func (e *fieldNameRefusal) fileText(file string) string {
 	return fmt.Sprintf("Field %q in %s cannot be declared on the ring: %s. Nothing was written. Rename that field in the file and run ingest again.", e.Name, file, e.Reason)
 }

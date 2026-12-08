@@ -10,7 +10,7 @@ import (
 // TestBtreeListingReturnsKeysAsWritten is BUG-0613: a string key put and read
 // back by GET was listed by BTREE_RANGE, BTREE_FIRST and BTREE_LAST as
 // "0x..." hex whenever it held a NUL byte or any other non-printable
-// character. The owner ruled (2026-10-18) that a listing returns the key
+// character. A listing returns the key
 // exactly as it was written.
 func TestBtreeListingReturnsKeysAsWritten(t *testing.T) {
 	s := newTestServer(t)

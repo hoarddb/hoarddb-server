@@ -88,10 +88,10 @@ func requireCount(t *testing.T, engine insertEngine, want int64) {
 }
 
 // TestPutRequestRefuseExistingRefusesInsideTheApply is the store half of the
-// insert that refuses an existing _id_ (document-placement build doc step 4,
-// BD-2, BD-3, BD-4): told RefuseExisting, a hash or btree bucket refuses a
-// held key with *DocumentExistsError from inside the apply, so nothing is
-// written and the count does not move; a live refusal is consumed (the mark
+// insert that refuses an existing _id_: told RefuseExisting, a hash or btree
+// bucket refuses a held key with *DocumentExistsError from inside the apply,
+// so nothing is written and the count does not move; a live refusal is
+// consumed (the mark
 // moves to its sequence) and a replayed one is left above the mark; a batch
 // reports every held position and writes none of its documents; and the
 // owner's verdict is followed instead of the copy's own check.

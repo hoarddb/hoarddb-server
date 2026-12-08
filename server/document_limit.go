@@ -12,7 +12,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The per-document size limit (GAP-36).
+// The per-document size limit.
 //
 // It follows the blob cap's placement rule (blob_limit.go): a client's write
 // is measured where it enters, before cluster routing and the log, and a
@@ -33,8 +33,8 @@ import (
 // size. It reaches the wire as INVALID_ARGUMENT, as ErrBlobTooLarge does.
 var ErrDocumentTooLarge = errors.New("document too large")
 
-// documentAdvice names the two ways out of a document that is too large (AGENTS.md
-// rule 3): a list that grows belongs in a nested store field, whose elements are
+// documentAdvice names the two ways out of a document that is too large: a
+// list that grows belongs in a nested store field, whose elements are
 // stored separately, and a large value belongs in a blob bucket or, for a file,
 // on the developer's own storage behind a pointer document.
 const documentAdvice = `A list that grows belongs in a nested store field; a large value belongs in a blob bucket, and a large file on your own storage behind a pointer document — see "Large file stores" in the docs.`

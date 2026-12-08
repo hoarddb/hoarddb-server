@@ -103,33 +103,25 @@ func (o Oracle) readDatabase(ctx context.Context, out io.Writer, database string
 	return nil
 }
 
-// buckets is every active bucket of database, from every member, sorted. A bucket listed by
-// two members is an overlap the fan-out rules out, so it is an error.
+// buckets is every active bucket of database, sorted. Any one member lists them all (a member
+// reads every owner's declarations), so the first is asked.
 func (o Oracle) buckets(ctx context.Context, database string) ([]string, error) {
-	seen := map[string]bool{}
 	var names []string
-	for index, member := range o.Members {
-		var cursor []byte
-		for {
-			page, err := member.ShowBuckets(ctx, database, ringclient.PageRequest{Limit: 500, Cursor: cursor})
-			if err != nil {
-				return nil, fmt.Errorf("listing the buckets of %q on member %d: %w", database, index, err)
-			}
-			for _, bucket := range page.Buckets {
-				if bucket.State == "dropping" {
-					continue
-				}
-				if seen[bucket.Name] {
-					return nil, fmt.Errorf("bucket %q of %q is listed by two members", bucket.Name, database)
-				}
-				seen[bucket.Name] = true
+	var cursor []byte
+	for {
+		page, err := o.Members[0].ShowBuckets(ctx, database, ringclient.PageRequest{Limit: 500, Cursor: cursor})
+		if err != nil {
+			return nil, fmt.Errorf("listing the buckets of %q: %w", database, err)
+		}
+		for _, bucket := range page.Buckets {
+			if bucket.State != "dropping" {
 				names = append(names, bucket.Name)
 			}
-			if !page.More {
-				break
-			}
-			cursor = page.Cursor
 		}
+		if !page.More {
+			break
+		}
+		cursor = page.Cursor
 	}
 	sort.Strings(names)
 	return names, nil

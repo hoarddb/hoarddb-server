@@ -12,6 +12,6 @@ Serving:          ok
 Voters:           1 of 1 members
 Key id:           SHA256:<KEY-ID>
 Cluster identity: SHA256:<KEY-ID>
-State version:    6-6
-Cluster version:  6
+State version:    7-7
+Cluster version:  7
 This node is the only member of its cluster. Add others with 'join <node>@<addr>' (for example 'join node2@node2:4433').

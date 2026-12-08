@@ -83,8 +83,8 @@ func TestARepeatedStartOfADroppingBucketFinishesIt(t *testing.T) {
 	if err != nil || again != first {
 		t.Fatalf("a repeat = %016x, %v, want %016x", again, err, first)
 	}
-	if rig.node.topology.Published(rig.dbID) != 2 {
-		t.Fatalf("published = %d: the repeat fenced the database again", rig.node.topology.Published(rig.dbID))
+	if rig.node.topology.Published(rig.dbID) != 3 {
+		t.Fatalf("published = %d, want 3: the drop's bump and one for the repeat, which commits the note again (BUG-1051)", rig.node.topology.Published(rig.dbID))
 	}
 	if err := rig.node.retire.Drain(context.Background()); err != nil {
 		t.Fatal(err)

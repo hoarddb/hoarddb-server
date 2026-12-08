@@ -395,6 +395,8 @@ func TestExpiryWriteIsRefusedWhenTheElementPathIsNotADatetime(t *testing.T) {
 		holds   string
 	}{
 		"a string": {mustMarshal(t, bson.D{{Key: expiryPath, Value: "tomorrow"}}), "a string"},
+		"embedded document": {mustMarshal(t, bson.D{{Key: expiryPath, Value: bson.D{{Key: "at", Value: int32(1)}}}}),
+			"an embedded document"},
 		"missing":  {mustMarshal(t, bson.D{{Key: "other", Value: int32(1)}}), "nothing"},
 		"not bson": {[]byte("plain text"), "bytes that are not a BSON document"},
 	} {
@@ -405,7 +407,7 @@ func TestExpiryWriteIsRefusedWhenTheElementPathIsNotADatetime(t *testing.T) {
 			t.Fatalf("%s: precondition = (%v, %v), want INVALID_ARGUMENT", name, code, err)
 		}
 		text, ok := rig.applier.Explain(code, testSlot, testDB, op)
-		want := `Element pushed to "Session.Log" has no datetime at "ts" (it holds ` + tc.holds + `). The store expires its elements at that path, so the push was refused and nothing was written. Add the field to the element, e.g. {"ts": new Date()}, or run 'describe bucket Session in shop' to see the store's declaration.`
+		want := `Element pushed to "Session.Log" has no datetime at "ts" (it holds ` + tc.holds + `). The store expires its elements at that path, so the push was refused and nothing was written. Add the field to the element, e.g. {"ts": {"$date": "2026-01-01T00:00:00Z"}}, or run 'describe bucket Session in shop' to see the store's declaration.`
 		if !ok || text != want {
 			t.Fatalf("%s: explanation\n%q\nis not the verbatim W-E1 text\n%q", name, text, want)
 		}
@@ -1180,5 +1182,18 @@ func TestTheWriterHandsThePreconditionTheAdmittedExpiry(t *testing.T) {
 	var refusal *cluster.Error
 	if !errors.As(err, &refusal) || refusal.Code != cluster.CodeNotFound {
 		t.Fatalf("an update of an expired document: %v, want NOT_FOUND from the admitted expiry", err)
+	}
+}
+
+// TestExpiryElementExampleNamesTheSameKeysAsThePath: the advice in the push refusal is a
+// document the CLI parses, and a dotted path is nested, not a single key with a dot (BUG-1017).
+func TestExpiryElementExampleNamesTheSameKeysAsThePath(t *testing.T) {
+	for path, want := range map[string]string{
+		"ts":      `{"ts": {"$date": "2026-01-01T00:00:00Z"}}`,
+		"meta.at": `{"meta": {"at": {"$date": "2026-01-01T00:00:00Z"}}}`,
+	} {
+		if got := expiryElementExample(path); got != want {
+			t.Errorf("expiryElementExample(%q) = %s, want %s", path, got, want)
+		}
 	}
 }

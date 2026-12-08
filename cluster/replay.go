@@ -147,7 +147,7 @@ func (e *ReplayRecordError) Unwrap() error { return e.Err }
 // entry's, or its flags carry a bit this build does not know) is R2 (storage-format spec
 // §1.6): each names the sequence, because the open turns it into the node's refusal and
 // nothing else explains it to the operator. Neither names another build: none was released
-// (owner ruling 2026-11-21), and the fix is the advice the node adds. R2 does not call the log
+// and the fix is the advice the node adds. R2 does not call the log
 // damaged: the record was decoded after the log's checksum passed, so it was written that way.
 func replayRecordRefusal(seq uint64, slot uint16, pos Position, err error) error {
 	var version *storage.WALRecordVersionError

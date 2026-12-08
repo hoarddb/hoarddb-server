@@ -15,7 +15,7 @@ import (
 // The third security pass's proofs of concept of 2026-11-24, kept under their names with the
 // fixed behaviour as the assertions.
 
-// TestSec3RemovedMemberPrefixPushOpensTheRaftChannel: [S2-1, owner ruling 2026-11-24 fail closed: a
+// TestSec3RemovedMemberPrefixPushOpensTheRaftChannel: [fail closed: a
 // member the cluster removed still holds a genuine ledger prefix that names it, and pushes it first
 // to a fresh joiner started with the right --cluster-identity. Nothing conflicts, so the joiner
 // believes it and its Raft channel takes the removed member, which then replicates the state it last

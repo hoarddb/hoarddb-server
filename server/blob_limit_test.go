@@ -15,7 +15,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// GAP-35: a blob has an explicit size cap, enforced where a client's write
+// A blob has an explicit size cap, enforced where a client's write
 // enters the node and nowhere a replica or a replay applies it.
 
 const blobLimitPointerAdvice = `For larger files, keep the file on your own storage and store a pointer document — see "Large file stores" in the docs.`
@@ -200,40 +200,6 @@ func TestBlobSizeRefusalTextIsTheDocumentedShape(t *testing.T) {
 	want := `Blob "videos/intro.mp4" is 5.0 GiB; this server's limit is 16 MiB (storage.max_blob_bytes, maximum 31.9 MiB). ` + blobLimitPointerAdvice
 	if got != want {
 		t.Errorf("refusal text:\n got: %s\nwant: %s", got, want)
-	}
-}
-
-// The ceiling reserves config.BlobFrameReserve for the envelope and the
-// replication wrapper. This measures the wrapper against the constant the
-// door uses for it.
-func TestBlobReplicationOverheadFitsItsReserve(t *testing.T) {
-	const (
-		payloadBytes = 1 << 20
-		keyBytes     = 200
-		bucketBytes  = 64
-	)
-	key, bucket := strings.Repeat("k", keyBytes), strings.Repeat("b", bucketBytes)
-	push := ReplPushRequest{
-		Token:    strings.Repeat("t", 256),
-		FromNode: strings.Repeat("n", 256),
-		Entries: []ReplEntry{{
-			Seq: 1<<63 - 1, Op: int32(transport.OpBlobWrite), Bucket: bucket,
-			Key: []byte(key), Payload: make([]byte, payloadBytes), OwnerOutcome: 1,
-		}},
-		WriteConcern: 3, ReturnResponse: true, Epoch: 1<<63 - 1,
-		// A stream push names the sender's incarnation instead of asking for
-		// responses; both are counted, so the bound covers either.
-		Stream: &ReplStream{Incarnation: make([]byte, 16)},
-	}
-	body := 1 + transport.RequestIDLen + len(mustMarshalBSON(t, push))
-	fixed := body - payloadBytes - keyBytes - bucketBytes
-	if fixed > blobReplicationFixedBytes {
-		t.Errorf("the replication wrapper adds %d bytes beyond payload, key and bucket name; blobReplicationFixedBytes is %d",
-			fixed, blobReplicationFixedBytes)
-	}
-	if config.BlobFrameReserve < blobReplicationFixedBytes+2*(16<<10) {
-		t.Errorf("BlobFrameReserve %d leaves no room for a 16 KiB key sent twice beside %d bytes of fixed overhead",
-			config.BlobFrameReserve, blobReplicationFixedBytes)
 	}
 }
 

@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // The words of a bucket's declaration and of its state that the enumeration acts on.
@@ -46,7 +46,7 @@ const (
 const ringDumpBucketDroppedBeforeReadFormat = "Bucket %s was dropped before the dump could read it, so it is not in this file.\n"
 
 // ringDumpBucketNotFoundFormat is the refusal of --bucket for a bucket the ring does not
-// hold. It names the statement that lists what exists (AGENTS.md rule 3).
+// hold. It names the statement that lists what exists.
 const ringDumpBucketNotFoundFormat = `Bucket %q not found in database %q. Run 'show buckets in %s' to list what exists.`
 
 // errBucketLeftDuringTheDump ends one bucket's reading when the ring says the bucket is
@@ -69,17 +69,17 @@ var errBucketLeftDuringTheDump = errors.New("the bucket was dropped while the du
 // developer cannot act on an id. Two conditions are the same event (a node that lost the
 // declaration, and an owner that refuses a dropping bucket), so both are a warning.
 func bucketLeftDuringTheDump(err error, forDocumentPage bool) bool {
-	var refusal *ringclient.Error
-	if !errors.As(err, &refusal) {
+	refusal, isRefusal := ringRefusalOf(err)
+	if !isRefusal {
 		return false
 	}
-	if refusal.Code == cluster.CodeBucketDropping {
+	if refusal.Code == ringwire.CodeBucketDropping {
 		return true
 	}
 	if strings.Contains(refusal.Message, "is being dropped or was dropped") {
 		return true
 	}
-	return forDocumentPage && refusal.Code == cluster.CodeNotFound
+	return forDocumentPage && refusal.Code == ringwire.CodeNotFound
 }
 
 // ringDumpNoBucketsFormat is the refusal of a run that wrote no bucket at all: a file with
@@ -103,7 +103,7 @@ func (r *ringDumpRun) enumerate() error {
 	}
 	var cursor []byte
 	for {
-		page, err := r.source.ShowDatabases(r.ctx, ringclient.PageRequest{Cursor: cursor})
+		page, err := r.source.ShowDatabases(r.ctx, ring.PageRequest{Cursor: cursor})
 		if err != nil {
 			return fmt.Errorf("listing the databases this session may see: %w", err)
 		}
@@ -126,7 +126,7 @@ func (r *ringDumpRun) enumerate() error {
 // come from DescribeDatabase; its bucket list is ignored, because the buckets are paged
 // by ShowBuckets, where a dropping one can be told apart.
 func (r *ringDumpRun) dumpDatabase(name string) error {
-	description, err := r.source.DescribeDatabase(r.ctx, name, ringclient.PageRequest{Limit: 1})
+	description, err := r.source.DescribeDatabase(r.ctx, name, ring.PageRequest{Limit: 1})
 	if err != nil {
 		return fmt.Errorf("describing database %q: %w", name, err)
 	}
@@ -146,7 +146,7 @@ func (r *ringDumpRun) dumpBuckets(database string) error {
 	}
 	var cursor []byte
 	for {
-		page, err := r.source.ShowBuckets(r.ctx, database, ringclient.PageRequest{Cursor: cursor})
+		page, err := r.source.ShowBuckets(r.ctx, database, ring.PageRequest{Cursor: cursor})
 		if err != nil {
 			return fmt.Errorf("listing the buckets of database %q: %w", database, err)
 		}
@@ -173,8 +173,7 @@ func (r *ringDumpRun) dumpBuckets(database string) error {
 func (r *ringDumpRun) dumpBucket(database, name string, named bool) error {
 	declaration, err := r.source.DescribeBucket(r.ctx, database, name)
 	if err != nil {
-		var refusal *ringclient.Error
-		if named && errors.As(err, &refusal) && refusal.Code == cluster.CodeNotFound {
+		if code, isRefusal := ringRefusalCodeOf(err); named && isRefusal && code == ringwire.CodeNotFound {
 			return &RingError{Exit: ExitRefused,
 				Message: fmt.Sprintf(ringDumpBucketNotFoundFormat, name, database, database), Err: err}
 		}
@@ -268,7 +267,7 @@ func (r *ringDumpRun) warnBucketDroppedBeforeRead(database, name string) {
 // its queue field, the bucket's own expire_field and its aggregates. unsupported stays
 // empty: a format 2 dump leaves nothing of a field out (spec 4.5), and a blob field holds no
 // payload on the ring.
-func dumpBucketRecord(declaration ringclient.BucketInfo) *dumpBucket {
+func dumpBucketRecord(declaration ring.BucketInfo) *dumpBucket {
 	expirePaths := make(map[string]string, len(declaration.ExpireStores))
 	for _, store := range declaration.ExpireStores {
 		expirePaths[store.Field] = store.Path
@@ -309,7 +308,7 @@ func dumpBucketRecord(declaration ringclient.BucketInfo) *dumpBucket {
 // in the dump's scope adds its target to linkTargets, a set of distinct targets: no place string
 // is kept, because the places are read back from the file at the end (resolveLinks), and a
 // million buckets that link to one shared bucket cost one entry.
-func (r *ringDumpRun) noteLinks(database, bucket string, declaration ringclient.BucketInfo) {
+func (r *ringDumpRun) noteLinks(database, bucket string, declaration ring.BucketInfo) {
 	own := linkBucketKey{db: database, name: bucket}
 	for _, field := range declaration.Fields {
 		switch field.Of {
@@ -362,8 +361,8 @@ func (r *ringDumpRun) resolveLinks() error {
 	states := make(map[linkBucketKey]linkTargetState, len(r.linkTargets))
 	for target := range r.linkTargets {
 		declaration, err := r.source.DescribeBucket(r.ctx, target.db, target.name)
-		var refusal *ringclient.Error
-		hidden := err != nil && errors.As(err, &refusal) && (refusal.Code == cluster.CodeNotFound || refusal.Code == cluster.CodePermissionDenied)
+		code, isRefusal := ringRefusalCodeOf(err)
+		hidden := err != nil && isRefusal && (code == ringwire.CodeNotFound || code == ringwire.CodePermissionDenied)
 		if err != nil && !hidden {
 			return fmt.Errorf("checking that bucket %s.%s, which a field links to, still exists: %w", target.db, target.name, err)
 		}

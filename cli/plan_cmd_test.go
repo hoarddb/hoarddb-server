@@ -173,6 +173,20 @@ func TestPlanHelpIsNotARefusal(t *testing.T) {
 	}
 }
 
+// TestPlanMaxBucketsHelpNamesItsThreeLimits: the flag caps the files of one
+// directory, the tables of a schema and the buckets --from reads, and its help
+// must say all three or a reader of -h cannot discover the --from limit.
+func TestPlanMaxBucketsHelpNamesItsThreeLimits(t *testing.T) {
+	var options planOptions
+	var sample string
+	usage := planFlagSet(&options, &sample).Lookup("max-buckets").Usage
+	for _, want := range []string{"director", "schema", "--from"} {
+		if !strings.Contains(usage, want) {
+			t.Errorf("the --max-buckets help does not name %q: %s", want, usage)
+		}
+	}
+}
+
 // TestHoarddbHelpListsPlan (M3): the top-level -h names the verb with an example.
 func TestHoarddbHelpListsPlan(t *testing.T) {
 	var out bytes.Buffer

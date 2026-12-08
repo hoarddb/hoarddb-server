@@ -384,8 +384,8 @@ func (NoPeers) QueryPositions(_ context.Context, peer string, _ uint64, _ []uint
 	return nil, fmt.Errorf("asking %s for positions: %w", peer, ErrNoPeers)
 }
 
-// CatchUp implements HandoffCatchUp.
-func (NoPeers) CatchUp(_ context.Context, slot uint16, db uint64, _ cluster.Position, _ uint64) error {
+// CatchUpKnowing implements HandoffCatchUp.
+func (NoPeers) CatchUpKnowing(_ context.Context, slot uint16, db uint64, _ PairPositions) error {
 	return fmt.Errorf("catching up slot %d of database %d: %w", slot, db, ErrNoPeers)
 }
 

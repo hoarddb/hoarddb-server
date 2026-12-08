@@ -50,7 +50,7 @@ type joinerGap struct {
 // activationGap counts the pairs id will hold at its activation and how many of them have no
 // committed SEEDED bit for id. It reads only state: no record, no round trip to the joiner.
 //
-// Cost (rule 11): the placement lookup is made once per slot and distinct replication factor,
+// Cost: the placement lookup is made once per slot and distinct replication factor,
 // not once per database, then one bit test per held pair; nothing per bucket and nothing kept.
 func activationGap(state cluster.ClusterState, id string) joinerGap {
 	table := reconcilePlacingTable(state, id)

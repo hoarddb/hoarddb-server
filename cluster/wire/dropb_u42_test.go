@@ -377,9 +377,10 @@ func (s *u42CountingSweeper) SweepBucket(ctx context.Context, slot uint16, db, b
 	return s.inner.SweepBucket(ctx, slot, db, bucket)
 }
 
-// TestARetryOfADropSkipsItsBump: a drop that died after its bump commits no second bump when it
-// is run again, however many times.
-func TestARetryOfADropSkipsItsBump(t *testing.T) {
+// TestARetryOfADropCommitsItsNoteOnce: a drop that died after its bump cannot tell, when it is
+// run again, its own bump from another bucket's that published the marker without the note
+// (BUG-1051). The retry commits the note once more, and only once however often it reads again.
+func TestARetryOfADropCommitsItsNoteOnce(t *testing.T) {
 	rig := newU42Rig(t)
 	rig.crashAt(u42Bump, 1)
 	if err := rig.run(); !errors.Is(err, errU42Crash) {
@@ -389,11 +390,11 @@ func TestARetryOfADropSkipsItsBump(t *testing.T) {
 	rig.install()
 	rig.crashAt(u42Marker, 1) // the marker step is skipped on a retry; this seam must not fire
 	rig.mustRun()
-	if got := rig.bumper.calls.Load(); got != 0 {
-		t.Fatalf("the retry committed %d bumps, want none", got)
+	if got := rig.bumper.calls.Load(); got != 1 {
+		t.Fatalf("the retry committed %d bumps, want one", got)
 	}
-	if got := rig.node.topology.Published(rig.dbID); got != published {
-		t.Fatalf("schema_version %d, want %d: the retry fenced the database again", got, published)
+	if got := rig.node.topology.Published(rig.dbID); got != published+1 {
+		t.Fatalf("schema_version %d, want %d: the retry commits its note in one bump", got, published+1)
 	}
 }
 

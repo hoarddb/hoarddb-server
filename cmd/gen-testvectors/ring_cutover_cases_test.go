@@ -29,7 +29,7 @@ func ringRowReply(t *testing.T, name string) wire.RingAdminReply {
 	return wire.RingAdminReply{}
 }
 
-// TestDescribeNodeRowsCarryTheKeyMembers: the driver's describe_node codec (cut-over gap A3) is held to a row
+// TestDescribeNodeRowsCarryTheKeyMembers: the driver's describe_node codec is held to a row
 // with all three members after refused_peers and cluster_version and a host, and to the v1.1.1 shape, which
 // carries password_key alone. The older frozen row stays as it was.
 func TestDescribeNodeRowsCarryTheKeyMembers(t *testing.T) {
@@ -58,7 +58,7 @@ func TestDescribeNodeRowsCarryTheKeyMembers(t *testing.T) {
 }
 
 // TestDescribeDatabaseStillCopyingRow: a database copying with none of its copies ready is the optional
-// pair's edge: copies_total without copies_ready (cut-over gap A2).
+// pair's edge: copies_total without copies_ready.
 func TestDescribeDatabaseStillCopyingRow(t *testing.T) {
 	reply := ringRowReply(t, "ring admin: describe a database that is still copying")
 	if reply.Cmd != wire.AdminDescribeDatabase || reply.CopiesTotal < 1 || reply.CopiesReady != 0 {

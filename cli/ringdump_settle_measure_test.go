@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // TestMeasureTheSettleCost is the measurement of build step B2, not a gate: it runs only when
@@ -37,21 +37,21 @@ func TestMeasureTheSettleCost(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Minute)
 	defer cancel()
 	var login []string
-	var clients []*ringclient.Client
+	var clients []*ring.Client
 	copies := int32(1)
 	if layout == "three" {
 		nodes := startDumpCluster(t, dumpClusterOptions{advertise: true})
-		clients = roundTripClients(t, nodes)
+		clients = roundTripDriverClients(t, nodes)
 		login, copies = dumpClusterLogin(nodes[1].driver), 3
 	} else {
-		addr, client := newRingTestHost(t)
-		clients, login = []*ringclient.Client{client}, ringIngestLogin(addr)
+		addr, client := newRingDriverHost(t)
+		clients, login = []*ring.Client{client}, ringIngestLogin(addr)
 	}
 	if _, err := clients[0].CreateDatabase(ctx, "m", copies); err != nil {
 		t.Fatal(err)
 	}
 	if err := retrySeedWrite(func() error {
-		_, err := clients[0].CreateBucket(ctx, "m", "Q", []ringclient.FieldDecl{{Name: "Name", Type: "string"}, {Name: "A", Type: "fifoStore"}, {Name: "B", Type: "lifoStore"}})
+		_, err := clients[0].CreateBucket(ctx, "m", "Q", []ring.FieldDecl{{Name: "Name", Type: "string"}, {Name: "A", Type: "fifoStore"}, {Name: "B", Type: "lifoStore"}})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestMeasureTheSettleCost(t *testing.T) {
 			defer group.Done()
 			for index := worker; index < entities; index += 8 {
 				id := fmt.Sprintf("e%07d", index)
-				if err := retrySeedWrite(func() error { _, err := bucket.Upsert(ctx, id, ringclient.Doc{"Name": id}); return err }); err != nil {
+				if err := retrySeedWrite(func() error { _, err := bucket.Upsert(ctx, id, ring.Doc{"Name": id}); return err }); err != nil {
 					failures <- fmt.Errorf("seeding %s: %w", id, err)
 					return
 				}

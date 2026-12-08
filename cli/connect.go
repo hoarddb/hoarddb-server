@@ -15,7 +15,7 @@ import (
 // ConnectSpec is everything that decides which server the CLI reaches and as
 // whom. The REPL, dump, restore and ingest each fill one and call
 // connectSession, so the address precedence, the credential precedence and the
-// error types are written once (GAP-24 Part 8a).
+// error types are written once.
 type ConnectSpec struct {
 	// Address is the flag's value. It yields to the configuration file's TCP
 	// listen address unless ExplicitAddress is set.
@@ -23,10 +23,10 @@ type ConnectSpec struct {
 	ExplicitAddress bool
 	// Config is the path of a YAML configuration file, or empty.
 	Config string
-	// AuthToken is a bearer credential. User and Password fall back to the
-	// configuration file, then to the environment inside NewCLI.
-	AuthToken, User, Password string
-	Insecure                  bool
+	// User and Password fall back to the configuration file, then to the
+	// environment inside NewCLI.
+	User, Password string
+	Insecure       bool
 	// Fingerprints are pinned server fingerprints. The ring dial (ringdial.go) pins the
 	// one the user gave; the resolver here only builds the credentials and address.
 	Fingerprints []string
@@ -45,9 +45,10 @@ type ConnectSpec struct {
 // resolveConnection turns a spec into the options NewCLI takes. It is the one
 // place that loads the configuration file and applies the precedence rules.
 func resolveConnection(spec ConnectSpec) ([]CLIOption, error) {
-	// The refusal of the old replicated mode belongs to a server start; a client reads the same
-	// environment and must still connect.
-	cfg, err := config.LoadAllowingOldReplicatedMode(spec.Config)
+	// The refusals of the removed settings are the server's own (config.Load), so a client
+	// reading the same environment is told the setting and the fix here, instead of connecting
+	// to a server that refuses to start.
+	cfg, err := config.Load(spec.Config)
 	if err != nil {
 		return nil, usagef("failed to load config: %v", err)
 	}
@@ -66,9 +67,6 @@ func resolveConnection(spec ConnectSpec) ([]CLIOption, error) {
 	}
 	if spec.Stdin != nil {
 		options = append(options, WithInput(spec.Stdin))
-	}
-	if spec.AuthToken != "" {
-		options = append(options, WithToken(spec.AuthToken))
 	}
 	// The server refuses every non-auth opcode until AUTH succeeds, so without a
 	// user and password the CLI could connect but not run a command. Flags win
@@ -107,7 +105,7 @@ func connectSession(spec ConnectSpec) (*CLI, error) {
 func (c *CLI) dialAndAuthenticate() error {
 	// Before any dial: a session with nothing to authenticate with cannot do
 	// anything, and a trust question asked first is a question for nothing.
-	if c.bearerToken == "" && c.token == "" && c.username == "" {
+	if c.username == "" {
 		return errNoCredentials()
 	}
 	tlsConfig, err := c.buildTLSConfig()
@@ -148,8 +146,8 @@ func (c *CLI) classifyAuthenticateFailure(err error) error {
 	return &ConnectError{Phase: "dial", Address: c.addr, Err: err}
 }
 
-// errNoCredentials is the usage error for a session with no user, password or
-// token anywhere.
+// errNoCredentials is the usage error for a session with no user or password
+// anywhere.
 func errNoCredentials() error {
 	return usagef(`no credentials
        pass -user <name> -password <password>, or set the environment:

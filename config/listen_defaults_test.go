@@ -2,8 +2,6 @@ package config
 
 import (
 	"net"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -19,7 +17,7 @@ func hostOf(t *testing.T, address string) string {
 	return host
 }
 
-// TestDefaultListenAddressesAreLoopback is SEC-1 (owner ruling 32). A binary
+// TestDefaultListenAddressesAreLoopback is SEC-1. A binary
 // started with no arguments listens on this machine only; the Dockerfile opts
 // the container into every interface.
 func TestDefaultListenAddressesAreLoopback(t *testing.T) {
@@ -46,8 +44,15 @@ func clusterConfig(t *testing.T, listen string, seeds ...string) *Config {
 	cfg := DefaultConfig()
 	cfg.Storage.DataDir = t.TempDir()
 	cfg.Server.Listen = listen
+	// A cluster's seed list is the ring's: cluster mode is what makes it a cluster, and a seed
+	// list without it is the removed replicated mode.
+	cfg.Cluster.Enabled = true
 	cfg.HashRing.SeedNodes = seeds
-	cfg.HashRing.SeedFingerprints = []string{"SHA256:" + strings.Repeat("ab", 32)}
+	if ListensOnWildcard(listen) {
+		// The ring refuses a wildcard peer listener that no advertise address answers for; these
+		// cases are about the listen address and the seeds.
+		cfg.Cluster.Advertise = "192.0.2.1:4433"
+	}
 	return cfg
 }
 
@@ -137,86 +142,4 @@ func TestListensOnLoopbackOnly(t *testing.T) {
 			t.Errorf("ListensOnLoopbackOnly(%q) = %v, want %v", address, got, want)
 		}
 	}
-}
-
-// TestListenThatCannotMatchItsSeedEntryIsRefused is BUG-0319. A wildcard
-// listen address is advertised as 127.0.0.1, so with seeds on other machines
-// the node can only find its own entry by an explicit HOARDDB_NODE_ID listed
-// as id@address; otherwise the ring gains this node a second time on
-// loopback. A real listen address with a loopback seed on its own port makes
-// the same phantom from the other side.
-func TestListenThatCannotMatchItsSeedEntryIsRefused(t *testing.T) {
-	tests := []struct {
-		name      string
-		listen    string
-		nodeID    string
-		seeds     []string
-		wantInErr []string
-	}{
-		{"wildcard with plain remote seeds", "0.0.0.0:4433", "",
-			[]string{"192.0.2.1:4433", "192.0.2.2:4433"},
-			[]string{"0.0.0.0:4433", "HOARDDB_NODE_ID", "<node-id>@<address>", "HOARDDB_LISTEN"}},
-		{"wildcard with a node id the seeds do not list", "0.0.0.0:4433", "n1",
-			[]string{"192.0.2.1:4433", "192.0.2.2:4433"},
-			[]string{"0.0.0.0:4433", "HOARDDB_NODE_ID", "n1@<address>", "HOARDDB_LISTEN"}},
-		{"real address with a loopback self-seed", "192.0.2.1:4433", "",
-			[]string{"127.0.0.1:4433", "192.0.2.2:4433"},
-			[]string{"127.0.0.1:4433", "192.0.2.1:4433", "HOARDDB_SEED_NODES"}},
-		{"real address with a localhost self-seed and no remote seed", "192.0.2.1:4433", "",
-			[]string{"localhost:4433", "127.0.0.1:5433"},
-			[]string{"localhost:4433", "192.0.2.1:4433", "HOARDDB_SEED_NODES"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := clusterConfig(t, tt.listen, tt.seeds...)
-			cfg.Server.NodeID = tt.nodeID
-			err := cfg.Validate()
-			if err == nil {
-				t.Fatalf("Validate accepted listen %s with seeds %v, which puts this node in the ring twice", tt.listen, tt.seeds)
-			}
-			for _, want := range tt.wantInErr {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("error does not name %q: %v", want, err)
-				}
-			}
-		})
-	}
-}
-
-// TestWildcardSeedRulesKeepTheAddNodePath is BUG-0319's rework. Only the seed
-// lists that give a node a second entry are refused. A wildcard node with an
-// explicit id that the seeds do not list yet is the documented add-node first
-// start ('join <id>@<address>' follows on a member), and a node with a saved
-// member set restarts from that set whatever its seeds say.
-func TestWildcardSeedRulesKeepTheAddNodePath(t *testing.T) {
-	t.Run("add-node first start: explicit id not listed, id@address seeds", func(t *testing.T) {
-		cfg := clusterConfig(t, "0.0.0.0:4433", "n1@192.0.2.1:4433", "n2@192.0.2.2:4433", "n3@192.0.2.3:4433")
-		cfg.Server.NodeID = "n4"
-		if err := cfg.Validate(); err != nil {
-			t.Fatalf("Validate refused the add-node first start: %v", err)
-		}
-	})
-	t.Run("hostname default id with id@address seeds is refused", func(t *testing.T) {
-		cfg := clusterConfig(t, "0.0.0.0:4433", "n1@192.0.2.1:4433", "n2@192.0.2.2:4433")
-		cfg.Server.NodeID = "host-a"
-		cfg.Server.NodeIDDefaulted = true
-		err := cfg.Validate()
-		if err == nil {
-			t.Fatal("Validate accepted a wildcard node with the hostname default id and seeds on other machines")
-		}
-		for _, want := range []string{"HOARDDB_NODE_ID is not set", "<node-id>@<address>", "HOARDDB_LISTEN"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("error does not name %q: %v", want, err)
-			}
-		}
-	})
-	t.Run("restart with a saved member set is left to that set", func(t *testing.T) {
-		cfg := clusterConfig(t, "0.0.0.0:4433", "192.0.2.1:4433", "192.0.2.2:4433")
-		if err := os.WriteFile(filepath.Join(cfg.Storage.DataDir, "membership.json"), []byte("{}"), 0600); err != nil {
-			t.Fatalf("write saved member set: %v", err)
-		}
-		if err := cfg.Validate(); err != nil {
-			t.Fatalf("Validate refused a restart that has a saved member set: %v", err)
-		}
-	})
 }

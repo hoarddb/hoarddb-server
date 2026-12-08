@@ -8,7 +8,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// GAP-35: a blob has an explicit size cap. It is 16 MiB by default, an
+// A blob has an explicit size cap. It is 16 MiB by default, an
 // operator may raise it, and the ceiling is what one frame can carry.
 
 func TestBlobCapDefaultsTo16MiB(t *testing.T) {
@@ -59,8 +59,8 @@ func TestLoadRefusesBlobCapOutsideItsRange(t *testing.T) {
 	}
 }
 
-// assertBlobCapRefusal checks Rule 3: the error names the key, the allowed
-// range and the fix.
+// assertBlobCapRefusal checks the refusal names the key, the allowed range
+// and the fix.
 func assertBlobCapRefusal(t *testing.T, err error) {
 	t.Helper()
 	if err == nil {

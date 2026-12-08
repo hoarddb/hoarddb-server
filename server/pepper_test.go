@@ -7,9 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"golang.org/x/crypto/argon2"
+	"github.com/hoarddb/hoarddb-server/authscram"
 )
 
 // pepperManager builds an AuthManager over a real keyring with an explicit
@@ -18,15 +17,12 @@ func pepperManager(t *testing.T, keyring *Keyring, deploymentID string) *AuthMan
 	t.Helper()
 	if keyring == nil {
 		var err error
-		keyring, err = BuildKeyring(t.TempDir(), "", deploymentID, time.Hour, discardLogger())
+		keyring, err = BuildKeyring(t.TempDir(), discardLogger())
 		if err != nil {
 			t.Fatalf("BuildKeyring: %v", err)
 		}
 	}
-	return NewAuthManager(AuthTokenOptions{
-		TTL:          15 * time.Minute,
-		MaxLifetime:  12 * time.Hour,
-		Skew:         time.Minute,
+	return NewAuthManager(AuthOptions{
 		Keyring:      keyring,
 		DeploymentID: deploymentID,
 	}, discardLogger())
@@ -50,11 +46,18 @@ func TestUserRecordRoundTripsPeppered(t *testing.T) {
 		t.Fatalf("decode salt: %v", err)
 	}
 	params := record.Credentials.Params
-	clientHash := argon2.IDKey([]byte(password), salt,
-		params.Iterations, params.Memory, params.Parallelism, uint32(params.HashLen))
-	clientB64 := base64.StdEncoding.EncodeToString(clientHash)
-	if record.Credentials.Hash == clientB64 {
-		t.Fatal("stored hash equals the client's Argon2 hash; the pepper was not applied")
+	keys, err := authscram.Derive([]byte(password), salt, scramParams(params))
+	if err != nil {
+		t.Fatal(err)
+	}
+	salted, err := authscram.SaltedPassword([]byte(password), salt, scramParams(params))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unmasked := []string{base64.StdEncoding.EncodeToString(keys.StoredKey[:]), base64.StdEncoding.EncodeToString(keys.ServerKey[:]),
+		base64.StdEncoding.EncodeToString(salted[:])}
+	if record.Credentials.StoredKey == unmasked[0] || record.Credentials.ServerKey == unmasked[1] {
+		t.Fatal("a stored key equals the key the password derives; the mask was not applied")
 	}
 
 	// The exact bytes the client would send must not appear in the file.
@@ -74,8 +77,10 @@ func TestUserRecordRoundTripsPeppered(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile: %v", err)
 	}
-	if strings.Contains(string(data), clientB64) {
-		t.Fatal("users.json contains the unpeppered client hash")
+	for _, secret := range unmasked {
+		if strings.Contains(string(data), secret) {
+			t.Fatal("users.json contains an unmasked key or SaltedPassword")
+		}
 	}
 	if strings.Contains(string(data), password) {
 		t.Fatal("users.json contains the plaintext password")
@@ -91,7 +96,7 @@ func TestUserRecordRoundTripsPeppered(t *testing.T) {
 // in front of a manager with a different pepper (same key, different
 // deployment id) and requires the verification to fail.
 func TestPepperVerifiesOnlyUnderItsOwnKid(t *testing.T) {
-	keyring, err := BuildKeyring(t.TempDir(), "", "", time.Hour, discardLogger())
+	keyring, err := BuildKeyring(t.TempDir(), discardLogger())
 	if err != nil {
 		t.Fatalf("BuildKeyring: %v", err)
 	}
@@ -143,16 +148,11 @@ func TestPepperMissingKidNamesTheFix(t *testing.T) {
 	}
 }
 
-// TestKeyringPreviousKidWindowKeepsCredentials extends the keyring window test
-// to a stored credential: after a rotation the record still verifies under the
-// previous kid, and once the window closes the referenced key survives pruning.
-func TestKeyringPreviousKidWindowKeepsCredentials(t *testing.T) {
-	key1 := newSigningKey([]byte("first-key-material-32-bytes!!!!"))
-	ring := &Keyring{
-		entries:  []keyEntry{{Key: key1, AddedAt: time.Now()}},
-		window:   time.Hour,
-		keyInUse: func(string) int { return 0 },
-	}
+// TestKeyringKeepsAKeyAStoredCredentialNames: after a rotation the record still verifies under
+// the previous kid, because the keyring never drops a key a stored credential names.
+func TestKeyringKeepsAKeyAStoredCredentialNames(t *testing.T) {
+	key1 := newPepperKey([]byte("first-key-material-32-bytes!!!!"))
+	ring := &Keyring{entries: []PepperKey{key1}}
 	writer := pepperManager(t, ring, "")
 	if err := writer.SeedRootUser("alice", "correct-horse-battery"); err != nil {
 		t.Fatalf("SeedRootUser: %v", err)
@@ -165,21 +165,13 @@ func TestKeyringPreviousKidWindowKeepsCredentials(t *testing.T) {
 		t.Fatalf("record kid = %s, want %s", record.Credentials.PepperKID, key1.ID)
 	}
 
-	// Rotate: a new current key, the old one still inside its window.
-	key2 := newSigningKey([]byte("second-key-material-32-bytes!!!"))
-	ring.add(key2, time.Now())
-	if _, ok := ring.KeyByID(key1.ID); !ok {
-		t.Fatal("previous kid must validate inside the window")
-	}
-
-	// Close the window. The record still names key1, so pruning must keep it.
-	ring.mu.Lock()
-	ring.window = 0
-	ring.mu.Unlock()
+	// Rotate: a new current key. The record still names key1, so pruning must keep it.
+	key2 := newPepperKey([]byte("second-key-material-32-bytes!!!"))
+	ring.add(key2)
 	if ok, err := writer.VerifyUser("alice", "correct-horse-battery"); err != nil || !ok {
 		t.Fatalf("VerifyUser after rotation = %v, %v, want true, nil", ok, err)
 	}
 	if _, ok := ring.KeyByID(key1.ID); !ok {
-		t.Fatal("a kid a stored credential names must survive the window closing")
+		t.Fatal("a kid a stored credential names must survive a rotation")
 	}
 }

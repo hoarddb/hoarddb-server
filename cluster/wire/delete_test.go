@@ -231,7 +231,7 @@ func TestDeleteThenReinsertDuringSeedKeepsTheStoreState(t *testing.T) {
 	u35Delete(t, owner, doc, cluster.Position{Epoch: 1, Seq: 2})
 
 	// The seed copies the owner's state as of position 1:2, tombstone and
-	// elements included (conv §11 rule 4); the re-insert then arrives as a
+	// elements included; the re-insert then arrives as a
 	// positioned record on top of it.
 	seeded := kvfault.New()
 	for key, stored := range u35Dump(t, owner) {

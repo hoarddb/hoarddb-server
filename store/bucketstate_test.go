@@ -15,8 +15,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage/kvfault"
 )
 
-// TestGateSkipsReplayAtOrBelowAppliedSeq is spec §4.4 rule 2 on the replay
-// path: an entry at or below the bucket's applied_seq is skipped, and
+// TestGateSkipsReplayAtOrBelowAppliedSeq is the skip rule of spec §4.4 on the
+// replay path: an entry at or below the bucket's applied_seq is skipped, and
 // skipping is not an error.
 func TestGateSkipsReplayAtOrBelowAppliedSeq(t *testing.T) {
 	st := BucketState{AppliedSeq: 10}
@@ -34,9 +34,9 @@ func TestGateSkipsReplayAtOrBelowAppliedSeq(t *testing.T) {
 	}
 }
 
-// TestGateErrorsOnLivePathAtOrBelowAppliedSeq is trap 4 of the build doc's
-// silent list: a live apply at or below applied_seq means applies left
-// sequence order, and skipping it would turn that bug into silent loss.
+// TestGateErrorsOnLivePathAtOrBelowAppliedSeq is the silent-loss trap: a live
+// apply at or below applied_seq means applies left sequence order, and
+// skipping it would turn that bug into silent loss.
 func TestGateErrorsOnLivePathAtOrBelowAppliedSeq(t *testing.T) {
 	st := BucketState{AppliedSeq: 10}
 	for _, seq := range []uint64{3, 10} {
@@ -100,9 +100,9 @@ func TestBucketStateRoundTrips(t *testing.T) {
 	}
 }
 
-// TestGateAdmitsAFailedSequenceOnlyOnReplay is spec §4.4 rule 2's exception
-// (rev 5.2): on replay a sequence at or below the mark applies only if it is
-// a recorded failure; on the live path it is an ordering fault either way.
+// TestGateAdmitsAFailedSequenceOnlyOnReplay is the exception to the skip rule
+// of spec §4.4: on replay a sequence at or below the mark applies only if it
+// is a recorded failure; on the live path it is an ordering fault either way.
 func TestGateAdmitsAFailedSequenceOnlyOnReplay(t *testing.T) {
 	st := BucketState{AppliedSeq: 10, FailedSeqs: []uint64{4}}
 	if apply, err := Gate(st, 4, true); err != nil || !apply {
@@ -169,7 +169,7 @@ func TestFailedSeqsIsAbsentWhenEmpty(t *testing.T) {
 
 // TestIdleBucketStateIsByteIdentical is CA-34's pin: a bucket that has never
 // claimed encodes exactly as it did before the ten delivery fields existed, so
-// a million idle buckets pay nothing for them (AGENTS.md rule 11). The goldens
+// a million idle buckets pay nothing for them. The goldens
 // are the bson of the struct as it stood on the base, captured before the
 // fields were added; a field that loses its omitempty moves every one of them.
 func TestIdleBucketStateIsByteIdentical(t *testing.T) {
@@ -288,9 +288,8 @@ func TestResumeCursorTravelsAndClears(t *testing.T) {
 	}
 }
 
-// TestPopNStateCountsOnlyEntries is CA-2, the test pop-n's build doc moved
-// here: the cursor-lost rule compares what a walk found with Entries, which
-// counts live 0x04 keys only. A claimed entry is counted in Pending, so a
+// TestPopNStateCountsOnlyEntries is the cursor-lost rule's test: it compares
+// what a walk found with Entries, which counts live 0x04 keys only. A claimed entry is counted in Pending, so a
 // rule that added it would call a healthy bucket's pop lost. n is above
 // Entries on purpose: the rule's min is n otherwise and cannot fire.
 func TestPopNStateCountsOnlyEntries(t *testing.T) {

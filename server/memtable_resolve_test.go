@@ -178,6 +178,38 @@ func crashNodeStore(t *testing.T, mode, dataDir string, env ...string) {
 	}
 }
 
+// TestMemtableClusteredFollowsClusterMode: the memtable's clustered input is
+// what the too-large WARN offers as the fix ("lower it to N MiB on every
+// member"). It must mean "this node has peers that must agree", which cluster
+// mode decides, and not the old replicated mode's shapes: a ring node's first
+// start has no seed list and is still a member, and a seed list on a node with
+// cluster mode off is a configuration hoardDB refuses.
+func TestMemtableClusteredFollowsClusterMode(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		ring      bool
+		factor    int
+		seedNodes []string
+		want      bool
+	}{
+		{name: "a ring node with no seed list", ring: true, factor: 1, want: true},
+		{name: "a ring node started with a seed list", ring: true, factor: 1, seedNodes: []string{"b@192.0.2.2:7440"}, want: true},
+		{name: "a standalone node", ring: false, factor: 1, want: false},
+		{name: "the old mode's shapes, which a start refuses", ring: false, factor: 3, seedNodes: []string{"b@192.0.2.2:7440"}, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.Storage.DataDir = t.TempDir()
+			cfg.Cluster.Enabled = tc.ring
+			cfg.Server.ReplicationFactor = tc.factor
+			cfg.HashRing.SeedNodes = tc.seedNodes
+			if got := memtableInputsFor(cfg).clustered; got != tc.want {
+				t.Errorf("memtableInputsFor(...).clustered = %v, want %v: the memtable's advice follows cluster mode", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestFreshStoreChoosesFromTheLimitAndPersists(t *testing.T) {
 	storeDir := filepath.Join(t.TempDir(), nodeStoreDirName)
 	resolution, err := resolveMemtable(memtableTestInputs(storeDir, limit4GBVM))

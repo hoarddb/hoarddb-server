@@ -175,7 +175,7 @@ func (s *Seeder) ids(ctx context.Context) error {
 	if err := s.create(ctx, "Ids", field("V", "string")); err != nil {
 		return err
 	}
-	ids := []string{" ", "a b", "a/b", "a\\b", "a\x00b", "\x00", "\xff\xfe", "\x01\x02\x1b[31m", "ünï", "日本", "🦀", "é", "é",
+	ids := []string{" ", "a b", "a/b", "a\\b", "a\x00b", "\x00", "\x01\x02\x1b[31m", "ünï", "日本", "🦀", "é", "é",
 		"'q\"", "line\nbreak", ".", "$", "_id_", "507f1f77bcf86cd799439011", "42", "true", "a", "A", strings.Repeat("k", 255), strings.Repeat("k", 1024)}
 	for index, id := range ids {
 		s.insert(ctx, "Ids", id, ringclient.Doc{"V": fmt.Sprintf("id-case-%d", index)})

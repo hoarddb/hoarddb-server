@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -10,42 +9,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/sealed"
 )
-
-// TestClusterTokenTextsNameWhatIsTrueNow: a start no longer prints a cluster
-// token and reads HOARDDB_CLUSTER_TOKEN only to warn that it does nothing
-// (commit 4e1bc202d; cmd/server warns). The texts an operator reads when a
-// member refuses to start must not send them back to a first-start print or
-// to that variable.
-func TestClusterTokenTextsNameWhatIsTrueNow(t *testing.T) {
-	dataDir := t.TempDir()
-	member := memberTokenChanged(dataDir, dataDir+"/users.json", errors.New("cause"))
-	node := &Server{config: &config.Config{}, credentials: CredentialKeys{}}
-	node.config.Storage.DataDir = dataDir
-	_, requestErr := node.RequestClusterToken()
-
-	for name, text := range map[string]string{
-		"clusterTokenSource":    clusterTokenSource,
-		"clusterTokenMoveAside": clusterTokenMoveAside,
-		"memberTokenChanged":    member.Error(),
-		"RequestClusterToken":   requestErr.Error(),
-	} {
-		if strings.Contains(text, "HOARDDB_CLUSTER_TOKEN") {
-			t.Errorf("%s still tells the operator to set HOARDDB_CLUSTER_TOKEN, which a start does not read:\n%s", name, text)
-		}
-		if strings.Contains(text, "first start printed") {
-			t.Errorf("%s still says a first start prints the token, which it no longer does:\n%s", name, text)
-		}
-	}
-}
 
 // TestAMalformedClusterTokenRefusalGivesAFixThatCanBeFollowed: a sealing start still refuses a
 // cluster.token that is neither sealed nor a token file. A first start writes none and nothing
 // reads one, and no other build was released, so the text names none. No member holds a token to copy and no
 // command makes one, so the refusal must not send the operator to another member: the fix is to
-// move the file aside and start again, and the text says nothing is lost by it (AGENTS.md rule 3).
+// move the file aside and start again, and the text says nothing is lost by it.
 func TestAMalformedClusterTokenRefusalGivesAFixThatCanBeFollowed(t *testing.T) {
 	dataDir := t.TempDir()
 	tokenPath := filepath.Join(dataDir, clusterTokenFileName)

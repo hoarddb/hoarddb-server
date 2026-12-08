@@ -50,6 +50,9 @@ var applierPackageNames = allowlisted(map[string][]string{
 	"the one package variable an applier reads: the bootstrap's settings, never written after init": {
 		"defaultSettings",
 	},
+	"the RU-3 vocabulary gate: the table is a constant of the build and no code outside a test writes it, so two members applying one entry at one version refuse identically, and the walk reads the command's own fields": {
+		"requireVocabulary", "vocabularyLevels", "RequireFeature", "vocabularyWalk", "walkVocabulary", "vocabularyVersion", "declaredClusterVersion",
+	},
 	"the user commands (ring user store spec 4.2): their kinds, the one algorithm word and the refusal code a grantor's refusal carries, constants of the build recorded in the vocabulary golden": {
 		"CommandUserAlter", "CommandUserBootstrap", "CommandUserCreate", "CommandUserDrop", "CommandUserGrant", "CommandUserRevoke",
 		"UserAlgo", "CodePermissionDenied",

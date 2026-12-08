@@ -63,7 +63,7 @@ func (b *BTreeStore) documentPrefix() []byte {
 }
 
 // encodeUserKey is spec §3.8's encoding of a btree key, refused at write
-// time with rule 3's message.
+// time with the unindexable-value message.
 func encodeUserKey(key interface{}) ([]byte, error) {
 	encoded, err := EncodeComponent(key)
 	if err != nil {
@@ -354,7 +354,7 @@ func (b *BTreeStore) GetVersion(key interface{}) (uint64, error) {
 
 // First returns the entry with the lowest key — a forward seek — or an empty
 // BTreeEntry for an empty bucket. Over mixed key types it is the lowest type
-// tag (spec §3.8 rule 1).
+// tag (spec §3.8).
 func (b *BTreeStore) First() (BTreeEntry, error) {
 	return b.edge(false)
 }
@@ -416,7 +416,7 @@ var BTreeRangeHook atomic.Pointer[func(low, high interface{}, limit int)]
 // entries, so a page costs what the page holds rather than what the band
 // holds; zero or less returns the whole band. Two bounds of
 // different types are refused: order between types is fixed but means
-// nothing, and a scan never compares across them (spec §3.8 rule 1).
+// nothing, and a scan never compares across them (spec §3.8).
 //
 // Range is RangeEach collecting into a slice, so the two cannot disagree on
 // which entries a band holds. A caller that does not need the band at once

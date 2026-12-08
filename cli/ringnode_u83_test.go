@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // TestU83TheRingAPIDescribesTheNode: [GUARD DescribeNode is part of RingAPI, the real adapter
@@ -20,11 +20,11 @@ func TestU83TheRingAPIDescribesTheNode(t *testing.T) {
 	if err != nil || node.NodeID != "node-a" || node.Serving != "ok" || node.Members != 1 || node.Host != nil {
 		t.Fatalf("the default fake node is %+v, %v", node, err)
 	}
-	fake.node = ringclient.NodeDescription{NodeID: "node-c", Members: 4, Voters: 3, Serving: "no_quorum", Host: &ringclient.HostDescription{CPUs: 4}}
+	fake.node = ring.NodeDescription{NodeID: "node-c", Members: 4, Voters: 3, Serving: "no_quorum", Host: &ring.HostDescription{CPUs: 4}}
 	if node, err = api.DescribeNode(context.Background()); err != nil || node.NodeID != "node-c" || node.Host == nil || node.Host.CPUs != 4 {
 		t.Fatalf("the fake ignored the node a test set: %+v, %v", node, err)
 	}
-	refusal := &ringclient.Error{Code: cluster.CodeInvalidArgument, Message: `cmd "describe_node" is not an admin command`}
+	refusal := &ring.Error{Code: ringwire.CodeInvalidArgument, Message: `cmd "describe_node" is not an admin command`}
 	fake.failures["DescribeNode"] = refusal
 	if _, err := api.DescribeNode(context.Background()); !errors.Is(err, refusal) {
 		t.Fatalf("the injected failure came back as %v", err)

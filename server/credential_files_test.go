@@ -131,7 +131,7 @@ func TestImportRefusesAMasterThatDoesNotOpenTheCredentialFiles(t *testing.T) {
 }
 
 // TestASealedTokenIsResealedAtTheNextGeneration: each save of a sealed
-// cluster token is sealed at the generation after the one it replaces (spec
+// cluster.token is sealed at the generation after the one it replaces (spec
 // §2.3), and a node without a keystore refuses the sealed file, naming the
 // settings that open it.
 func TestASealedTokenIsResealedAtTheNextGeneration(t *testing.T) {
@@ -154,7 +154,7 @@ func TestASealedTokenIsResealedAtTheNextGeneration(t *testing.T) {
 			t.Fatalf("save %d sealed at generation %d", wantGen, gen)
 		}
 	}
-	_, err := LoadClusterToken(dataDir)
+	_, _, err := (CredentialKeys{}).readCredential(dataDir, clusterTokenCredential)
 	if err == nil || !strings.Contains(err.Error(), "HOARDDB_ENCRYPTION_KEYSTORE") {
 		t.Fatalf("a sealed token read without a keystore answered %v, want a refusal naming the settings", err)
 	}
@@ -261,7 +261,7 @@ func TestACopiedSealedTokenRefusalGivesOnlyTheFixThatApplies(t *testing.T) {
 	}
 	own := bytes.Repeat([]byte{0x73}, 32)
 	keys := CredentialKeys{nodeMaster: &NodeMaster{bytes: own, kid: sealed.Kid(own)}, seal: true}
-	_, _, err := keys.InitClusterToken(dataDir)
+	_, _, err := keys.readCredential(dataDir, clusterTokenCredential)
 	if err == nil {
 		t.Fatalf("a token sealed under another node master was accepted")
 	}

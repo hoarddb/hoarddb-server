@@ -15,15 +15,14 @@ import (
 
 // connectionFlags are the flags every verb that dials a server takes, declared
 // once here so ingest does not carry a fourth pasted copy of RunDumpCommand's
-// block. dump and restore are not moved onto it: GAP-24's RunMain consolidates
-// them (build doc S-6).
+// block. dump and restore are not moved onto it: RunMain is where the four
+// connect sequences come together.
 type connectionFlags struct {
-	address   *string
-	config    *string
-	authToken *string
-	user      *string
-	password  *string
-	insecure  *bool
+	address  *string
+	config   *string
+	user     *string
+	password *string
+	insecure *bool
 	// fingerprints is --fingerprint; connectSession refuses it until Part 9.
 	fingerprints *fingerprintFlag
 }
@@ -32,23 +31,23 @@ type connectionFlags struct {
 func (f *connectionFlags) spec(explicitAddress bool) ConnectSpec {
 	return ConnectSpec{
 		Address: *f.address, ExplicitAddress: explicitAddress, Config: *f.config,
-		AuthToken: *f.authToken, User: *f.user, Password: *f.password,
+		User: *f.user, Password: *f.password,
 		Insecure: *f.insecure, Fingerprints: *f.fingerprints, NoPrompt: true,
 		Getenv: os.Getenv,
 	}
 }
 
-// registerConnectionFlags declares --address --config --auth-token
+// registerConnectionFlags declares --address --config
 // --user --password --insecure --fingerprint on fs. Dump, restore and ingest
 // share it, so the three verbs cannot drift apart.
 func registerConnectionFlags(fs *flag.FlagSet) *connectionFlags {
 	fingerprints := &fingerprintFlag{}
 	fs.Var(fingerprints, "fingerprint", "pin the server's certificate fingerprint, SHA256:<64 hex>, which the server prints when it starts")
+	registerRetiredTokenFlag(fs)
 	return &connectionFlags{
 		fingerprints: fingerprints,
 		address:      fs.String("address", "localhost:7433", addressFlagUsage),
 		config:       fs.String("config", "", "path to YAML configuration file"),
-		authToken:    fs.String("auth-token", "", "AUTH resumption token (env: HOARDDB_AUTH_TOKEN)"),
 		user:         fs.String("user", "", "root username (env: HOARDDB_ROOT_USER)"),
 		password:     fs.String("password", "", "root password (env: HOARDDB_ROOT_PASSWORD)"),
 		insecure:     fs.Bool("insecure", false, "skip TLS certificate verification (local development only)"),

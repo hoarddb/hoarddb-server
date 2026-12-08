@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
@@ -140,6 +141,11 @@ func TestAPairIsReadyOnlyWhenAPowerCutKeepsItsReadyRecordAndItsData(t *testing.T
 	t3SameEntries(t, t3Dump(t, cutStore, rig.slot, reconDB), owner.dump(t, rig.slot, reconDB))
 }
 
+// powerCutPullBudget covers this test's pull: it copies the receiver's whole store directory at
+// every call to the source, which took 17 to 30 s under -race on a loaded 4-vCPU test VM, against
+// the rig's 20 s budget (BUG-0928). A pull that never finishes still fails here, at 90 s.
+const powerCutPullBudget = 90 * time.Second
+
 // TestAPowerCutAtAnyCallOfAPullReopensToAPullThatEndsWithTheSourcesKeys plays a power cut at
 // every call the puller makes to its source, over a range that held stray keys: the steps of an
 // attempt before its ready record commit without a sync, so an image may reopen at any earlier
@@ -181,7 +187,7 @@ func TestAPowerCutAtAnyCallOfAPullReopensToAPullThatEndsWithTheSourcesKeys(t *te
 		mu.Unlock()
 		return reply, err
 	}
-	rig.pullUntil("the pair to be ready", rig.isReady)
+	rig.pullUntilWithin("the pair to be ready", powerCutPullBudget, rig.isReady)
 	if takeErr != nil {
 		t.Fatal(takeErr)
 	}

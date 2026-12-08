@@ -25,7 +25,11 @@ import (
 //     1 <= copies < majority(RF); unknown never sits beside an applied of the same id.
 //   - refusals-are-named (I5): every refusal from a running node is one of namedRefusals; a
 //     bare deadline (TIMEOUT) or lost connection (CONN) is expected only inside a declared
-//     down window, and more than MaxRefused refusals in a row from a live node is a bug.
+//     down window, and a client refused every request in a row for longer than MaxRefusedFor
+//     by a live node is a bug, except inside a window when its disk was failed on purpose
+//     (--disk-failed). The bound is a time, 3 s by default, the same figure and the
+//     same reason as the harness ledger's (cluster/harness, defaultMaxRefusedFor): a count of
+//     requests is as long as the client is slow.
 var namedRefusals = map[string]bool{
 	"LEASE_LAPSED": true, "NO_QUORUM": true, "NOT_OWNER": true, "DOCUMENT_EXISTS": true, "STATE_MOVED": true,
 	"RF_UNSUPPORTED": true, "INVALID_ARGUMENT": true, "OWNER_DOWN": true, "UNAVAILABLE": true,
@@ -43,14 +47,21 @@ type verdict struct {
 type window struct{ From, To int64 }
 
 type verifyOptions struct {
-	Lost       map[string]string // id -> reason; the run's declared loss set
-	RF         int               // replication factor the run's database was created with
-	MaxRefused int               // I5: consecutive refusals a live node may give; 0 means no bound
-	Down       []window
+	Lost          map[string]string // id -> reason; the run's declared loss set
+	RF            int               // replication factor the run's database was created with
+	MaxRefusedFor time.Duration     // I5: how long a live node may refuse a client's every request in a row; 0 means no bound
+	Down          []window
+	// DiskFailed is the windows in which the node's disk was failed on purpose: a refusal inside
+	// one is the fault working, so it neither starts nor extends a row.
+	DiskFailed []window
 }
 
-func (o verifyOptions) isDown(atNs int64) bool {
-	for _, span := range o.Down {
+func (o verifyOptions) isDown(atNs int64) bool { return inWindows(o.Down, atNs) }
+
+func (o verifyOptions) isDiskFailed(atNs int64) bool { return inWindows(o.DiskFailed, atNs) }
+
+func inWindows(spans []window, atNs int64) bool {
+	for _, span := range spans {
 		if atNs >= span.From && atNs <= span.To {
 			return true
 		}
@@ -246,11 +257,11 @@ func checkRefusalsAreNamed(acks, obs []attempt, opts verifyOptions) verdict {
 	sort.SliceStable(all, func(i, j int) bool { return all[i].AtNs < all[j].AtNs })
 	var unnamed []string
 	counts := map[string]int{}
-	run := map[string]int{}
+	refusedSince := map[string]int64{}
 	overlong := map[string]bool{}
 	for _, row := range all {
 		if row.ErrCode == "" {
-			run[row.Client] = 0
+			delete(refusedSince, row.Client)
 			continue
 		}
 		// A killed node explains a deadline or a dropped connection and nothing else: an
@@ -263,8 +274,24 @@ func checkRefusalsAreNamed(acks, obs []attempt, opts verifyOptions) verdict {
 			unnamed = append(unnamed, fmt.Sprintf("%s/%s code %s at %d", row.Client, row.ID, row.ErrCode, row.AtNs))
 			continue
 		}
-		run[row.Client]++
-		if opts.MaxRefused > 0 && run[row.Client] > opts.MaxRefused {
+		if row.ErrCode == "DOCUMENT_EXISTS" {
+			// The owner read the pair under a valid lease and said the id is taken: it served,
+			// as the harness ledger judges it too (BUG-0998).
+			delete(refusedSince, row.Client)
+			continue
+		}
+		if opts.isDiskFailed(row.AtNs) {
+			// The disk was failed on purpose: refusing is the fault working, and the row starts
+			// afresh once the disk is back, as the harness ledger judges it (Ledger.DiskFailed).
+			delete(refusedSince, row.Client)
+			continue
+		}
+		since, refusing := refusedSince[row.Client]
+		if !refusing {
+			since = row.AtNs
+			refusedSince[row.Client] = since
+		}
+		if opts.MaxRefusedFor > 0 && time.Duration(row.AtNs-since) > opts.MaxRefusedFor {
 			overlong[row.Client] = true
 		}
 	}
@@ -278,7 +305,7 @@ func checkRefusalsAreNamed(acks, obs []attempt, opts verifyOptions) verdict {
 		result.Detail += "; not a named refusal from a live node: " + strings.Join(unnamed, "; ")
 	}
 	for client := range overlong {
-		result.Detail += fmt.Sprintf("; client %s was refused more than %d times in a row", client, opts.MaxRefused)
+		result.Detail += fmt.Sprintf("; client %s was refused every request in a row for longer than %s", client, opts.MaxRefusedFor)
 	}
 	return result
 }
@@ -322,7 +349,10 @@ func loadLost(path string) (map[string]string, error) {
 }
 
 // parseDown reads "from_ns:to_ns,from_ns:to_ns" into windows.
-func parseDown(spec string) ([]window, error) {
+func parseDown(spec string) ([]window, error) { return parseWindows("down", spec) }
+
+// parseWindows reads FROM_NS:TO_NS[,FROM_NS:TO_NS] for the flag named flagName.
+func parseWindows(flagName, spec string) ([]window, error) {
 	var spans []window
 	for _, part := range strings.Split(spec, ",") {
 		if part == "" {
@@ -332,7 +362,7 @@ func parseDown(spec string) ([]window, error) {
 		start, errStart := strconv.ParseInt(from, 10, 64)
 		end, errEnd := strconv.ParseInt(to, 10, 64)
 		if !ok || errStart != nil || errEnd != nil || end < start {
-			return nil, fmt.Errorf("down window %q is not from_ns:to_ns (Unix nanoseconds, from <= to), for example --down 1700000000000000000:1700000005000000000", part)
+			return nil, fmt.Errorf("%s window %q is not from_ns:to_ns (Unix nanoseconds, from <= to), for example --%s 1700000000000000000:1700000005000000000", flagName, part, flagName)
 		}
 		spans = append(spans, window{start, end})
 	}

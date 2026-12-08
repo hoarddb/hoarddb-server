@@ -58,6 +58,37 @@ func TestSessionRegistryCloseSessionsFor(t *testing.T) {
 	}
 }
 
+// TestSessionRegistryLeavesTheSessionThatEndsAfterItsReply: a session that changes its own account
+// is answered before it is ended, so the close pass must leave it out and let its own reply end it
+// (BUG-1007). Every other session of the account is closed at once.
+func TestSessionRegistryLeavesTheSessionThatEndsAfterItsReply(t *testing.T) {
+	reg := NewSessionRegistry()
+	answering := &Session{}
+	answering.SetIdentity(Identity{Username: "alice"})
+	answering.EndAfterReply()
+	other := &Session{}
+	other.SetIdentity(Identity{Username: "alice"})
+	c1, c2 := &fakeConn{}, &fakeConn{}
+	reg.Add("alice", answering, c1)
+	reg.Add("alice", other, c2)
+
+	if closed := reg.CloseSessionsFor("alice"); closed != 1 {
+		t.Fatalf("CloseSessionsFor(alice) = %d, want 1 (the session waiting for its reply stays)", closed)
+	}
+	if c1.closed {
+		t.Fatal("the session that is waiting for its reply was closed before it got it")
+	}
+	if !c2.closed {
+		t.Fatal("the account's other session was not closed")
+	}
+	if !answering.TakeEndAfterReply() {
+		t.Fatal("the mark that ends the session after its reply was lost")
+	}
+	if answering.EndsAfterReply() {
+		t.Fatal("the mark survived being consumed, so a later reply would end another connection")
+	}
+}
+
 func TestSessionRegistrySameSessionReplacedNotDuplicated(t *testing.T) {
 	reg := NewSessionRegistry()
 	sess := &Session{}

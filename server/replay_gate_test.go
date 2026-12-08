@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"crypto/tls"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -136,12 +137,15 @@ func (p *replayProbe) round() {
 		}
 		return frame
 	}
-	login, err := bson.Marshal(&LoginRequest{Username: "admin", Password: "test123"})
+	// The exchange ends at the first refusal, so a gated client-first is what p.gated sees.
+	reply, err := runExchange(func(op transport.Opcode, payload []byte) (*transport.Frame, error) {
+		frame := exchange(op, payload)
+		if frame == nil {
+			return nil, errors.New("the probe connection closed")
+		}
+		return frame, nil
+	}, "admin", "test123")
 	if err != nil {
-		return
-	}
-	reply := exchange(transport.OpAuth, login)
-	if reply == nil {
 		return
 	}
 	if p.gated(reply) {

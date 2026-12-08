@@ -29,7 +29,7 @@ type KeyedElement struct {
 // shows the batch's own writes: single pushes over one snapshot would all take the same position.
 // The cursors merge forward as QueueStore.pushEntries' do, Tail included: a lifo pop leaves Tail
 // at the popped position minus one and Next alone, so Tail moved by n instead of to the last
-// position would strand the newest elements (GAP-47 §5.4).
+// position would strand the newest elements (spec §5.4).
 func FieldPushMany(w FieldWrite, ref FieldRef, elements [][]byte) (uint64, error) {
 	callReclaimVerbHook("field push")
 	if ref.Engine != FieldFIFO && ref.Engine != FieldLIFO {

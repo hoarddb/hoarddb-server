@@ -16,7 +16,7 @@ import (
 func TestLiveDropBucketDeletesTheBucketAndFreesTheName(t *testing.T) {
 	addr := startLiveServer(t)
 	ctx := liveContext(t)
-	client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, User: "root", Password: "live-test-password", Insecure: true})
+	client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, Login: ringclient.NewLogin("root", "live-test-password"), Insecure: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestLiveDropBucketDeletesTheBucketAndFreesTheName(t *testing.T) {
 func TestLiveDropBucketExpectingRefusesAnotherBucket(t *testing.T) {
 	addr := startLiveServer(t)
 	ctx := liveContext(t)
-	client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, User: "root", Password: "live-test-password", Insecure: true})
+	client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, Login: ringclient.NewLogin("root", "live-test-password"), Insecure: true})
 	if err != nil {
 		t.Fatal(err)
 	}

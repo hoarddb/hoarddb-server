@@ -13,7 +13,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// manyVectors are the exchanges of push many (verb 6) and put many (verb 7), GAP-47 build 1b: a push many on a
+// manyVectors are the exchanges of push many (verb 6) and put many (verb 7): a push many on a
 // fifoStore, on a heapStore, a put many, a deduped retry of it, and the two refusals a driver meets: a key
 // named twice (R3, given by the owner) and 1,001 elements (R1, given at the edge). They come last, so no earlier
 // request id moves (TestPublishedRowsKeepTheirIdentity, TestRowsOnNextKeepTheirIdentity).

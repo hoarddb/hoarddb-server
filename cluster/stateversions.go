@@ -22,7 +22,7 @@ var stateVersions = []StateVersionRow{
 	// The committed trust chain: member keys, the genesis record and the admission ledger in the
 	// state, signed membership commands, and the member state removed.
 	{Level: 2},
-	// Store verbs 6 (push many) and 7 (put many) in an op record (GAP-47).
+	// Store verbs 6 (push many) and 7 (put many) in an op record.
 	{Level: 3},
 	// ALTER_DATABASE is checked by the state machine (CheckAlterRF: raise only, bounded by the voters and
 	// data members, refused while a member is down, leaving or a joiner holds pairs, or copies are still
@@ -36,6 +36,17 @@ var stateVersions = []StateVersionRow{
 	// The peers exchange POSITION_BATCH_QUERY and POSITION_BATCH_REPLY (kinds 0x2F and 0x30,
 	// BUG-0973): a build without them must be refused at the handshake.
 	{Level: LevelPositionBatch},
+	// The state and its snapshot carry prior_stop_bound_ms and prior_stop_bound_seq, and SET_SETTING
+	// keeps them: the stop bound in force before the latest lowering of step_down_ms or heartbeat_ms
+	// (BUG-0814). A build without them cannot read the state, and one that reads it ignores the
+	// history a lowering needs. The user row and the credential of USER_BOOTSTRAP, USER_CREATE and
+	// USER_ALTER hold algo "scram-argon2id", mask_nonce, stored_key and server_key in place of hash:
+	// logins became a challenge-response exchange, and a build without the fields cannot read them.
+	// The user row also loses epoch, the token revocation counter, with the tokens it revoked
+	// (login_generation stays and ends sessions); this level ships in no release before 1.3, so the
+	// goldens were regenerated here rather than a level 8 added. The peers exchange READ_INDEX_REQ
+	// and READ_INDEX_REPLY (kinds 0x31 and 0x32), a login's read index apart from LEASE_REQ.
+	{Level: 7},
 }
 
 // LevelPositionBatch is the cluster version that brought POSITION_BATCH_QUERY: a build below it
@@ -58,9 +69,16 @@ func ReleaseOf(level uint8) string {
 	return ""
 }
 
-// firstRollingLevel is the level v1.2 shipped at. v1.2 broke from v1.1 by dump and restore, so no
-// build runs a cluster version or opens a directory below it, whatever the release table says.
-const firstRollingLevel uint8 = 6
+// firstRollingLevel is the first level v1.3 reads. v1.2 shipped at level 6, and there is no v1.2 to
+// v1.3 path (owner, 2026-12-03: no v1.2 cluster exists), so no build runs a cluster version or opens
+// a directory below it, whatever the release table says; a v1.2 directory is refused at the FORMAT
+// marker (RingFormatV12Refusal). Rolling upgrades begin from this level.
+const firstRollingLevel uint8 = 7
+
+// FirstRollingLevel is the first level v1.3 reads, below which no build runs a cluster version or
+// opens a directory. The ring format check reads it to tell a directory one release behind, which
+// the cluster can bring up, from one of the v1.1 line, which only dump and restore moves.
+func FirstRollingLevel() uint8 { return firstRollingLevel }
 
 // MinStateLevel is the lowest cluster version this build runs: the level of the previous release,
 // which is the newest row below StateLevel that records a release, or StateLevel itself when no
@@ -69,7 +87,13 @@ const firstRollingLevel uint8 = 6
 // levels, and only a released level is a cluster version an operator can have left a directory at
 // (cluster-version spec 4.1).
 func MinStateLevel() uint8 {
-	return max(firstRollingLevel, minStateLevelOf(stateVersions, StateLevel))
+	return minStateLevelFor(stateVersions, StateLevel)
+}
+
+// minStateLevelFor is MinStateLevel over a given table and level: the table's answer raised to
+// firstRollingLevel, so the floor is testable for a level and a table other than the build's.
+func minStateLevelFor(rows []StateVersionRow, level uint8) uint8 {
+	return max(firstRollingLevel, minStateLevelOf(rows, level))
 }
 
 // minStateLevelOf is MinStateLevel over a given table and current level, for the test of the rule.

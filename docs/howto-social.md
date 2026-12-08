@@ -77,8 +77,8 @@ is one write.
 **Why `Inbox` is filled by fan-out.** When a user publishes, the application
 pushes a reference into each follower's `Inbox`. Those pushes are the
 application's writes, one per follower. In this layout that is at most a handful
-of followers per post. A very large fan-out, one post to millions of inboxes, is
-the case this layout does not serve.
+of followers per post. A very large fan-out, one post to the inbox of every
+follower of a high-follower account, is the case this layout does not serve.
 
 **Why likes and follows are two-store pairs.** A like is `Post.Likes` and
 `User.Likes`; a follow is `User.Following` and `User.Followers`. Each is a hash
@@ -128,8 +128,8 @@ for i, answer := range answers {
 }
 ```
 
-The complete program is `ExampleBucket_GetMany` in the `ringclient` package, and a test
-that runs the same read against a real server is `TestLiveGetManyReadsAFeedOfPostsInOneFrame`.
+The complete program is `ExampleBucket_GetMany` in `ring/example_getmany_test.go` of the
+`hoarddb-go` repository (`github.com/hoarddb/hoarddb-go`), the Go driver's ring package.
 `Bucket.GetMany(ctx, ids, fields)` reads one bucket; `Client.GetMany(ctx, keys)` takes a
 `Key` per document and may mix buckets and databases, a whole document or only named
 fields (`Fields`), and `Local: true` per key.

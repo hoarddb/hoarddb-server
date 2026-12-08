@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,10 +18,9 @@ import (
 // queueRig is a catchUpQueue over fake facts and a fake runner. facts says what each pair is;
 // a pair with no entry is a ready committed copy that is not owned and not current.
 type queueRig struct {
-	t       *testing.T
-	clock   *queueClock
-	queue   *catchUpQueue
-	running *clusterParts
+	t     *testing.T
+	clock *queueClock
+	queue *catchUpQueue
 
 	mu      sync.Mutex
 	facts   map[pairKey]catchUpFacts
@@ -30,6 +30,8 @@ type queueRig struct {
 	inFlight, peak atomic.Int64
 	// run is the runner's body; nil returns nil at once.
 	run func(ctx context.Context, key pairKey) error
+	// source names the member a run read from; nil names none, as a run that chose no source.
+	source func(key pairKey) string
 	// owner names each pair's owner; nil names none.
 	owner func(key pairKey) string
 }
@@ -41,7 +43,7 @@ func wantedFacts() catchUpFacts {
 func newQueueRig(t *testing.T) *queueRig {
 	t.Helper()
 	rig := &queueRig{t: t, clock: &queueClock{now: time.Unix(1_000_000, 0)}, facts: map[pairKey]catchUpFacts{},
-		current: map[pairKey]bool{}, runs: map[pairKey]int{}, running: &clusterParts{running: map[pairKey]struct{}{}}}
+		current: map[pairKey]bool{}, runs: map[pairKey]int{}}
 	factsOf := func(key pairKey, atRun bool) catchUpFacts {
 		rig.mu.Lock()
 		facts, found := rig.facts[key]
@@ -65,11 +67,9 @@ func newQueueRig(t *testing.T) *queueRig {
 			}
 			return rig.owner(key)
 		},
-		Offer:   func(key pairKey) catchUpVerdict { return catchUpVerdictFor(factsOf(key, false)) },
-		Check:   func(key pairKey) catchUpVerdict { return catchUpVerdictFor(factsOf(key, true)) },
-		Claim:   rig.running.claimCatchUpRun,
-		Release: rig.running.releaseCatchUpRun,
-		Run: func(ctx context.Context, key pairKey) error {
+		Offer: func(key pairKey) catchUpVerdict { return catchUpVerdictFor(factsOf(key, false)) },
+		Check: func(key pairKey) catchUpVerdict { return catchUpVerdictFor(factsOf(key, true)) },
+		Run: func(ctx context.Context, key pairKey) (string, error) {
 			now := rig.inFlight.Add(1)
 			defer rig.inFlight.Add(-1)
 			for {
@@ -81,10 +81,14 @@ func newQueueRig(t *testing.T) *queueRig {
 			rig.mu.Lock()
 			rig.runs[key]++
 			rig.mu.Unlock()
-			if rig.run != nil {
-				return rig.run(ctx, key)
+			source := ""
+			if rig.source != nil {
+				source = rig.source(key)
 			}
-			return nil
+			if rig.run != nil {
+				return source, rig.run(ctx, key)
+			}
+			return source, nil
 		},
 		Current: func(key pairKey) bool {
 			rig.mu.Lock()
@@ -144,6 +148,23 @@ func (rig *queueRig) stepUntil(what string, cond func(CatchUpQueueStats) bool) C
 	})
 }
 
+// stepAndAwaitRuns steps the queue and waits until every pair the step handed has ended: the queue
+// accounts for an ended job once, in Retried, Deferred, Current or Dropped. It is the signal a test
+// needs before it moves the fake clock, because a run that ends after the move puts its pair back
+// with a backoff measured from the moved time, and that pair is then due at a time the clock never
+// reaches again: the wait for it never ends (BUG-1059).
+func (rig *queueRig) stepAndAwaitRuns(what string) int {
+	rig.t.Helper()
+	before := rig.queue.Stats()
+	handed := rig.queue.Step()
+	rig.awaitStats(what, func(s CatchUpQueueStats) bool {
+		ended := (s.Retried - before.Retried) + (s.Deferred - before.Deferred) +
+			(s.Current - before.Current) + (s.Dropped - before.Dropped)
+		return ended == uint64(handed)
+	})
+	return handed
+}
+
 // TestCatchUpVerdictFor: only a ready pair in this node's committed copy set, not owned, not
 // current and not on a joiner, runs; a move barrier only delays it.
 // [BREAK: drop the facts.Current case in catchUpVerdictFor]
@@ -173,56 +194,226 @@ func TestCatchUpVerdictFor(t *testing.T) {
 
 // TestASinkCatchUpActionOffersAWantedPairOnce: seedSink.Do takes SlotCatchUp for a wanted pair
 // into the queue exactly once however often the pass repeats it, and never a current, owned or
-// target-only pair. A pair a gap's catch-up holds is queued too: the run puts it back while the gap
-// holds it, and nothing else would offer it again before the next committed state change.
-// [BREAK: drop a pair a gap's catch-up holds at the offer]
+// target-only pair. A pair a gap offered first is the same entry: the pass adds nothing for it.
 // [BREAK: seedSink.Do drops SlotCatchUp again]
 func TestASinkCatchUpActionOffersAWantedPairOnce(t *testing.T) {
 	rig := newQueueRig(t)
-	wanted, current, owned, targetOnly, gapHeld := pairKey{1, 7}, pairKey{2, 7}, pairKey{3, 7}, pairKey{4, 7}, pairKey{5, 7}
+	wanted, current, owned, targetOnly, gapped := pairKey{1, 7}, pairKey{2, 7}, pairKey{3, 7}, pairKey{4, 7}, pairKey{5, 7}
 	rig.current[current] = true
 	ownedFacts, targetFacts := wantedFacts(), wantedFacts()
 	ownedFacts.Owned, targetFacts.CommittedIn = true, false
 	rig.facts[owned], rig.facts[targetOnly] = ownedFacts, targetFacts
-	if !rig.running.claimCatchUpRun(gapHeld) {
-		t.Fatal("setup: the gap's claim was refused")
+	if !rig.queue.OfferGap(gapped) {
+		t.Fatal("setup: the gap's offer was refused")
 	}
 	sink := seedSink{node: &Node{cl: &clusterParts{catchUps: rig.queue}}}
 	for range 3 {
-		for _, key := range []pairKey{wanted, current, owned, targetOnly, gapHeld} {
+		for _, key := range []pairKey{wanted, current, owned, targetOnly, gapped} {
 			action := Action{Slot: key.slot, DBID: key.db, SlotAction: machine.SlotAction{Do: machine.SlotCatchUp}}
 			if err := sink.Do(action); err != nil {
 				t.Fatalf("Do(SlotCatchUp) for slot %d: %v", key.slot, err)
 			}
 		}
 	}
-	if stats := rig.queue.Stats(); stats.Offered != 2 || stats.Queued != 2 {
-		t.Fatalf("after three passes over five pairs the queue took %d offers and holds %d pairs, want 2 and 2 (the wanted and the gap-held pair)", stats.Offered, stats.Queued)
+	if stats := rig.queue.Stats(); stats.Offered != 2 || stats.Queued != 2 || stats.Gaps != 1 {
+		t.Fatalf("after three passes over five pairs the queue took %d offers (%d gaps) and holds %d pairs, want 2 (1 gap) and 2 (the wanted and the gapped pair)", stats.Offered, stats.Gaps, stats.Queued)
 	}
 }
 
-// TestAPairAGapsCatchUpHoldsIsQueuedAndRunsAfterIt: a pair offered while a gap's catch-up holds it
-// is not run beside that catch-up and not forgotten; it runs once the gap's catch-up has ended.
-// [BREAK: drop a pair a gap's catch-up holds at the offer]
-func TestAPairAGapsCatchUpHoldsIsQueuedAndRunsAfterIt(t *testing.T) {
+// TestAGapOnAQueuedPairRunsItNowUnderTheGapsJudgement is BUG-0991: a pair the reconcile pass
+// queued, waiting a backoff after a run that left it behind, is one entry with a gap offered for it.
+// The gap makes it due at once, and from then on its run's nil answer is enough to leave the queue.
+// [BREAK: leave the queued pair's due time alone in OfferGap]
+func TestAGapOnAQueuedPairRunsItNowUnderTheGapsJudgement(t *testing.T) {
 	rig := newQueueRig(t)
+	rig.start()
 	key := pairKey{6, 7}
-	if !rig.running.claimCatchUpRun(key) {
-		t.Fatal("setup: the gap's claim was refused")
+	rig.queue.Offer(key)
+	rig.queue.Step()
+	rig.awaitStats("the first run to leave the pair behind", func(s CatchUpQueueStats) bool { return s.Retried == 1 })
+	if rig.queue.OfferGap(key) {
+		t.Fatal("a gap on a queued pair was taken as a new pair")
+	}
+	if handed := rig.queue.Step(); handed != 1 {
+		t.Fatalf("after the gap the step handed %d pairs without its backoff passing, want the gapped pair", handed)
+	}
+	stats := rig.awaitStats("the gap's run to end", func(s CatchUpQueueStats) bool { return s.Started == 2 && s.Running == 0 })
+	if stats.Queued != 0 || stats.Offered != 1 {
+		t.Fatalf("stats %+v: want one offer, and the pair gone after the gap's run returned nil", stats)
+	}
+}
+
+// TestAGapOfferedWhileItsPairRunsRunsItOnceMore is BUG-0991: a gap offered while the pair's run is
+// out may be about a record past what that run fetched, so the pair runs once more after it
+// instead of leaving the gap to the next push.
+// [BREAK: forget the pair after its run even when a gap was offered during it]
+func TestAGapOfferedWhileItsPairRunsRunsItOnceMore(t *testing.T) {
+	rig := newQueueRig(t)
+	held := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var first atomic.Bool
+	rig.run = func(ctx context.Context, _ pairKey) error {
+		if first.CompareAndSwap(false, true) {
+			held <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+		return nil
 	}
 	rig.start()
-	if !rig.queue.Offer(key) {
-		t.Fatal("a pair a gap's catch-up holds was not taken into the queue")
-	}
+	key := pairKey{21, 4}
+	rig.queue.OfferGap(key)
 	rig.queue.Step()
-	rig.awaitStats("the held pair to be put back", func(s CatchUpQueueStats) bool { return s.Retried == 1 })
-	if runs := rig.runsOf(key); runs != 0 {
-		t.Fatalf("the queue ran the pair %d times while a gap's catch-up held it", runs)
+	<-held
+	if rig.queue.OfferGap(key) {
+		t.Fatal("a gap on a running pair was taken as a new pair")
 	}
-	rig.running.releaseCatchUpRun(key)
-	rig.clock.advance(catchUpBackoffMax)
+	close(release)
+	rig.stepUntil("the pair to run again and leave", func(s CatchUpQueueStats) bool { return s.Started == 2 && s.Queued == 0 })
+	if runs := rig.runsOf(key); runs != 2 {
+		t.Fatalf("the pair ran %d times, want 2", runs)
+	}
+}
+
+// TestCatchUpGapVerdictFor: a gap's pair runs whatever its current mark and copy-set facts say,
+// unless the node owns it or it is not ready; a barrier only delays it.
+// [BREAK: drop a gap's pair that is current]
+func TestCatchUpGapVerdictFor(t *testing.T) {
+	cases := []struct {
+		name  string
+		facts catchUpFacts
+		want  catchUpVerdict
+	}{
+		{"a ready copy", catchUpFacts{Ready: true}, catchUpRun},
+		{"current (the gap cleared it, or a run since)", catchUpFacts{Ready: true, Current: true}, catchUpRun},
+		{"on a joiner, outside the committed set", catchUpFacts{Ready: true, Joining: true}, catchUpRun},
+		{"owned", catchUpFacts{Ready: true, Owned: true}, catchUpDrop},
+		{"not ready", catchUpFacts{}, catchUpDrop},
+		{"a move barrier", catchUpFacts{Ready: true, Barrier: true}, catchUpWait},
+	}
+	for _, tc := range cases {
+		if got := catchUpGapVerdictFor(tc.facts); got != tc.want {
+			t.Errorf("%s: verdict %d, want %d", tc.name, got, tc.want)
+		}
+	}
+	lookups := &fakeCatchUpLookups{committedIn: true, owned: true, isReady: true}
+	if facts := catchUpGapFactsFrom(lookups, pairKey{1, 1}); !facts.Owned || lookups.asked != 0 {
+		t.Fatalf("an owned pair: facts %+v after %d lookups, want owned and nothing else asked", facts, lookups.asked)
+	}
+	lookups = &fakeCatchUpLookups{isReady: true, isBarred: true}
+	if facts := catchUpGapFactsFrom(lookups, pairKey{1, 1}); !facts.Ready || !facts.Barrier || facts.Owned {
+		t.Fatalf("a ready barred copy outside the committed set: facts %+v, want ready and barred", facts)
+	}
+}
+
+// TestTheQueueHandsAnOwnerNoMoreRunsThanItsCatchUpLane is BUG-0991: with PerOwner set, a step hands
+// one owner no more runs than its catch-up lane has connections, so no worker waits for one and
+// times out; the pairs of another owner still go, and the held-back ones go once a run ends.
+// [BREAK: ignore PerOwner in Step]
+func TestTheQueueHandsAnOwnerNoMoreRunsThanItsCatchUpLane(t *testing.T) {
+	rig := newQueueRig(t)
+	rig.queue.cfg.PerOwner = catchUpPerOwner
+	rig.owner = func(key pairKey) string {
+		if key.db == 1 {
+			return "a"
+		}
+		return "b"
+	}
+	release := make(chan struct{})
+	var aInFlight, aPeak atomic.Int64
+	rig.run = func(ctx context.Context, key pairKey) error {
+		if key.db == 1 {
+			now := aInFlight.Add(1)
+			defer aInFlight.Add(-1)
+			for peak := aPeak.Load(); now > peak && !aPeak.CompareAndSwap(peak, now); peak = aPeak.Load() {
+			}
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+		rig.mu.Lock()
+		rig.current[key] = true
+		rig.mu.Unlock()
+		return nil
+	}
+	rig.start()
+	for slot := range uint16(20) {
+		rig.queue.OfferGap(pairKey{slot, 1})
+	}
+	rig.clock.advance(time.Millisecond)
+	for slot := range uint16(20) {
+		rig.queue.OfferGap(pairKey{slot, 2})
+	}
+	rig.stepUntil("owner b's pairs to drain beside a's held runs", func(s CatchUpQueueStats) bool { return s.Current == 20 })
+	if peak := aPeak.Load(); peak > catchUpPerOwner {
+		t.Fatalf("%d runs of one owner were in flight at once, want at most %d", peak, catchUpPerOwner)
+	}
+	close(release)
+	rig.stepUntil("owner a's pairs to drain", func(s CatchUpQueueStats) bool { return s.Queued == 0 })
+	if peak := aPeak.Load(); peak > catchUpPerOwner {
+		t.Fatalf("%d runs of one owner were in flight at once, want at most %d", peak, catchUpPerOwner)
+	}
+}
+
+// TestTheQueueWritesAProgressLineAtTheStartAndAtTheEndOfALongCatchUp is BUG-0991 part 3: a queue
+// that holds pairs for catchUpNoteAfter writes one line with the count, one a minute after that
+// while it still holds them, and one when it is empty; a catch-up that ends sooner writes nothing.
+// [BREAK: never call Note]
+func TestTheQueueWritesAProgressLineAtTheStartAndAtTheEndOfALongCatchUp(t *testing.T) {
+	rig := newQueueRig(t)
+	var lines []string
+	rig.queue.cfg.Note = func(line string) { lines = append(lines, line) }
+	fail := atomic.Bool{}
+	fail.Store(true)
+	rig.run = func(_ context.Context, key pairKey) error {
+		if fail.Load() {
+			return errors.New("the owner did not answer")
+		}
+		rig.mu.Lock()
+		rig.current[key] = true
+		rig.mu.Unlock()
+		return nil
+	}
+	rig.start()
+	// A short episode: a gap caught up at once writes nothing.
+	fail.Store(false)
+	rig.queue.OfferGap(pairKey{1, 1})
+	rig.stepUntil("the lone gap to be caught up", func(s CatchUpQueueStats) bool { return s.Queued == 0 })
 	rig.queue.Step()
-	rig.awaitStats("the pair to run once the gap's catch-up ended", func(s CatchUpQueueStats) bool { return s.Started == 1 })
+	if len(lines) != 0 {
+		t.Fatalf("a gap caught up at once wrote %q, want nothing", lines)
+	}
+	fail.Store(true)
+	for slot := range uint16(30) {
+		rig.queue.OfferGap(pairKey{slot, 2})
+	}
+	rig.stepUntil("the runs to fail", func(s CatchUpQueueStats) bool { return s.Failed >= 30 })
+	rig.clock.advance(catchUpNoteAfter)
+	// Every pair this step hands fails, and its backoff is measured from the clock when the run
+	// ends: the step's runs are waited for here, before the clock moves again, or a pair put back
+	// after the move is due at a time nothing below reaches (BUG-1059).
+	if handed := rig.stepAndAwaitRuns("the first line's runs to end"); handed != 30 {
+		t.Fatalf("the step after %s handed %d pairs, want 30", catchUpNoteAfter, handed)
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], "30 pairs") {
+		t.Fatalf("after %s with 30 pairs behind the lines are %q, want one naming 30 pairs", catchUpNoteAfter, lines)
+	}
+	// The minute's step hands its pairs with the owner answering, so no run of it fails and no
+	// pair is due from a time after the last move.
+	fail.Store(false)
+	rig.clock.advance(catchUpNoteEvery)
+	rig.queue.Step()
+	if len(lines) != 2 || !strings.Contains(lines[1], "still behind") || !strings.Contains(lines[1], "the owner did not answer") {
+		t.Fatalf("a minute later the lines are %q, want a second naming the pairs still behind and the last error", lines)
+	}
+	rig.stepUntil("the pairs to be caught up", func(s CatchUpQueueStats) bool { return s.Queued == 0 })
+	rig.queue.Step()
+	if len(lines) != 3 || !strings.Contains(lines[2], "done") || !strings.Contains(lines[2], "30 pairs") {
+		t.Fatalf("after the queue emptied the lines are %q, want a third saying 30 pairs are done", lines)
+	}
 }
 
 // TestTheCatchUpQueueRunsAtMostFourAtOnce: with a runner that blocks, no more than catchUpWorkers
@@ -352,46 +543,6 @@ func TestAFailedCatchUpIsRetriedAndAResetIsForgotten(t *testing.T) {
 	stats := rig.awaitStats("both runs to end", func(s CatchUpQueueStats) bool { return s.Retried == 1 && s.Dropped == 1 })
 	if stats.Queued != 1 || stats.Failed != 1 || stats.LastError == "" {
 		t.Fatalf("stats %+v: want the failing pair queued with its error counted, the reset pair gone", stats)
-	}
-}
-
-// TestTheCatchUpQueueAndAGapsCatchUpNeverRunOnePairTogether: the queue's run holds the pair in
-// clusterParts.running, the set Node.startCatchUp checks, so a gap's catch-up does not start
-// beside it; and a pair a gap's catch-up holds when its turn comes is not run but put back.
-// [BREAK: Claim returns true without touching clusterParts.running]
-func TestTheCatchUpQueueAndAGapsCatchUpNeverRunOnePairTogether(t *testing.T) {
-	rig := newQueueRig(t)
-	held := make(chan struct{})
-	release := make(chan struct{})
-	rig.run = func(ctx context.Context, _ pairKey) error {
-		close(held)
-		select {
-		case <-release:
-		case <-ctx.Done():
-		}
-		return nil
-	}
-	rig.start()
-	key := pairKey{21, 4}
-	rig.queue.Offer(key)
-	rig.queue.Step()
-	<-held
-	gapClaimed := rig.running.claimCatchUpRun(key)
-	close(release)
-	if gapClaimed {
-		t.Fatal("a gap's catch-up could claim a pair the queue is running")
-	}
-	rig.awaitStats("the run to end", func(s CatchUpQueueStats) bool { return s.Retried == 1 })
-
-	// Now a gap's catch-up holds the pair when its turn comes again.
-	if !rig.running.claimCatchUpRun(key) {
-		t.Fatal("setup: the gap's claim was refused after the queue's run ended")
-	}
-	rig.clock.advance(catchUpBackoffMin)
-	rig.queue.Step()
-	rig.awaitStats("the held pair to be put back", func(s CatchUpQueueStats) bool { return s.Retried == 2 })
-	if runs := rig.runsOf(key); runs != 1 {
-		t.Fatalf("the queue ran the pair %d times while a gap's catch-up held it, want 1 (the first run only)", runs)
 	}
 }
 
@@ -548,8 +699,7 @@ func TestAPairUnderABarrierWaitsAndRunsAfterIt(t *testing.T) {
 	rig.awaitStats("the pair to run once the barrier is gone", func(s CatchUpQueueStats) bool { return s.Started == 1 })
 }
 
-// TestAWaitIsNotAFailedRun: a pair put back because a barrier is open or a gap's catch-up holds it
-// did not fail, so it waits catchUpBackoffMin each time and its backoff does not grow: once it runs
+// TestAWaitIsNotAFailedRun: a pair put back because a barrier is open did not fail, so it waits catchUpBackoffMin each time and its backoff does not grow: once it runs
 // and stays behind, it waits catchUpBackoffMin, as after its first run.
 // [BREAK: double the backoff when a pair waits]
 func TestAWaitIsNotAFailedRun(t *testing.T) {
@@ -557,10 +707,7 @@ func TestAWaitIsNotAFailedRun(t *testing.T) {
 	barredKey, heldKey := pairKey{9, 2}, pairKey{10, 2}
 	barred := wantedFacts()
 	barred.Barrier = true
-	rig.facts[barredKey] = barred
-	if !rig.running.claimCatchUpRun(heldKey) {
-		t.Fatal("setup: the gap's claim was refused")
-	}
+	rig.facts[barredKey], rig.facts[heldKey] = barred, barred
 	rig.start()
 	rig.queue.Offer(barredKey)
 	rig.queue.Offer(heldKey)
@@ -654,4 +801,44 @@ func TestASilentOwnerDoesNotHoldUpTheOtherOwnersPairs(t *testing.T) {
 	close(gate)
 	rig.clock.advance(catchUpBackoffMax)
 	rig.stepUntil("the silent owner's other pairs to run after the probe succeeded", func(s CatchUpQueueStats) bool { return s.Queued == 0 })
+}
+
+// TestAGapRunsAheadOfTheBootSweep is BUG-1005: after a boot every ready copy pair is queued, due
+// at the time it was offered, and the sweep drains at the owners' lane bound. A copy that sees a
+// gap while the sweep is still queued missed a record, and the pair's writes are acknowledged
+// without it until its catch-up runs; a quiet pair of the sweep misses nothing. So the gap's pair
+// is handed by the next step, ahead of the sweep, both when the gap brings a new pair and when its
+// pair is one the sweep already holds.
+// [BREAK: push a gap's pair on the sweep's heap in OfferGap]
+func TestAGapRunsAheadOfTheBootSweep(t *testing.T) {
+	rig := newQueueRig(t)
+	rig.run = func(_ context.Context, key pairKey) error {
+		rig.mu.Lock()
+		rig.current[key] = true
+		rig.mu.Unlock()
+		return nil
+	}
+	rig.start()
+	const sweepPairs = 3 * catchUpStartsPerStep
+	for slot := range uint16(sweepPairs) {
+		rig.queue.Offer(pairKey{slot, 9})
+	}
+	rig.clock.advance(time.Second) // the gaps come after the sweep was queued
+	sweptAndGapped, newlyGapped := pairKey{sweepPairs - 1, 9}, pairKey{7, 10}
+	if rig.queue.OfferGap(sweptAndGapped) {
+		t.Fatal("a gap on a pair the sweep holds was taken as a new pair")
+	}
+	if !rig.queue.OfferGap(newlyGapped) {
+		t.Fatal("a gap on a pair the queue does not hold was not taken")
+	}
+	if handed := rig.queue.Step(); handed != catchUpStartsPerStep {
+		t.Fatalf("the step handed %d pairs, want %d", handed, catchUpStartsPerStep)
+	}
+	stats := rig.awaitStats("the step's runs to finish", func(s CatchUpQueueStats) bool { return s.Started == catchUpStartsPerStep && s.Running == 0 })
+	for _, gapped := range []pairKey{sweptAndGapped, newlyGapped} {
+		if runs := rig.runsOf(gapped); runs != 1 {
+			t.Errorf("slot %d of database %d saw a gap and ran %d times in the first step, behind %d quiet pairs of the boot sweep; want it run first. stats %+v",
+				gapped.slot, gapped.db, runs, sweepPairs, stats)
+		}
+	}
 }

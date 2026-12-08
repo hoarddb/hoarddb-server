@@ -268,10 +268,7 @@ func TestRingOpcodesAreDeniedToAUserWithNoGrants(t *testing.T) {
 	}
 	addr := qs.tcpListener.Addr().String()
 	c := dialTCPServer(t, addr)
-	var auth AuthResponse
-	if frame := c.call(transport.OpAuth, &LoginRequest{Username: "nobody", Password: "pw-for-nobody"}, &auth); frame.Opcode != transport.OpAuthOK {
-		t.Fatalf("login answered %s", frame.Opcode)
-	}
+	c.loginResponse("nobody", "pw-for-nobody")
 	read := wire.RingRead{Class: wire.RingClassGet, BucketID: bucket.BucketID, DeclVersion: bucket.DeclVersion,
 		SchemaVersionSeen: bucket.SchemaVersionSeen, EncID: ringHeader(bucket, cluster.OpInsert, "ada").EncID}
 	payload, err := wire.EncodeRingKeyed(wire.RingKeyedRequest{Read: &read})

@@ -136,7 +136,7 @@ func TestANearestConfirmPassDiscardsTheFirstAnswer(t *testing.T) {
 }
 
 // TestAForwardedNearestAboveTheForwardedReplyCapIsRefusedInTrueWords: a peer link carries 8 MiB
-// of elements, so the owner refuses what a client's frame would still carry, as peek does.
+// of elements, and a client is held to the same bound (BUG-0788), so both are refused alike.
 func TestAForwardedNearestAboveTheForwardedReplyCapIsRefusedInTrueWords(t *testing.T) {
 	world := newU36World(t)
 	world.withStoreSchema()
@@ -145,12 +145,13 @@ func TestAForwardedNearestAboveTheForwardedReplyCapIsRefusedInTrueWords(t *testi
 	req := ReadRequest{Slot: world.slot, DBID: testDB, BucketID: testBucket, EncID: world.encID("p1"), ID: "p1"}
 	query := nearestForwardQuery()
 	query.K = 10
-	client, err := world.reader.Nearest(context.Background(), FieldRead{Request: req, FieldID: 4, Engine: store.FieldFIFO}, query)
-	if err != nil || len(client.Elements) != 10 {
-		t.Fatalf("a client's nearest of 10 MiB: %d elements, %v, want all 10 (the client frame carries it)", len(client.Elements), err)
+	_, clientErr := world.reader.Nearest(context.Background(), FieldRead{Request: req, FieldID: 4, Engine: store.FieldFIFO}, query)
+	var clientCoded *cluster.Error
+	if !errors.As(clientErr, &clientCoded) || !strings.Contains(clientCoded.Message, fmt.Sprint(forwardedReplyBytes)) {
+		t.Fatalf("a client's nearest of 10 MiB: %v, want the same refusal a forwarded one gets", clientErr)
 	}
 	req.FromNode, req.Hop, req.FrameEpoch = true, 1, testEpoch
-	_, err = world.reader.ServeFieldForward(context.Background(), FieldForward{Req: req, Op: FieldOpNearest, FieldID: 4, Engine: store.FieldFIFO,
+	_, err := world.reader.ServeFieldForward(context.Background(), FieldForward{Req: req, Op: FieldOpNearest, FieldID: 4, Engine: store.FieldFIFO,
 		Metric: query.Metric, K: query.K, VectorField: query.Field, Vector: query.Vector})
 	var coded *cluster.Error
 	if !errors.As(err, &coded) || coded.Code != cluster.CodeInvalidArgument {

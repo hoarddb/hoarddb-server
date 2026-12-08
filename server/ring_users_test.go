@@ -279,12 +279,12 @@ func TestRingShowUsersNeverReturnsAHash(t *testing.T) {
 	if !ok {
 		t.Fatal("ada was not created")
 	}
-	stored, err := base64.StdEncoding.DecodeString(record.Credentials.Hash)
+	stored, err := base64.StdEncoding.DecodeString(record.Credentials.StoredKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	secrets := [][]byte{req.User.Credential.Salt, req.User.Credential.Hash, stored, []byte(record.Credentials.Hash), []byte(record.Credentials.Salt),
-		[]byte("salt"), []byte("hash"), []byte("pepper")}
+	secrets := [][]byte{req.User.Credential.Salt, req.User.Credential.StoredKey, req.User.Credential.ServerKey, stored, []byte(record.Credentials.StoredKey), []byte(record.Credentials.ServerKey),
+		[]byte(record.Credentials.MaskNonce), []byte(record.Credentials.Salt), []byte("salt"), []byte("hash"), []byte("stored_key"), []byte("pepper")}
 	for _, read := range []wire.RingAdminRequest{{Cmd: wire.AdminShowUsers}, {Cmd: wire.AdminDescribeUser, User: &wire.RingUserRequest{Name: "ada"}}} {
 		frame := u1Frame(t, root, read)
 		for _, secret := range secrets {
@@ -328,6 +328,25 @@ func TestDisablingAUserOverTheRingClosesItsSessions(t *testing.T) {
 	u1Do(t, root, wire.RingAdminRequest{Cmd: wire.AdminDropUser, User: &wire.RingUserRequest{Name: "ada"}})
 	if !u1Closed(session) {
 		t.Fatal("the connection of a dropped account was not closed by the node")
+	}
+}
+
+// TestChangingYourOwnPasswordIsAnsweredBeforeTheSessionEnds (BUG-1007): the node answers the
+// session that changes its own password, then ends it. The change's close pass leaves that session
+// to its reply; without that, the reply never reaches the requester and it reads a lost connection.
+func TestChangingYourOwnPasswordIsAnsweredBeforeTheSessionEnds(t *testing.T) {
+	_, _, root := ringComposeServer(t)
+	credential, err := NewRingCredential("admin-password-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := u1Do(t, root, wire.RingAdminRequest{Cmd: wire.AdminAlterUser,
+		User: &wire.RingUserRequest{Name: "admin", Credential: credential}})
+	if reply.Users == nil || !strings.Contains(reply.Users.Result, "admin") {
+		t.Fatalf("the session that changed its own password was answered %+v, want a success line", reply.Users)
+	}
+	if !u1Closed(root) {
+		t.Fatal("the session that changed its own password was not ended after its reply")
 	}
 }
 

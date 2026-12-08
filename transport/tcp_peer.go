@@ -68,8 +68,8 @@ const peerSocketDialTimeout = 10 * time.Second
 // one constant.
 const peerAuthTimeout = 15 * time.Second
 
-// peerWriteTimeout bounds writing one frame on a pooled socket (build doc
-// SA-6). Deadlines are per request, never per socket, but a frame write still
+// peerWriteTimeout bounds writing one frame on a pooled socket. Deadlines are
+// per request, never per socket, but a frame write still
 // needs one: a peer that stops reading would otherwise hold the socket's write
 // turn forever. It equals the listener's default frame timeout. Missing it
 // fails the socket and its pending requests; a peer that has not read for

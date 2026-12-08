@@ -107,7 +107,7 @@ type PairLocker interface {
 	With(slot uint16, db uint64, fn func(*cluster.Pair))
 }
 
-// Sweeper removes the keys a delete left behind (conv §11 rule 3). It holds no
+// Sweeper removes the keys a delete left behind. It holds no
 // per-document state and starts no goroutine: the reclaimer calls SweepBatch at
 // the rate config:Config.Storage.ReclaimKeysPerSecond allows.
 type Sweeper struct {

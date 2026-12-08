@@ -50,6 +50,33 @@ func TestAnswerTableRows(t *testing.T) {
 			wantOutcome: OutcomeAppliedDegraded,
 		},
 		{
+			name: "B' durable, owner now, level missed because this node stopped waiting",
+			facts: row(func(f *WriteState) {
+				f.LevelMet = false
+				f.WCTimeout = true
+				f.StoppedWaiting = true
+				f.CopiesConfirmed = 1
+			}),
+			wantOutcome: OutcomeUnknown,
+		},
+		{
+			name:        "A with the node stopping: a level that was met before the stop stays applied",
+			facts:       row(func(f *WriteState) { f.StoppedWaiting = true }),
+			wantOutcome: OutcomeApplied,
+		},
+		{
+			name: "D with the node stopping: the new owner vouches, whatever this node heard",
+			facts: row(func(f *WriteState) {
+				f.OwnerNow = false
+				f.DrainedOrAcked = true
+				f.LevelMet = false
+				f.WCTimeout = true
+				f.StoppedWaiting = true
+				f.CopiesConfirmed = 1
+			}),
+			wantOutcome: OutcomeAppliedDegraded,
+		},
+		{
 			name: "C no longer the owner, drained or acked, level met",
 			facts: row(func(f *WriteState) {
 				f.OwnerNow = false

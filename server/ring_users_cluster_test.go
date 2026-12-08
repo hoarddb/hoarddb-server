@@ -1,16 +1,13 @@
 package server
 
 import (
-	"encoding/base64"
 	"errors"
 	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
-	"golang.org/x/crypto/argon2"
-
+	"github.com/hoarddb/hoarddb-server/authscram"
 	"github.com/hoarddb/hoarddb-server/clusterpepper"
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/transport"
@@ -20,21 +17,17 @@ import (
 // no users.json, the old file refused at start, and a login checked against the cluster's
 // password key, chosen by the record's origin, with no Argon2 run while the node holds no key.
 
-// fakeClusterKey is a cluster password key source: the key and kid it hands out, or err, and the
-// cluster id it names.
+// fakeClusterKey is a cluster password key source: the key and kid it hands out, or err.
 type fakeClusterKey struct {
-	key       clusterpepper.Key
-	kid       string
-	err       error
-	clusterID [16]byte
+	key clusterpepper.Key
+	kid string
+	err error
 }
 
 func (f fakeClusterKey) PasswordKey() (clusterpepper.Key, string, error) { return f.key, f.kid, f.err }
 
-func (f fakeClusterKey) ClusterID() [16]byte { return f.clusterID }
-
-// testClusterPepper is a cluster pepper and its key for a fixed cluster id.
-func testClusterPepper(t *testing.T) (clusterpepper.Pepper, clusterpepper.Key) {
+// clusterPepperForTest is a cluster pepper and its key for a fixed cluster id.
+func clusterPepperForTest(t *testing.T) (clusterpepper.Pepper, clusterpepper.Key) {
 	t.Helper()
 	pepper, err := clusterpepper.Generate()
 	if err != nil {
@@ -47,21 +40,27 @@ func testClusterPepper(t *testing.T) (clusterpepper.Pepper, clusterpepper.Key) {
 // from the cluster's table.
 func clusterMemberManager(t *testing.T) *AuthManager {
 	t.Helper()
-	keyring, err := BuildKeyring(t.TempDir(), "", "", time.Hour, discardLogger())
+	keyring, err := BuildKeyring(t.TempDir(), discardLogger())
 	if err != nil {
 		t.Fatalf("BuildKeyring: %v", err)
 	}
-	return NewAuthManager(AuthTokenOptions{TTL: 15 * time.Minute, MaxLifetime: 12 * time.Hour, Keyring: keyring, ClusterMember: true}, discardLogger())
+	return NewAuthManager(AuthOptions{Keyring: keyring, ClusterMember: true}, discardLogger())
 }
 
-// clusterRecord is a record as the cluster's table holds it: the client hash peppered with key.
+// clusterRecord is a record as the cluster's table holds it: the password's keys masked under key.
 func clusterRecord(name, password string, key clusterpepper.Key, kid string, createdSeq int64) *UserRecord {
 	params := DefaultArgon2Params()
 	salt := []byte(strings.Repeat(name[:1], params.SaltLen))
-	clientHash := argon2.IDKey([]byte(password), salt, params.Iterations, params.Memory, params.Parallelism, uint32(params.HashLen))
-	return &UserRecord{Username: name, Roles: []Grant{{Role: "reader", DB: "*"}}, Enabled: true,
-		Credentials: CredentialMaterial{Algo: "argon2id", Salt: base64.StdEncoding.EncodeToString(salt), Hash: base64.StdEncoding.EncodeToString(key.Hash(clientHash)), Params: params, PepperKID: kid},
-		createdSeq:  createdSeq, changedSeq: createdSeq}
+	keys, err := authscram.Derive([]byte(password), salt, scramParams(params))
+	if err != nil {
+		panic(err) // a test helper at the default work factor, which is inside the window
+	}
+	material, err := storedMaterial(key.Mask, kid, salt, params, keys)
+	if err != nil {
+		panic(err) // HMAC under a held key does not fail
+	}
+	return &UserRecord{Username: name, Roles: []Grant{{Role: "reader", DB: "*"}}, Enabled: true, Credentials: material,
+		createdSeq: createdSeq, changedSeq: createdSeq}
 }
 
 // TestAZeroConfigRecordNeverTakesTheClusterPepperBranch (spec 5.5): the pepper a login checks
@@ -70,7 +69,7 @@ func clusterRecord(name, password string, key clusterpepper.Key, kid string, cre
 // of the cluster's table under the cluster key. Break: choose by the manager's mode; red.
 func TestAZeroConfigRecordNeverTakesTheClusterPepperBranch(t *testing.T) {
 	am := clusterMemberManager(t)
-	pepper, key := testClusterPepper(t)
+	pepper, key := clusterPepperForTest(t)
 	am.SetClusterPasswordKey(fakeClusterKey{key: key, kid: pepper.KID()})
 	am.clusterMember = false
 	if err := am.SeedRootUser("local", "local-password-1"); err != nil {
@@ -97,7 +96,7 @@ func TestAZeroConfigRecordNeverTakesTheClusterPepperBranch(t *testing.T) {
 // Break: derive before asking for the key; red (a derivation is counted).
 func TestNoArgon2RunsOnAClusterNodeWithoutThePasswordKey(t *testing.T) {
 	am := clusterMemberManager(t)
-	pepper, key := testClusterPepper(t)
+	pepper, key := clusterPepperForTest(t)
 	am.mu.Lock()
 	am.users["ada"] = clusterRecord("ada", "ada-password-1", key, pepper.KID(), 3)
 	am.mu.Unlock()
@@ -116,16 +115,10 @@ func TestNoArgon2RunsOnAClusterNodeWithoutThePasswordKey(t *testing.T) {
 			t.Errorf("login of %q without the key answered %v, want the key source's text", name, err)
 		}
 	}
-	if reason := am.passwordLoginRefusal(); reason != noKey.Error() {
-		t.Errorf("the AUTH refusal is %q, want the key source's text", reason)
-	}
 	if got := derivations.Load(); got != 0 {
 		t.Fatalf("%d Argon2 derivations ran on a node without the password key", got)
 	}
 	am.SetClusterPasswordKey(fakeClusterKey{key: key, kid: pepper.KID()})
-	if reason := am.passwordLoginRefusal(); reason != "" {
-		t.Errorf("a node holding the key refuses logins: %q", reason)
-	}
 	if ok, err := am.VerifyUser("ada", "ada-password-1"); !ok || err != nil {
 		t.Fatalf("with the key held: %v, %v", ok, err)
 	}
@@ -218,11 +211,11 @@ func TestTheNoKeyTextIsChosenByCase(t *testing.T) {
 	ringClusterStart(t, qs)
 	client := dialTCPServer(t, qs.tcpListener.Addr().String())
 	for attempt := range 2 {
-		frame, _, fail := client.authCall(&AuthRequest{Username: "root", Password: "any-password-1"})
+		frame := client.sendFirst("root", newTestNonce(t)).reply
 		if frame.Opcode != transport.OpAuthFail {
 			t.Fatalf("attempt %d: a login on a cluster with no users answered %s", attempt, frame.Opcode)
 		}
-		if !strings.HasPrefix(fail.Message, "this cluster has no users yet, so no login can succeed") {
+		if fail := authFailOf(t, frame); !strings.HasPrefix(fail.Message, "this cluster has no users yet, so no login can succeed") {
 			t.Fatalf("attempt %d: answered %q, want the no-users-yet text", attempt, fail.Message)
 		}
 	}

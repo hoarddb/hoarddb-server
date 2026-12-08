@@ -147,7 +147,6 @@ The entries are:
 | `dead-link` | A field links to a bucket that no longer exists (or that the session may not see). Restore creates the field without its link. |
 | `users` | A whole dump (no `--db`, no `--bucket`): the accounts are not in the file. |
 | `dropped-bucket` | A bucket was being dropped, or was dropped while the dump read it. |
-| `earlier-store` | `--leave-legacy-store-data` was given and a node holds data in its earlier single-node store. |
 
 `restore` and `restore --verify` print the list under `Left out of this file when it was
 dumped:` before they contact any server, and `restore` prints it again after its closing
@@ -177,9 +176,8 @@ release the server runs.
 | `--db <name>` | Dump only this database. Repeat for more than one. |
 | `--bucket <name>` | Dump only this bucket. Needs exactly one `--db`. |
 | `--parallel <n>` | How many entities of a bucket are read at once, from 1 to 64. Default 8. For a database nobody writes to, the file is the same whatever the number; `--parallel 1` reads one entity at a time. One reader holds up to about 170 MiB with maximum-size elements (measured), and the total is not linear in the number; see [Memory, speed and `--parallel`](#memory-speed-and---parallel). |
-| `--json` | Print one JSON object to standard output after the text report: the file, the four counts, the consistency word and statement, `users` (what became of the accounts), `left_out` (the list the file holds), whether queue messages were left out, and the lines about data in a node's earlier store (`earlier_store_left_out`). |
+| `--json` | Print one JSON object to standard output after the text report: the file, the four counts, the consistency word and statement, `users` (what became of the accounts), `left_out` (the list the file holds), and whether queue messages were left out. |
 | `--member <node id>=<host:port>` | The client address of a cluster member that publishes none. Repeat for each such member. |
-| `--leave-legacy-store-data` | Dump the ring even when a node also holds data in its earlier single-node store, which the file does not carry; see [Data in a node's earlier store](#data-in-a-nodes-earlier-store). |
 | `--address`, `--user`, `--password`, `--fingerprint`, `--insecure` | The connection, as [Get started](getting-started.md#connect-the-cli) shows. On a cluster, repeat `--fingerprint` once for each member. |
 
 ## Memory, speed and `--parallel`
@@ -218,34 +216,22 @@ These lines go to standard error and do not change the exit code.
   at that moment may be only partly in it.`; with a higher `--parallel` it ends `the
   entities being read at that moment are not in it.` Either way the file is whole and
   `hoarddb restore --verify` passes.
-- **With `--leave-legacy-store-data`, a node also holds data in its earlier single-node
-  store.** The dump says, at its start and its end, `Node <id> also holds <n> buckets in its
-  earlier single-node store ... that data is NOT in this file` (see
-  [Data in a node's earlier store](#data-in-a-nodes-earlier-store)).
 
 ## Data in a node's earlier store
 
 Programs that used the earlier driver interface (the public Node and Python drivers, the Go
 driver's root package) wrote to a store on each node that the ring does not read; a ring node
 now refuses those opcodes, but data written before stays there. **That data
-is not part of a ring dump: dump and restore do not carry it.** Before it writes anything,
-the dump asks every member whether it holds such buckets, and if one does (or cannot say), it
-refuses with exit `2`, names the nodes, and names the flag that goes on:
-
-```text
-dump: Node n1 holds data in its earlier single-node store, or could not say whether it does. Node n1 also holds 1 bucket in its earlier single-node store, ... That data is not part of a ring dump: dump and restore do not carry it, so this file would not be a whole backup of these nodes. To dump the ring and leave that data behind, run the same command again with --leave-legacy-store-data, and keep the data directory of each node named here until you have moved that data yourself. No dump file was written.
-```
-
-With `--leave-legacy-store-data` the dump writes the ring's data and repeats the node's line
-at its start and its end, and `--json` carries the lines as `earlier_store_left_out`. No
-command in this release copies that data into the ring; keep the node's data directory until
-you have moved it yourself.
+is not part of a ring dump: dump and restore do not carry it.** Since 1.3 the dump does not
+ask about it and never refuses for it: the flag `--leave-legacy-store-data` is gone, and
+`--json` has no `earlier_store_left_out` member. No command in this release copies that data
+into the ring; keep a node's data directory until you have moved that data yourself.
 
 ## When the ring is changing
 
 Before it starts, the dump refuses a member that is down while it owns data no other member
 holds, and a member it cannot reach (see [Dump a cluster](#dump-a-cluster)). During the run,
-a page refused because its slot is moving is asked for again, up to 5 tries one second apart;
+a page refused because its slot is moving (or because the CLI's view of the owner is stale) is asked for again, up to 5 tries six seconds apart;
 if it is still refused, the dump stops with exit `8`, names the page and the command to look at
 the members (`nodes`), and no file is written. A membership change that the members finish
 during the run stops the dump with exit `8` before the file is completed. Run the same dump
@@ -267,7 +253,7 @@ again.
 |---|---|
 | `0` | A whole file was written. |
 | `1` | Usage: a flag, a positional argument, an `--out` that cannot be written, an `--out` that already exists, or a cluster member with no client address (give it with `--member`). No file was written. |
-| `2` | The server refused, there was nothing to dump, or a node holds data in its earlier single-node store and `--leave-legacy-store-data` was not given. No file was written. The message names the fix; running the same command again gives the same refusal. |
+| `2` | The server refused, or there was nothing to dump. No file was written. The message names the fix; running the same command again gives the same refusal. |
 | `4` | Interrupted; the `.partial` file was removed. |
 | `6` | The connection to the address you gave, or to another member, failed, or a member's certificate matched no `--fingerprint`. |
 | `7` | Sign-in failed, on the address you gave or on another member. |
@@ -514,5 +500,5 @@ A restore is not one moment either: it carries the dump's own statement forward.
   that read is not noticed, as for any database.
 - Restore keeps one record in memory for each bucket that declares or is the target of a
   link, so its memory grows with the number of buckets a restore creates. It creates those
-  buckets before it fills any, so a restore killed with a million linked buckets leaves a
-  million empty buckets to drop.
+  buckets before it fills any, so a restore killed after that point leaves every one of
+  them empty, to drop.

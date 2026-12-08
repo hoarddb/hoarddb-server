@@ -8,7 +8,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/config"
 )
 
-// GAP-35: the CLI refuses a blob no server could accept before it is sent.
+// The CLI refuses a blob no server could accept before it is sent.
 // The CLI does not know a server's configured cap (it is node configuration
 // and the protocol does not carry it), so it checks the hard ceiling every
 // server shares and leaves the configured cap to the server, whose refusal

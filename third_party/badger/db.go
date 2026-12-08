@@ -60,6 +60,10 @@
  * fsyncs the value-log files before it flushes replayed memtables
  * (DB.syncValueLogFilesAtOpen; hoardDB's BUG-0827, slice 2). See
  * hoardDB/third_party/README.md.
+ *
+ * Modified by the hoardDB project: ErrCompactionNotNamed, the error of a
+ * compaction whose MANIFEST change failed (BUG-0875). See
+ * hoardDB/third_party/README.md.
  */
 
 package badger
@@ -1403,6 +1407,11 @@ var ErrL0StalledByDamagedTable = errors.New("level 0 is stalled behind a table t
 // table and is not retried until the store is reopened (memTable.failedNaming), so writes stay
 // refused until then. hoardDB's BUG-0868.
 var ErrFlushNotNamed = errors.New("a flush could not record its table in the MANIFEST")
+
+// ErrCompactionNotNamed is in the chain of a compaction whose MANIFEST change failed: the new tables'
+// files are kept, whether the MANIFEST names them or the old tables is not known, and every later
+// compaction is refused until the store is reopened. hoardDB's BUG-0875.
+var ErrCompactionNotNamed = errors.New("a compaction could not record its tables in the MANIFEST")
 
 // flushFailuresBeforeRefusal is how many flush attempts in a row must fail
 // before writes are refused. One failure may be transient; the flush is

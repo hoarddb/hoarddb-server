@@ -113,62 +113,20 @@ func encodedKeys(t *testing.T, value any) []string {
 	return keys
 }
 
-// TestTheStreamHandshakeWireNames pins the BSON name of every field the stream
-// handshake added (spec §19.3.3, §20.4; build doc step 4.2): two nodes of
-// different builds must agree on them, and an untagged field would travel
-// under its lowercased Go name. Each row sets every field, so a missing tag
-// shows as a wrong key, and the rows without a stream pin that a push and a
-// response that carry none are the bytes they were before.
+// TestTheStreamHandshakeWireNames pins the BSON name of every field of the two
+// structs the stream handshake's build (spec §19.3.3, §20.4; build doc step
+// 4.2) touched that a ring node still encodes: two nodes of different builds
+// must agree on them, and an untagged field would travel under its lowercased
+// Go name. Each row sets every field, so a missing tag shows as a wrong key.
 func TestTheStreamHandshakeWireNames(t *testing.T) {
 	cases := []struct {
 		name  string
 		value any
 		want  []string
 	}{
-		{"ReplStream", ReplStream{Incarnation: []byte{1}, Open: true, Rebase: &ReplRebase{}, AdvanceTo: 9},
-			[]string{"incarnation", "open", "rebase", "advance_to"}},
-		{"ReplRebase", ReplRebase{From: []byte{1}, ValidThrough: 2, StartAt: 3, Log: []byte{4}},
-			[]string{"from", "valid_through", "start_at", "log"}},
-		{"MigrateStartRequest's incarnation", MigrateStartRequest{Incarnation: []byte{1}},
-			[]string{"token", "database", "bucket", "incarnation"}},
-		{"MigrateStartResponse's incarnation", MigrateStartResponse{Incarnation: []byte{1}},
-			[]string{"ok", "store_type", "num_chunks", "high_water", "incarnation"}},
-		{"ReplPosition", ReplPosition{Known: true, Incarnation: []byte{1}, Log: []byte{2}, AppliedThrough: 3},
-			[]string{"known", "incarnation", "log", "applied_through"}},
-		{"ReplPushRequest without a stream", ReplPushRequest{Token: "t", FromNode: "n"},
-			[]string{"token", "from_node", "entries"}},
-		{"ReplPushRequest with a stream", ReplPushRequest{Token: "t", FromNode: "n", Stream: &ReplStream{Open: true}},
-			[]string{"token", "from_node", "entries", "stream"}},
-		{"ReplPushResponse without a handshake", ReplPushResponse{Success: true},
-			[]string{"success", "applied_through"}},
-		{"ReplPushResponse with a handshake", ReplPushResponse{Success: true, Position: &ReplPosition{}, Refusal: "reopen"},
-			[]string{"success", "applied_through", "position", "refusal"}},
-		{"ReplPushResponse with an epoch refusal (dispatch 6)", ReplPushResponse{Refusal: refusalEpoch, Epoch: 2},
-			[]string{"success", "applied_through", "refusal", "epoch"}},
 		{"ReplEntry in a term (dispatch 9)", ReplEntry{Seq: 1, Op: 1, Bucket: "b", Key: []byte{1}, Payload: []byte{1}, OwnerOutcome: 1, Term: 2},
 			[]string{"seq", "op", "bucket", "key", "payload", "owner_outcome", "term"}},
-		{"ReplPushRequest with a question (dispatch 9)", ReplPushRequest{Token: "t", FromNode: "n", Handoff: &ReplHandoff{Ask: []ReplBucketRef{{Database: "d", Bucket: "b"}}}},
-			[]string{"token", "from_node", "entries", "handoff"}},
-		{"GossipResponse's history and removal (dispatch 9)", GossipResponse{History: []MembershipRecord{{Epoch: 2}}, RemovedAt: 3},
-			[]string{"success", "epoch", "self", "history", "removed_at", "bootstrapped"}},
-		// join-freeze spec §16, F-A: the mark travels both ways, and always.
-		{"GossipRequest's bootstrapped mark (join freeze)", GossipRequest{Token: "t", NodeID: "n", Addr: "a"},
-			[]string{"token", "node_id", "addr", "epoch", "bootstrapped"}},
-		// join-freeze spec §3.4, §8.5: what a node says about settling.
-		{"GossipRequest's settling (join freeze)", GossipRequest{Settled: 2, SettledOf: []MemberSettled{{ID: "a", Settled: 2}}, HandOff: &HandOffProgress{Epoch: 2}},
-			[]string{"token", "node_id", "addr", "epoch", "bootstrapped", "settled", "settled_of", "handoff"}},
-		{"GossipResponse's settling (join freeze)", GossipResponse{Settled: 2, SettledOf: []MemberSettled{{ID: "a", Settled: 2}}, HandOff: &HandOffProgress{Epoch: 2}},
-			[]string{"success", "epoch", "self", "bootstrapped", "settled", "settled_of", "handoff"}},
-		{"MemberSettled", MemberSettled{ID: "a", Settled: 2}, []string{"id", "settled"}},
-		{"HandOffProgress", HandOffProgress{Epoch: 2, Total: 3, Done: 1, GaveUp: true, WaitingOn: []string{"a"}, Unconfirmed: []PlacementToCopy{{}}},
-			[]string{"epoch", "total", "done", "gave_up", "waiting_on", "unconfirmed"}},
 		{"PlacementToCopy", PlacementToCopy{Database: "d", Bucket: "b", Node: "n"}, []string{"database", "bucket", "node"}},
-		{"ReplHandoff", ReplHandoff{Ask: []ReplBucketRef{{Database: "d", Bucket: "b"}}}, []string{"ask"}},
-		{"ReplBucketRef", ReplBucketRef{Database: "d", Bucket: "b"}, []string{"database", "bucket"}},
-		{"ReplPushResponse with copies (dispatch 9)", ReplPushResponse{Success: true, Copies: []ReplCopy{{Holds: true}}},
-			[]string{"success", "applied_through", "copies"}},
-		{"ReplCopy", ReplCopy{Holds: true, Term: 1, Through: 2, BaseTerm: 3, BaseThrough: 4, Opened: true, Moved: 5, Outside: 6, Owes: true},
-			[]string{"holds", "term", "through", "base_term", "base_through", "opened", "moved", "outside", "owes"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

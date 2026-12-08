@@ -62,11 +62,13 @@ func TestUserTokenRefusedOnInternodeListener(t *testing.T) {
 	authMgr := newTestAuthManager(t, discardLogger())
 	seedUser(t, authMgr, "alice")
 	s := userTestServer(t)
-	token, _ := mintToken(t, authMgr, "alice")
+	const token = "eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJl" // shaped like the v1.2 resumption token
 
 	peerSession := &transport.Session{Peer: true}
 	ctx := transport.WithSession(context.Background(), peerSession)
-	payload := mustMarshalBSON(t, &AuthRequest{Token: token})
+	payload := mustMarshalBSON(t, &struct {
+		Token string `bson:"token"`
+	}{Token: token})
 
 	resp, err := handleAuth(ctx, transport.NewFrame(transport.OpAuth, payload), authMgr, s, discardLogger())
 	if err != nil {

@@ -15,7 +15,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// Compound indexes and the planner (GAP-14 build doc Steps 11–13).
+// Compound indexes and the planner.
 
 // fullScan is what IndexUsed says when no index served a query.
 const fullScan = "none — full scan"
@@ -296,7 +296,7 @@ func TestSearchReturnsAStoreReadError(t *testing.T) {
 	}
 }
 
-// TestSearchResponseNamesTheIndexUsed (spec §10, GAP-27): a prefix query names
+// TestSearchResponseNamesTheIndexUsed (spec §10): a prefix query names
 // the compound index that served it; a non-prefix query, and a query on a
 // field no index covers, name the full scan.
 func TestSearchResponseNamesTheIndexUsed(t *testing.T) {

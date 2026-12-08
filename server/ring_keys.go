@@ -201,7 +201,7 @@ func ringRegistryUnreadableError(registryPath, ringDir string, cause error) erro
 // finds it does not know the configuration (the host's node-master check reads it too), so the
 // callers that do mark a cluster member (adviseRingMember): a member is never told to restore its
 // ring directory from a backup, since a voter put back from an older copy has forgotten the tail
-// of its Raft log (owner ruling 2026-11-19), and gets wire.ClusterMemberRingAdvice instead.
+// of its Raft log, and gets wire.ClusterMemberRingAdvice instead.
 type ringRegistryUnreadable struct {
 	registryPath, ringDir string
 	cause                 error

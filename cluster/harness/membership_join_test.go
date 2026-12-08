@@ -86,7 +86,7 @@ func TestAWitnessJoinIsActiveAtOnceAndVotes(t *testing.T) {
 	}
 }
 
-// TestAJoinOnAClusterWithAnRF1DatabaseIsRefusedAndNamesIt (owner ruling 2026-11-23): at
+// TestAJoinOnAClusterWithAnRF1DatabaseIsRefusedAndNamesIt: at
 // replication factor 1 a slot that moves to a joiner never opens on it (the RF 1 handoff note of
 // the join-with-data plan), so a join is refused while any database keeps one copy, naming each
 // such database and the fix, and nothing is registered. The refusal is not J1: it stays when J1
@@ -110,8 +110,11 @@ func TestAJoinOnAClusterWithAnRF1DatabaseIsRefusedAndNamesIt(t *testing.T) {
 			t.Errorf("the RF 1 refusal lacks %q:\n%s", text, refusal.Message)
 		}
 	}
-	// The advice names the statement as the fix; whether this build has it is one separate
-	// sentence (wire.alterDatabaseNotYet), which the build that makes alter database available deletes.
+	// BUG-1035: the advice names 'alter database' as the fix and this build has it, so the refusal
+	// must not append that the statement is unavailable: that turned the one way out into a dead end.
+	if strings.Contains(refusal.Message, "is not available in this build yet") {
+		t.Errorf("the RF 1 refusal says the 'alter database' it names is not available in this build:\n%s", refusal.Message)
+	}
 	if strings.Contains(refusal.Message, "(this one does not yet)") {
 		t.Errorf("the RF 1 refusal still hedges the fix inside its advice:\n%s", refusal.Message)
 	}
@@ -120,7 +123,7 @@ func TestAJoinOnAClusterWithAnRF1DatabaseIsRefusedAndNamesIt(t *testing.T) {
 	}
 }
 
-// TestTheRF1RefusalDoesNotApplyToAWitnessJoin (owner ruling 2026-11-23): a witness holds no
+// TestTheRF1RefusalDoesNotApplyToAWitnessJoin: a witness holds no
 // documents and moves no slots, so a database at replication factor 1 does not refuse it: it is
 // admitted and active at once. A data-member join on the same cluster gets the RF 1 refusal and
 // registers nothing. [BREAK: apply the RF 1 check to a witness join too]

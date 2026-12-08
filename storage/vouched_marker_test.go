@@ -420,7 +420,7 @@ func requireNoRingAdvice(t *testing.T, refusal string) {
 }
 
 // requireNoOtherBuild fails when a refusal sends the operator to a build other than this one. No
-// other build was released (owner ruling 2026-11-21), so a refusal names what it found and the fix
+// other build was released, so a refusal names what it found and the fix
 // that works for this release.
 func requireNoOtherBuild(t *testing.T, refusal string) {
 	t.Helper()

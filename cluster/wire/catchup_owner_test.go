@@ -239,7 +239,7 @@ func TestAPushedRecordsResetIsFinishedBeforeTheHandoffsCatchUpRuns(t *testing.T)
 	seeds := &blockingSeeds{entered: make(chan struct{}), release: make(chan struct{})}
 	node := promotable(t, &promoted, func(cfg *ReplicatorConfig) {
 		cfg.Seeds = seeds
-		cfg.CatchUpSource = func(uint16, uint64) (string, error) { return "", ErrNoCatchUpSource }
+		cfg.CatchUpSource = func(uint16, uint64, PairPositions) (string, error) { return "", ErrNoCatchUpSource }
 	})
 	for seq := uint64(1); seq <= 5; seq++ {
 		node.write(u32Frame(t, u32Epoch, u32Pos(7, seq), cluster.Position{}))
@@ -536,7 +536,7 @@ func TestACopysChunkDoesNotResetAfterThePromotion(t *testing.T) {
 func TestACopysCatchUpThatFindsNoSourceAfterThePromotionDoesNotMarkThePairCurrent(t *testing.T) {
 	var promoted atomic.Bool
 	node := promotable(t, &promoted, func(cfg *ReplicatorConfig) {
-		cfg.CatchUpSource = func(uint16, uint64) (string, error) {
+		cfg.CatchUpSource = func(uint16, uint64, PairPositions) (string, error) {
 			promoted.Store(true)
 			return "", ErrNoCatchUpSource
 		}

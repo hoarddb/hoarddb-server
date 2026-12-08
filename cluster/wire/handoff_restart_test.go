@@ -181,20 +181,18 @@ func TestRestartHoldNeverReadsTheStaleRFMap(t *testing.T) {
 	}
 }
 
-// TestRestartHoldOfASingleMemberClusterHasNoBound: with one member there is no other owner,
-// so the pair opens on the first Tick after the catch-up. [GUARD: bound 0 for one member]
+// TestRestartHoldOfASingleMemberClusterHasNoBound: with one member there is no other owner and
+// no other copy, so the pair opens no hold at all (BUG-0987; it was a bound of zero and a Tick).
+// [GUARD: holding one member]
 func TestRestartHoldOfASingleMemberClusterHasNoBound(t *testing.T) {
 	state := u33State(1, 1, u33Active("B"))
 	node := newU33Node("B")
 	node.h.OnEpoch(state)
-	if held, decided := node.h.RestartHold(5, u33DB, 1, 1); !held || !decided {
-		t.Fatalf("RestartHold = held %v decided %v", held, decided)
+	if held, decided := node.h.RestartHold(5, u33DB, 1, 1); held || !decided {
+		t.Fatalf("RestartHold = held %v decided %v, want decided and not held", held, decided)
 	}
-	if err := node.h.Tick(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if flags := u33Flags(node.pairs, 5); flags&flagAwaiting != 0 || flags&flagStopProved == 0 {
-		t.Fatalf("flags %05b on the first Tick of a one-member cluster, want the hold ended", flags)
+	if flags := u33Flags(node.pairs, 5); flags&flagAwaiting != 0 {
+		t.Fatalf("flags %05b on a one-member cluster, want no hold", flags)
 	}
 }
 

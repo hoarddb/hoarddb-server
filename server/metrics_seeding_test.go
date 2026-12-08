@@ -4,7 +4,7 @@ import "testing"
 
 // TestARingNodeServesTheFiveSeedingSeries: a started server with an entry-ring node serves the
 // five node-wide seeding series from /metrics, one series each and no label, so no slot, database
-// or bucket can become a label (AGENTS.md rule 11).
+// or bucket can become a label.
 func TestARingNodeServesTheFiveSeedingSeries(t *testing.T) {
 	want := []string{
 		"hoarddb_node_slots_ready",

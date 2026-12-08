@@ -28,7 +28,7 @@ type IndexManager struct {
 // NewIndexManager returns the index manager of bucket id in slot, over the
 // bucket's declared indexes. Each index's entries carry its spec's ID, which
 // for an index declared before this build is its position in the catalog
-// list — so their bytes are unchanged (build doc RD-4).
+// list — so their bytes are unchanged.
 func NewIndexManager(kv storage.KV, slot uint16, databaseID, id uint64, specs []IndexSpec) (*IndexManager, error) {
 	if len(specs) > math.MaxUint16+1 {
 		return nil, fmt.Errorf("a bucket can declare at most %d indexes, not %d", math.MaxUint16+1, len(specs))
@@ -56,7 +56,7 @@ func NewIndexManager(kv storage.KV, slot uint16, databaseID, id uint64, specs []
 // OnInsert adds a stored document's index entries to b. dbID is the key the
 // document is stored under, and doc the document as stored, decoded once by
 // the caller for every index. A value no index can encode refuses the write —
-// inside its batch, so nothing of it is written (spec §3.8 rule 3).
+// inside its batch, so nothing of it is written (spec §3.8).
 func (im *IndexManager) OnInsert(b storage.KVBatch, dbID []byte, doc map[string]interface{}) error {
 	return im.eachEntry(dbID, doc, func(idx *SecondaryIndex, encoded []byte) error {
 		return idx.Add(b, encoded, dbID)
@@ -140,8 +140,8 @@ func indexFieldNames(spec IndexSpec) []string {
 
 // EntryKey is the encoded key doc has in the index spec describes:
 // EncodeKey over the spec's fields in order. A field that is absent or holds
-// BSON null is null (0x10) under this build's rules (spec §5.5, build doc
-// RD-3), so every document has an entry. An index declared before this build
+// BSON null is null (0x10) under this build's rules (spec §5.5), so every
+// document has an entry. An index declared before this build
 // keeps the old rule — no entry — until the upgrade rebuild rewrites it: null
 // entries in half of it would be a mixture nothing could tell apart (§4 F-9).
 // indexed is false when doc has no entry.
@@ -163,8 +163,8 @@ func EntryKey(spec IndexSpec, doc map[string]interface{}) (encoded []byte, index
 	return encoded, true, nil
 }
 
-// unindexableValueError is spec §3.8 rule 3's refusal, composed by the write
-// path because the encoder sees only the value, not the field.
+// unindexableValueError is spec §3.8's unindexable-value refusal, composed by
+// the write path because the encoder sees only the value, not the field.
 type unindexableValueError struct {
 	field string
 	index string

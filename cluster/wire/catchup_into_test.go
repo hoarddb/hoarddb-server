@@ -41,7 +41,7 @@ func TestCatchUpIntoUsesThePinnedSource(t *testing.T) {
 	chosen := 0
 	copyNode := newU32Node(t, "copy", func(cfg *ReplicatorConfig) {
 		cfg.Link = link
-		cfg.CatchUpSource = func(uint16, uint64) (string, error) {
+		cfg.CatchUpSource = func(uint16, uint64, PairPositions) (string, error) {
 			chosen++
 			return "first", nil
 		}

@@ -102,9 +102,10 @@ func nsReplicationComment(t *testing.T) string {
 // when a kind is added twice or left out of the comment.
 func TestEveryReplicationRecordKindIsUniqueAndListed(t *testing.T) {
 	kinds := append(replicationKindsIn(t, "."), replicationKindsIn(t, "../server")...)
-	// p f l m h x g d v s on main when this test was written: fewer means the
-	// parser or the naming changed and the test checks nothing.
-	if len(kinds) < 10 {
+	// p f l h g d a n are the kinds today (the earlier cluster engine's m, x,
+	// v and s went with it): fewer means the parser or the naming changed and
+	// the test checks nothing.
+	if len(kinds) < 8 {
 		t.Fatalf("found only %d record kinds named *RecordKind; the naming or the parser changed: %v", len(kinds), kinds)
 	}
 	comment := nsReplicationComment(t)

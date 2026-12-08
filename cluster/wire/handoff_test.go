@@ -204,6 +204,8 @@ type u33Catch struct {
 	calls   []pairKey
 	current map[pairKey]bool
 	never   bool
+	// known is what each CatchUpKnowing was handed, in call order.
+	known []PairPositions
 	// during, when set, runs once inside the first catch-up, before it is recorded.
 	during     func()
 	duringOnce sync.Once
@@ -221,6 +223,14 @@ func (c *u33Catch) CatchUp(_ context.Context, slot uint16, db uint64, _ cluster.
 	}
 	c.current[pairKey{slot, db}] = !c.never
 	return nil
+}
+
+// CatchUpKnowing implements HandoffCatchUp: CatchUp, with the positions it was handed kept.
+func (c *u33Catch) CatchUpKnowing(ctx context.Context, slot uint16, db uint64, known PairPositions) error {
+	c.mu.Lock()
+	c.known = append(c.known, known)
+	c.mu.Unlock()
+	return c.CatchUp(ctx, slot, db, cluster.Position{}, 0)
 }
 
 func (c *u33Catch) IsCurrent(slot uint16, db uint64) bool {
@@ -831,11 +841,10 @@ func TestSendingSideStopsAtTheCommitAndWaitsForTheDrain(t *testing.T) {
 	if node.pairs.Snapshot(other, u33DB).Flags&flagSending != 0 {
 		t.Fatal("READY at 1:5 did not end the hold of a pair drained to 1:3")
 	}
-	if got := node.drain.noted[pairKey{other, u33DB}]; got != (cluster.Position{Epoch: 1, Seq: 5}) {
-		t.Fatalf("drain latched at %s, want 1:5", got)
-	}
-	if _, latched := node.drain.noted[pairKey{slot, u33DB}]; latched {
-		t.Fatal("a drain was latched for a READY that did not cover the pair")
+	// The position of a READY that names two pairs is the least of theirs, so it is no pair's own
+	// and latches no drain, for the pair whose hold it ended either (BUG-1057).
+	if len(node.drain.noted) != 0 {
+		t.Fatalf("a READY that names two pairs latched drains %v, want none", node.drain.noted)
 	}
 	// A READY from a node that is not B changes nothing.
 	u33Ready(t, node, "C", 2, cluster.Position{Epoch: 1, Seq: 9}, slot)
@@ -845,6 +854,10 @@ func TestSendingSideStopsAtTheCommitAndWaitsForTheDrain(t *testing.T) {
 	u33Ready(t, node, "B", 2, cluster.Position{Epoch: 1, Seq: 7}, slot)
 	if node.pairs.Snapshot(slot, u33DB).Flags&flagSending != 0 {
 		t.Fatal("a READY covering drainTo did not end the hold")
+	}
+	// A READY that names the pair alone carries that pair's own position: the drain is latched there.
+	if got, latched := node.drain.noted[pairKey{slot, u33DB}]; !latched || got != (cluster.Position{Epoch: 1, Seq: 7}) || len(node.drain.noted) != 1 {
+		t.Fatalf("drains latched %v, want only slot %d at 1:7", node.drain.noted, slot)
 	}
 }
 
@@ -1121,4 +1134,70 @@ func TestARestartedCopyDoesNotPopAgainWhenItReplaysItsLog(t *testing.T) {
 	if err != nil || recorded == nil || claim34Text(t, recorded.Result) != "a" {
 		t.Fatalf("after the replay the entry holds %+v, %v, want the first pop's element a", recorded, err)
 	}
+}
+
+// u33NamesTheDatabase fails when a handoff refusal prints the database's id where the
+// committed state the handoff was fed holds its name.
+func u33NamesTheDatabase(t *testing.T, what, text string) {
+	t.Helper()
+	if !strings.Contains(text, `database "db"`) {
+		t.Errorf("%s does not name the database: %s", what, text)
+	}
+	if strings.Contains(text, "database 1") {
+		t.Errorf("%s prints the database id where the name is known: %s", what, text)
+	}
+}
+
+// TestHandoffHoldTextsNameTheDatabase (BUG-0789): the text a held operation is refused with
+// names the database the way the developer created it, not the id the handoff keys on.
+func TestHandoffHoldTextsNameTheDatabase(t *testing.T) {
+	t.Run("a read waiting for the previous owner", func(t *testing.T) {
+		node, slots := u33Awaiting(t, cluster.Position{})
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		got := u33Result(t, u33Park(node, ctx, HeldRequest{Slot: slots[0], DB: u33DB, RequestID: [16]byte{0x78, 0x89}, Read: true}))
+		u33NamesTheDatabase(t, "the overdue handoff text", u57refusal(t, got.err))
+	})
+	t.Run("a read parked by a restart hold", func(t *testing.T) {
+		node, slot := u57restartHeld(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		got := u33Result(t, u33Park(node, ctx, HeldRequest{Slot: slot, DB: u33DB, RequestID: [16]byte{0x78, 0x8a}, Read: true}))
+		u33NamesTheDatabase(t, "the overdue restart text", u57refusal(t, got.err))
+	})
+}
+
+// TestAHeldReadWithoutAClusterNamesItsHoldCause (BUG-0854): a node that runs without a cluster
+// has no committed state to name an owner in, so a held read is refused for the replay that
+// holds it, not for a join or a membership the node never had.
+func TestAHeldReadWithoutAClusterNamesItsHoldCause(t *testing.T) {
+	t.Run("without a cluster", func(t *testing.T) {
+		node := newU33Node("A")
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		got := u33Result(t, u33Park(node, ctx, HeldRequest{Slot: 7, DB: u33DB, RequestID: [16]byte{0x85, 0x4}, Read: true}))
+		text := u57refusal(t, got.err)
+		if strings.Contains(text, "committed state") {
+			t.Errorf("the refusal names a committed state the node does not have: %s", text)
+		}
+		if !strings.Contains(text, "Nothing was returned") {
+			t.Errorf("the refusal does not say that nothing was returned: %s", text)
+		}
+		for _, want := range []string{"without a cluster", "replay", "apply that failed"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("the refusal does not name its hold cause: %q is missing from %s", want, text)
+			}
+		}
+	})
+	t.Run("a cluster that lost the database", func(t *testing.T) {
+		node := newU33Node("A")
+		node.h.OnEpoch(u33State(3, 1, u33Active("A"), 99))
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		got := u33Result(t, u33Park(node, ctx, HeldRequest{Slot: 7, DB: u33DB, RequestID: [16]byte{0x85, 0x5}, Read: true}))
+		text := u57refusal(t, got.err)
+		if !strings.Contains(text, "committed state") {
+			t.Errorf("a database the committed state does not hold must still say so: %s", text)
+		}
+	})
 }

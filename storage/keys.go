@@ -85,15 +85,11 @@ const (
 	//	'f'  a snapshot position of one (source, database, bucket)
 	//	'l'  a snapshot position recorded by bare bucket name, before the
 	//	     database was part of the name
-	//	'm'  the membership history
 	//	'h'  a copy that is not settled after a membership change
-	//	'x'  the record of this node's own removal
 	//	'g'  a dropped database generation
 	//	'd'  a dropped bucket's incarnation
-	//	'v'  a source's recorded divergence
-	//	's'  a source's recorded size refusal
-	//	'a'  the owner's awaiting record of a GAP-23 alter (AwaitingRecordKind)
-	//	'n'  a member's needs-a-copy record of a GAP-23 alter
+	//	'a'  the owner's awaiting record of an alter (AwaitingRecordKind)
+	//	'n'  a member's needs-a-copy record of an alter
 	//	     (NeedsCopyRecordKind)
 	//
 	// Tests use 'z'. Each kind's constant ends in RecordKind, which is how

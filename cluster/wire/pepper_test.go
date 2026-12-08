@@ -68,8 +68,7 @@ func (pt *pepperRaftTest) bootstrapUsers(p clusterpepper.Pepper) {
 	var request [cluster.UserRequestIDLen]byte
 	request[0], request[1] = 0xBE, pt.next
 	salt := bytes.Repeat([]byte{0x31}, authrules.MinSaltLen)
-	hash := p.Key(pt.raft.State().ClusterID).Hash(bytes.Repeat([]byte{0x42}, authrules.Argon2HashLen))
-	cred := cluster.UserCredential{Salt: salt, Hash: hash, Memory: authrules.MinArgon2MemoryKiB, Iterations: authrules.MinArgon2Iterations, Parallelism: 4, PepperKID: p.KID()}
+	cred := maskedTestCredential(pt.t, p.Key(pt.raft.State().ClusterID), p.KID(), salt, 0x42)
 	pt.propose(cluster.CommandUserBootstrap, cluster.UserBootstrapBody{Request: request, Name: "root", Credential: cred, CreatedMs: 1}.Encode())
 }
 
@@ -131,10 +130,9 @@ func TestTheProposerOfUserBootstrapGeneratesThePepper(t *testing.T) {
 	if err != nil || kid != p.KID() {
 		t.Fatalf("PasswordKey after the bootstrap: kid %q, %v", kid, err)
 	}
-	clientHash := bytes.Repeat([]byte{0x42}, authrules.Argon2HashLen)
 	root, _ := pt.raft.Users().User("root")
-	if !key.Verify(clientHash, root.Hash) {
-		t.Fatal("the node's key does not verify the hash its bootstrap committed")
+	if !unmasksTo(t, key, root, 0x42) {
+		t.Fatal("the node's key does not unmask the keys its bootstrap committed")
 	}
 }
 
@@ -165,7 +163,7 @@ func TestANodeThatIsNotBootstrappingNeverGeneratesAPepper(t *testing.T) {
 	}
 }
 
-// TestAWitnessIsRefusedThePepper (owner ruling, spec 5.3): a holder answers ok to a joining data
+// TestAWitnessIsRefusedThePepper (spec 5.3): a holder answers ok to a joining data
 // member and refuses a witness with the spec's text, whatever channel admitted it. Break: drop the
 // witness check from servePepper; red.
 func TestAWitnessIsRefusedThePepper(t *testing.T) {
@@ -453,7 +451,7 @@ func keyBytes(p clusterpepper.Pepper) transport.PepperKey {
 	return transport.NewPepperKey(p.Bytes())
 }
 
-// TestTheNoKeyTextsNameTheBackupFix (review F2, rule 3): when no member can hand over the key, the
+// TestTheNoKeyTextsNameTheBackupFix: when no member can hand over the key, the
 // login refusal and the fetcher's log line name the one fix: restore auth.cluster.pepper from a
 // backup of this node's own data directory (a sealed copy opens only on the node that sealed it).
 // Break: drop the sentence from fetchingText; red.

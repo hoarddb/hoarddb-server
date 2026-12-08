@@ -17,7 +17,6 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 
 	"github.com/hoarddb/hoarddb-server/storage"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // Database generations (the replication-database-ddl-design record §3,
@@ -177,161 +176,6 @@ func entryGeneration(entry catalogEntry) int64 {
 	return entry.DatabaseGeneration
 }
 
-// generationStamp is what the node a client reached writes into the database
-// DDL and bucket creates it logs, before the append, overwriting anything the
-// client sent under these names (rules G-1, G-3, G-5 and G-9, with SA-DG-14:
-// the coordinator, not the bucket's owner, stamps a create's generation).
-type generationStamp struct {
-	// refused is set when nothing is to be logged — a create of a database
-	// live here, or a drop of one this node does not know — and message is
-	// the answer, worded as the handler words it.
-	refused bool
-	message string
-	// cause is the sentinel under the refusal, for the code the client reads.
-	cause   error
-	payload []byte
-}
-
-// stampGenerations returns payload with the generations op logs, or the
-// refusal that logs nothing. Only a create or drop of a database and a create
-// of a bucket carry generations; every other payload is returned as it is. It
-// runs on the coordinator of a multi-node cluster (Cluster.handleClientFrame),
-// so s.cluster is set.
-func (s *Server) stampGenerations(ctx context.Context, op transport.Opcode, payload []byte) (generationStamp, error) {
-	switch op {
-	case transport.OpCreateDB:
-		return s.stampDatabaseCreate(ctx, payload)
-	case transport.OpDeleteDB:
-		return s.stampDatabaseDrop(payload)
-	case transport.OpCreateBucket:
-		return s.stampBucketCreate(ctx, payload)
-	}
-	return generationStamp{payload: payload}, nil
-}
-
-// stampDatabaseCreate is G-1: a database live here, or on another member, is
-// answered "exists" and nothing is logged; otherwise a new generation is
-// minted and the create carries it with every generation of the name this
-// node or another member knows to be dropped.
-func (s *Server) stampDatabaseCreate(ctx context.Context, payload []byte) (generationStamp, error) {
-	database := decodeFrameMeta(payload).Name
-	live, dropped, err := s.generationsOfName(ctx, database, mintWhenSilent)
-	if err != nil {
-		return generationStamp{}, err
-	}
-	if len(live) > 0 {
-		return generationStamp{refused: true, message: databaseExistsMessage(database), cause: ErrDatabaseAlreadyExists}, nil
-	}
-	generation, err := mintGeneration(dropped)
-	if err != nil {
-		return generationStamp{}, err
-	}
-	fields := bson.D{{Key: "generation", Value: generation}, {Key: "dropped_generations", Value: nonNil(dropped)}}
-	stamped, err := stampPayload(payload, fields)
-	return generationStamp{payload: stamped}, err
-}
-
-// stampDatabaseDrop is G-3: the drop names the generations live here; a
-// database with none is answered "no database" and nothing is logged.
-func (s *Server) stampDatabaseDrop(payload []byte) (generationStamp, error) {
-	database := decodeFrameMeta(payload).Name
-	live, err := s.liveGenerations(database)
-	if err != nil {
-		return generationStamp{}, err
-	}
-	if len(live) == 0 {
-		return generationStamp{refused: true, message: noDatabaseErr(database), cause: ErrDatabaseNotFound}, nil
-	}
-	stamped, err := stampPayload(payload, bson.D{{Key: "generations", Value: live}})
-	return generationStamp{payload: stamped}, err
-}
-
-// stampBucketCreate is G-5 as SA-DG-14 rules it: the node the client reached
-// stamps the generation most recently added to the database here, or on the
-// member it asked when the database is not live here, minting one only when
-// the database is live nowhere, and carries every generation of the name it
-// knows to be dropped, so the owner applies those first.
-func (s *Server) stampBucketCreate(ctx context.Context, payload []byte) (generationStamp, error) {
-	database := decodeFrameMeta(payload).Database
-	live, dropped, err := s.generationsOfName(ctx, database, refuseWhenSilent)
-	if err != nil {
-		return generationStamp{}, err
-	}
-	var generation int64
-	if len(live) > 0 {
-		generation = live[len(live)-1]
-	} else if generation, err = mintGeneration(dropped); err != nil {
-		return generationStamp{}, err
-	}
-	fields := bson.D{{Key: "db_gen", Value: generation}, {Key: "dropped_generations", Value: nonNil(dropped)}}
-	stamped, err := stampPayload(payload, fields)
-	return generationStamp{payload: stamped}, err
-}
-
-// generationsOfName returns the live generations of database a create is
-// stamped against, and the generations of the name known to be dropped. When
-// the database is live here, both are this node's. When it is not, this node
-// may only not have learned it: a joiner learns a database with its first
-// copied bucket. The other members are asked, and the live generations are the
-// first answering member's that holds any, so the create joins the incarnation
-// the members hold instead of starting one beside it. An
-// incarnation this node or any member knows dropped is not live, whoever still
-// holds it.
-//
-// When no member that answered holds the database live and some did not
-// answer, silent decides. A bucket create (refuseWhenSilent) is refused with
-// retry, errMembersUnheard, naming the members: a member that did not answer
-// may hold the bucket, and a create in an incarnation minted beside its own
-// leaves the new node serving an empty copy (verifier D-2). A database create
-// (mintWhenSilent) mints, as it did before: it drops nothing by itself, and a
-// database created while a member is down is delivered to it when it returns
-// (the coordinator's ruling).
-func (s *Server) generationsOfName(ctx context.Context, database string, silent silentMembers) (live, dropped []int64, err error) {
-	if live, err = s.liveGenerations(database); err != nil {
-		return nil, nil, err
-	}
-	if dropped, err = s.droppedGenerations(database); err != nil {
-		return nil, nil, err
-	}
-	if len(live) > 0 {
-		return live, dropped, nil
-	}
-	members := s.cluster.surveyCatalog(ctx, ReplCatalogAsk{Database: database})
-	dropped = mergeGenerations(dropped, members.dropped)
-	// A member that missed a drop still holds the dropped incarnation live; a
-	// create stamped with it would be refused as dropped, and a database create
-	// answered "exists" for a database this node has just dropped.
-	for _, answer := range members.live {
-		if live = slices.DeleteFunc(slices.Clone(answer), func(generation int64) bool { return slices.Contains(dropped, generation) }); len(live) > 0 {
-			break
-		}
-	}
-	if len(live) == 0 && len(members.unheard) > 0 && silent == refuseWhenSilent {
-		return nil, nil, &sentencedError{cause: errMembersUnheard, message: fmt.Sprintf(
-			"this node has not learned database %q, and %s did not answer whether they hold it (%v), so it cannot tell a new database "+
-				"from one it has not copied yet; nothing was created. Retry when they are reachable ('nodes' shows the members), "+
-				"or send the request to a member that already holds the database",
-			database, strings.Join(members.unheard, ", "), errors.Join(members.unanswered...))}
-	}
-	return live, dropped, nil
-}
-
-// silentMembers says what generationsOfName does when it finds no live
-// incarnation and some member did not answer.
-type silentMembers int
-
-const (
-	// mintWhenSilent reports none live, so the caller mints.
-	mintWhenSilent silentMembers = iota
-	// refuseWhenSilent refuses with errMembersUnheard.
-	refuseWhenSilent
-)
-
-// errMembersUnheard is a bucket create refused because the node coordinating
-// it has not learned the database and could not ask every member whether one
-// holds it. It is answered UNAVAILABLE: the same create succeeds once they answer.
-var errMembersUnheard = errors.New("the coordinating node could not hear every member about a database it has not learned")
-
 // matchesServerField reports whether a client's key would reach the struct
 // field a server-owned key names. The BSON struct decoder falls back to a
 // lower-cased name while EqualFold uses simple folding, and they disagree on
@@ -369,24 +213,10 @@ func stampPayload(payload []byte, fields bson.D) ([]byte, error) {
 	return encoded, nil
 }
 
-// nonNil returns generations, or an empty list for none: the stamp writes the
-// field even when it is empty, so no client value can stand in for it.
-func nonNil(generations []int64) []int64 {
-	if generations == nil {
-		return []int64{}
-	}
-	return generations
-}
-
 // clusterApplyCtxKey marks a dispatch whose payload came through the cluster's
 // write path — stamped by the node a client reached, or logged and shipped by
 // another node — so its generations are the cluster's word, not a client's.
 type clusterApplyCtxKey struct{}
-
-// withClusterApply marks a dispatch as an apply of a stamped or shipped entry.
-func withClusterApply(ctx context.Context) context.Context {
-	return context.WithValue(ctx, clusterApplyCtxKey{}, true)
-}
 
 // generationsTrusted reports whether the generations in a dispatch's payload
 // are to be applied as they are: the payload was stamped before it was logged,
@@ -465,18 +295,6 @@ func (s *Server) lockDatabase(database string) func() {
 	}
 }
 
-// tombstonesChanged returns a channel closed the next time this node learns a
-// dropped generation.
-func (s *Server) tombstonesChanged() <-chan struct{} {
-	g := &s.generations
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.signal == nil {
-		g.signal = make(chan struct{})
-	}
-	return g.signal
-}
-
 // noteTombstonesChanged wakes every tombstonesChanged waiter.
 func (s *Server) noteTombstonesChanged() {
 	g := &s.generations
@@ -517,15 +335,9 @@ var generationAddCommitHook atomic.Pointer[func(database string) error]
 // rule: each rule below is a second path to the same outcome, and a test of
 // the first could not fail while the second is on.
 type generationSeams struct {
-	// noRelog applies a learned dropped generation without logging it again
-	// (G-12 off).
-	noRelog bool
 	// noCarried ignores the dropped generations a create carries (G-2's and
 	// SA-DG-14's first step off).
 	noCarried bool
-	// noPullExchange sends and merges no dropped generations on a pull
-	// (G-11 (b) off).
-	noPullExchange bool
 }
 
 // generationSeamsHook, when set, switches off the rules its generationSeams
@@ -581,14 +393,8 @@ func (s *Server) unknownGenerations(database string, generations []int64) ([]int
 // restart between the two replays the logged drop, while one before the
 // append leaves nothing written, and the sender re-sends what taught it.
 //
-// Start-up replay is the exception (BUG-0610, owner ruling 2026-10-18): it
-// runs before the start hold, and a sequence taken then can be one a peer
-// holds another entry at. Replay applies the drop here and the hold appends
-// it once open (startHold.deferRelog). A stop in between loses the re-log:
-// the next replay finds the generations dropped and logs nothing. The peers
-// then learn the drop as a peer that never received a re-log does, from this
-// node's answer to an entry of the database it refuses (G-11 (a),
-// Cluster.reportTombstones).
+// The legacy core keeps no log, so the drop is applied here and nothing is
+// appended.
 func (s *Server) learnTombstones(ctx context.Context, database string, generations []int64) error {
 	if len(generations) == 0 {
 		return nil
@@ -600,19 +406,12 @@ func (s *Server) learnTombstones(ctx context.Context, database string, generatio
 		return err
 	}
 	own := withPeerEntry(ctx, false)
-	relog := s.cluster != nil && s.wal != nil && !seamsOff().noRelog
-	if relog && !isReplay(ctx) {
-		return s.cluster.relogDrop(own, database, unknown)
-	}
 	resp, err := s.applyGenerationDrop(own, database, unknown)
 	if err != nil {
 		return err
 	}
 	if !resp.Success {
 		return fmt.Errorf("applying the dropped generations %v of database %q: %s", unknown, database, resp.Message)
-	}
-	if relog {
-		s.cluster.startHold.deferRelog(database, unknown)
 	}
 	return nil
 }
@@ -749,11 +548,6 @@ func (s *Server) commitGenerationDrop(database string, dropped []int64, droppedS
 	}
 	if err := batch.Commit(true); err != nil {
 		return generationDropOutcome{}, fmt.Errorf("committing the drop of generations %v of database %q: %w", dropped, database, err)
-	}
-	if s.cluster != nil {
-		s.cluster.dropDatabaseClearsPulls(database, dropped)
-		s.cluster.forgetAwaitingDatabase(database, dropped)
-		s.cluster.forgetPendingCopiesOf(database, dropped)
 	}
 	return outcome, nil
 }
@@ -921,49 +715,12 @@ func (s *Server) detachDroppedGenerations(database string, dropped []int64, whol
 		if _, served := s.peekBucket(database, name); served {
 			continue
 		}
-		s.unregisterBucketFactor(database, name)
 		s.ttl.forget(database, name)
 	}
 	if removed && s.serverDataAccessor().getDB(database) == nil {
 		s.ttl.forgetDatabase(database)
 	}
 	return len(gone)
-}
-
-// relogDrop is G-12's append: this node logs, as its own, a drop of database
-// naming exactly the generations it has just learned, applies it, and ships it
-// to every other member as it ships any database DDL. A drop learned by
-// start-up replay comes here once the start hold has opened
-// (startHold.deferRelog), already applied; its apply here changes nothing.
-//
-// It is not asked memberFeaturePrecheck (BUG-0576). Refusing this copy would
-// turn learning the dropped generations into a failure and block convergence:
-// on the replicated-apply path the peer's DELETE_DB would be answered "was
-// not dropped". The exemption is safe only while DELETE_DB's writeOpcodeFeatures
-// row is everyBuildHasIt (TestDeleteDatabaseStaysEveryBuildHasItWhileRelogDropIsExempt).
-func (c *Cluster) relogDrop(ctx context.Context, database string, generations []int64) error {
-	payload, err := bson.Marshal(DeleteDatabaseRequest{Name: database, Generations: generations})
-	if err != nil {
-		return fmt.Errorf("encoding the drop of generations %v of database %q: %w", generations, database, err)
-	}
-	entry := ReplEntry{Op: int32(transport.OpDeleteDB), Payload: payload}
-	resp, err := c.broadcastMutation(ctx, entry, database)
-	if err != nil {
-		return err
-	}
-	if transport.Opcode(resp.Opcode) == transport.OpError {
-		return fmt.Errorf("applying this node's drop of generations %v of database %q was refused: %s", generations, database, resp.Payload)
-	}
-	var dropped DeleteDatabaseResponse
-	if err := bson.Unmarshal(resp.Payload, &dropped); err != nil {
-		return fmt.Errorf("decoding this node's drop of generations %v of database %q: %w", generations, database, err)
-	}
-	if !dropped.Success {
-		return fmt.Errorf("this node's drop of generations %v of database %q did not apply: %s", generations, database, dropped.Message)
-	}
-	c.logger.Info("learned a dropped incarnation of a database and logged its drop, so every member hears of it",
-		"database", database, "generations", generations)
-	return nil
 }
 
 // commitGenerationAdd adds generation to database's live generations, under
@@ -1085,11 +842,6 @@ func (s *Server) decideGenerationOfCreate(ctx context.Context, req CreateBucketR
 		return &CreateBucketResponse{Success: false, Message: failureMessage(fmt.Sprintf(
 			"bucket %q was not created: the copy held here from an earlier incarnation of database %q could not be dropped first (%s)", req.Name, req.Database, message), err)}
 	}
-	if s.cluster != nil {
-		if err := s.cluster.forgetSeededEverywhere(req.Database, req.Name); err != nil {
-			return &CreateBucketResponse{Success: false, Message: failureMessage(fmt.Sprintf("bucket %q was not created: forgetting the replaced copy's snapshot positions failed", req.Name), err)}
-		}
-	}
 	s.logger.Info("replaced a copy of a bucket held from an earlier incarnation of its database",
 		"database", req.Database, "bucket", req.Name, "generation", generation, "replaced_generation", heldGeneration)
 	return nil
@@ -1103,158 +855,6 @@ func (s *Server) heldIncarnationDropped(database string, held int64, carried []i
 		return true, nil
 	}
 	return s.generationDropped(database, held)
-}
-
-// dropNamesGenerations reports whether a logged drop of a database names the
-// generations it removes; one logged before generations existed does not.
-func dropNamesGenerations(payload []byte) bool {
-	var drop DeleteDatabaseRequest
-	return bson.Unmarshal(payload, &drop) == nil && len(drop.Generations) > 0
-}
-
-// createCarried is the dropped generations a logged bucket create carries.
-func createCarried(payload []byte) []int64 {
-	var create CreateBucketRequest
-	if bson.Unmarshal(payload, &create) != nil {
-		return nil
-	}
-	return create.DroppedGenerations
-}
-
-// createInDroppedGeneration returns G-6 (a)'s refusal when entry is a bucket
-// create stamped with a generation this node knows to be dropped, or nil
-// twice. The second error is a failure to find out.
-func (c *Cluster) createInDroppedGeneration(entry ReplEntry) (refusal, err error) {
-	var create CreateBucketRequest
-	if err := bson.Unmarshal(entry.Payload, &create); err != nil {
-		return nil, fmt.Errorf("decoding the create of bucket %q: %w", entry.Bucket, err)
-	}
-	generation := create.DatabaseGeneration
-	if generation == 0 {
-		generation = legacyGeneration(create.Database)
-	}
-	dropped, err := c.s.generationDropped(create.Database, generation)
-	if err != nil || !dropped {
-		return nil, err
-	}
-	return fmt.Errorf("%w: %s", errGenerationDropped, droppedWhileCreatingMessage(create.Database, create.Name)), nil
-}
-
-// createOfDroppedGeneration reports whether a logged entry is a create — of a
-// database or of a bucket — of a generation this node holds dropped. Such an
-// entry is addressed to nobody (G-10): it would only bring back, on a member
-// that missed the drop, an incarnation the cluster dropped. A drop is always
-// shipped. One read, and only for a create.
-func (s *Server) createOfDroppedGeneration(op transport.Opcode, payload []byte) (bool, error) {
-	var database string
-	var generation int64
-	switch op {
-	case transport.OpCreateDB:
-		var create CreateDatabaseRequest
-		if err := bson.Unmarshal(payload, &create); err != nil {
-			return false, fmt.Errorf("decoding a logged create of a database: %w", err)
-		}
-		database, generation = create.Name, create.Generation
-	case transport.OpCreateBucket:
-		var create CreateBucketRequest
-		if err := bson.Unmarshal(payload, &create); err != nil {
-			return false, fmt.Errorf("decoding a logged create of a bucket: %w", err)
-		}
-		database, generation = create.Database, create.DatabaseGeneration
-		if generation == 0 {
-			generation = legacyGeneration(database)
-		}
-	default:
-		return false, nil
-	}
-	if generation == 0 {
-		return false, nil
-	}
-	return s.generationDropped(database, generation)
-}
-
-// legacyDatabaseDDL reports whether an entry is a create or drop of a database
-// logged before generations existed: a create with no generation, a drop that
-// names none.
-func legacyDatabaseDDL(e ReplEntry) bool {
-	switch transport.Opcode(e.Op) {
-	case transport.OpCreateDB:
-		var create CreateDatabaseRequest
-		return bson.Unmarshal(e.Payload, &create) == nil && create.Generation == 0
-	case transport.OpDeleteDB:
-		return !dropNamesGenerations(e.Payload)
-	}
-	return false
-}
-
-// reportTombstones adds to resp the dropped generations of the database of
-// entry e when they are why this node passed it over or refused it: a create
-// of a generation dropped here, or any entry of the database this node
-// refused while it holds a dropped generation of it (G-11 (a)). The sender
-// learns the drop it missed from them. A refusal for any other reason sends
-// them too: the sender merges what it lacks and ignores the rest.
-func (c *Cluster) reportTombstones(resp *ReplPushResponse, e ReplEntry, applyErr error) {
-	op := transport.Opcode(e.Op)
-	if applyErr == nil {
-		dropped, err := c.s.createOfDroppedGeneration(op, e.Payload)
-		if err != nil || !dropped {
-			return
-		}
-	}
-	bucket, database := decodeFrameMeta(e.Payload).scope(op)
-	if database == "" || slices.ContainsFunc(resp.DroppedGenerations, func(sent DatabaseTombstones) bool { return sent.Database == database }) {
-		return
-	}
-	dropped, err := c.s.droppedGenerations(database)
-	if err != nil {
-		c.logger.Warn("could not read the dropped generations to send back with a refusal; the sender learns of the drop later",
-			"database", database, "bucket", bucket, "error", err)
-		return
-	}
-	if len(dropped) > 0 {
-		resp.DroppedGenerations = append(resp.DroppedGenerations, DatabaseTombstones{Database: database, Generations: dropped})
-	}
-}
-
-// learnFromPeer applies the dropped generations a peer sent back with its
-// answer (G-11 (a), (c)). A failure is logged, not returned: the answer it
-// rode on is still the answer, and the peer sends the generations again with
-// its next refusal.
-func (c *Cluster) learnFromPeer(peerID string, sent []DatabaseTombstones) {
-	for _, tombstones := range sent {
-		if err := c.s.learnTombstones(c.ctx, tombstones.Database, tombstones.Generations); err != nil {
-			c.logger.Warn("could not apply the dropped generations a peer sent; they are applied when it sends them again",
-				"peer", peerID, "database", tombstones.Database, "generations", tombstones.Generations, "error", err)
-		}
-	}
-}
-
-// untilCreateRefused returns a context that ends when ctx does or when this
-// node learns that the generation the bucket create entry was stamped with is
-// dropped, and the function that stops watching, which waits for the watcher
-// to return.
-func (c *Cluster) untilCreateRefused(ctx context.Context, entry ReplEntry) (context.Context, func()) {
-	watched, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for {
-			changed := c.s.tombstonesChanged()
-			if refused, err := c.createInDroppedGeneration(entry); refused != nil || err != nil {
-				cancel()
-				return
-			}
-			select {
-			case <-changed:
-			case <-watched.Done():
-				return
-			}
-		}
-	}()
-	return watched, func() {
-		cancel()
-		<-done
-	}
 }
 
 // decideIncarnationOfCreate is the holder's rule for a create a peer logged of
@@ -1301,11 +901,6 @@ func (s *Server) replaceDroppedCopy(ctx context.Context, req CreateBucketRequest
 		}
 		return &CreateBucketResponse{Success: false, Message: failureMessage(fmt.Sprintf(
 			"bucket %q was not created: the copy held here of dropped incarnation %d could not be dropped first (%s)", req.Name, heldIncarnation, message), err)}
-	}
-	if s.cluster != nil {
-		if err := s.cluster.forgetSeededEverywhere(req.Database, req.Name); err != nil {
-			return &CreateBucketResponse{Success: false, Message: failureMessage(fmt.Sprintf("bucket %q was not created: forgetting the replaced copy's snapshot positions failed", req.Name), err)}
-		}
 	}
 	s.logger.Info("replaced a copy of a dropped bucket incarnation", "database", req.Database, "bucket", req.Name, "replaced_incarnation", heldIncarnation)
 	return nil

@@ -52,29 +52,6 @@ var ErrBucketAlreadyExists = errors.New("bucket already exists with another stor
 // that retries on INTERNAL does not retry a refusal for ever.
 var ErrPermissionDenied = errors.New("permission denied")
 
-// ErrNotHolder is under the read refusal of a node that is not a holder of the
-// bucket's key range: the bucket may well exist, on another node. It
-// reaches the wire as UNAVAILABLE, as the same node's write-path refusal does.
-var ErrNotHolder = errors.New("this node does not hold the bucket")
-
-// ErrNotYetAdded is under the refusal of a node whose member list comes from
-// its seed settings and has not been confirmed by a member: a node started for
-// joining, before 'join' adds it (join-freeze spec §5.4). It
-// reaches the wire as UNAVAILABLE: retry once the node has been added.
-var ErrNotYetAdded = errors.New("this node has not been added to the cluster yet")
-
-// ErrDuplicateNodeID is under the refusal of a user change while two live
-// processes run under this node's id, one of them on a copy of its data
-// directory (BUG-0600). It reaches the wire as UNAVAILABLE: retry once only one
-// process runs.
-var ErrDuplicateNodeID = errors.New("two processes are running under this node id")
-
-// ErrSchemaChangePaused is under the refusal of a schema change while a node
-// that joined the cluster is still being copied in, and of one whose
-// membership epoch changed while it was in flight (join-freeze spec §7.1). It
-// reaches the wire as UNAVAILABLE: nothing was applied, retry.
-var ErrSchemaChangePaused = errors.New("schema changes are paused while a node joins the cluster")
-
 // ErrFieldType is under every refusal of a document for one of its fields
 // that the bucket's rules refuse: a top-level name no path can reach (E-18)
 // and, with declared types, a value of the wrong type. It reaches the wire as
@@ -89,6 +66,14 @@ var ErrFieldType = errors.New("a field of the document is refused")
 // (build doc SA-16); replay counts it skipped, because an operator must act.
 var ErrDeclarationUnusable = errors.New("the bucket's typed-field declaration cannot be enforced")
 
+// ErrOpcodeNotImplemented is under the refusal of a frame for an opcode this
+// build does not run: one the dispatcher has no handler for, or one no
+// authorization rule declares. It reaches the wire as UNSUPPORTED_VERSION, not
+// INTERNAL: the request is well formed and this node is older than the caller,
+// so the answer is "upgrade this node", and INTERNAL is the one code a driver
+// never retries (BUG-0735).
+var ErrOpcodeNotImplemented = errors.New("this build does not implement the opcode")
+
 // ErrAdmittedSetByClient is E-12: a client request carrying the internal
 // admitted flag, which only read repair's own put may set.
 var ErrAdmittedSetByClient = errors.New("admitted set by a client")
@@ -98,7 +83,7 @@ var ErrAdmittedSetByClient = errors.New("admitted set by a client")
 var ErrRepairBoundSetByClient = errors.New("repair_bound set by a client")
 
 // ErrStoreDeclarationInvalid is under every refusal of a store-field
-// declaration (nested buckets, GAP-22): a bad name, engine, parent type or
+// declaration (nested buckets): a bad name, engine, parent type or
 // depth. It is the request's fault, so it reaches the wire as
 // ErrInvalidArgument.
 var ErrStoreDeclarationInvalid = errors.New("invalid store-field declaration")
@@ -163,31 +148,10 @@ func bucketNotFoundErr(database, bucket string) error {
 	return fmt.Errorf("%w: %s", ErrBucketNotFound, noBucketErr(database, bucket))
 }
 
-// bucketDroppedErr is the refusal for a mutation whose bucket this node was
-// the ring owner of and no longer holds a local copy of, because it was
-// dropped. It wraps ErrBucketNotFound so it gets the same
-// definitive "not found" wire classification (codeFor) instead of the join
-// fence's ErrJoinSyncIncomplete, whose "rebalancing has not moved the data
-// here yet" text is wrong for this cause: there is no rebalance in progress
-// and no previous owner holds the data.
-func bucketDroppedErr(database, bucket string) error {
-	bucket = displayBucket(bucket)
-	return fmt.Errorf("%w: bucket %q was dropped from database %q — create it again to accept writes",
-		ErrBucketNotFound, bucket, database)
-}
-
 // databaseNotFoundErr is the error for a database this node does not have: the
 // recovery message of noDatabaseErr under ErrDatabaseNotFound.
 func databaseNotFoundErr(database string) error {
 	return &sentencedError{message: noDatabaseErr(database), cause: ErrDatabaseNotFound}
-}
-
-// databaseNotFoundInClusterErr is databaseNotFoundErr for a cluster-wide
-// listing: every member was asked, so "on this node" would undersell it.
-func databaseNotFoundInClusterErr(database string) error {
-	return &sentencedError{cause: ErrDatabaseNotFound, message: fmt.Sprintf(
-		"database %q not found on any member of the cluster. Run 'show databases' to list what exists, or 'create database %s' to create it",
-		database, database)}
 }
 
 // bucketTypeMismatchErr is the refusal for a create of an existing bucket with
@@ -260,13 +224,6 @@ func withOutcome(outcome string, err error) error {
 		return err
 	}
 	return &writeOutcomeError{outcome: outcome, err: err}
-}
-
-// storedWith is the error for a write that is stored on the owner and held by
-// confirmed of factor copies: the write-concern timeout, or a replica refused
-// for being plaintext.
-func storedWith(confirmed, factor int, err error) error {
-	return &writeOutcomeError{outcome: outcomeApplied, confirmed: confirmed, factor: factor, err: err}
 }
 
 // refusalWithOutcome gives a write's error frame — answered as a response, by a
@@ -406,10 +363,9 @@ func codeFor(err error) transport.ErrorCode {
 		return transport.ErrNotFound
 	case errors.Is(err, ErrPermissionDenied):
 		return transport.ErrPermissionDenied
-	case errors.Is(err, ErrDatabaseAlreadyExists), errors.Is(err, ErrBucketAlreadyExists), errors.Is(err, ErrAlreadyMember),
-		errors.Is(err, ErrNodeIDTaken):
+	case errors.Is(err, ErrDatabaseAlreadyExists), errors.Is(err, ErrBucketAlreadyExists):
 		return transport.ErrAlreadyExists
-	case errors.Is(err, ErrNotMember), errors.Is(err, ErrUserNotFound):
+	case errors.Is(err, ErrUserNotFound):
 		return transport.ErrNotFound
 	case errors.Is(err, ErrUserExists):
 		return transport.ErrAlreadyExists
@@ -418,31 +374,20 @@ func codeFor(err error) transport.ErrorCode {
 	case errors.Is(err, ErrUnknownRole), errors.Is(err, ErrTooManyGrants), errors.Is(err, ErrCredentialInvalid), errors.Is(err, ErrUsernameRequired), errors.Is(err, ErrReservedUsername), errors.Is(err, ErrUsernameInvalid),
 		errors.Is(err, ErrSaltReused), errors.Is(err, ErrTooManyUsers), errors.Is(err, ErrLastAdmin):
 		return transport.ErrInvalidArgument
-	case errors.Is(err, ErrEpochInProgress):
-		return transport.ErrUnavailable
-	case errors.Is(err, ErrMemberMismatch):
-		return transport.ErrConflict
-	case errors.Is(err, ErrWriteConcernTimeout):
-		return transport.ErrTimeout
-	case errors.Is(err, ErrJoinSyncIncomplete), errors.Is(err, ErrNotOwner), errors.Is(err, ErrEpochMismatch), errors.Is(err, ErrRemovedNode),
-		errors.Is(err, ErrOwnershipMoved), errors.Is(err, ErrOwnerMembershipMismatch), errors.Is(err, ErrForwardLost), errors.Is(err, errMemberLacksFeature), errors.Is(err, ErrNotHolder),
-		errors.Is(err, errMembersUnheard), errors.Is(err, ErrNotYetAdded), errors.Is(err, ErrDuplicateNodeID), errors.Is(err, ErrSchemaChangePaused), errors.Is(err, ErrHandoffInProgress),
-		errors.Is(err, ErrVersionLimit), errors.Is(err, ErrConsistentGetRefused),
-		errors.Is(err, errAlterAwaitsPlacementPass), errors.Is(err, errAlterCopyPending), errors.Is(err, errDecreaseNotCovered),
-		errors.Is(err, ErrMemberDiskFull), errors.Is(err, ErrStartHold), errors.Is(err, ErrListingIncomplete),
-		errors.Is(err, ErrNotMaster), errors.Is(err, ErrNoQuorum), errors.Is(err, ErrRestoreInsufficientDiskSpace),
+	case errors.Is(err, ErrForwardLost),
+		errors.Is(err, ErrRestoreInsufficientDiskSpace),
 		errors.Is(err, ErrRestoreBucketBeingDumped), errors.Is(err, ErrRestoreBucketConflict),
 		errors.Is(err, errBatchChainStopped), errors.Is(err, errBatchShuttingDown), errors.Is(err, errReplayingLog),
 		errors.Is(err, ErrSpreadMarkShort), errors.Is(err, ErrSpreadPartLost), errors.Is(err, ErrSpreadDropping), errors.Is(err, ErrSpreadRecreated):
 		return transport.ErrUnavailable
-	case errors.Is(err, ErrLegacyOpcodeOnRingNode):
+	case errors.Is(err, ErrLegacyOpcodeOnRingNode), errors.Is(err, ErrOldClusterOpcode):
 		return transport.ErrInvalidArgument
 	case errors.Is(err, ErrDumpRequiresRoot), errors.Is(err, ErrDeadRestoreOnly):
 		return transport.ErrPermissionDenied
 	case errors.Is(err, ErrDumpAlreadyRunning):
 		return transport.ErrConflict
 	case errors.Is(err, ErrDumpNoActiveSession), errors.Is(err, ErrDumpDocumentTooLarge), errors.Is(err, ErrDumpNeedsNewerClient), errors.Is(err, ErrBlobTooLarge), errors.Is(err, ErrBlobEmpty), errors.Is(err, ErrDocumentTooLarge), errors.Is(err, ErrDocumentTooDeep), errors.Is(err, ErrMalformedPayload), errors.Is(err, ErrUpdateOperand), errors.Is(err, ErrPeekLimit), errors.Is(err, ErrFilteredUpdateOnSpread), errors.Is(err, ErrPopLimit), errors.Is(err, ErrClaimLimit), errors.Is(err, ErrLeaseOption), errors.Is(err, ErrClaimEntryTooLarge), errors.Is(err, ErrDeadOption), errors.Is(err, ErrExistsRefused), errors.Is(err, ErrWrongBucketType), errors.Is(err, ErrUnknownWriteConcern), errors.Is(err, ErrPathRefused), errors.Is(err, ErrAdmittedSetByClient), errors.Is(err, ErrRepairBoundSetByClient), errors.Is(err, ErrEmptyDocumentID),
-		errors.Is(err, ErrTooLargeToReplicate), errors.Is(err, ErrFilterRefused), errors.Is(err, ErrNotSupportedOnSpread):
+		errors.Is(err, ErrFilterRefused), errors.Is(err, ErrNotSupportedOnSpread):
 		return transport.ErrInvalidArgument
 	case errors.Is(err, ErrDumpPinCeilingExceeded):
 		return transport.ErrUnavailable
@@ -460,7 +405,7 @@ func codeFor(err error) transport.ErrorCode {
 		return transport.ErrInvalidArgument
 	case errors.Is(err, ErrFieldNotDeclared), errors.Is(err, ErrFieldParentNotFound):
 		return transport.ErrNotFound
-	case errors.Is(err, ErrDeclarationUnusable):
+	case errors.Is(err, ErrDeclarationUnusable), errors.Is(err, ErrOpcodeNotImplemented):
 		return transport.ErrUnsupportedVersion
 	default:
 		return transport.ErrInternal

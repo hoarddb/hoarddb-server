@@ -9,8 +9,8 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // deadLinkStub is database app with three buckets: Room links to User (held), to Gone (not in
@@ -21,25 +21,25 @@ func deadLinkStub(t *testing.T) *dumpStub {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries := []ringclient.Entry{{ID: "r1", Body: bson.Raw(body)}}
+	entries := []ring.Entry{{ID: "r1", Body: bson.Raw(body)}}
 	return &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 500),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "Room", State: "active"}, {Name: "User", State: "active"}}, 500),
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 500),
+		bucketPages: map[string][]ring.BucketPage{
+			"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "Room", State: "active"}, {Name: "User", State: "active"}}, 500),
 		},
-		descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		declarations: map[string]ringclient.BucketInfo{
-			"app/Room": {Database: "app", Name: "Room", State: "active", Fields: []ringclient.FieldInfo{
+		descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		declarations: map[string]ring.BucketInfo{
+			"app/Room": {Database: "app", Name: "Room", State: "active", Fields: []ring.FieldInfo{
 				{Name: dumpBucketIDField, Type: "string"},
 				{Name: "Members", Type: "hashStore", Of: "<unavailable>"},
 				{Name: "Staff", Type: "hashStore", Of: "User"},
 				{Name: "Old", Type: "hashStore", Of: "Gone"},
 			}},
-			"app/User": {Database: "app", Name: "User", State: "active", Fields: []ringclient.FieldInfo{
+			"app/User": {Database: "app", Name: "User", State: "active", Fields: []ring.FieldInfo{
 				{Name: dumpBucketIDField, Type: "string"}, {Name: "Name", Type: "string"},
 			}},
 		},
-		documentPages: map[string][]ringclient.EntryPage{"app/Room": dumpStubDocumentPages(entries, 100)},
+		documentPages: map[string][]ring.EntryPage{"app/Room": dumpStubDocumentPages(entries, 100)},
 	}
 }
 
@@ -142,22 +142,22 @@ func TestRestorePassTwoReadsTheDeadLinksBeforeAnyCreate(t *testing.T) {
 // User, User is dropped, the dump says so, and the restore makes Members a hashStore with no
 // link and every element back, prints one line for it and exits 0.
 func TestRestoreCreatesADeadLinkedFieldWithoutItsLink(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	ctx := restoreTestContext(t)
 	if _, err := source.CreateDatabase(ctx, "lnk", 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := source.CreateBucket(ctx, "lnk", "User", []ringclient.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
+	if _, err := source.CreateBucket(ctx, "lnk", "User", []ring.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := source.CreateBucket(ctx, "lnk", "Room", []ringclient.FieldDecl{
+	if _, err := source.CreateBucket(ctx, "lnk", "Room", []ring.FieldDecl{
 		{Name: "Title", Type: "string"}, {Name: "Members", Type: "hashStore", Of: "User"},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	room := source.Bucket("lnk", "Room")
-	if _, err := room.Insert(ctx, "r1", ringclient.Doc{"Title": "lobby"}); err != nil {
+	if _, err := room.Insert(ctx, "r1", ring.Doc{"Title": "lobby"}); err != nil {
 		t.Fatal(err)
 	}
 	written(t)(room.Put(ctx, "r1", "Members", "ada", bson.D{{Key: "Name", Value: "ada"}}))
@@ -206,7 +206,7 @@ func TestRestoreCreatesADeadLinkedFieldWithoutItsLink(t *testing.T) {
 	}
 	if _, err := target.DescribeBucket(ctx, "lnk", "User"); err == nil {
 		t.Errorf("the restore created the dropped bucket User")
-	} else if !strings.Contains(err.Error(), cluster.CodeNotFound.String()) {
+	} else if !strings.Contains(err.Error(), ringwire.CodeNotFound.String()) {
 		t.Logf("describing the absent User: %v", err)
 	}
 }

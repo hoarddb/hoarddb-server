@@ -115,7 +115,7 @@ func TestNewRoleNamesAreEnforced(t *testing.T) {
 }
 
 func roleTestMaterial(name string) CredentialMaterial {
-	return CredentialMaterial{Algo: "argon2id", Salt: testSalt(name), Hash: testHash(name), Params: defaultArgon2Params()}
+	return testMaterial(name, name, defaultArgon2Params())
 }
 
 func grantsOf(t *testing.T, am *AuthManager, username string) []UserRole {
@@ -252,7 +252,7 @@ func TestOldNameUsersFileIsRefusedAtLoad(t *testing.T) {
 			t.Fatalf("read: %v", err)
 		}
 		am := newTestAuthManager(t, discardLogger())
-		_, _, loadErr := am.LoadUsers(path, nil, nil)
+		_, loadErr := am.LoadUsers(path, nil)
 		if loadErr == nil {
 			t.Fatalf("withRoot=%v: a users.json holding retired role names was loaded", withRoot)
 		}
@@ -280,36 +280,6 @@ func TestOldNameUsersFileIsRefusedAtLoad(t *testing.T) {
 		if !bytes.Equal(before, after) {
 			t.Errorf("withRoot=%v: the refused file was rewritten", withRoot)
 		}
-	}
-}
-
-// TestPushedOldNameConfigIsRefused: a push carrying a retired name is refused
-// whole, like any config that fails validation.
-func TestPushedOldNameConfigIsRefused(t *testing.T) {
-	am := newTestAuthManager(t, discardLogger())
-	seedUser(t, am, "root")
-	pushed := validUsersConfig()
-	pushed.Term, pushed.Version = 9, 9
-	operator := rootRecord("operator")
-	operator.Credentials.Salt = testSalt("operator")
-	operator.Roles = []Grant{{Role: "dbAdmin", DB: "app"}}
-	pushed.Users = append(pushed.Users, operator)
-	err := am.ApplyConfig(pushed)
-	if err == nil {
-		t.Fatal("a push holding a retired role name was applied")
-	}
-	if want := `refusing pushed auth config: it uses role names this release does not have: "dbAdmin" is called "db-manager". ` +
-		"The node that pushed it runs a different build: stop every node of the cluster and start them all on the same release"; err.Error() != want {
-		t.Errorf("the push refusal is not the whole text:\n got: %s\nwant: %s", err, want)
-	}
-	requireNoOtherBuild(t, err.Error())
-	for _, unwanted := range []string{"HOARDDB_ROOT_PASSWORD", "users.json", "recreate"} {
-		if strings.Contains(err.Error(), unwanted) {
-			t.Errorf("push refusal %q sends the operator to local recovery (%s)", err, unwanted)
-		}
-	}
-	if _, ok := am.UserInfo("operator"); ok {
-		t.Error("a refused push installed a user")
 	}
 }
 
@@ -390,7 +360,7 @@ func TestRevokeRemovesEveryMatchingGrant(t *testing.T) {
 }
 
 // requireNoOtherBuild fails when a text sends the operator to a build other than this one. No
-// other build was released (owner ruling 2026-11-21), so a refusal names what it found and the fix
+// other build was released, so a refusal names what it found and the fix
 // that works for this release.
 func requireNoOtherBuild(t *testing.T, text string) {
 	t.Helper()

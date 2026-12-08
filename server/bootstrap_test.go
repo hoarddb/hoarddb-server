@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hoarddb/hoarddb-server/config"
 )
@@ -26,12 +25,11 @@ func setupAuthDir(t *testing.T) (string, *config.Config) {
 
 func newPersistentManager(t *testing.T, dir string) *AuthManager {
 	t.Helper()
-	keyring, err := BuildKeyring(dir, "", "", time.Hour, discardLogger())
+	keyring, err := BuildKeyring(dir, discardLogger())
 	if err != nil {
 		t.Fatalf("BuildKeyring: %v", err)
 	}
-	return NewAuthManager(AuthTokenOptions{
-		TTL: time.Hour, MaxLifetime: 12 * time.Hour, Skew: time.Minute,
+	return NewAuthManager(AuthOptions{
 		Keyring: keyring, UsersPath: UsersFilePath(dir), Master: "node-a",
 	}, discardLogger())
 }
@@ -59,9 +57,9 @@ func TestBootstrapNeverOverwritesStoredRecord(t *testing.T) {
 	}
 
 	// Restart: the file is loaded, and a stale env password must not replace
-	// the stored credential (spec 7.1 rule 2).
+	// the stored credential.
 	second := newPersistentManager(t, dir)
-	if _, _, err := second.LoadUsers(UsersFilePath(dir), nil, nil); err != nil {
+	if _, err := second.LoadUsers(UsersFilePath(dir), nil); err != nil {
 		t.Fatalf("LoadUsers: %v", err)
 	}
 	if err := second.BootstrapUser("root", "a-stale-environment-password", true); err != nil {
@@ -120,13 +118,13 @@ func TestResetPasswordBumpsTheTerm(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadUsersConfig after: %v", err)
 	}
-	if after.Users[0].Epoch != before.Users[0].Epoch+1 {
-		t.Fatalf("epoch = %d, want %d", after.Users[0].Epoch, before.Users[0].Epoch+1)
+	if after.Users[0].LoginGeneration != before.Users[0].LoginGeneration+1 {
+		t.Fatalf("login_generation = %d, want %d", after.Users[0].LoginGeneration, before.Users[0].LoginGeneration+1)
 	}
 
 	// The new password must verify; the old one must not.
 	reloaded := newPersistentManager(t, dir)
-	if _, _, err := reloaded.LoadUsers(UsersFilePath(dir), nil, nil); err != nil {
+	if _, err := reloaded.LoadUsers(UsersFilePath(dir), nil); err != nil {
 		t.Fatalf("reload after reset: %v", err)
 	}
 	if ok, err := reloaded.VerifyUser("root", "a-new-longer-password"); err != nil || !ok {
@@ -387,8 +385,8 @@ func TestUsersJSONStays0600AfterMutation(t *testing.T) {
 	if err := am.BootstrapUser("root", "correct-horse-battery", true); err != nil {
 		t.Fatalf("bootstrap: %v", err)
 	}
-	if err := am.InvalidateUserTokens("root"); err != nil {
-		t.Fatalf("InvalidateUserTokens: %v", err)
+	if err := am.SetPassword("root", "another-password-1"); err != nil {
+		t.Fatalf("SetPassword: %v", err)
 	}
 	info, err := os.Stat(filepath.Join(dir, UsersFileName))
 	if err != nil {
@@ -456,12 +454,11 @@ func TestBootstrapSeedsRootUserWithOneCPU(t *testing.T) {
 // never the password, and it writes no users.json.
 func TestBootstrapRefusesShortSeedPassword(t *testing.T) {
 	dir, _ := setupAuthDir(t)
-	keyring, err := BuildKeyring(dir, "", "", time.Hour, discardLogger())
+	keyring, err := BuildKeyring(dir, discardLogger())
 	if err != nil {
 		t.Fatalf("BuildKeyring: %v", err)
 	}
-	am := NewAuthManager(AuthTokenOptions{
-		TTL: time.Hour, MaxLifetime: 12 * time.Hour, Skew: time.Minute,
+	am := NewAuthManager(AuthOptions{
 		Keyring: keyring, UsersPath: UsersFilePath(dir), Master: "node-a",
 		PasswordMinLength: 12,
 	}, discardLogger())
@@ -490,12 +487,11 @@ func TestBootstrapRefusesShortSeedPassword(t *testing.T) {
 // first start from a terminal that can type one.
 func TestShortSeedRefusalNamesTheRealFix(t *testing.T) {
 	dir, _ := setupAuthDir(t)
-	keyring, err := BuildKeyring(dir, "", "", time.Hour, discardLogger())
+	keyring, err := BuildKeyring(dir, discardLogger())
 	if err != nil {
 		t.Fatalf("BuildKeyring: %v", err)
 	}
-	am := NewAuthManager(AuthTokenOptions{
-		TTL: time.Hour, MaxLifetime: 12 * time.Hour, Skew: time.Minute,
+	am := NewAuthManager(AuthOptions{
 		Keyring: keyring, UsersPath: UsersFilePath(dir), Master: "node-a",
 		PasswordMinLength: 12,
 	}, discardLogger())

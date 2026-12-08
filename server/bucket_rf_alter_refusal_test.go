@@ -52,23 +52,3 @@ func requireAlterWords(t *testing.T, message string, want ...string) {
 		}
 	}
 }
-
-// waitForAlterFeature waits until every running node has heard every other
-// advertise bucket_rf_alter.
-func waitForAlterFeature(t *testing.T, tc *testCluster) {
-	t.Helper()
-	pollUntil(t, "every node hears every other advertise bucket_rf_alter", func() bool {
-		for _, node := range tc.nodes {
-			c := node.server.core.cluster
-			c.featuresMu.RLock()
-			for _, member := range c.Members() {
-				if member.ID != c.self.ID && !c.memberFeatures[member.ID][featureBucketRFAlter] {
-					c.featuresMu.RUnlock()
-					return false
-				}
-			}
-			c.featuresMu.RUnlock()
-		}
-		return true
-	})
-}

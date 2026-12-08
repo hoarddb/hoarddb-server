@@ -112,7 +112,7 @@ func renderMarkdown(plan Plan) string {
 	}
 
 	line("## Next\n")
-	line("1. In a hoardDB shell, pick a database: `create database app`, then `use app`.")
+	line("1. In a hoardDB shell, pick a database: `create database %s`, then `use %s`.", plan.Database, plan.Database)
 	line("2. Run the statement you picked for each bucket.")
 	if len(plan.Exports) > 0 {
 		renderExports(&out, plan)
@@ -207,6 +207,7 @@ func renderKind(out *strings.Builder, kind PlanKind) {
 func renderJSON(plan Plan) ([]byte, error) {
 	doc := struct {
 		Inputs     []string        `json:"inputs"`
+		Database   string          `json:"database"`
 		Scorecard  PlanScorecard   `json:"scorecard"`
 		Workload   *PlanWorkload   `json:"workload,omitempty"`
 		Reductions []PlanReduction `json:"reductions"`
@@ -216,7 +217,8 @@ func renderJSON(plan Plan) ([]byte, error) {
 		Cost       []PlanCost      `json:"cost"`
 		Locality   []string        `json:"locality,omitempty"`
 		HQL        []PlanStatement `json:"hql"`
-	}{plan.Inputs, plan.Scorecard, plan.Workload, plan.Reductions, plan.Kinds, plan.SourceMap, plan.WontPort, plan.Cost, plan.Locality, plan.HQL}
+		Load       []string        `json:"load"`
+	}{plan.Inputs, plan.Database, plan.Scorecard, plan.Workload, plan.Reductions, plan.Kinds, plan.SourceMap, plan.WontPort, plan.Cost, plan.Locality, plan.HQL, plan.Load}
 	encoded, err := plainJSONIndent(doc, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("render plan as JSON: %w", err)

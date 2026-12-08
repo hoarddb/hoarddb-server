@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 )
@@ -73,7 +72,7 @@ type RequestHandler func(ctx context.Context, frame *Frame) (*Frame, error)
 // apart (the failure mode that already produced a dead duplicate dispatcher
 // in this repo).
 type Session struct {
-	// Authenticated is true after a successful AUTH (Option B token auth).
+	// Authenticated is true after a successful login.
 	Authenticated bool
 	// RemoteAddr is the peer address for logging and per-IP limiting. Fixed
 	// at construction.
@@ -82,8 +81,8 @@ type Session struct {
 	// (PeerMode); alone it means only that, not that the session is a cluster
 	// member. It is one of the two conditions in
 	// server/authz.go:clusterMemberSession, which also requires the NodeUser
-	// identity: server/dispatch.go:handleAuth accepts the __node__ credential
-	// only here and refuses user credentials here. Carried on Session, it
+	// identity, and server/dispatch.go:handleAuth grants that identity to no
+	// connection; user credentials are refused here. Carried on Session, it
 	// costs handleAuth no sixth parameter.
 	Peer bool
 
@@ -94,10 +93,20 @@ type Session struct {
 	// mutates one a reader may hold, so a read needs no mutex and no copy
 	// (spec 3.7, BUG-0098).
 	identity atomic.Pointer[Identity]
-	// passwordAuthClaimed records that this connection's one password AUTH
-	// has been used. It is claimed before the derivation runs so concurrent
-	// pipelined AUTH frames cannot each pay for one (spec 3.8).
-	passwordAuthClaimed bool
+	// exchangeClaimed records that this connection's one login exchange has
+	// been begun. It is claimed before anything is looked up so concurrent
+	// pipelined AUTH frames cannot each begin one (spec 3.8; the exchange takes
+	// one proof per connection).
+	exchangeClaimed bool
+	// pending is the exchange waiting for its client-final, set by the server
+	// at client-first and taken (and cleared) by the first OpAuthProof. Guarded
+	// by mu. One per connection, freed at the proof or when the connection ends.
+	pending *LoginExchange
+	// endAfterReply is set by a change the session made to its own account
+	// (password, disable, drop): the reply is written first and the connection
+	// is closed after it, so the requester learns the outcome and the session
+	// still ends (BUG-1007). Read only by the connection's own dispatch.
+	endAfterReply atomic.Bool
 	// peerNode is the member node id this internode connection speaks for:
 	// the sender named by its first request that names one (BindPeerNode).
 	// Guarded by mu. One string per connection, nothing per bucket.
@@ -129,26 +138,21 @@ type ScopedGrant struct {
 	DB   string
 }
 
-// Identity is who a connection is. It is written once by a password AUTH and
-// replaced by a token refresh, and read for audit attribution, per-frame
-// logging, and the authorization gate. The value a session publishes is
-// immutable: SetIdentity copies its argument and installs a whole new value, so
-// a reader may hold the slices without copying them and must not modify them.
+// Identity is who a connection is. It is written once, by the login, and read
+// for audit attribution, per-frame logging, and the authorization gate. The
+// value a session publishes is immutable: SetIdentity copies its argument and
+// installs a whole new value, so a reader may hold the slices without copying
+// them and must not modify them.
 type Identity struct {
 	Username string
-	// Roles and Databases are the flat claim lists, kept for the wire and for
+	// Roles and Databases are the flat role and database lists, kept for
 	// audit. Authorization reads Grants, not these: matching the two lists
 	// independently lets a role in one database satisfy another.
 	Roles     []string
 	Databases []string
 	// Grants is the typed, database-scoped grant set frozen at AUTH. An empty
 	// set fails closed for every non-ActionNone rule.
-	Grants         []ScopedGrant
-	TokenExpiresAt time.Time
-	// Resumed is true when the session authenticated by token, false by
-	// password. It is recorded in the audit log rather than left as a
-	// decorative field.
-	Resumed bool
+	Grants []ScopedGrant
 	// Standing is the account's login standing, taken at AUTH together with
 	// the credentials checked. One atomic load per frame tells the gate the
 	// account is still as it was; it costs nothing per bucket.
@@ -160,38 +164,67 @@ type Identity struct {
 	Incarnation int64
 }
 
-// BeginPasswordAuth claims this connection's single password AUTH. It returns
-// false when the connection already authenticated or already used its password
-// claim, including when a concurrent pipelined AUTH frame raced it. Token
-// AUTH does not go through this claim: a refresh is allowed on an
-// authenticated connection.
+// LoginExchange is what the server keeps between a login exchange's
+// client-first and its client-final. It is opaque to this
+// package: the session holds it so a pipelined proof finds it under the
+// session's own lock, and only the server reads it.
+type LoginExchange struct {
+	// Username is the name client-first carried, decoded.
+	Username string
+	// Prefix is client-first-bare "," server-first, as received and sent: the
+	// first two parts of AuthMessage, never re-encoded.
+	Prefix []byte
+	// Nonce is the combined nonce sent in server-first.
+	Nonce string
+	// Salt is the salt challenged; a record whose salt differs at the proof
+	// changed since the challenge.
+	Salt []byte
+	// Known is false for a name with no enabled account, whose challenge
+	// carried a fabricated or unusable salt.
+	Known bool
+}
+
+// BeginExchange claims this connection's single login exchange. It returns
+// false when the connection already authenticated or already claimed its
+// exchange, including when a concurrent pipelined AUTH frame raced it.
 //
 // Pipelined password guessing has two bounds, and neither may be weakened on
 // the strength of the other. This claim is the per-connection bound: one
-// checked password per connection (BUG-0236, pinned by
-// TestPipelinedPasswordAuthChecksOnePasswordPerConnection). The per-IP
-// ledger's in-flight reservation is the per-address bound across connections
-// (pinned by TestTCPAuthLimitHoldsForParallelAttempts).
-func (s *Session) BeginPasswordAuth() bool {
+// checked credential per connection (BUG-0236, pinned by
+// TestPipelinedPasswordAuthChecksOnePasswordPerConnection and
+// TestSecondExchangeOnAuthenticatedConnectionRefused). The per-IP ledger's
+// in-flight reservation is the per-address bound across connections (pinned
+// by TestTCPAuthLimitHoldsForParallelAttempts).
+func (s *Session) BeginExchange() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.Authenticated || s.passwordAuthClaimed {
+	if s.Authenticated || s.exchangeClaimed {
 		return false
 	}
-	s.passwordAuthClaimed = true
+	s.exchangeClaimed = true
 	return true
 }
 
-// AbandonPasswordAuth gives back the claim taken by BeginPasswordAuth when the
-// AUTH that took it was refused before its password was checked, such as a
-// busy derivation gate. The claim bounds checked passwords per
-// connection; no password was checked, so keeping it would cost the client
-// its only attempt for nothing. It must never be called once a password has
-// been checked: that would give the connection a second guess.
-func (s *Session) AbandonPasswordAuth() {
+// SetExchange records the exchange waiting for its client-final. The server
+// calls it once, after BeginExchange succeeded and before it answers with
+// server-first.
+func (s *Session) SetExchange(exchange LoginExchange) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.passwordAuthClaimed = false
+	s.pending = &exchange
+}
+
+// TakeExchange returns the exchange waiting for its client-final and clears
+// it, so of two pipelined proofs only the first is checked. ok is false when
+// none is waiting.
+func (s *Session) TakeExchange() (exchange LoginExchange, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pending == nil {
+		return LoginExchange{}, false
+	}
+	exchange, s.pending = *s.pending, nil
+	return exchange, true
 }
 
 // SetIdentity records the authenticated user. The slices are copied so the
@@ -200,21 +233,19 @@ func (s *Session) AbandonPasswordAuth() {
 // all of the old identity or all of the new one (spec 3.7, BUG-0098).
 func (s *Session) SetIdentity(id Identity) {
 	s.identity.Store(&Identity{
-		Username:       id.Username,
-		Roles:          append([]string(nil), id.Roles...),
-		Databases:      append([]string(nil), id.Databases...),
-		Grants:         append([]ScopedGrant(nil), id.Grants...),
-		TokenExpiresAt: id.TokenExpiresAt,
-		Resumed:        id.Resumed,
-		Standing:       id.Standing,
-		Incarnation:    id.Incarnation,
+		Username:    id.Username,
+		Roles:       append([]string(nil), id.Roles...),
+		Databases:   append([]string(nil), id.Databases...),
+		Grants:      append([]ScopedGrant(nil), id.Grants...),
+		Standing:    id.Standing,
+		Incarnation: id.Incarnation,
 	})
 }
 
 // Identity returns the session identity. Its Roles, Databases and Grants are
 // the published snapshot's own slices, which must not be modified: SetIdentity
 // replaces the snapshot and never writes one a reader may hold, so a reader
-// may keep them across a token refresh without a race (spec 3.7). That
+// may keep them across the whole session without a race (spec 3.7). That
 // immutability is what makes a copy-free read safe, and a copy of three short
 // slices on every authorized frame was the per-call cost BUG-0098 removed;
 // PipelineFrames dispatches admitted frames concurrently, so the publication
@@ -244,11 +275,20 @@ func SessionFromContext(ctx context.Context) (*Session, bool) {
 }
 
 // servedBeforeLogin reports whether a connection that has not logged in may
-// send op. AUTH and PING are the only requests a client makes before login;
-// AUTH_OK, AUTH_FAIL and PONG are what the server sends back, so a client that
-// sends one is refused like any other request.
+// send op. The two login frames and PING are the only requests a client makes
+// before login; AUTH_CHALLENGE, AUTH_OK, AUTH_FAIL and PONG are what the
+// server sends back, so a client that sends one is refused like any other
+// request.
 func servedBeforeLogin(op Opcode) bool {
-	return op == OpAuth || op == OpPing
+	return isLoginFrame(op) || op == OpPing
+}
+
+// isLoginFrame reports whether op is one of the two frames a client sends in
+// the login exchange: AUTH (client-first, or the plaintext password the
+// exchange is replacing) and AUTH_PROOF (client-final). Both pass through the per-IP
+// ledger and serveAuthFrame.
+func isLoginFrame(op Opcode) bool {
+	return op == OpAuth || op == OpAuthProof
 }
 
 // MarkAuthenticated records a successful AUTH. Authenticated is written by
@@ -272,6 +312,32 @@ func (s *Session) IsAuthenticated() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.Authenticated
+}
+
+// EndAfterReply asks the connection to write its current reply and then close:
+// the session changed its own account, so it must learn the outcome before the
+// server ends it (BUG-1007). The session registry leaves such a session out of
+// the close pass, because that pass runs before the reply is written.
+func (s *Session) EndAfterReply() {
+	s.endAfterReply.Store(true)
+}
+
+// UndoEndAfterReply clears a request to end after the reply, for a change that
+// was refused: nothing happened, so the session goes on.
+func (s *Session) UndoEndAfterReply() {
+	s.endAfterReply.Store(false)
+}
+
+// EndsAfterReply reports whether the session is waiting for its reply before
+// it is closed. The registry reads it; the connection's dispatch consumes it.
+func (s *Session) EndsAfterReply() bool {
+	return s.endAfterReply.Load()
+}
+
+// TakeEndAfterReply reports whether the session is waiting for its reply and
+// clears the mark, so one reply ends the connection once.
+func (s *Session) TakeEndAfterReply() bool {
+	return s.endAfterReply.Swap(false)
 }
 
 // ServeFrame applies the per-connection auth gate to one decoded frame and
@@ -320,7 +386,7 @@ func ServeFrame(ctx context.Context, sess *Session, frame *Frame, w io.Writer,
 		return nil
 	}
 
-	if frame.Opcode == OpAuth {
+	if isLoginFrame(frame.Opcode) {
 		return serveAuthFrame(ctx, authFrameRequest{Session: sess, Frame: frame, Writer: w, Handler: handler, Log: log})
 	}
 
@@ -379,10 +445,10 @@ const (
 	// authLedgerCount records a failed login. It is the zero value so an
 	// outcome nobody classified fails closed.
 	authLedgerCount authLedgerEffect = iota
-	// authLedgerClear is a frame that logged the connection in by password.
-	authLedgerClear
-	// authLedgerUntouched is a frame that neither logged anyone in nor
-	// checked a credential that failed.
+	// authLedgerUntouched is a frame that did not fail a credential check:
+	// a login, or a refusal that checked nothing. A success is deliberately
+	// not a clear, because an address could otherwise reset its count by
+	// logging in to an account of its own between guesses (BUG-1020).
 	authLedgerUntouched
 )
 
@@ -405,11 +471,11 @@ type authFrameRequest struct {
 // authenticated on AUTH_OK, reports the frame's effect on the per-IP ledger,
 // and then writes the response.
 //
-// Only a password login clears the ledger (spec 5.5); a token login leaves it
-// as it was. A refusal that checked no credential
-// (RATE_LIMITED: spec §4 item 3e; ALREADY_AUTHED: the connection's
-// one password claim was already taken; or any refusal the handler marked
-// with MarkCredentialUnchecked) is not counted.
+// No login clears the ledger: failures decay with time only (BUG-1020). A
+// challenge, which answers client-first, and a refusal that checked no
+// credential (RATE_LIMITED: spec §4 item 3e; ALREADY_AUTHED: the connection's
+// one exchange was already claimed; or any refusal the handler marked with
+// MarkCredentialUnchecked) are not counted. Every refused client-final is.
 func serveAuthFrame(ctx context.Context, req authFrameRequest) error {
 	sess, frame, log := req.Session, req.Frame, req.Log
 	record := func(effect authLedgerEffect) {
@@ -446,15 +512,19 @@ func serveAuthFrame(ctx context.Context, req authFrameRequest) error {
 		}
 		sess.MarkAuthenticated()
 		method := "password"
-		effect = authLedgerClear
-		if id, ok := sess.Identity(); ok && id.Resumed {
-			method = "token"
-			effect = authLedgerUntouched
+		if frame.Opcode == OpAuthProof {
+			method = "scram"
 		}
+		effect = authLedgerUntouched
 		log.Info("client authenticated", "addr", sess.RemoteAddr, "auth_method", method)
 	}
 	switch reason := authFailReasonOf(resp); {
 	case wasAuthenticated:
+		effect = authLedgerUntouched
+	case frame.Opcode == OpAuth && resp.Opcode == OpAuthChallenge:
+		// Client-first checks no credential: a challenge is no failure, and a
+		// locked-out address was refused before it got one. The explicit case
+		// matters, because the default counts.
 		effect = authLedgerUntouched
 	case reason == AuthFailRateLimited || reason == AuthFailAlreadyAuthed:
 		effect = authLedgerUntouched

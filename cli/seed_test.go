@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 	"github.com/hoarddb/hoarddb-server/seed/model"
 )
 
@@ -91,7 +91,7 @@ func seededCounts(t *testing.T, layout model.Layout) (entities, elements int64) 
 
 func TestSeedLoadsALayoutAndRefusesASecondRunWithTheWayOut(t *testing.T) {
 	capSeedData(t)
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
@@ -130,7 +130,7 @@ func TestSeedLoadsALayoutAndRefusesASecondRunWithTheWayOut(t *testing.T) {
 // layout (video) must not leave the layouts before it half there.
 func TestSeedAllWritesNothingWhenOneLayoutIsRefused(t *testing.T) {
 	capSeedData(t)
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	if code, _, stderr := runSeedForTest(t, append([]string{"video"}, seedLogin(addr)...)...); code != ExitOK {
@@ -140,16 +140,16 @@ func TestSeedAllWritesNothingWhenOneLayoutIsRefused(t *testing.T) {
 	if code != ExitRefused || !strings.Contains(stderr, "scenarios_video") {
 		t.Fatalf("seed all exited %d, want the refusal naming scenarios_video:\n%s", code, stderr)
 	}
-	_, err := client.DescribeDatabase(ctx, "scenarios_social", ringclient.PageRequest{Limit: 1})
-	var refusal *ringclient.Error
-	if !errors.As(err, &refusal) || refusal.Code != cluster.CodeNotFound {
+	_, err := client.DescribeDatabase(ctx, "scenarios_social", ring.PageRequest{Limit: 1})
+	var refusal *ring.Error
+	if !errors.As(err, &refusal) || refusal.Code != ringwire.CodeNotFound {
 		t.Errorf("scenarios_social must not exist after a refused seed all: %v", err)
 	}
 }
 
 func TestSeedDatabaseFlagNamesTheDatabaseAndRefusesWithoutCredentials(t *testing.T) {
 	capSeedData(t)
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	if code, _, stderr := runSeedForTest(t, append([]string{"video", "--database", "demo"}, seedLogin(addr)...)...); code != ExitOK {
@@ -186,7 +186,7 @@ func TestSeedRejectsADatabaseBaseItCannotAddress(t *testing.T) {
 
 func TestSeedJSONPrintsAFailureObjectWhenTheRefusalComesFromTheServer(t *testing.T) {
 	capSeedData(t)
-	addr, _ := newRingTestHost(t)
+	addr, _ := newRingDriverHost(t)
 	if code, _, stderr := runSeedForTest(t, append([]string{"video"}, seedLogin(addr)...)...); code != ExitOK {
 		t.Fatalf("seed video exited %d:\n%s", code, stderr)
 	}
@@ -204,7 +204,7 @@ func TestSeedJSONPrintsAFailureObjectWhenTheRefusalComesFromTheServer(t *testing
 // TestSeedAllNamesEveryCollision: two layouts are already there, so the one refusal names both.
 func TestSeedAllNamesEveryCollision(t *testing.T) {
 	capSeedData(t)
-	addr, _ := newRingTestHost(t)
+	addr, _ := newRingDriverHost(t)
 	for _, layout := range []string{"ledger", "video"} {
 		if code, _, stderr := runSeedForTest(t, append([]string{layout}, seedLogin(addr)...)...); code != ExitOK {
 			t.Fatalf("seed %s exited %d:\n%s", layout, code, stderr)
@@ -226,7 +226,7 @@ func TestSeedAllLoadsEveryLayout(t *testing.T) {
 		t.Skip("seeds all five layouts; skipped by -short")
 	}
 	capSeedData(t)
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	code, stdout, stderr := runSeedForTest(t, append([]string{"all", "--json"}, seedLogin(addr)...)...)
@@ -234,7 +234,7 @@ func TestSeedAllLoadsEveryLayout(t *testing.T) {
 		t.Fatalf("seed all exited %d with %d report lines, want %d:\n%s", code, strings.Count(stdout, "\n"), len(model.Layouts), stderr)
 	}
 	for _, layout := range model.Layouts {
-		if _, err := client.DescribeDatabase(ctx, "scenarios_"+string(layout), ringclient.PageRequest{Limit: 1}); err != nil {
+		if _, err := client.DescribeDatabase(ctx, "scenarios_"+string(layout), ring.PageRequest{Limit: 1}); err != nil {
 			t.Errorf("scenarios_%s was not created: %v", layout, err)
 		}
 	}

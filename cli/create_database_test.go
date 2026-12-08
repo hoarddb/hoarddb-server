@@ -73,7 +73,7 @@ func TestCreateDatabaseStillParses(t *testing.T) {
 }
 
 // TestCreateBucketReplicationFactorStillParses is the scope fence. The
-// bucket-level clause is GAP-23's build, not this fix: it must keep reaching
+// bucket-level clause belongs to a later change, not this fix: it must keep reaching
 // parseBucketSchema exactly as it does today.
 func TestCreateBucketReplicationFactorStillParses(t *testing.T) {
 	cmd, err := ParseCommand("create bucket Users { type: hash, replication_factor: 3 }")
@@ -94,7 +94,7 @@ func TestCreateBucketReplicationFactorStillParses(t *testing.T) {
 
 // TestCreateDatabaseRefusalDoesNotClaimTheBucketFactorIsIgnored is BUG-0559.
 // The per-bucket clause the refusal points at has been honoured by the server
-// since GAP-23 Part 1; a refusal that says it is "not honoured yet" sends the
+// since the bucket clause landed; a refusal that says it is "not honoured yet" sends the
 // operator away from the one form that works.
 func TestCreateDatabaseRefusalDoesNotClaimTheBucketFactorIsIgnored(t *testing.T) {
 	_, err := ParseCommand("create database MyApp with replication_factor 3")

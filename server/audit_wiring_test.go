@@ -8,9 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/hoarddb/hoarddb-bson/bson"
 
 	"github.com/hoarddb/hoarddb-server/transport"
 )
@@ -23,25 +20,18 @@ func discardLogger() *slog.Logger {
 // keyring, with the same shape production uses.
 func newTestAuthManager(t *testing.T, logger *slog.Logger) *AuthManager {
 	t.Helper()
-	keyring, err := BuildKeyring(t.TempDir(), "", "", time.Hour, logger)
+	keyring, err := BuildKeyring(t.TempDir(), logger)
 	if err != nil {
 		t.Fatalf("BuildKeyring: %v", err)
 	}
-	return NewAuthManager(AuthTokenOptions{
-		TTL:         time.Hour,
-		MaxLifetime: 12 * time.Hour,
-		Skew:        60 * time.Second,
-		Keyring:     keyring,
+	return NewAuthManager(AuthOptions{
+		Keyring: keyring,
 	}, logger)
 }
 
-func auditFrame(t *testing.T, username, password string) *transport.Frame {
-	t.Helper()
-	payload, err := bson.Marshal(AuthRequest{Username: username, Password: password})
-	if err != nil {
-		t.Fatalf("marshal auth request: %v", err)
-	}
-	return transport.NewFrame(transport.OpAuth, payload)
+// auditContext is a context holding a fresh connection session, which the exchange needs.
+func auditContext() context.Context {
+	return transport.WithSession(context.Background(), &transport.Session{})
 }
 
 // The audit logger was constructed, exposed as Server.Audit() and closed at
@@ -61,9 +51,9 @@ func TestFailedAuthIsAudited(t *testing.T) {
 	}
 	s := &Server{audit: al, logger: logger}
 
-	resp, err := handleAuth(context.Background(), auditFrame(t, "root", "wrong"), am, s, logger)
+	resp, err := directExchange(auditContext(), am, s, "root", "wrong")
 	if err != nil {
-		t.Fatalf("handleAuth: %v", err)
+		t.Fatalf("login exchange: %v", err)
 	}
 	if resp.Opcode != transport.OpAuthFail {
 		t.Fatalf("opcode = %v, want OpAuthFail", resp.Opcode)
@@ -102,8 +92,8 @@ func TestSuccessfulAuthIsAudited(t *testing.T) {
 	}
 	s := &Server{audit: al, logger: logger}
 
-	if _, err := handleAuth(context.Background(), auditFrame(t, "root", "correct-horse-battery"), am, s, logger); err != nil {
-		t.Fatalf("handleAuth: %v", err)
+	if resp, err := directExchange(auditContext(), am, s, "root", "correct-horse-battery"); err != nil || resp.Opcode != transport.OpAuthOK {
+		t.Fatalf("login exchange = %v, %v, want AUTH_OK", resp, err)
 	}
 	al.Close()
 
@@ -130,9 +120,9 @@ func TestAuditDisabledDoesNotPanic(t *testing.T) {
 	}
 	s := &Server{logger: logger} // audit disabled: s.audit stays nil
 
-	resp, err := handleAuth(context.Background(), auditFrame(t, "root", "wrong"), am, s, logger)
+	resp, err := directExchange(auditContext(), am, s, "root", "wrong")
 	if err != nil {
-		t.Fatalf("handleAuth with audit disabled: %v", err)
+		t.Fatalf("login exchange with audit disabled: %v", err)
 	}
 	if resp.Opcode != transport.OpAuthFail {
 		t.Fatalf("opcode = %v, want OpAuthFail", resp.Opcode)

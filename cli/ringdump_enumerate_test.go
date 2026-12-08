@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // dumpBucketsOf returns the bucket records of one database, in file order.
@@ -52,13 +52,13 @@ func dumpBucketNamed(t *testing.T, records []dumpRecord, database, name string) 
 // expires, a queue field's expire_path, and the blob field under unsupported
 // (sections 3.1 and 3.2 items 2 and 3).
 func TestDumpWritesDatabaseAndBucketRecordsInOrder(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	for _, name := range []string{"app", "audit"} {
 		dumpTestDatabase(t, client, name)
 	}
-	if _, err := client.CreateBucket(ctx, "app", "User", []ringclient.FieldDecl{
+	if _, err := client.CreateBucket(ctx, "app", "User", []ring.FieldDecl{
 		{Name: "Name", Type: "string"},
 		{Name: "Age", Type: "int"},
 		{Name: "Purchases", Type: "fifoStore"},
@@ -67,13 +67,13 @@ func TestDumpWritesDatabaseAndBucketRecordsInOrder(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("creating app.User on the test host: %v", err)
 	}
-	if _, err := client.CreateBucketExpiring(ctx, "app", "Session", "SeenAt", []ringclient.FieldDecl{
+	if _, err := client.CreateBucketExpiring(ctx, "app", "Session", "SeenAt", []ring.FieldDecl{
 		{Name: "SeenAt", Type: "datetime"},
 		{Name: "Notes", Type: "lifoStore", ExpirePath: "At"},
 	}); err != nil {
 		t.Fatalf("creating the expiring bucket app.Session on the test host: %v", err)
 	}
-	if _, err := client.CreateBucket(ctx, "audit", "Event", []ringclient.FieldDecl{
+	if _, err := client.CreateBucket(ctx, "audit", "Event", []ring.FieldDecl{
 		{Name: "What", Type: "string"},
 	}); err != nil {
 		t.Fatalf("creating audit.Event on the test host: %v", err)
@@ -120,7 +120,7 @@ func TestDumpWritesDatabaseAndBucketRecordsInOrder(t *testing.T) {
 		t.Errorf("the file's databases are %v, want %v (in the order the server lists them)", names, want)
 	}
 	for _, database := range databases {
-		described, err := client.DescribeDatabase(ctx, database.Name, ringclient.PageRequest{Limit: 1})
+		described, err := client.DescribeDatabase(ctx, database.Name, ring.PageRequest{Limit: 1})
 		if err != nil {
 			t.Fatalf("describing %s on the test host: %v", database.Name, err)
 		}
@@ -202,7 +202,7 @@ func TestDumpWritesDatabaseAndBucketRecordsInOrder(t *testing.T) {
 // bucket holds exactly that bucket. The test also reads the server's own listing, so a
 // page that started carrying the system bucket or a reverse-index row is named here.
 func TestDumpDoesNotListTheSystemBucket(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	// The database is created without dumpTestDatabase's seed bucket: this test pins
@@ -210,7 +210,7 @@ func TestDumpDoesNotListTheSystemBucket(t *testing.T) {
 	if _, err := client.CreateDatabase(ctx, "app", 1); err != nil {
 		t.Fatalf("creating database app on the test host: %v", err)
 	}
-	if _, err := client.CreateBucket(ctx, "app", "User", []ringclient.FieldDecl{
+	if _, err := client.CreateBucket(ctx, "app", "User", []ring.FieldDecl{
 		{Name: "Name", Type: "string"},
 	}); err != nil {
 		t.Fatalf("creating app.User on the test host: %v", err)
@@ -219,7 +219,7 @@ func TestDumpDoesNotListTheSystemBucket(t *testing.T) {
 	var listed []string
 	var cursor []byte
 	for {
-		page, err := client.ShowBuckets(ctx, "app", ringclient.PageRequest{Cursor: cursor})
+		page, err := client.ShowBuckets(ctx, "app", ring.PageRequest{Cursor: cursor})
 		if err != nil {
 			t.Fatalf("listing the buckets of app on the test host: %v", err)
 		}
@@ -256,18 +256,18 @@ func TestDumpSkipsADroppingBucketWithAWarning(t *testing.T) {
 	stub := &dumpStub{
 		// The page holds a database --db does not name, so a dump that described every
 		// listed database would ask the stub for a description it does not have and fail.
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}, {Name: "audit", RF: 1}}, 500),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}, {Name: "audit", RF: 1}}, 500),
+		bucketPages: map[string][]ring.BucketPage{
+			"app": dumpStubBucketPages([]ring.BucketSummary{
 				{Name: "User", State: "active"},
 				{Name: "old", State: "dropping"},
 			}, 500),
 		},
-		descriptions: map[string]ringclient.DatabaseDescription{
+		descriptions: map[string]ring.DatabaseDescription{
 			"app": {Name: "app", RF: 1, Storage: "disk"},
 		},
-		declarations: map[string]ringclient.BucketInfo{
-			"app/User": {Database: "app", Name: "User", State: "active", Fields: []ringclient.FieldInfo{{Name: "_id_", Type: "string"}}},
+		declarations: map[string]ring.BucketInfo{
+			"app/User": {Database: "app", Name: "User", State: "active", Fields: []ring.FieldInfo{{Name: "_id_", Type: "string"}}},
 		},
 	}
 	outPath := filepath.Join(t.TempDir(), "app.hoarddump")
@@ -314,11 +314,11 @@ func TestDumpSkipsADroppingBucketWithAWarning(t *testing.T) {
 
 // TestDumpOfAMissingBucketNamesTheListing: --bucket names one bucket and describes it
 // without scanning the database, so a bucket the ring does not hold is refused with the
-// statement that lists what exists (section 3.2 item 2, AGENTS.md rule 3).
+// statement that lists what exists.
 func TestDumpOfAMissingBucketNamesTheListing(t *testing.T) {
 	stub := &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 500),
-		descriptions:  map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 500),
+		descriptions:  map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
 	}
 	outPath := filepath.Join(t.TempDir(), "nope.hoarddump")
 
@@ -341,15 +341,15 @@ func TestDumpOfAMissingBucketNamesTheListing(t *testing.T) {
 // ring's class and the sentence that says no file was written.
 func TestDumpAbortsTheFileWhenTheRingRefusesMidRun(t *testing.T) {
 	stub := &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 500),
-		descriptions:  map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		failures: map[string]error{"DescribeDatabase app": &ringclient.Error{
-			Code: cluster.CodePermissionDenied, Message: `database "app" is not one this user may describe`}},
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 500),
+		descriptions:  map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		failures: map[string]error{"DescribeDatabase app": &ring.Error{
+			Code: ringwire.CodePermissionDenied, Message: `database "app" is not one this user may describe`}},
 	}
 	outPath := filepath.Join(t.TempDir(), "app.hoarddump")
 
 	code, stdout, stderr := runStubDump(t, stub, "--db", "app", "--out", outPath)
-	if want := cluster.CodePermissionDenied.Exit(); code != want {
+	if want := ringwire.CodePermissionDenied.Exit(); code != want {
 		t.Fatalf("a refused dump: exit %d, want %d (the ring's own class)\nstdout: %s\nstderr: %s", code, want, stdout, stderr)
 	}
 	want := `dump: database "app" is not one this user may describe. No dump file was written.`
@@ -372,18 +372,18 @@ func TestDumpOfTenThousandTinyBucketsIsOneFile(t *testing.T) {
 		bucketPage  = 500
 		heapBound   = 64 << 20
 	)
-	summaries := make([]ringclient.BucketSummary, bucketCount)
-	declarations := make(map[string]ringclient.BucketInfo, bucketCount)
+	summaries := make([]ring.BucketSummary, bucketCount)
+	declarations := make(map[string]ring.BucketInfo, bucketCount)
 	for index := range summaries {
 		name := fmt.Sprintf("b%05d", index)
-		summaries[index] = ringclient.BucketSummary{Name: name, State: "active"}
-		declarations["app/"+name] = ringclient.BucketInfo{Database: "app", Name: name, State: "active",
-			Fields: []ringclient.FieldInfo{{Name: "_id_", Type: "string"}}}
+		summaries[index] = ring.BucketSummary{Name: name, State: "active"}
+		declarations["app/"+name] = ring.BucketInfo{Database: "app", Name: name, State: "active",
+			Fields: []ring.FieldInfo{{Name: "_id_", Type: "string"}}}
 	}
 	stub := &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, bucketPage),
-		bucketPages:   map[string][]ringclient.BucketPage{"app": dumpStubBucketPages(summaries, bucketPage)},
-		descriptions:  map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, bucketPage),
+		bucketPages:   map[string][]ring.BucketPage{"app": dumpStubBucketPages(summaries, bucketPage)},
+		descriptions:  map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
 		declarations:  declarations,
 	}
 	outDir := t.TempDir()
@@ -451,37 +451,37 @@ const dumpNumericDropText = "bucket 7 in database 2 is being dropped or was drop
 // record and its first entity before the second page is refused (Db4b).
 func dumpDroppingStub(t *testing.T) *dumpStub {
 	t.Helper()
-	declaration := func(name string) ringclient.BucketInfo {
-		return ringclient.BucketInfo{Database: "app", Name: name, State: "active", Fields: []ringclient.FieldInfo{
+	declaration := func(name string) ring.BucketInfo {
+		return ring.BucketInfo{Database: "app", Name: name, State: "active", Fields: []ring.FieldInfo{
 			{Name: dumpBucketIDField, Type: "string"},
 			{Name: "Name", Type: "string"},
 			{Name: "Queue", Type: dumpFifoStoreWord},
 		}}
 	}
-	entity := func(id string) ringclient.Entry {
-		return ringclient.Entry{ID: id, Body: dumpTestBody(t, id, id)}
+	entity := func(id string) ring.Entry {
+		return ring.Entry{ID: id, Body: dumpTestBody(t, id, id)}
 	}
 	return &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 1),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 1),
+		bucketPages: map[string][]ring.BucketPage{
+			"app": dumpStubBucketPages([]ring.BucketSummary{
 				{Name: "A", State: "active"},
 				{Name: "B", State: "active"},
 				{Name: "C", State: "active"},
 			}, 3),
 		},
-		descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		declarations: map[string]ringclient.BucketInfo{
+		descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		declarations: map[string]ring.BucketInfo{
 			"app/A": declaration("A"),
 			"app/B": declaration("B"),
 			"app/C": declaration("C"),
 		},
-		documentPages: map[string][]ringclient.EntryPage{
-			"app/A": dumpStubDocumentPages([]ringclient.Entry{entity("a1")}, 1),
-			"app/B": dumpStubDocumentPages([]ringclient.Entry{entity("b1"), entity("b2")}, 1),
-			"app/C": dumpStubDocumentPages([]ringclient.Entry{entity("c1")}, 1),
+		documentPages: map[string][]ring.EntryPage{
+			"app/A": dumpStubDocumentPages([]ring.Entry{entity("a1")}, 1),
+			"app/B": dumpStubDocumentPages([]ring.Entry{entity("b1"), entity("b2")}, 1),
+			"app/C": dumpStubDocumentPages([]ring.Entry{entity("c1")}, 1),
 		},
-		elementPages: map[string][]ringclient.ElementPage{
+		elementPages: map[string][]ring.ElementPage{
 			"app/A/a1/Queue": {{Elements: []bson.Raw{dumpTestElement(t, "am1")}}},
 			"app/B/b1/Queue": {{Elements: []bson.Raw{dumpTestElement(t, "bm1")}}},
 			"app/B/b2/Queue": {{Elements: []bson.Raw{dumpTestElement(t, "bm2")}}},
@@ -504,28 +504,28 @@ func TestBucketLeftDuringTheDump(t *testing.T) {
 	}{
 		{
 			reason: "BUCKET_DROPPING on a store page",
-			err:    &ringclient.Error{Code: cluster.CodeBucketDropping, Message: "the bucket is leaving"},
+			err:    &ring.Error{Code: ringwire.CodeBucketDropping, Message: "the bucket is leaving"},
 			want:   true,
 		},
 		{
 			reason:          "NOT_FOUND on a document page",
-			err:             &ringclient.Error{Code: cluster.CodeNotFound, Message: `Bucket "Post" not found in database "app".`},
+			err:             &ring.Error{Code: ringwire.CodeNotFound, Message: `Bucket "Post" not found in database "app".`},
 			forDocumentPage: true,
 			want:            true,
 		},
 		{
 			reason: "the node's numeric drop text under another code",
-			err:    &ringclient.Error{Code: cluster.CodeUnavailable, Message: dumpNumericDropText},
+			err:    &ring.Error{Code: ringwire.CodeUnavailable, Message: dumpNumericDropText},
 			want:   true,
 		},
 		{
 			reason: "NOT_FOUND on a store page is the deleted document",
-			err:    &ringclient.Error{Code: cluster.CodeNotFound, Message: "document not found"},
+			err:    &ring.Error{Code: ringwire.CodeNotFound, Message: "document not found"},
 			want:   false,
 		},
 		{
 			reason:          "PERMISSION_DENIED",
-			err:             &ringclient.Error{Code: cluster.CodePermissionDenied, Message: "not allowed"},
+			err:             &ring.Error{Code: ringwire.CodePermissionDenied, Message: "not allowed"},
 			forDocumentPage: true,
 			want:            false,
 		},
@@ -543,7 +543,7 @@ func TestBucketLeftDuringTheDump(t *testing.T) {
 		},
 		{
 			reason:          "OWNER_DOWN is a retry, not a departure",
-			err:             &ringclient.Error{Code: cluster.CodeOwnerDown, Message: "the owner is down"},
+			err:             &ring.Error{Code: ringwire.CodeOwnerDown, Message: "the owner is down"},
 			forDocumentPage: true,
 			want:            false,
 		},
@@ -563,15 +563,15 @@ func TestBucketLeftDuringTheDump(t *testing.T) {
 // and exits 0 with a file that verifies; the server's numeric text never reaches the user
 // (Db4b; section 3.5).
 func TestDumpOfABucketDroppedWhileItsStoresAreReadWarnsAndGoesOn(t *testing.T) {
-	dropped := func(code cluster.Code) error {
-		return &ringclient.Error{Code: code, Message: dumpNumericDropText}
+	dropped := func(code ringwire.Code) error {
+		return &ring.Error{Code: code, Message: dumpNumericDropText}
 	}
 	variants := []struct {
 		reason  string
 		failure error
 	}{
-		{reason: "the numeric drop text under UNAVAILABLE", failure: dropped(cluster.CodeUnavailable)},
-		{reason: "BUCKET_DROPPING", failure: dropped(cluster.CodeBucketDropping)},
+		{reason: "the numeric drop text under UNAVAILABLE", failure: dropped(ringwire.CodeUnavailable)},
+		{reason: "BUCKET_DROPPING", failure: dropped(ringwire.CodeBucketDropping)},
 	}
 	for _, variant := range variants {
 		for _, parallel := range []string{"1", "4"} {
@@ -630,32 +630,32 @@ func TestDumpOfABucketDroppedWhileItsStoresAreReadWarnsAndGoesOn(t *testing.T) {
 // with the other buckets; and a --bucket named bucket whose DescribeBucket answers NOT_FOUND
 // keeps the refusal that names the listing statement and exit 2 (Db4b).
 func TestDumpOfABucketDroppedBeforeItIsDescribedWarnsAndGoesOn(t *testing.T) {
-	declaration := func(name string) ringclient.BucketInfo {
-		return ringclient.BucketInfo{Database: "app", Name: name, State: "active", Fields: []ringclient.FieldInfo{
+	declaration := func(name string) ring.BucketInfo {
+		return ring.BucketInfo{Database: "app", Name: name, State: "active", Fields: []ring.FieldInfo{
 			{Name: dumpBucketIDField, Type: "string"},
 			{Name: "Title", Type: "string"},
 		}}
 	}
 	newStub := func() *dumpStub {
 		return &dumpStub{
-			databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 1),
-			bucketPages: map[string][]ringclient.BucketPage{
-				"app": dumpStubBucketPages([]ringclient.BucketSummary{
+			databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 1),
+			bucketPages: map[string][]ring.BucketPage{
+				"app": dumpStubBucketPages([]ring.BucketSummary{
 					{Name: "Gone", State: "active"},
 					{Name: "Kept", State: "active"},
 				}, 2),
 			},
-			descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-			declarations: map[string]ringclient.BucketInfo{
+			descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+			declarations: map[string]ring.BucketInfo{
 				"app/Gone": declaration("Gone"),
 				"app/Kept": declaration("Kept"),
 			},
-			documentPages: map[string][]ringclient.EntryPage{
-				"app/Gone": {{Entries: []ringclient.Entry{{ID: "g1", Body: dumpTestBody(t, "g1", "gone")}}}},
-				"app/Kept": {{Entries: []ringclient.Entry{{ID: "k1", Body: dumpTestBody(t, "k1", "kept")}}}},
+			documentPages: map[string][]ring.EntryPage{
+				"app/Gone": {{Entries: []ring.Entry{{ID: "g1", Body: dumpTestBody(t, "g1", "gone")}}}},
+				"app/Kept": {{Entries: []ring.Entry{{ID: "k1", Body: dumpTestBody(t, "k1", "kept")}}}},
 			},
 			failures: map[string]error{
-				"DescribeBucket app/Gone": &ringclient.Error{Code: cluster.CodeNotFound,
+				"DescribeBucket app/Gone": &ring.Error{Code: ringwire.CodeNotFound,
 					Message: `Bucket "Gone" not found in database "app". Run 'show buckets in app' to list what exists.`},
 			},
 		}
@@ -730,11 +730,11 @@ func TestDumpOfAnEntityCutByADropStillVerifies(t *testing.T) {
 	for _, tc := range cases {
 		t.Run("parallel "+tc.parallel, func(t *testing.T) {
 			stub := dumpDroppingStub(t)
-			stub.elementPages["app/B/b1/Queue"] = dumpStubElementPages(ringclient.ElementPage{Elements: []bson.Raw{
+			stub.elementPages["app/B/b1/Queue"] = dumpStubElementPages(ring.ElementPage{Elements: []bson.Raw{
 				dumpTestElement(t, "bm1"), dumpTestElement(t, "bm1b"),
 			}}, 1)
 			stub.failuresFirst = map[string]failFirst{"StoreList app/B/b1/Queue": {skip: 1, count: 1,
-				err: &ringclient.Error{Code: cluster.CodeBucketDropping, Message: dumpNumericDropText}}}
+				err: &ring.Error{Code: ringwire.CodeBucketDropping, Message: dumpNumericDropText}}}
 			outPath := filepath.Join(t.TempDir(), "cut.hoarddump")
 
 			code, stdout, stderr := runStubDump(t, stub, "--db", "app", "--parallel", tc.parallel, "--out", outPath)

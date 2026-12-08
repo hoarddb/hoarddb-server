@@ -10,23 +10,24 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // restoreOrderDeclaration is the declaration both tests recreate: a scalar, the bucket's
 // expiry field, each store type, one queue field that expires its elements and the two
 // aggregate forms a non-blob store accepts (aggregate kind words are "sum", "sum by" and
 // "count by"; "sum" needs a Field and "count by" needs a By).
-func restoreOrderDeclaration() []ringclient.FieldDecl {
-	return []ringclient.FieldDecl{
+func restoreOrderDeclaration() []ring.FieldDecl {
+	return []ring.FieldDecl{
 		{Name: "Name", Type: "string"},
 		{Name: "Due", Type: "datetime"},
-		{Name: "Lines", Type: "fifoStore", ExpirePath: "at", Aggregates: []ringclient.AggregateDecl{
+		{Name: "Lines", Type: "fifoStore", ExpirePath: "at", Aggregates: []ring.AggregateDecl{
 			{Kind: "sum", Field: "qty"},
 		}},
-		{Name: "Events", Type: "hashStore", Aggregates: []ringclient.AggregateDecl{
+		{Name: "Events", Type: "hashStore", Aggregates: []ring.AggregateDecl{
 			{Kind: "count by", By: "kind"},
 		}},
 		{Name: "Tags", Type: "btreeStore"},
@@ -37,7 +38,7 @@ func restoreOrderDeclaration() []ringclient.FieldDecl {
 
 // restoreFieldShapes reduces a declaration's fields to the part a restore must reproduce:
 // the wording in declared order, without the ids the ring mints for them.
-func restoreFieldShapes(fields []ringclient.FieldInfo) []string {
+func restoreFieldShapes(fields []ring.FieldInfo) []string {
 	shapes := make([]string, len(fields))
 	for index, field := range fields {
 		shapes[index] = field.Name + " " + field.Type + " " + field.Of
@@ -48,7 +49,7 @@ func restoreFieldShapes(fields []ringclient.FieldInfo) []string {
 // restoreAggregateShapes reduces a declaration's aggregates to what a create carries. State
 // is left out because a rebuilt aggregate may still be catching up when describe answers,
 // and the id is the ring's to mint.
-func restoreAggregateShapes(aggregates []ringclient.AggregateInfo) []string {
+func restoreAggregateShapes(aggregates []ring.AggregateInfo) []string {
 	shapes := make([]string, len(aggregates))
 	for index, aggregate := range aggregates {
 		shapes[index] = aggregate.Store + "|" + aggregate.Kind + "|" + aggregate.Field + "|" + aggregate.By
@@ -60,7 +61,7 @@ func restoreAggregateShapes(aggregates []ringclient.AggregateInfo) []string {
 // declaration rebuilds a bucket that describes the same under another name, which is what
 // a restore must do before it can put any entity back.
 func TestRestoreRecreatesDeclarationExpiryAndAggregates(t *testing.T) {
-	_, client := newRingTestHost(t)
+	_, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if _, err := client.CreateDatabase(ctx, "src", 1); err != nil {
@@ -73,7 +74,7 @@ func TestRestoreRecreatesDeclarationExpiryAndAggregates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("describing src.Order: %v", err)
 	}
-	record := dumpBucketRecord(before)
+	record := dumpBucketRecord(driverDeclaration(before))
 	target := &ringRestoreRun{ctx: ctx, client: client}
 	// The target name differs from the record's database, which is the --as path.
 	if err := target.createDatabase(&dumpDB{Name: "src", RF: 1, Storage: "disk"}, "dst"); err != nil {
@@ -120,7 +121,7 @@ func TestRestoreRecreatesDeclarationExpiryAndAggregates(t *testing.T) {
 // record it came from succeeded already, so it must succeed again; the same name with
 // another replication factor is the server's refusal and must reach the caller.
 func TestRestoreCreateDatabaseTwiceWithTheSameDeclarationIsANoOp(t *testing.T) {
-	_, client := newRingTestHost(t)
+	_, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	target := &ringRestoreRun{ctx: ctx, client: client}
@@ -137,10 +138,28 @@ func TestRestoreCreateDatabaseTwiceWithTheSameDeclarationIsANoOp(t *testing.T) {
 	}
 }
 
+// countingCreates counts the CLI's own create sends, so a test can tell one send from the
+// driver's own repeats of it: the driver's admin layer sends a create again under one id until
+// the caller's deadline (ring/repeat.go:adminRepeats).
+type countingCreates struct {
+	restoreCreateSource
+	creates int
+}
+
+func (c *countingCreates) CreateDatabaseWithStorage(ctx context.Context, name string, rf int32, storage string) (ring.DatabaseInfo, error) {
+	c.creates++
+	return c.restoreCreateSource.CreateDatabaseWithStorage(ctx, name, rf, storage)
+}
+
+func (c *countingCreates) CreateBucketExpiring(ctx context.Context, database, name, expireField string, fields []ring.FieldDecl) (ring.BucketInfo, error) {
+	c.creates++
+	return c.restoreCreateSource.CreateBucketExpiring(ctx, database, name, expireField, fields)
+}
+
 // transientCreateAnswers is the script of a node whose first create answers code and whose
 // later creates are answered by next.
-func transientCreateAnswers(code cluster.Code, next func(request wire.RingAdminRequest) (wire.RingAdminReply, cluster.Code, string)) func(int, wire.RingAdminRequest) (wire.RingAdminReply, cluster.Code, string) {
-	return func(n int, request wire.RingAdminRequest) (wire.RingAdminReply, cluster.Code, string) {
+func transientCreateAnswers(code ringwire.Code, next func(request wire.RingAdminRequest) (wire.RingAdminReply, ringwire.Code, string)) func(int, wire.RingAdminRequest) (wire.RingAdminReply, ringwire.Code, string) {
+	return func(n int, request wire.RingAdminRequest) (wire.RingAdminReply, ringwire.Code, string) {
 		if n == 1 {
 			return wire.RingAdminReply{}, code, "the declaration insert of bucket \"B2\" in database \"three\" has an unknown outcome. Retry 'create bucket B2 in three { ... }': it is safe to repeat"
 		}
@@ -148,72 +167,91 @@ func transientCreateAnswers(code cluster.Code, next func(request wire.RingAdminR
 	}
 }
 
-func createdBucketReply(wire.RingAdminRequest) (wire.RingAdminReply, cluster.Code, string) {
+func createdBucketReply(wire.RingAdminRequest) (wire.RingAdminReply, ringwire.Code, string) {
 	return wire.RingAdminReply{BucketID: 77, State: "active", DeclVersion: 1, Fields: []wire.RingAdminReplyField{{ID: 1, Name: "_id_", Type: "string"}, {ID: 2, Name: "Name", Type: "string"}}}, 0, ""
 }
 
 // TestRestoreCreatesABucketAgainAfterATransientRefusal: a create answered UNAVAILABLE
 // ("unknown outcome ... it is safe to repeat") is sent again, because a restore that stops on
-// it leaves the database half restored and cannot be run again (BUG-0963). A real conflict
+// it leaves the database half restored and cannot be run again (BUG-0963). The repeat is the
+// driver's, under one request id, so the CLI sends the create once. A real conflict
 // (BUCKET_EXISTS, the same name with another declaration) is not a transient refusal and is
-// still the restore's stop, and a refusal that never clears is bounded.
+// still the restore's stop, and a refusal that never clears ends at the caller's deadline.
 // [BREAK: return the first UNAVAILABLE from createBucket]
 func TestRestoreCreatesABucketAgainAfterATransientRefusal(t *testing.T) {
-	restoreDDLRetryWait = time.Millisecond
-	t.Cleanup(func() { restoreDDLRetryWait = time.Second })
 	record := &dumpBucket{Name: "B2", Fields: []dumpField{{Name: "Name", Type: "string"}}}
 
 	t.Run("unavailable once, then created (the first insert may have applied: a repeat of an equal declaration answers the existing bucket)", func(t *testing.T) {
-		stub, client := startAdminStub(t, transientCreateAnswers(cluster.CodeUnavailable, createdBucketReply))
-		run := &ringRestoreRun{ctx: context.Background(), client: client, flags: &ringRestoreFlags{}}
+		stub, client := startAdminStubDriver(t, transientCreateAnswers(ringwire.CodeUnavailable, createdBucketReply))
+		creates := &countingCreates{restoreCreateSource: client}
+		run := &ringRestoreRun{ctx: context.Background(), client: client, creates: creates, flags: &ringRestoreFlags{}}
 		if err := run.createBucket(record, "three"); err != nil {
 			t.Fatalf("a create answered UNAVAILABLE once and then OK stopped the restore: %v", err)
 		}
+		if creates.creates != 1 {
+			t.Fatalf("the CLI sent the create %d times, want one: the driver repeats it under one id", creates.creates)
+		}
 		if got := stub.sent(); len(got) != 2 {
-			t.Fatalf("sent %v, want the create and one resend", got)
+			t.Fatalf("the server saw %v, want the create and the driver's one resend", got)
 		}
 	})
 	t.Run("a conflicting declaration is refused", func(t *testing.T) {
-		stub, client := startAdminStub(t, transientCreateAnswers(cluster.CodeUnavailable, func(wire.RingAdminRequest) (wire.RingAdminReply, cluster.Code, string) {
-			return wire.RingAdminReply{}, cluster.CodeBucketExists, "bucket B2 exists with another declaration"
+		stub, client := startAdminStubDriver(t, transientCreateAnswers(ringwire.CodeUnavailable, func(wire.RingAdminRequest) (wire.RingAdminReply, ringwire.Code, string) {
+			return wire.RingAdminReply{}, ringwire.CodeBucketExists, "bucket B2 exists with another declaration"
 		}))
-		run := &ringRestoreRun{ctx: context.Background(), client: client, flags: &ringRestoreFlags{}}
+		creates := &countingCreates{restoreCreateSource: client}
+		run := &ringRestoreRun{ctx: context.Background(), client: client, creates: creates, flags: &ringRestoreFlags{}}
 		err := run.createBucket(record, "three")
-		var refusal *ringclient.Error
-		if !errors.As(err, &refusal) || refusal.Code != cluster.CodeBucketExists {
+		var refusal *ring.Error
+		if !errors.As(err, &refusal) || refusal.Code != ringwire.CodeBucketExists {
 			t.Fatalf("a real conflict returned %v, want the BUCKET_EXISTS refusal", err)
 		}
+		if creates.creates != 1 {
+			t.Fatalf("the CLI sent the create %d times, want one", creates.creates)
+		}
 		if got := stub.sent(); len(got) != 2 {
-			t.Fatalf("sent %v, want the create and one resend", got)
+			t.Fatalf("the server saw %v, want the create and the driver's one resend", got)
 		}
 	})
-	t.Run("a refusal that never clears is bounded", func(t *testing.T) {
-		stub, client := startAdminStub(t, func(int, wire.RingAdminRequest) (wire.RingAdminReply, cluster.Code, string) {
-			return wire.RingAdminReply{}, cluster.CodeUnavailable, "unknown outcome"
+	t.Run("a refusal that never clears ends at the caller's deadline", func(t *testing.T) {
+		stub, client := startAdminStubDriver(t, func(int, wire.RingAdminRequest) (wire.RingAdminReply, ringwire.Code, string) {
+			return wire.RingAdminReply{}, ringwire.CodeUnavailable, "unknown outcome"
 		})
-		run := &ringRestoreRun{ctx: context.Background(), client: client, flags: &ringRestoreFlags{}}
-		err := run.createBucket(record, "three")
-		var refusal *ringclient.Error
-		if !errors.As(err, &refusal) || refusal.Code != cluster.CodeUnavailable {
-			t.Fatalf("returned %v, want the UNAVAILABLE refusal", err)
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		creates := &countingCreates{restoreCreateSource: client}
+		run := &ringRestoreRun{ctx: ctx, client: client, creates: creates, flags: &ringRestoreFlags{}}
+		started := time.Now()
+		if err := run.createBucket(record, "three"); err == nil {
+			t.Fatal("a create that never clears succeeded, want the deadline's refusal")
 		}
-		if got := stub.sent(); len(got) != restoreDDLTries {
-			t.Fatalf("sent %d times, want %d", len(got), restoreDDLTries)
+		if elapsed := time.Since(started); elapsed > 5*time.Second {
+			t.Fatalf("the create was still waiting after %v: the wait is bounded by the caller's deadline", elapsed)
+		}
+		if creates.creates != 1 {
+			t.Fatalf("the CLI sent the create %d times, want one", creates.creates)
+		}
+		if got := stub.sent(); len(got) < 2 {
+			t.Fatalf("the server saw %v, want the create and the driver's repeats", got)
 		}
 	})
 	t.Run("a database create repeats the same way", func(t *testing.T) {
-		stub, client := startAdminStub(t, func(n int, request wire.RingAdminRequest) (wire.RingAdminReply, cluster.Code, string) {
+		stub, client := startAdminStubDriver(t, func(n int, request wire.RingAdminRequest) (wire.RingAdminReply, ringwire.Code, string) {
 			if n == 1 {
-				return wire.RingAdminReply{}, cluster.CodeUnavailable, "unknown outcome"
+				return wire.RingAdminReply{}, ringwire.CodeUnavailable, "unknown outcome"
 			}
 			return wire.RingAdminReply{DatabaseID: 5, RF: 1, Storage: "disk"}, 0, ""
 		})
-		run := &ringRestoreRun{ctx: context.Background(), client: client, flags: &ringRestoreFlags{}}
+		creates := &countingCreates{restoreCreateSource: client}
+		run := &ringRestoreRun{ctx: context.Background(), client: client, creates: creates, flags: &ringRestoreFlags{}}
 		if err := run.createDatabase(&dumpDB{Name: "three", RF: 1, Storage: "disk"}, "three"); err != nil {
 			t.Fatalf("a database create answered UNAVAILABLE once stopped the restore: %v", err)
 		}
+		if creates.creates != 1 {
+			t.Fatalf("the CLI sent the create %d times, want one", creates.creates)
+		}
 		if got := stub.sent(); len(got) != 2 {
-			t.Fatalf("sent %v, want two", got)
+			t.Fatalf("the server saw %v, want two", got)
 		}
 	})
 }
@@ -222,57 +260,62 @@ const giveUpText = "no Raft leader answered in time and the command may have bee
 
 // TestRestoreCompletesWhenACreateWasCommittedButAnsweredWithTheGiveUpText: a create the cluster
 // committed but could not confirm is answered UNAVAILABLE with text that says not to run it
-// again yet. That text is for a person; the restore sends the create again on purpose, because
-// the repeat creates nothing twice: a database that exists is CONFLICT and an equal one is read
-// as success (databaseHoldsRecordOptions), and a bucket with an equal declaration answers the
-// existing bucket.
+// again yet. That text is for a person; the driver sends the create again on purpose, under one
+// request id, because the repeat creates nothing twice: a database that exists is CONFLICT and an
+// equal one is read as success (databaseHoldsRecordOptions), and a bucket with an equal
+// declaration answers the existing bucket.
 func TestRestoreCompletesWhenACreateWasCommittedButAnsweredWithTheGiveUpText(t *testing.T) {
-	restoreDDLRetryWait = time.Millisecond
-	t.Cleanup(func() { restoreDDLRetryWait = time.Second })
-
 	t.Run("a database", func(t *testing.T) {
 		var mu sync.Mutex
 		applied := 0
-		stub, client := startAdminStub(t, func(_ int, request wire.RingAdminRequest) (wire.RingAdminReply, cluster.Code, string) {
+		stub, client := startAdminStubDriver(t, func(_ int, request wire.RingAdminRequest) (wire.RingAdminReply, ringwire.Code, string) {
 			mu.Lock()
 			defer mu.Unlock()
 			switch request.Cmd {
 			case wire.AdminCreateDatabase:
 				if applied == 0 {
 					applied++
-					return wire.RingAdminReply{}, cluster.CodeUnavailable, giveUpText
+					return wire.RingAdminReply{}, ringwire.CodeUnavailable, giveUpText
 				}
-				return wire.RingAdminReply{}, cluster.CodeConflict, "database \"three\" already exists"
+				return wire.RingAdminReply{}, ringwire.CodeConflict, "database \"three\" already exists"
 			default:
 				return wire.RingAdminReply{Name: "three", DatabaseID: 5, RF: 1, Storage: "disk", Buckets: []wire.RingAdminListed{}}, 0, ""
 			}
 		})
-		run := &ringRestoreRun{ctx: context.Background(), client: client, flags: &ringRestoreFlags{}}
+		creates := &countingCreates{restoreCreateSource: client}
+		run := &ringRestoreRun{ctx: context.Background(), client: client, creates: creates, flags: &ringRestoreFlags{}}
 		if err := run.createDatabase(&dumpDB{Name: "three", RF: 1, Storage: "disk"}, "three"); err != nil {
 			t.Fatalf("the restore stopped on a create that had been committed: %v", err)
 		}
 		if applied != 1 {
 			t.Fatalf("the database was created %d times, want once (sent %v)", applied, stub.sent())
 		}
+		if creates.creates != 1 {
+			t.Fatalf("the CLI sent the create %d times, want one", creates.creates)
+		}
 	})
 	t.Run("a bucket", func(t *testing.T) {
 		var mu sync.Mutex
 		applied := 0
-		_, client := startAdminStub(t, func(_ int, request wire.RingAdminRequest) (wire.RingAdminReply, cluster.Code, string) {
+		_, client := startAdminStubDriver(t, func(_ int, request wire.RingAdminRequest) (wire.RingAdminReply, ringwire.Code, string) {
 			mu.Lock()
 			defer mu.Unlock()
 			if applied == 0 {
 				applied++
-				return wire.RingAdminReply{}, cluster.CodeUnavailable, giveUpText
+				return wire.RingAdminReply{}, ringwire.CodeUnavailable, giveUpText
 			}
 			return createdBucketReply(request)
 		})
-		run := &ringRestoreRun{ctx: context.Background(), client: client, flags: &ringRestoreFlags{}}
+		creates := &countingCreates{restoreCreateSource: client}
+		run := &ringRestoreRun{ctx: context.Background(), client: client, creates: creates, flags: &ringRestoreFlags{}}
 		if err := run.createBucket(&dumpBucket{Name: "B2", Fields: []dumpField{{Name: "Name", Type: "string"}}}, "three"); err != nil {
 			t.Fatalf("the restore stopped on a create that had been committed: %v", err)
 		}
 		if applied != 1 {
 			t.Fatalf("the bucket was created %d times, want once", applied)
+		}
+		if creates.creates != 1 {
+			t.Fatalf("the CLI sent the create %d times, want one", creates.creates)
 		}
 	})
 }
@@ -280,17 +323,39 @@ func TestRestoreCompletesWhenACreateWasCommittedButAnsweredWithTheGiveUpText(t *
 // TestRestoreCreatesABucketAgainAfterDeclUnavailable (BUG-0977 audit): a create bucket whose
 // declaration cannot be read because its slot has no live owner is answered DECL_UNAVAILABLE
 // since the server codes that read (it was UNAVAILABLE before, which the restore resent). The
-// window is as transient and the repeat as safe, so the restore sends the create again.
+// window is as transient and the repeat as safe, so the driver sends the create again.
 func TestRestoreCreatesABucketAgainAfterDeclUnavailable(t *testing.T) {
-	restoreDDLRetryWait = time.Millisecond
-	t.Cleanup(func() { restoreDDLRetryWait = time.Second })
 	record := &dumpBucket{Name: "B2", Fields: []dumpField{{Name: "Name", Type: "string"}}}
-	stub, client := startAdminStub(t, transientCreateAnswers(cluster.CodeDeclUnavailable, createdBucketReply))
-	run := &ringRestoreRun{ctx: context.Background(), client: client, flags: &ringRestoreFlags{}}
+	stub, client := startAdminStubDriver(t, transientCreateAnswers(ringwire.CodeDeclUnavailable, createdBucketReply))
+	creates := &countingCreates{restoreCreateSource: client}
+	run := &ringRestoreRun{ctx: context.Background(), client: client, creates: creates, flags: &ringRestoreFlags{}}
 	if err := run.createBucket(record, "three"); err != nil {
 		t.Fatalf("a create answered DECL_UNAVAILABLE once and then OK stopped the restore: %v", err)
 	}
-	if got := stub.sent(); len(got) != 2 {
-		t.Fatalf("sent %v, want the create and one resend", got)
+	if creates.creates != 1 {
+		t.Fatalf("the CLI sent the create %d times, want one", creates.creates)
 	}
+	if got := stub.sent(); len(got) != 2 {
+		t.Fatalf("the server saw %v, want the create and the driver's one resend", got)
+	}
+}
+
+// driverDeclaration is the same declaration on the driver's types, for the record builders the
+// dump owns: a record is built from the driver's own view of a bucket.
+func driverDeclaration(info ring.BucketInfo) ring.BucketInfo {
+	converted := ring.BucketInfo{
+		Database: info.Database, Name: info.Name, ID: info.ID, State: info.State,
+		DeclVersion: info.DeclVersion, SchemaVersionSeen: info.SchemaVersionSeen,
+		ExpireField: info.ExpireField, ExpirePending: info.ExpirePending, ExpirePendingMore: info.ExpirePendingMore,
+	}
+	for _, field := range info.Fields {
+		converted.Fields = append(converted.Fields, ring.FieldInfo{ID: field.ID, Name: field.Name, Type: field.Type, Of: field.Of})
+	}
+	for _, store := range info.ExpireStores {
+		converted.ExpireStores = append(converted.ExpireStores, ring.ExpireStoreInfo{Field: store.Field, Path: store.Path})
+	}
+	for _, aggregate := range info.Aggregates {
+		converted.Aggregates = append(converted.Aggregates, ring.AggregateInfo{Store: aggregate.Store, Kind: aggregate.Kind, Field: aggregate.Field, By: aggregate.By, State: aggregate.State, ID: aggregate.ID})
+	}
+	return converted
 }

@@ -8,8 +8,8 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // u52Fake is an in-memory ring: databases, buckets, documents and fifo, lifo
@@ -21,17 +21,17 @@ type u52Fake struct {
 	failures  map[string]error
 	calls     []string
 	// node is what DescribeNode answers; the zero value is a healthy one-node cluster.
-	node ringclient.NodeDescription
+	node ring.NodeDescription
 	// seeding is what SeedingStatus answers; seedingQueries and seedingActions record what it was sent.
-	seeding        []ringclient.SeedingRow
-	seedingQueries []ringclient.SeedingQuery
+	seeding        []ring.SeedingRow
+	seedingQueries []ring.SeedingQuery
 	seedingActions []string
 	// seedingStuck makes SeedingStatus answer more with no rows, as a broken server could.
 	seedingStuck bool
 	// membership is what Join and Promote answer; the calls are recorded in calls.
-	membership ringclient.MembershipResult
+	membership ring.MembershipResult
 	// view is what ClusterView answers; nil is a one-member view of the default node.
-	view *ringclient.Topology
+	view *ring.Topology
 	// storages is each database's storage word; memoryUsed and memoryCap are what the node's memory store reports.
 	storages map[string]string
 	// copies is each database's ready and total slot copies as describe database reports them; absent means no progress.
@@ -43,16 +43,16 @@ type u52Fake struct {
 }
 
 type u52Bucket struct {
-	info   ringclient.BucketInfo
+	info   ring.BucketInfo
 	ids    []string
-	docs   map[string]ringclient.Doc
+	docs   map[string]ring.Doc
 	stores map[string][]bson.Raw
 	keyed  map[string]map[string]bson.Raw
 	leases map[[16]byte][]bson.Raw
 	// nextID is the next field id an alter gives; an id is never reused.
 	nextID uint16
 	// updates records every update statement the bucket was sent.
-	updates []ringclient.Update
+	updates []ring.Update
 	// optionCounts is how many call options each Update and Delete was sent.
 	optionCounts []int
 }
@@ -67,17 +67,17 @@ func (f *u52Fake) fail(method string) error {
 }
 
 // CreateDatabaseWithStorage is the request a create database with a storage word makes.
-func (f *u52Fake) CreateDatabaseWithStorage(_ context.Context, name string, rf int32, storage string) (ringclient.DatabaseInfo, error) {
+func (f *u52Fake) CreateDatabaseWithStorage(_ context.Context, name string, rf int32, storage string) (ring.DatabaseInfo, error) {
 	if err := f.fail("CreateDatabaseWithStorage"); err != nil {
-		return ringclient.DatabaseInfo{}, err
+		return ring.DatabaseInfo{}, err
 	}
 	return f.createDatabase(name, rf, storage)
 }
 
 // createDatabase keeps the fake's rules: an empty storage word is disk, and a database name is taken once.
-func (f *u52Fake) createDatabase(name string, rf int32, storage string) (ringclient.DatabaseInfo, error) {
+func (f *u52Fake) createDatabase(name string, rf int32, storage string) (ring.DatabaseInfo, error) {
 	if _, ok := f.databases[name]; ok {
-		return ringclient.DatabaseInfo{}, &ringclient.Error{Code: cluster.CodeConflict,
+		return ring.DatabaseInfo{}, &ring.Error{Code: ringwire.CodeConflict,
 			Message: fmt.Sprintf("database %q already exists. Run 'use %s' to select it", name, name)}
 	}
 	if rf == 0 {
@@ -88,39 +88,39 @@ func (f *u52Fake) createDatabase(name string, rf int32, storage string) (ringcli
 	}
 	f.databases[name] = rf
 	f.storages[name] = storage
-	return ringclient.DatabaseInfo{ID: int64(len(f.databases)), RF: rf, Storage: storage}, nil
+	return ring.DatabaseInfo{ID: int64(len(f.databases)), RF: rf, Storage: storage}, nil
 }
 
-func (f *u52Fake) CreateBucket(ctx context.Context, database, name string, fields []ringclient.FieldDecl) (ringclient.BucketInfo, error) {
+func (f *u52Fake) CreateBucket(ctx context.Context, database, name string, fields []ring.FieldDecl) (ring.BucketInfo, error) {
 	return f.CreateBucketExpiring(ctx, database, name, "", fields)
 }
 
 // CreateBucketExpiring records the expiry the statement named, as the server's declaration would hold it.
-func (f *u52Fake) CreateBucketExpiring(_ context.Context, database, name, expireField string, fields []ringclient.FieldDecl) (ringclient.BucketInfo, error) {
+func (f *u52Fake) CreateBucketExpiring(_ context.Context, database, name, expireField string, fields []ring.FieldDecl) (ring.BucketInfo, error) {
 	if err := f.fail("CreateBucket"); err != nil {
-		return ringclient.BucketInfo{}, err
+		return ring.BucketInfo{}, err
 	}
 	if _, ok := f.databases[database]; !ok {
-		return ringclient.BucketInfo{}, &ringclient.Error{Code: cluster.CodeNotFound, Message: fmt.Sprintf("database %q not found", database)}
+		return ring.BucketInfo{}, &ring.Error{Code: ringwire.CodeNotFound, Message: fmt.Sprintf("database %q not found", database)}
 	}
 	key := database + "." + name
 	if _, ok := f.buckets[key]; ok {
-		return ringclient.BucketInfo{}, &ringclient.Error{Code: cluster.CodeBucketExists,
+		return ring.BucketInfo{}, &ring.Error{Code: ringwire.CodeBucketExists,
 			Message: fmt.Sprintf("bucket %q already exists in database %q. Run 'describe bucket %s in %s' to see its fields", name, database, name, database)}
 	}
-	info := ringclient.BucketInfo{Database: database, Name: name, ID: 0x1f4a2c9b7de30015, State: "active", DeclVersion: 1,
-		Fields: []ringclient.FieldInfo{{ID: 0, Name: "_id_", Type: "any"}}}
+	info := ring.BucketInfo{Database: database, Name: name, ID: 0x1f4a2c9b7de30015, State: "active", DeclVersion: 1,
+		Fields: []ring.FieldInfo{{ID: 0, Name: "_id_", Type: "any"}}}
 	for i, field := range fields {
-		info.Fields = append(info.Fields, ringclient.FieldInfo{ID: uint16(i + 1), Name: field.Name, Type: field.Type, Of: field.Of})
+		info.Fields = append(info.Fields, ring.FieldInfo{ID: uint16(i + 1), Name: field.Name, Type: field.Type, Of: field.Of})
 		if field.ExpirePath != "" {
-			info.ExpireStores = append(info.ExpireStores, ringclient.ExpireStoreInfo{Field: field.Name, Path: field.ExpirePath})
+			info.ExpireStores = append(info.ExpireStores, ring.ExpireStoreInfo{Field: field.Name, Path: field.ExpirePath})
 		}
 		for _, aggregate := range field.Aggregates {
-			info.Aggregates = append(info.Aggregates, ringclient.AggregateInfo{Store: field.Name, ID: uint8(len(info.Aggregates) + 1), Kind: aggregate.Kind, Field: aggregate.Field, By: aggregate.By, State: "ready"})
+			info.Aggregates = append(info.Aggregates, ring.AggregateInfo{Store: field.Name, ID: uint8(len(info.Aggregates) + 1), Kind: aggregate.Kind, Field: aggregate.Field, By: aggregate.By, State: "ready"})
 		}
 	}
 	info.ExpireField = expireField
-	f.buckets[key] = &u52Bucket{info: info, docs: map[string]ringclient.Doc{}, stores: map[string][]bson.Raw{},
+	f.buckets[key] = &u52Bucket{info: info, docs: map[string]ring.Doc{}, stores: map[string][]bson.Raw{},
 		keyed: map[string]map[string]bson.Raw{}, leases: map[[16]byte][]bson.Raw{}}
 	f.order = append(f.order, key)
 	return info, nil
@@ -128,18 +128,18 @@ func (f *u52Fake) CreateBucketExpiring(_ context.Context, database, name, expire
 
 // AlterBucket mirrors the server: drops retire an id, adds take the next id, a name already
 // declared with its type is left alone, and the declaration version moves only when the table does.
-func (f *u52Fake) AlterBucket(_ context.Context, database, name string, change ringclient.AlterChange) (ringclient.BucketInfo, error) {
+func (f *u52Fake) AlterBucket(_ context.Context, database, name string, change ring.AlterChange) (ring.BucketInfo, error) {
 	if err := f.fail("AlterBucket"); err != nil {
-		return ringclient.BucketInfo{}, err
+		return ring.BucketInfo{}, err
 	}
 	bucket, err := f.bucketOf(database, name)
 	if err != nil {
-		return ringclient.BucketInfo{}, err
+		return ring.BucketInfo{}, err
 	}
 	if bucket.nextID == 0 {
 		bucket.nextID = uint16(len(bucket.info.Fields))
 	}
-	fields := append([]ringclient.FieldInfo(nil), bucket.info.Fields...)
+	fields := append([]ring.FieldInfo(nil), bucket.info.Fields...)
 	moved := false
 	for _, drop := range change.Drop {
 		for i, field := range fields {
@@ -155,14 +155,14 @@ func (f *u52Fake) AlterBucket(_ context.Context, database, name string, change r
 		for _, field := range fields {
 			if field.Name == add.Name {
 				if field.Type != add.Type {
-					return ringclient.BucketInfo{}, &ringclient.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
+					return ring.BucketInfo{}, &ring.Error{Code: ringwire.CodeInvalidArgument, Message: fmt.Sprintf(
 						"field %q in %s.%s is declared %s and this statement declares it %s; a declared type never changes", add.Name, database, name, field.Type, add.Type)}
 				}
 				declared = true
 			}
 		}
 		if !declared {
-			fields = append(fields, ringclient.FieldInfo{ID: bucket.nextID, Name: add.Name, Type: add.Type})
+			fields = append(fields, ring.FieldInfo{ID: bucket.nextID, Name: add.Name, Type: add.Type})
 			bucket.nextID++
 			moved = true
 		}
@@ -204,33 +204,33 @@ func (f *u52Fake) bucketOf(database, name string) (*u52Bucket, error) {
 	if bucket, ok := f.buckets[database+"."+name]; ok {
 		return bucket, nil
 	}
-	return nil, &ringclient.Error{Code: cluster.CodeNotFound, Message: fmt.Sprintf(
+	return nil, &ring.Error{Code: ringwire.CodeNotFound, Message: fmt.Sprintf(
 		"bucket %q not found in database %q: the declaration fetch returned no document under that name in %s._buckets. "+
 			"Run 'show buckets in %s' to list what exists, or 'create bucket %s { <Field> string }' to create it", name, database, database, database, name)}
 }
 
-func (f *u52Fake) DescribeBucket(_ context.Context, database, name string) (ringclient.BucketInfo, error) {
+func (f *u52Fake) DescribeBucket(_ context.Context, database, name string) (ring.BucketInfo, error) {
 	if err := f.fail("DescribeBucket"); err != nil {
-		return ringclient.BucketInfo{}, err
+		return ring.BucketInfo{}, err
 	}
 	bucket, err := f.bucketOf(database, name)
 	if err != nil {
-		return ringclient.BucketInfo{}, err
+		return ring.BucketInfo{}, err
 	}
 	return bucket.info, nil
 }
 
-func (f *u52Fake) ShowBuckets(_ context.Context, database string, page ringclient.PageRequest) (ringclient.BucketPage, error) {
+func (f *u52Fake) ShowBuckets(_ context.Context, database string, page ring.PageRequest) (ring.BucketPage, error) {
 	if err := f.fail("ShowBuckets"); err != nil {
-		return ringclient.BucketPage{}, err
+		return ring.BucketPage{}, err
 	}
 	if _, ok := f.databases[database]; !ok {
-		return ringclient.BucketPage{}, &ringclient.Error{Code: cluster.CodeNotFound, Message: fmt.Sprintf("database %q not found. Run 'create database %s'", database, database)}
+		return ring.BucketPage{}, &ring.Error{Code: ringwire.CodeNotFound, Message: fmt.Sprintf("database %q not found. Run 'create database %s'", database, database)}
 	}
-	var all []ringclient.BucketSummary
+	var all []ring.BucketSummary
 	for _, key := range f.order {
 		if bucket := f.buckets[key]; bucket.info.Database == database {
-			all = append(all, ringclient.BucketSummary{Name: bucket.info.Name, ID: bucket.info.ID, State: bucket.info.State})
+			all = append(all, ring.BucketSummary{Name: bucket.info.Name, ID: bucket.info.ID, State: bucket.info.State})
 		}
 	}
 	start := 0
@@ -242,7 +242,7 @@ func (f *u52Fake) ShowBuckets(_ context.Context, database string, page ringclien
 		limit = 100
 	}
 	end := min(start+limit, len(all))
-	out := ringclient.BucketPage{Buckets: all[start:end]}
+	out := ring.BucketPage{Buckets: all[start:end]}
 	if end < len(all) {
 		out.More, out.Cursor = true, []byte{byte(end)}
 	}
@@ -250,32 +250,32 @@ func (f *u52Fake) ShowBuckets(_ context.Context, database string, page ringclien
 }
 
 // DescribeNode answers with the fake's node, or the failure injected under "DescribeNode".
-func (f *u52Fake) DescribeNode(context.Context) (ringclient.NodeDescription, error) {
+func (f *u52Fake) DescribeNode(context.Context) (ring.NodeDescription, error) {
 	if err := f.fail("DescribeNode"); err != nil {
-		return ringclient.NodeDescription{}, err
+		return ring.NodeDescription{}, err
 	}
 	if f.node.NodeID == "" {
-		return ringclient.NodeDescription{NodeID: "node-a", Version: "1.1.0-dev", UptimeMS: 312000, MemberState: "active", Members: 1, Voters: 1,
+		return ring.NodeDescription{NodeID: "node-a", Version: "1.1.0-dev", UptimeMS: 312000, MemberState: "active", Members: 1, Voters: 1,
 			Epoch: 1, Leader: "node-a", DefaultRF: 1, Serving: "ok"}, nil
 	}
 	return f.node, nil
 }
 
 // ClusterView answers with the fake's view, or the failure injected under "ClusterView".
-func (f *u52Fake) ClusterView(context.Context) (*ringclient.Topology, error) {
+func (f *u52Fake) ClusterView(context.Context) (*ring.Topology, error) {
 	if err := f.fail("ClusterView"); err != nil {
 		return nil, err
 	}
 	if f.view == nil {
-		return &ringclient.Topology{Epoch: 1, StateSeq: 3, Members: []ringclient.Member{{ID: "node-a", Addr: "192.0.2.10:7433", State: "active"}}}, nil
+		return &ring.Topology{Epoch: 1, StateSeq: 3, Members: []ring.Member{{ID: "node-a", Addr: "192.0.2.10:7433", State: "active"}}}, nil
 	}
 	return f.view, nil
 }
 
 // ShowDatabases lists the fake's databases by name, paged like the server: the cursor is the index to resume at.
-func (f *u52Fake) ShowDatabases(_ context.Context, page ringclient.PageRequest) (ringclient.DatabasePage, error) {
+func (f *u52Fake) ShowDatabases(_ context.Context, page ring.PageRequest) (ring.DatabasePage, error) {
 	if err := f.fail("ShowDatabases"); err != nil {
-		return ringclient.DatabasePage{}, err
+		return ring.DatabasePage{}, err
 	}
 	names := make([]string, 0, len(f.databases))
 	for name := range f.databases {
@@ -291,9 +291,9 @@ func (f *u52Fake) ShowDatabases(_ context.Context, page ringclient.PageRequest) 
 		limit = 100
 	}
 	end := min(start+limit, len(names))
-	out := ringclient.DatabasePage{}
+	out := ring.DatabasePage{}
 	for i, name := range names[start:end] {
-		out.Databases = append(out.Databases, ringclient.DatabaseSummary{Name: name, ID: int64(0x10 + start + i), RF: f.databases[name]})
+		out.Databases = append(out.Databases, ring.DatabaseSummary{Name: name, ID: int64(0x10 + start + i), RF: f.databases[name]})
 	}
 	if end < len(names) {
 		out.More, out.Cursor = true, []byte{byte(end)}
@@ -302,19 +302,19 @@ func (f *u52Fake) ShowDatabases(_ context.Context, page ringclient.PageRequest) 
 }
 
 // DescribeDatabase reads one fake database with its buckets paged as ShowBuckets pages them.
-func (f *u52Fake) DescribeDatabase(ctx context.Context, database string, page ringclient.PageRequest) (ringclient.DatabaseDescription, error) {
+func (f *u52Fake) DescribeDatabase(ctx context.Context, database string, page ring.PageRequest) (ring.DatabaseDescription, error) {
 	if err := f.fail("DescribeDatabase"); err != nil {
-		return ringclient.DatabaseDescription{}, err
+		return ring.DatabaseDescription{}, err
 	}
 	factor, ok := f.databases[database]
 	if !ok {
-		return ringclient.DatabaseDescription{}, &ringclient.Error{Code: cluster.CodePermissionDenied, Message: "this session cannot run that command"}
+		return ring.DatabaseDescription{}, &ring.Error{Code: ringwire.CodePermissionDenied, Message: "this session cannot run that command"}
 	}
 	buckets, err := f.ShowBuckets(ctx, database, page)
 	if err != nil {
-		return ringclient.DatabaseDescription{}, err
+		return ring.DatabaseDescription{}, err
 	}
-	return ringclient.DatabaseDescription{Name: database, ID: 0x10, RF: factor, Storage: f.storages[database],
+	return ring.DatabaseDescription{Name: database, ID: 0x10, RF: factor, Storage: f.storages[database],
 		MemoryBytes: f.memoryUsed, MemoryCapBytes: f.memoryCap, CopiesReady: f.copies[database][0], CopiesTotal: f.copies[database][1],
 		Buckets: buckets.Buckets, More: buckets.More, Cursor: buckets.Cursor}, nil
 }
@@ -322,16 +322,16 @@ func (f *u52Fake) DescribeDatabase(ctx context.Context, database string, page ri
 // AlterDatabase mirrors the server's raise: a factor in force is a no-op, a lower factor is refused
 // with the sentence of the build doc, and a raise leaves every slot copy to be pulled (0 ready of
 // 16384). The reply carries the factor before it, so the CLI can word 'was'.
-func (f *u52Fake) AlterDatabase(_ context.Context, database string, rf int32) (ringclient.DatabaseAlter, error) {
+func (f *u52Fake) AlterDatabase(_ context.Context, database string, rf int32) (ring.DatabaseAlter, error) {
 	if err := f.fail("AlterDatabase"); err != nil {
-		return ringclient.DatabaseAlter{}, err
+		return ring.DatabaseAlter{}, err
 	}
 	was, ok := f.databases[database]
 	if !ok {
-		return ringclient.DatabaseAlter{}, &ringclient.Error{Code: cluster.CodePermissionDenied, Message: "this session cannot run that command"}
+		return ring.DatabaseAlter{}, &ring.Error{Code: ringwire.CodePermissionDenied, Message: "this session cannot run that command"}
 	}
 	if rf < was {
-		return ringclient.DatabaseAlter{}, &ringclient.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
+		return ring.DatabaseAlter{}, &ring.Error{Code: ringwire.CodeInvalidArgument, Message: fmt.Sprintf(
 			"database %q has replication factor %d, and lowering it is not available yet: dropping a copy can drop the only copy of recent writes while any copy is behind. Nothing was changed. The factor can only be raised in this build",
 			database, was)}
 	}
@@ -342,7 +342,7 @@ func (f *u52Fake) AlterDatabase(_ context.Context, database string, rf int32) (r
 		}
 		f.copies[database] = [2]int32{0, 16384}
 	}
-	return ringclient.DatabaseAlter{ID: 0x10, RF: rf, WasRF: was,
+	return ring.DatabaseAlter{ID: 0x10, RF: rf, WasRF: was,
 		CopiesReady: f.copies[database][0], CopiesTotal: f.copies[database][1]}, nil
 }
 
@@ -357,21 +357,21 @@ type u52Handle struct {
 
 func (h *u52Handle) get() (*u52Bucket, error) { return h.fake.bucketOf(h.database, h.name) }
 
-func (h *u52Handle) Info(ctx context.Context) (ringclient.BucketInfo, error) {
+func (h *u52Handle) Info(ctx context.Context) (ring.BucketInfo, error) {
 	if err := h.fake.fail("Info"); err != nil {
-		return ringclient.BucketInfo{}, err
+		return ring.BucketInfo{}, err
 	}
 	return h.fake.DescribeBucket(ctx, h.database, h.name)
 }
 
-func (h *u52Handle) write(id string, doc ringclient.Doc, replace bool) (ringclient.WriteResult, error) {
+func (h *u52Handle) write(id string, doc ring.Doc, replace bool) (ring.WriteResult, error) {
 	bucket, err := h.get()
 	if err != nil {
-		return ringclient.WriteResult{}, err
+		return ring.WriteResult{}, err
 	}
 	if _, exists := bucket.docs[id]; exists {
 		if !replace {
-			return ringclient.WriteResult{}, &ringclient.Error{Code: cluster.CodeDocumentExists, Message: fmt.Sprintf(
+			return ring.WriteResult{}, &ring.Error{Code: ringwire.CodeDocumentExists, Message: fmt.Sprintf(
 				"document %q is already in %s.%s, and insert never replaces. Run 'db.%s.upsert({_id_: %q, …})' to replace it, or 'db.%s[%q].get()' to read what is there",
 				id, h.database, h.name, h.name, id, h.name, id)}
 		}
@@ -379,32 +379,32 @@ func (h *u52Handle) write(id string, doc ringclient.Doc, replace bool) (ringclie
 		bucket.ids = append(bucket.ids, id)
 	}
 	bucket.docs[id] = doc
-	return ringclient.WriteResult{Outcome: "applied", Copies: 1}, nil
+	return ring.WriteResult{Outcome: "applied", Copies: 1}, nil
 }
 
-func (h *u52Handle) Insert(_ context.Context, id string, doc ringclient.Doc, _ ...ringclient.CallOption) (ringclient.WriteResult, error) {
+func (h *u52Handle) Insert(_ context.Context, id string, doc ring.Doc, _ ...ring.CallOption) (ring.WriteResult, error) {
 	if err := h.fake.fail("Insert"); err != nil {
-		return ringclient.WriteResult{}, err
+		return ring.WriteResult{}, err
 	}
 	return h.write(id, doc, false)
 }
 
-func (h *u52Handle) Upsert(_ context.Context, id string, doc ringclient.Doc, _ ...ringclient.CallOption) (ringclient.WriteResult, error) {
+func (h *u52Handle) Upsert(_ context.Context, id string, doc ring.Doc, _ ...ring.CallOption) (ring.WriteResult, error) {
 	if err := h.fake.fail("Upsert"); err != nil {
-		return ringclient.WriteResult{}, err
+		return ring.WriteResult{}, err
 	}
 	return h.write(id, doc, true)
 }
 
 // Update records the statement and applies its set and unset, which is all the CLI tests read
 // back; the operators themselves are the server's and are tested there.
-func (h *u52Handle) Update(_ context.Context, id string, change ringclient.Update, options ...ringclient.CallOption) (ringclient.WriteResult, error) {
+func (h *u52Handle) Update(_ context.Context, id string, change ring.Update, options ...ring.CallOption) (ring.WriteResult, error) {
 	if err := h.fake.fail("Update"); err != nil {
-		return ringclient.WriteResult{}, err
+		return ring.WriteResult{}, err
 	}
 	bucket, err := h.get()
 	if err != nil {
-		return ringclient.WriteResult{}, err
+		return ring.WriteResult{}, err
 	}
 	bucket.optionCounts = append(bucket.optionCounts, len(options))
 	if refused, err := h.refuse(id, options); err != nil || refused.NotApplied {
@@ -412,7 +412,7 @@ func (h *u52Handle) Update(_ context.Context, id string, change ringclient.Updat
 	}
 	doc, ok := bucket.docs[id]
 	if !ok {
-		return ringclient.WriteResult{}, &ringclient.Error{Code: cluster.CodeNotFound, Message: fmt.Sprintf("document %q does not exist in %s.%s, so it cannot be updated", id, h.database, h.name)}
+		return ring.WriteResult{}, &ring.Error{Code: ringwire.CodeNotFound, Message: fmt.Sprintf("document %q does not exist in %s.%s, so it cannot be updated", id, h.database, h.name)}
 	}
 	bucket.updates = append(bucket.updates, change)
 	for _, element := range change.Set {
@@ -421,16 +421,16 @@ func (h *u52Handle) Update(_ context.Context, id string, change ringclient.Updat
 	for _, name := range change.Unset {
 		delete(doc, name)
 	}
-	return ringclient.WriteResult{Outcome: "applied", Copies: 1}, nil
+	return ring.WriteResult{Outcome: "applied", Copies: 1}, nil
 }
 
-func (h *u52Handle) Delete(_ context.Context, id string, options ...ringclient.CallOption) (ringclient.WriteResult, error) {
+func (h *u52Handle) Delete(_ context.Context, id string, options ...ring.CallOption) (ring.WriteResult, error) {
 	if err := h.fake.fail("Delete"); err != nil {
-		return ringclient.WriteResult{}, err
+		return ring.WriteResult{}, err
 	}
 	bucket, err := h.get()
 	if err != nil {
-		return ringclient.WriteResult{}, err
+		return ring.WriteResult{}, err
 	}
 	bucket.optionCounts = append(bucket.optionCounts, len(options))
 	if refused, err := h.refuse(id, options); err != nil || refused.NotApplied {
@@ -443,20 +443,20 @@ func (h *u52Handle) Delete(_ context.Context, id string, options ...ringclient.C
 			break
 		}
 	}
-	return ringclient.WriteResult{Outcome: "applied", Copies: 1}, nil
+	return ring.WriteResult{Outcome: "applied", Copies: 1}, nil
 }
 
 // refuse answers what a guard on "refuse-me" gets: nothing written, and the current
 // document back with the first field that differed.
-func (h *u52Handle) refuse(id string, options []ringclient.CallOption) (ringclient.WriteResult, error) {
+func (h *u52Handle) refuse(id string, options []ring.CallOption) (ring.WriteResult, error) {
 	if id != "refuse-me" || len(options) == 0 {
-		return ringclient.WriteResult{}, nil
+		return ring.WriteResult{}, nil
 	}
 	current, err := bson.Marshal(bson.D{{Key: "_id_", Value: id}, {Key: "Status", Value: "cancelled"}})
 	if err != nil {
-		return ringclient.WriteResult{}, err
+		return ring.WriteResult{}, err
 	}
-	return ringclient.WriteResult{Outcome: "not_applied", NotApplied: true, Reason: "guard", GuardField: "Status", Document: current}, nil
+	return ring.WriteResult{Outcome: "not_applied", NotApplied: true, Reason: "guard", GuardField: "Status", Document: current}, nil
 }
 
 func (h *u52Handle) render(bucket *u52Bucket, id string) bson.Raw {
@@ -490,7 +490,7 @@ func (h *u52Handle) Get(_ context.Context, id string) (bson.Raw, error) {
 		return nil, err
 	}
 	if _, ok := bucket.docs[id]; !ok {
-		return nil, fmt.Errorf("ringclient: no document %q in bucket %s.%s: %w", id, h.database, h.name, ringclient.ErrNotFound)
+		return nil, fmt.Errorf("ring: no document %q in bucket %s.%s: %w", id, h.database, h.name, ring.ErrNotFound)
 	}
 	return h.render(bucket, id), nil
 }
@@ -505,7 +505,7 @@ func (h *u52Handle) projected(bucket *u52Bucket, id string, fields []string) (bs
 			declared = declared || field.Name == name && !strings.HasSuffix(field.Type, "Store")
 		}
 		if !declared {
-			return nil, &ringclient.Error{Code: cluster.CodeFieldType, Message: fmt.Sprintf(
+			return nil, &ring.Error{Code: ringwire.CodeFieldType, Message: fmt.Sprintf(
 				"field %q is not declared in %s.%s. Run 'describe bucket %s in %s'", name, h.database, h.name, h.name, h.database)}
 		}
 		keep[name] = true
@@ -529,61 +529,61 @@ func (h *u52Handle) GetFields(_ context.Context, id string, fields []string) (bs
 		return nil, err
 	}
 	if _, ok := bucket.docs[id]; !ok {
-		return nil, fmt.Errorf("ringclient: no document %q in bucket %s.%s: %w", id, h.database, h.name, ringclient.ErrNotFound)
+		return nil, fmt.Errorf("ring: no document %q in bucket %s.%s: %w", id, h.database, h.name, ring.ErrNotFound)
 	}
 	return h.projected(bucket, id, fields)
 }
 
 func storeKey(id, field string) string { return id + "/" + field }
 
-func (h *u52Handle) Push(_ context.Context, id, field string, element any, _ ...ringclient.CallOption) (ringclient.WriteResult, error) {
+func (h *u52Handle) Push(_ context.Context, id, field string, element any, _ ...ring.CallOption) (ring.WriteResult, error) {
 	if err := h.fake.fail("Push"); err != nil {
-		return ringclient.WriteResult{}, err
+		return ring.WriteResult{}, err
 	}
 	bucket, err := h.get()
 	if err != nil {
-		return ringclient.WriteResult{}, err
+		return ring.WriteResult{}, err
 	}
 	raw, err := bson.Marshal(element)
 	if err != nil {
-		return ringclient.WriteResult{}, err
+		return ring.WriteResult{}, err
 	}
 	bucket.stores[storeKey(id, field)] = append(bucket.stores[storeKey(id, field)], raw)
-	return ringclient.WriteResult{Outcome: "applied", Copies: 1}, nil
+	return ring.WriteResult{Outcome: "applied", Copies: 1}, nil
 }
 
-func (h *u52Handle) Put(_ context.Context, id, field, key string, element any, _ ...ringclient.CallOption) (ringclient.WriteResult, error) {
+func (h *u52Handle) Put(_ context.Context, id, field, key string, element any, _ ...ring.CallOption) (ring.WriteResult, error) {
 	if err := h.fake.fail("Put"); err != nil {
-		return ringclient.WriteResult{}, err
+		return ring.WriteResult{}, err
 	}
 	bucket, err := h.get()
 	if err != nil {
-		return ringclient.WriteResult{}, err
+		return ring.WriteResult{}, err
 	}
 	raw, err := bson.Marshal(element)
 	if err != nil {
-		return ringclient.WriteResult{}, err
+		return ring.WriteResult{}, err
 	}
 	if bucket.keyed[storeKey(id, field)] == nil {
 		bucket.keyed[storeKey(id, field)] = map[string]bson.Raw{}
 	}
 	bucket.keyed[storeKey(id, field)][key] = raw
-	return ringclient.WriteResult{Outcome: "applied", Copies: 1}, nil
+	return ring.WriteResult{Outcome: "applied", Copies: 1}, nil
 }
 
 // Inc adds the increments to the flat numeric fields of the element under key, creating it, as the owner does for a plain path.
-func (h *u52Handle) Inc(ctx context.Context, id, field, key string, increments map[string]any, options ...ringclient.CallOption) (ringclient.WriteResult, error) {
+func (h *u52Handle) Inc(ctx context.Context, id, field, key string, increments map[string]any, options ...ring.CallOption) (ring.WriteResult, error) {
 	_, result, err := h.IncAfter(ctx, id, field, key, increments, options...)
 	return result, err
 }
 
-func (h *u52Handle) IncAfter(_ context.Context, id, field, key string, increments map[string]any, _ ...ringclient.CallOption) (bson.Raw, ringclient.WriteResult, error) {
+func (h *u52Handle) IncAfter(_ context.Context, id, field, key string, increments map[string]any, _ ...ring.CallOption) (bson.Raw, ring.WriteResult, error) {
 	if err := h.fake.fail("Inc"); err != nil {
-		return nil, ringclient.WriteResult{}, err
+		return nil, ring.WriteResult{}, err
 	}
 	bucket, err := h.get()
 	if err != nil {
-		return nil, ringclient.WriteResult{}, err
+		return nil, ring.WriteResult{}, err
 	}
 	if bucket.keyed[storeKey(id, field)] == nil {
 		bucket.keyed[storeKey(id, field)] = map[string]bson.Raw{}
@@ -591,7 +591,7 @@ func (h *u52Handle) IncAfter(_ context.Context, id, field, key string, increment
 	var current bson.D
 	if old, ok := bucket.keyed[storeKey(id, field)][key]; ok {
 		if err := bson.Unmarshal(old, &current); err != nil {
-			return nil, ringclient.WriteResult{}, err
+			return nil, ring.WriteResult{}, err
 		}
 	}
 	for path, amount := range increments {
@@ -615,13 +615,13 @@ func (h *u52Handle) IncAfter(_ context.Context, id, field, key string, increment
 	}
 	raw, err := bson.Marshal(current)
 	if err != nil {
-		return nil, ringclient.WriteResult{}, err
+		return nil, ring.WriteResult{}, err
 	}
 	bucket.keyed[storeKey(id, field)][key] = raw
-	return raw, ringclient.WriteResult{Outcome: "applied", Copies: 1}, nil
+	return raw, ring.WriteResult{Outcome: "applied", Copies: 1}, nil
 }
 
-func (h *u52Handle) Pop(_ context.Context, id, field string, _ ...ringclient.CallOption) (bson.Raw, error) {
+func (h *u52Handle) Pop(_ context.Context, id, field string, _ ...ring.CallOption) (bson.Raw, error) {
 	if err := h.fake.fail("Pop"); err != nil {
 		return nil, err
 	}
@@ -631,13 +631,13 @@ func (h *u52Handle) Pop(_ context.Context, id, field string, _ ...ringclient.Cal
 	}
 	elements := bucket.stores[storeKey(id, field)]
 	if len(elements) == 0 {
-		return nil, fmt.Errorf("ringclient: pop of field %q found nothing: %w", field, ringclient.ErrNotFound)
+		return nil, fmt.Errorf("ring: pop of field %q found nothing: %w", field, ring.ErrNotFound)
 	}
 	bucket.stores[storeKey(id, field)] = elements[1:]
 	return elements[0], nil
 }
 
-func (h *u52Handle) Take(_ context.Context, id, field, key string, _ ...ringclient.CallOption) (bson.Raw, error) {
+func (h *u52Handle) Take(_ context.Context, id, field, key string, _ ...ring.CallOption) (bson.Raw, error) {
 	if err := h.fake.fail("Take"); err != nil {
 		return nil, err
 	}
@@ -647,25 +647,25 @@ func (h *u52Handle) Take(_ context.Context, id, field, key string, _ ...ringclie
 	}
 	element, ok := bucket.keyed[storeKey(id, field)][key]
 	if !ok {
-		return nil, fmt.Errorf("ringclient: take of %q found nothing: %w", key, ringclient.ErrNotFound)
+		return nil, fmt.Errorf("ring: take of %q found nothing: %w", key, ring.ErrNotFound)
 	}
 	delete(bucket.keyed[storeKey(id, field)], key)
 	return element, nil
 }
 
-func (h *u52Handle) PeekKeyed(_ context.Context, id, field string, count int) (ringclient.ElementPage, error) {
+func (h *u52Handle) PeekKeyed(_ context.Context, id, field string, count int) (ring.ElementPage, error) {
 	if err := h.fake.fail("Peek"); err != nil {
-		return ringclient.ElementPage{}, err
+		return ring.ElementPage{}, err
 	}
 	bucket, err := h.get()
 	if err != nil {
-		return ringclient.ElementPage{}, err
+		return ring.ElementPage{}, err
 	}
 	elements := bucket.stores[storeKey(id, field)]
-	return ringclient.ElementPage{Elements: elements[:min(count, len(elements))]}, nil
+	return ring.ElementPage{Elements: elements[:min(count, len(elements))]}, nil
 }
 
-func (h *u52Handle) PopN(_ context.Context, id, field string, n int, _ ...ringclient.CallOption) ([]bson.Raw, error) {
+func (h *u52Handle) PopN(_ context.Context, id, field string, n int, _ ...ring.CallOption) ([]bson.Raw, error) {
 	if err := h.fake.fail("PopN"); err != nil {
 		return nil, err
 	}
@@ -689,18 +689,18 @@ func (h *u52Handle) StoreGet(_ context.Context, id, field, key string) (bson.Raw
 	}
 	element, ok := bucket.keyed[storeKey(id, field)][key]
 	if !ok {
-		return nil, fmt.Errorf("ringclient: get of %q found nothing: %w", key, ringclient.ErrNotFound)
+		return nil, fmt.Errorf("ring: get of %q found nothing: %w", key, ring.ErrNotFound)
 	}
 	return element, nil
 }
 
-func (h *u52Handle) StoreList(_ context.Context, id, field string, limit int, after []byte) (ringclient.ElementPage, error) {
+func (h *u52Handle) StoreList(_ context.Context, id, field string, limit int, after []byte) (ring.ElementPage, error) {
 	if err := h.fake.fail("StoreList"); err != nil {
-		return ringclient.ElementPage{}, err
+		return ring.ElementPage{}, err
 	}
 	bucket, err := h.get()
 	if err != nil {
-		return ringclient.ElementPage{}, err
+		return ring.ElementPage{}, err
 	}
 	elements := bucket.stores[storeKey(id, field)]
 	start := 0
@@ -711,7 +711,7 @@ func (h *u52Handle) StoreList(_ context.Context, id, field string, limit int, af
 		limit = 100
 	}
 	end := min(start+limit, len(elements))
-	page := ringclient.ElementPage{Elements: elements[start:end]}
+	page := ring.ElementPage{Elements: elements[start:end]}
 	if end < len(elements) {
 		page.More, page.Cursor = true, []byte{byte(end)}
 	}
@@ -729,40 +729,40 @@ func (h *u52Handle) StoreCount(_ context.Context, id, field string) (int64, erro
 	return int64(len(bucket.stores[storeKey(id, field)]) + len(bucket.keyed[storeKey(id, field)])), nil
 }
 
-func (h *u52Handle) LeaseGet(_ context.Context, id, field string, lease [16]byte) (ringclient.LeaseRead, error) {
+func (h *u52Handle) LeaseGet(_ context.Context, id, field string, lease [16]byte) (ring.LeaseRead, error) {
 	if err := h.fake.fail("LeaseGet"); err != nil {
-		return ringclient.LeaseRead{}, err
+		return ring.LeaseRead{}, err
 	}
 	bucket, err := h.get()
 	if err != nil {
-		return ringclient.LeaseRead{}, err
+		return ring.LeaseRead{}, err
 	}
 	elements, ok := bucket.leases[lease]
-	return ringclient.LeaseRead{Found: ok, Elements: elements}, nil
+	return ring.LeaseRead{Found: ok, Elements: elements}, nil
 }
 
-func (h *u52Handle) Claim(_ context.Context, id, field string, count int, _ ...ringclient.CallOption) (ringclient.Lease, error) {
+func (h *u52Handle) Claim(_ context.Context, id, field string, count int, _ ...ring.CallOption) (ring.Lease, error) {
 	if err := h.fake.fail("Claim"); err != nil {
-		return ringclient.Lease{}, err
+		return ring.Lease{}, err
 	}
 	bucket, err := h.get()
 	if err != nil {
-		return ringclient.Lease{}, err
+		return ring.Lease{}, err
 	}
 	elements := bucket.stores[storeKey(id, field)]
 	if len(elements) == 0 {
-		return ringclient.Lease{Write: ringclient.WriteResult{Outcome: "applied", Copies: 1}}, nil
+		return ring.Lease{Write: ring.WriteResult{Outcome: "applied", Copies: 1}}, nil
 	}
 	taken := elements[:min(count, len(elements))]
 	lease := [16]byte{0xaa, 0xbb, 15: 0x01}
 	bucket.leases[lease] = taken
-	return ringclient.Lease{ID: lease, Elements: taken, Write: ringclient.WriteResult{Outcome: "applied", Copies: 1}}, nil
+	return ring.Lease{ID: lease, Elements: taken, Write: ring.WriteResult{Outcome: "applied", Copies: 1}}, nil
 }
 
-func (h *u52Handle) change(id, field string, lease [16]byte, ack bool) (ringclient.LeaseChange, error) {
+func (h *u52Handle) change(id, field string, lease [16]byte, ack bool) (ring.LeaseChange, error) {
 	bucket, err := h.get()
 	if err != nil {
-		return ringclient.LeaseChange{}, err
+		return ring.LeaseChange{}, err
 	}
 	_, live := bucket.leases[lease]
 	if live && ack {
@@ -770,42 +770,42 @@ func (h *u52Handle) change(id, field string, lease [16]byte, ack bool) (ringclie
 		bucket.stores[storeKey(id, field)] = elements[len(bucket.leases[lease]):]
 	}
 	delete(bucket.leases, lease)
-	return ringclient.LeaseChange{Write: ringclient.WriteResult{Outcome: "applied", Copies: 1}, Live: live}, nil
+	return ring.LeaseChange{Write: ring.WriteResult{Outcome: "applied", Copies: 1}, Live: live}, nil
 }
 
-func (h *u52Handle) Ack(_ context.Context, id, field string, lease [16]byte, _ ...ringclient.CallOption) (ringclient.LeaseChange, error) {
+func (h *u52Handle) Ack(_ context.Context, id, field string, lease [16]byte, _ ...ring.CallOption) (ring.LeaseChange, error) {
 	if err := h.fake.fail("Ack"); err != nil {
-		return ringclient.LeaseChange{}, err
+		return ring.LeaseChange{}, err
 	}
 	return h.change(id, field, lease, true)
 }
 
-func (h *u52Handle) Release(_ context.Context, id, field string, lease [16]byte, _ ...ringclient.CallOption) (ringclient.LeaseChange, error) {
+func (h *u52Handle) Release(_ context.Context, id, field string, lease [16]byte, _ ...ring.CallOption) (ring.LeaseChange, error) {
 	if err := h.fake.fail("Release"); err != nil {
-		return ringclient.LeaseChange{}, err
+		return ring.LeaseChange{}, err
 	}
 	return h.change(id, field, lease, false)
 }
 
-func (h *u52Handle) Extend(_ context.Context, id, field string, lease [16]byte, _ int64, _ ...ringclient.CallOption) (ringclient.LeaseChange, error) {
+func (h *u52Handle) Extend(_ context.Context, id, field string, lease [16]byte, _ int64, _ ...ring.CallOption) (ring.LeaseChange, error) {
 	if err := h.fake.fail("Extend"); err != nil {
-		return ringclient.LeaseChange{}, err
+		return ring.LeaseChange{}, err
 	}
 	bucket, err := h.get()
 	if err != nil {
-		return ringclient.LeaseChange{}, err
+		return ring.LeaseChange{}, err
 	}
 	_, live := bucket.leases[lease]
-	return ringclient.LeaseChange{Write: ringclient.WriteResult{Outcome: "applied", Copies: 1}, Live: live}, nil
+	return ring.LeaseChange{Write: ring.WriteResult{Outcome: "applied", Copies: 1}, Live: live}, nil
 }
 
-func (h *u52Handle) List(_ context.Context, filter any, page ringclient.PageRequest) (ringclient.EntryPage, error) {
+func (h *u52Handle) List(_ context.Context, filter any, page ring.PageRequest) (ring.EntryPage, error) {
 	if err := h.fake.fail("List"); err != nil {
-		return ringclient.EntryPage{}, err
+		return ring.EntryPage{}, err
 	}
 	bucket, err := h.get()
 	if err != nil {
-		return ringclient.EntryPage{}, err
+		return ring.EntryPage{}, err
 	}
 	var matched []string
 	for _, id := range bucket.ids {
@@ -822,15 +822,15 @@ func (h *u52Handle) List(_ context.Context, filter any, page ringclient.PageRequ
 		limit = 100
 	}
 	end := min(start+limit, len(matched))
-	out := ringclient.EntryPage{}
+	out := ring.EntryPage{}
 	for _, id := range matched[start:end] {
 		body := h.render(bucket, id)
 		if page.Fields != nil {
 			if body, err = h.projected(bucket, id, page.Fields); err != nil {
-				return ringclient.EntryPage{}, err
+				return ring.EntryPage{}, err
 			}
 		}
-		out.Entries = append(out.Entries, ringclient.Entry{ID: id, Body: body})
+		out.Entries = append(out.Entries, ring.Entry{ID: id, Body: body})
 	}
 	if end < len(matched) {
 		out.More, out.Cursor = true, []byte{byte(end)}
@@ -838,7 +838,7 @@ func (h *u52Handle) List(_ context.Context, filter any, page ringclient.PageRequ
 	return out, nil
 }
 
-func u52Matches(doc ringclient.Doc, filter any) bool {
+func u52Matches(doc ring.Doc, filter any) bool {
 	want, ok := filter.(bson.D)
 	if !ok {
 		return true
@@ -855,7 +855,7 @@ func (h *u52Handle) Count(ctx context.Context, filter any) (int64, error) {
 	if err := h.fake.fail("Count"); err != nil {
 		return 0, err
 	}
-	page, err := h.List(ctx, filter, ringclient.PageRequest{Limit: 1000})
+	page, err := h.List(ctx, filter, ring.PageRequest{Limit: 1000})
 	return int64(len(page.Entries)), err
 }
 
@@ -874,36 +874,36 @@ func u52Run(session *RingSession, statements ...string) (string, error) {
 	return out.String(), nil
 }
 
-func (f *u52Fake) Join(_ context.Context, id, addr, keyID string, witness bool) (ringclient.MembershipResult, error) {
+func (f *u52Fake) Join(_ context.Context, id, addr, keyID string, witness bool) (ring.MembershipResult, error) {
 	f.calls = append(f.calls, fmt.Sprintf("join %s@%s key=%s witness=%t", id, addr, keyID, witness))
 	return f.membership, f.fail("Join")
 }
 
-func (f *u52Fake) Promote(_ context.Context, id string) (ringclient.MembershipResult, error) {
+func (f *u52Fake) Promote(_ context.Context, id string) (ring.MembershipResult, error) {
 	f.calls = append(f.calls, "promote "+id)
 	return f.membership, f.fail("Promote")
 }
 
-func (f *u52Fake) ReplaceNode(_ context.Context, id, addr, keyID string, acceptLoss bool) (ringclient.MembershipResult, error) {
+func (f *u52Fake) ReplaceNode(_ context.Context, id, addr, keyID string, acceptLoss bool) (ring.MembershipResult, error) {
 	f.calls = append(f.calls, fmt.Sprintf("replace-node %s@%s accept_loss=%t", id, addr, acceptLoss))
 	return f.membership, f.fail("ReplaceNode")
 }
 
 // Nearest answers with the first K elements of the field, keyed ones in key order, each at score 1: the
 // fake compares no vectors, so the scores only show which elements the bucket was asked for.
-func (h *u52Handle) Nearest(_ context.Context, id, field string, query ringclient.NearestQuery) (ringclient.NearestResult, error) {
+func (h *u52Handle) Nearest(_ context.Context, id, field string, query ring.NearestQuery) (ring.NearestResult, error) {
 	if err := h.fake.fail("Nearest"); err != nil {
-		return ringclient.NearestResult{}, err
+		return ring.NearestResult{}, err
 	}
 	bucket, err := h.get()
 	if err != nil {
-		return ringclient.NearestResult{}, err
+		return ring.NearestResult{}, err
 	}
 	k := query.K
 	if k == 0 {
 		k = 10
 	}
-	var result ringclient.NearestResult
+	var result ring.NearestResult
 	if keyed := bucket.keyed[storeKey(id, field)]; len(keyed) > 0 {
 		keys := make([]string, 0, len(keyed))
 		for key := range keyed {
@@ -930,15 +930,15 @@ func (h *u52Handle) Nearest(_ context.Context, id, field string, query ringclien
 
 // Aggregate answers from the elements the fake holds: a sum or count per by value over the
 // field's elements, refusing an aggregate the bucket did not declare as the server does.
-func (h *u52Handle) Aggregate(_ context.Context, id, field string, query ringclient.AggregateQuery) (ringclient.AggregatePage, error) {
+func (h *u52Handle) Aggregate(_ context.Context, id, field string, query ring.AggregateQuery) (ring.AggregatePage, error) {
 	if err := h.fake.fail("Aggregate"); err != nil {
-		return ringclient.AggregatePage{}, err
+		return ring.AggregatePage{}, err
 	}
 	bucket, err := h.get()
 	if err != nil {
-		return ringclient.AggregatePage{}, err
+		return ring.AggregatePage{}, err
 	}
-	var kept []ringclient.AggregateInfo
+	var kept []ring.AggregateInfo
 	for _, aggregate := range bucket.info.Aggregates {
 		if aggregate.Store == field {
 			kept = append(kept, aggregate)
@@ -954,14 +954,14 @@ func (h *u52Handle) Aggregate(_ context.Context, id, field string, query ringcli
 			listed = append(listed, bson.D{{Key: "id", Value: int32(aggregate.ID)}, {Key: "aggregate", Value: ringAggregateText(AggregateDecl{Kind: aggregate.Kind, Field: aggregate.Field, By: aggregate.By})}, {Key: "state", Value: "ready"}})
 		}
 		document, err := bson.Marshal(bson.D{{Key: "aggregates", Value: listed}})
-		return ringclient.AggregatePage{Document: document}, err
+		return ring.AggregatePage{Document: document}, err
 	}
 	found := false
 	for _, aggregate := range kept {
 		found = found || aggregate.Kind == query.Kind && aggregate.Field == query.Field && aggregate.By == query.By
 	}
 	if !found {
-		return ringclient.AggregatePage{}, &ringclient.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
+		return ring.AggregatePage{}, &ring.Error{Code: ringwire.CodeInvalidArgument, Message: fmt.Sprintf(
 			"AGGREGATE_NOT_DECLARED: %s.%s.%s keeps no %q", bucket.info.Database, bucket.info.Name, field, query.Kind)}
 	}
 	sums, counts := map[string]int64{}, map[string]int64{}
@@ -990,7 +990,7 @@ func (h *u52Handle) Aggregate(_ context.Context, id, field string, query ringcli
 	}
 	if query.Kind == "sum" {
 		document, err := bson.Marshal(bson.D{{Key: "sum", Value: total}})
-		return ringclient.AggregatePage{Document: document}, err
+		return ring.AggregatePage{Document: document}, err
 	}
 	sort.Strings(order)
 	values := bson.A{}
@@ -1002,7 +1002,7 @@ func (h *u52Handle) Aggregate(_ context.Context, id, field string, query ringcli
 		values = append(values, append(row, bson.E{Key: "n", Value: counts[by]}))
 	}
 	document, err := bson.Marshal(bson.D{{Key: "values", Value: values}})
-	return ringclient.AggregatePage{Document: document}, err
+	return ring.AggregatePage{Document: document}, err
 }
 
 // rawBytes converts the fake's stored elements to plain byte slices.

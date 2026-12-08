@@ -84,14 +84,19 @@ type streamLayer struct {
 
 	accepted chan net.Conn
 	done     chan struct{}
-	wg       sync.WaitGroup
+	// leaving is closed by endOutbound: every dial in flight gives up and no new one starts.
+	leaving     chan struct{}
+	leavingOnce sync.Once
+	wg          sync.WaitGroup
 	// handlers counts the connections handed to the library that it has not closed yet. Its
 	// transport serves each on a goroutine Raft shutdown does not wait for, and that goroutine
 	// answers a heartbeat by writing the term to the stable store, so Close waits for them before
 	// the caller closes the store.
-	handlers  sync.WaitGroup
-	mu        sync.Mutex
-	live      map[*trackedConn]struct{}
+	handlers sync.WaitGroup
+	mu       sync.Mutex
+	live     map[*trackedConn]struct{}
+	// dialing is the dials in flight: closing a key gives that dial up (dropDialed).
+	dialing   map[chan struct{}]hraft.ServerAddress
 	inbound   int
 	closed    bool
 	closeOnce sync.Once
@@ -101,7 +106,8 @@ type streamLayer struct {
 func newStreamLayer(listener net.Listener, hooks streamHooks, limits RaftLimits, log hclog.Logger) *streamLayer {
 	layer := &streamLayer{
 		listener: listener, hooks: hooks, limits: limits.withDefaults(), log: log,
-		accepted: make(chan net.Conn), done: make(chan struct{}), live: make(map[*trackedConn]struct{}),
+		accepted: make(chan net.Conn), done: make(chan struct{}), leaving: make(chan struct{}), live: make(map[*trackedConn]struct{}),
+		dialing: make(map[chan struct{}]hraft.ServerAddress),
 	}
 	return layer
 }
@@ -214,7 +220,10 @@ type trackedConn struct {
 	net.Conn
 	layer   *streamLayer
 	inbound bool
-	once    sync.Once
+	// dialed is the address this node dialled; empty on a connection it accepted. It is set
+	// before the library sees the connection and read under the layer's lock.
+	dialed hraft.ServerAddress
+	once   sync.Once
 }
 
 // idleConn closes a connection that stays silent: every read arms the idle deadline first. It is
@@ -296,7 +305,10 @@ func (s *streamLayer) Accept() (net.Conn, error) {
 	}
 }
 
-// Dial opens a connection and sends this node's handshake first.
+// Dial opens a connection and sends this node's handshake first. A dial still in flight when
+// the node stops (endOutbound), or when dropDialed gives the peer up, ends at once: the library
+// waits for every call it has out and cannot abort one, so a peer that has stopped answering
+// would hold it for the whole dial timeout.
 func (s *streamLayer) Dial(address hraft.ServerAddress, timeout time.Duration) (net.Conn, error) {
 	dial := s.dial
 	if dial == nil {
@@ -304,14 +316,49 @@ func (s *streamLayer) Dial(address hraft.ServerAddress, timeout time.Duration) (
 			return net.DialTimeout("tcp", addr, timeout)
 		}
 	}
-	dialed, err := dial(string(address), timeout)
-	if err != nil {
-		return nil, fmt.Errorf("dial raft peer %s: %w", address, err)
+	type dialOutcome struct {
+		conn net.Conn
+		err  error
+	}
+	givenUp := make(chan struct{})
+	s.mu.Lock()
+	s.dialing[givenUp] = address
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.dialing, givenUp)
+		s.mu.Unlock()
+	}()
+	landed := make(chan dialOutcome)
+	waited := make(chan struct{})
+	defer close(waited)
+	go func() { // exits when the dial returns, at the latest after its timeout
+		conn, err := dial(string(address), timeout)
+		select {
+		case landed <- dialOutcome{conn: conn, err: err}:
+		case <-waited:
+			if err == nil {
+				_ = conn.Close() // best-effort: nobody is waiting for this connection any more
+			}
+		}
+	}()
+	var dialed net.Conn
+	select {
+	case outcome := <-landed:
+		if outcome.err != nil {
+			return nil, fmt.Errorf("dial raft peer %s: %w", address, outcome.err)
+		}
+		dialed = outcome.conn
+	case <-s.leaving:
+		return nil, fmt.Errorf("dial raft peer %s: %w", address, net.ErrClosed)
+	case <-givenUp:
+		return nil, fmt.Errorf("dial raft peer %s: given up, the peer is not answering: %w", address, net.ErrClosed)
 	}
 	conn, err := s.track(dialed, false)
 	if err != nil {
 		return nil, fmt.Errorf("dial raft peer %s: %w", address, err)
 	}
+	conn.dialed = address
 	local := s.hooks.local()
 	raw, err := local.Range.Stamp(transport.Handshake{
 		Channel: transport.HandshakeChannelRaft, ClusterID: local.ClusterID, Epoch: local.Epoch,
@@ -332,11 +379,70 @@ func (s *streamLayer) Dial(address hraft.ServerAddress, timeout time.Duration) (
 	return conn, nil
 }
 
+// answers reports whether the peer at address completes a new connection, handshake included,
+// within the bound. A peer whose process is frozen still accepts in its kernel, so only a
+// connection that needed its answer tells the two apart.
+func (s *streamLayer) answers(address hraft.ServerAddress, within time.Duration) error {
+	conn, err := s.Dial(address, within)
+	if err != nil {
+		return err
+	}
+	if err := conn.Close(); err != nil {
+		return fmt.Errorf("close the connection that showed raft peer %s answers: %w", address, err)
+	}
+	return nil
+}
+
+// dropDialed closes every connection this node dialled to address and gives up every dial to it
+// that is in flight, which fails whatever call the library has waiting on the peer. The library
+// cannot abort a call to a peer that stopped answering; it redials on its next heartbeat.
+func (s *streamLayer) dropDialed(address hraft.ServerAddress) {
+	s.mu.Lock()
+	var dialed []*trackedConn
+	for conn := range s.live {
+		if conn.dialed == address {
+			dialed = append(dialed, conn)
+		}
+	}
+	for givenUp, to := range s.dialing {
+		if to == address {
+			close(givenUp)
+			delete(s.dialing, givenUp)
+		}
+	}
+	s.mu.Unlock()
+	for _, conn := range dialed {
+		_ = conn.Close() // best-effort: the close is the point, the peer is not answering
+	}
+}
+
+// endOutbound closes every connection this node dialled and gives up every dial, now and from
+// now on, which fails every call the library has out. A stop does it between signalling the
+// library's shutdown and waiting for it: the shutdown waits for those calls, and one to a peer
+// that has stopped answering would hold it for the transport's whole timeout. The connections
+// this node accepted stay: the library's handlers of those are released by the library's own
+// transport when its shutdown completes, and Close waits for them after that.
+func (s *streamLayer) endOutbound() {
+	s.leavingOnce.Do(func() { close(s.leaving) })
+	s.mu.Lock()
+	var dialed []*trackedConn
+	for conn := range s.live {
+		if conn.dialed != "" {
+			dialed = append(dialed, conn)
+		}
+	}
+	s.mu.Unlock()
+	for _, conn := range dialed {
+		_ = conn.Close() // best-effort: the node is stopping
+	}
+}
+
 // Close stops accepting, drops connections still in their handshake and waits
 // for every goroutine of the layer and for the library's handler of every connection it
 // accepted, so the caller can close the stable store after it.
 func (s *streamLayer) Close() error {
 	s.closeOnce.Do(func() {
+		s.leavingOnce.Do(func() { close(s.leaving) })
 		close(s.done)
 		s.closeErr = s.listener.Close()
 		s.mu.Lock()

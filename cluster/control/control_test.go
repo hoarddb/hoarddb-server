@@ -92,6 +92,18 @@ type testNode struct {
 	requests    chan machine.RequestSent
 	clock       *stepClock
 	wallClock   atomic.Int64
+	// readIndexAsked counts the leader's read indexes; barrierPending makes it refuse as a leader
+	// whose term's barrier has not applied.
+	readIndexAsked atomic.Int64
+	barrierPending atomic.Bool
+	// relay, when set, answers RELAY_PROPOSAL as the leader's apply path would.
+	relay func(ctx context.Context, req transport.RelayProposal) transport.RelayReply
+	// membership, pepper and voteSign answer their kinds as the leader's handlers would. A test
+	// that holds one inside its handler proves the kind does not hold the shared client's turn
+	// (BUG-1036).
+	membership func(ctx context.Context, req transport.MembershipRelay) transport.MembershipRelayReply
+	pepper     func(ctx context.Context, req transport.PepperRequest) transport.PepperReply
+	voteSign   func(ctx context.Context, req transport.VoteSignRequest) transport.VoteSignReply
 }
 
 type testCluster struct {
@@ -132,6 +144,13 @@ func (tc *testCluster) addNode(id string) *testNode {
 			n.clock.advance(time.Duration(n.verifyTakes.Load()))
 			return time.Duration(n.rtt.Load()), nil
 		},
+		ReadIndex: func(context.Context) (uint64, error) {
+			n.readIndexAsked.Add(1)
+			if n.barrierPending.Load() {
+				return 0, errors.New("the term's barrier has not applied yet")
+			}
+			return 77, nil
+		},
 		Hello: func() transport.Handshake {
 			tc.log.add(id + ":hello")
 			return transport.Handshake{NodeID: id, Epoch: n.epoch.Load()}
@@ -154,6 +173,30 @@ func (tc *testCluster) addNode(id string) *testNode {
 			tc.log.add(id + ":requestsent")
 			n.control.Apply(ev, leaseConfig)
 			n.requests <- ev
+		},
+		Relay: func(ctx context.Context, _ transport.Handshake, req transport.RelayProposal) transport.RelayReply {
+			if n.relay == nil {
+				return transport.RelayReply{Status: transport.RelayNotLeader, Message: "this node has no relay handler"}
+			}
+			return n.relay(ctx, req)
+		},
+		Membership: func(ctx context.Context, _ transport.Handshake, req transport.MembershipRelay) transport.MembershipRelayReply {
+			if n.membership == nil {
+				return transport.MembershipRelayReply{Status: transport.MembershipNotLeader, Message: "this node has no membership handler"}
+			}
+			return n.membership(ctx, req)
+		},
+		Pepper: func(ctx context.Context, _ transport.Handshake, req transport.PepperRequest) transport.PepperReply {
+			if n.pepper == nil {
+				return transport.PepperReply{Status: transport.PepperNotHeld}
+			}
+			return n.pepper(ctx, req)
+		},
+		VoteSign: func(ctx context.Context, _ transport.Handshake, req transport.VoteSignRequest) transport.VoteSignReply {
+			if n.voteSign == nil {
+				return transport.VoteSignReply{Message: "this node has no vote-sign handler"}
+			}
+			return n.voteSign(ctx, req)
 		},
 		ReportReceived: func(ev machine.ReportReceived) { n.reports <- ev },
 		NoticeReceived: func(epoch, stateSeq uint64) { n.notices <- [2]uint64{epoch, stateSeq} },
@@ -602,5 +645,88 @@ func TestAFailureReportToADeposedLeaderIsRefusedNotAcknowledged(t *testing.T) {
 	case got := <-tc.nodes["b"].reports:
 		t.Fatalf("the deposed leader recorded the report %+v", got)
 	default:
+	}
+}
+
+// TestALeaseAndAReadIndexAreSeparateRequests (final review F4): a lease renewal never asks
+// the leader for a read index, so a leader whose term's barrier is pending still grants; a read
+// index is READ_INDEX_REQ, answered with the leader's read index, and refused while the barrier is
+// pending.
+func TestALeaseAndAReadIndexAreSeparateRequests(t *testing.T) {
+	tc := newCluster(t, "b", "a", "b")
+	leader, follower := tc.nodes["b"], tc.nodes["a"].control
+	leader.barrierPending.Store(true)
+	if _, err := askLease(t, follower); err != nil {
+		t.Fatalf("a renewal while the leader's barrier is pending: %v", err)
+	}
+	if got := leader.readIndexAsked.Load(); got != 0 {
+		t.Fatalf("a renewal asked the leader for %d read indexes, want none", got)
+	}
+	if _, err := follower.ReadIndex(testCtx(t)); err == nil {
+		t.Fatal("a read index was answered while the leader's barrier was pending")
+	}
+	leader.barrierPending.Store(false)
+	index, err := follower.ReadIndex(testCtx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if index != 77 {
+		t.Fatalf("the read index is %d, want the leader's 77, not its envelope's state_seq", index)
+	}
+}
+
+// TestALeaseAskIsNotHeldUpByARelayProposal (BUG-1031): a relay's answer arrives only after the
+// leader has applied the command, so while a stalled leader holds one the follower's lease ask
+// must not queue behind it on the same connection.
+func TestALeaseAskIsNotHeldUpByARelayProposal(t *testing.T) {
+	tc := newCluster(t, "b", "a", "b")
+	leader, follower := tc.nodes["b"], tc.nodes["a"].control
+	held, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unstall := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unstall)
+	leader.relay = func(ctx context.Context, _ transport.RelayProposal) transport.RelayReply {
+		close(held)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return transport.RelayReply{Status: transport.RelayApplied}
+	}
+	relayDone := make(chan error, 1)
+	go func() {
+		_, err := follower.RelayProposal(testCtx(t), "b", transport.RelayProposal{Kind: 1, Body: []byte{1}})
+		relayDone <- err
+	}()
+	select {
+	case <-held:
+	case err := <-relayDone:
+		t.Fatalf("the relay ended before it reached the leader's handler: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_, round, err := follower.AskLeaseRound(ctx, follower.cfg.Clock.BootNow())
+	if err != nil {
+		t.Fatalf("a lease ask behind an in-flight relay failed (turn held by %q): %v", transport.HolderName(round.Turn.Holder), err)
+	}
+	unstall()
+	if err := <-relayDone; err != nil {
+		t.Fatalf("the relay itself failed: %v", err)
+	}
+}
+
+// TestARelayToANonLeaderReturnsItsRefusalWithTheHint: the leader's NOT_LEADER answer reaches the
+// caller as a reply, with the hint intact, not as a transport error.
+func TestARelayToANonLeaderReturnsItsRefusalWithTheHint(t *testing.T) {
+	tc := newCluster(t, "b", "a", "b")
+	tc.nodes["b"].relay = func(context.Context, transport.RelayProposal) transport.RelayReply {
+		return transport.RelayReply{Status: transport.RelayNotLeader, Leader: "c"}
+	}
+	reply, err := tc.nodes["a"].control.RelayProposal(testCtx(t), "b", transport.RelayProposal{Kind: 1, Body: []byte{1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply.Status != transport.RelayNotLeader || reply.Leader != "c" {
+		t.Fatalf("relay answer = %+v, want NOT_LEADER with hint c", reply)
 	}
 }

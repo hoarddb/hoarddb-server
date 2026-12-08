@@ -112,6 +112,21 @@ func (f *logFloor) lowest() (uint64, bool) {
 	return low, found
 }
 
+// lowestHold is lowest with the pair behind the hold, for a report that names what holds the log.
+// The boot hold has no pair and is marked boot; on a tie it is kept. It takes mu for one pass
+// over the holds and does nothing else under it.
+func (f *logFloor) lowestHold() logHold {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	low := logHold{at: f.boot, boot: true, found: f.boot != 0}
+	for key, at := range f.holds {
+		if !low.found || at < low.at {
+			low = logHold{at: at, slot: key.slot, db: key.db, found: true}
+		}
+	}
+	return low
+}
+
 // sample is the floor a store sync carries (§3.6): the log's synced sequence + 1, then the
 // lowest hold, the smaller. Read in that order, before the sync reads its version: a hold
 // registered after the holds are read belongs to a record appended after the sequence was

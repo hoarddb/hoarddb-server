@@ -107,7 +107,7 @@ func (p *fieldParent) peekNumber(ref FieldRef) int {
 // model, in the memtable and after every flush and reopen; and, in the second run, after
 // compactions that cut their output into tables of a few keys, so one store's elements sit in
 // several tables of one level.
-// Against: dropping the rule 2 append.
+// Against: leaving the store's prefix out of the table's filter.
 // What it cannot see: a table whose only key under a store prefix is a delete marker. Every
 // pop and delete here also writes the store's state key under the same prefix in the same
 // batch, so such a table always gets the prefix hash from a live key, and this test passes

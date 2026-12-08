@@ -77,7 +77,7 @@ var wireCodeTable = [...]wireCodeRow{
 // The highest AuthFailReason the CLI names. A higher one renders as
 // AUTH_UNKNOWN_<n>; TestErrorCodeMappingIsTotal fails when the transport names
 // a ninth, so this constant cannot fall behind unnoticed.
-const lastKnownAuthReason = transport.AuthFailInternal
+const lastKnownAuthReason = transport.AuthFailExchange
 
 // codeName is the CLI's own name for a wire code. It does not use
 // transport.ErrorCode.String, which renders an unknown value with parentheses.
@@ -94,7 +94,8 @@ func codeName(code transport.ErrorCode) string {
 // prefix, because both vocabularies contain INTERNAL and a script must not
 // mistake an authentication failure for a server one.
 func authCodeName(reason transport.AuthFailReason) string {
-	if reason < transport.AuthFailCredentials || reason > lastKnownAuthReason {
+	// Reasons 2 to 4 named login tokens, which no server of this version sends.
+	if reason < transport.AuthFailCredentials || reason > lastKnownAuthReason || (reason >= 2 && reason <= 4) {
 		return fmt.Sprintf("AUTH_UNKNOWN_%d", uint8(reason))
 	}
 	return "AUTH_" + reason.String()

@@ -11,7 +11,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// manyBatchRoom is the most a push many or put many may add to its batch (GAP-47 §3): the batch
+// manyBatchRoom is the most a push many or put many may add to its batch: the batch
 // bound of the smallest memtable any member may run, less what an insert leaves for the dedupe
 // entry and the pair record. It reads no setting of this node, because every copy must commit the
 // same batch: an operation over a copy's bound fails there after the append, the replay meets the
@@ -25,7 +25,7 @@ var manyDryRunHook atomic.Pointer[func()]
 // manyBatchEntries is the most keys such a batch may hold, from the same smallest memtable.
 var manyBatchEntries = storage.BatchEntryBound(config.MemtableBatchBytes(config.MinMemtableMB))
 
-// manyRefusal is check 6a of a push many or put many, in the order of GAP-47 §5.2: the shape, the
+// manyRefusal is check 6a of a push many or put many, in the order the checks run: the shape, the
 // arg's layout and count, each element in index order (its own checks, a repeated key, its expiry
 // datetime), the live document, the aggregates' dry run in apply order and the batch need. The
 // precondition takes its code and Explain its text, so the two cannot disagree. Code 0 admits the
@@ -116,7 +116,7 @@ func ManyRepeatedKeyRefusal(verb, target string, earlier, index int, key string)
 		verb, target, earlier, index, key)
 }
 
-// manyElementsRefusal runs the per-element checks of GAP-47 §5.2 step 3 in index order, so the
+// manyElementsRefusal runs the per-element checks in index order, so the
 // lowest failing index wins whatever it fails: the element's own checks (R2, elementBad, found by
 // the decoder), a key or heap entry an earlier element named (R3), and for a queue that expires its
 // elements the datetime at the declared path (R4). "" when every element passes.
@@ -208,8 +208,8 @@ func manyAggregateChanges(snapshot storage.KVSnapshot, ref store.FieldRef, shape
 	return changes, nil
 }
 
-// manyNeed computes what the first n elements of a many-element write add to its batch (GAP-47
-// §3): each element's key, overhead and value in full (a copy is not assumed to keep a value out
+// manyNeed computes what the first n elements of a many-element write add to its batch:
+// each element's key, overhead and value in full (a copy is not assumed to keep a value out
 // of line), the instance state, for an expiring queue one expiry entry per element, and each
 // distinct aggregate key the ordered dry run touches at its actual length. The value-log threshold
 // and the memtable are this node's settings and are not read.
@@ -238,7 +238,7 @@ func (c manyCost) fits() bool { return c.bytes <= manyBatchRoom && c.entries <= 
 // leading is the need of every leading part of the list: costs[i] is what the first i+1 elements add
 // to the batch. The aggregate keys come from one ordered dry run over the whole list, which also
 // refuses the first element an aggregate cannot take (its *AggregateError), so a refusal costs the
-// pair lock one dry run, not one per candidate count (GAP-47 §3, §5.5).
+// pair lock one dry run, not one per candidate count.
 func (n manyNeed) leading() ([]manyCost, error) {
 	prefix := n.ref.StorePrefix()
 	count := n.many.count()

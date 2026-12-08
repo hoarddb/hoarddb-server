@@ -76,8 +76,17 @@ func planTitle(name string) string {
 	return out.String()
 }
 
-// planBucketName is the singular TitleCase of a source kind.
+// planBucketName is the one name a kind's bucket has: the heading, the create
+// statement and the ingest line all print it, so a rename happens here and nowhere
+// else. A bucket name is letters, digits and underscores and does not start with a
+// digit.
 func planBucketName(kind string) string {
+	return planSafeName(planBucketWording(kind))
+}
+
+// planBucketWording is planBucketName before the name rule is applied, so the
+// plan can mark the rename the rule forces.
+func planBucketWording(kind string) string {
 	name := planTitle(kind)
 	switch {
 	case strings.HasSuffix(name, "ies") && len(name) > 3:

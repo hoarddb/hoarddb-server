@@ -22,8 +22,8 @@ import (
 // UserRequestIDLen is the length of a user command's request id: the RING frame's own request id.
 const UserRequestIDLen = 16
 
-// UserAlgo is the one credential algorithm a row holds.
-const UserAlgo = "argon2id"
+// UserAlgo is the one credential algorithm a row holds: SCRAM with Argon2id as the derivation.
+const UserAlgo = "scram-argon2id"
 
 // PepperKIDLen is the length of a pepper key id: hex characters naming the cluster pepper.
 const PepperKIDLen = 8
@@ -37,18 +37,22 @@ type UserRow struct {
 	Algo  string
 	// Salt is the client's salt, 16 to 64 raw bytes.
 	Salt []byte
-	// Hash is HMAC-SHA256 of the client's Argon2id output under the cluster pepper key: 32 bytes,
-	// peppered once by the node that proposed the change.
-	Hash []byte
-	// PepperKID names the pepper the hash was made with; always the state's PepperKID.
+	// MaskNonce is the 16 random bytes the proposing node drew for this credential, part of the
+	// input of both masks, so no two credentials share a mask whatever salts clients send.
+	MaskNonce []byte
+	// StoredKey and ServerKey are the credential's two SCRAM keys, each 32 bytes XORed with the
+	// cluster password key's mask over the mask nonce and the salt:
+	// the proposing node masked them once.
+	StoredKey []byte
+	ServerKey []byte
+	// PepperKID names the pepper the keys were masked with; always the state's PepperKID.
 	PepperKID   string
 	Memory      int64
 	Iterations  int64
 	Parallelism int32
 	Enabled     bool
-	// Epoch is the token revocation counter, LoginGeneration moves whenever a login must end; both
-	// stay in the uint32 range the server's tokens carry.
-	Epoch           int64
+	// LoginGeneration moves whenever a login must end; it stays in the uint32 range the server's
+	// records carry.
 	LoginGeneration int64
 	// CreatedMs and PasswordChangedMs are unix milliseconds the proposer stamped into the command;
 	// shown to people, never used to tell accounts apart.
@@ -131,12 +135,14 @@ func checkUserRow(row UserRow) error {
 			"holds the value %q for a credential algorithm, which this build does not accept", row.Algo)
 	case len(row.Salt) < authrules.MinSaltLen || len(row.Salt) > authrules.MaxSaltLen:
 		return stateRefusal("user %s has a salt of %d bytes: a salt is %d to %d bytes", echoClipped(row.Name), len(row.Salt), authrules.MinSaltLen, authrules.MaxSaltLen)
-	case len(row.Hash) != authrules.Argon2HashLen:
-		return stateRefusal("user %s has a hash of %d bytes: a stored hash is %d bytes", echoClipped(row.Name), len(row.Hash), authrules.Argon2HashLen)
+	case len(row.MaskNonce) != authrules.MaskNonceLen:
+		return stateRefusal("user %s has a mask nonce of %d bytes: a mask nonce is %d bytes", echoClipped(row.Name), len(row.MaskNonce), authrules.MaskNonceLen)
+	case len(row.StoredKey) != authrules.CredentialKeyLen || len(row.ServerKey) != authrules.CredentialKeyLen:
+		return stateRefusal("user %s has a stored key of %d bytes and a server key of %d: each is %d bytes", echoClipped(row.Name), len(row.StoredKey), len(row.ServerKey), authrules.CredentialKeyLen)
 	case !validPepperKID(row.PepperKID):
 		return stateRefusal("user %s has pepper_kid %q: it is %d lowercase hex characters", echoClipped(row.Name), row.PepperKID, PepperKIDLen)
-	case row.Epoch < 0 || row.Epoch > math.MaxUint32 || row.LoginGeneration < 0 || row.LoginGeneration > math.MaxUint32:
-		return stateRefusal("user %s has epoch %d and login_generation %d: both are 0 to %d", echoClipped(row.Name), row.Epoch, row.LoginGeneration, uint32(math.MaxUint32))
+	case row.LoginGeneration < 0 || row.LoginGeneration > math.MaxUint32:
+		return stateRefusal("user %s has login_generation %d: it is 0 to %d", echoClipped(row.Name), row.LoginGeneration, uint32(math.MaxUint32))
 	case row.CreatedSeq < 1 || row.ChangedSeq < row.CreatedSeq:
 		return stateRefusal("user %s has created_seq %d and changed_seq %d: a row is created by a commit (1 or more) and changed at or after it", echoClipped(row.Name), row.CreatedSeq, row.ChangedSeq)
 	}
@@ -225,13 +231,14 @@ func appendUsers(body []byte, users []UserRow, pepperKID string, dropSeq int64, 
 		row = bsoncore.AppendArrayElement(row, "roles", bsoncore.BuildDocument(nil, bytes.Join(roles, nil)))
 		row = bsoncore.AppendStringElement(row, "algo", u.Algo)
 		row = bsoncore.AppendBinaryElement(row, "salt", bsontype.BinaryGeneric, u.Salt)
-		row = bsoncore.AppendBinaryElement(row, "hash", bsontype.BinaryGeneric, u.Hash)
+		row = bsoncore.AppendBinaryElement(row, "mask_nonce", bsontype.BinaryGeneric, u.MaskNonce)
+		row = bsoncore.AppendBinaryElement(row, "stored_key", bsontype.BinaryGeneric, u.StoredKey)
+		row = bsoncore.AppendBinaryElement(row, "server_key", bsontype.BinaryGeneric, u.ServerKey)
 		row = bsoncore.AppendStringElement(row, "pepper_kid", u.PepperKID)
 		row = bsoncore.AppendInt64Element(row, "memory", u.Memory)
 		row = bsoncore.AppendInt64Element(row, "iterations", u.Iterations)
 		row = bsoncore.AppendInt32Element(row, "parallelism", u.Parallelism)
 		row = bsoncore.AppendBooleanElement(row, "enabled", u.Enabled)
-		row = bsoncore.AppendInt64Element(row, "epoch", u.Epoch)
 		row = bsoncore.AppendInt64Element(row, "login_generation", u.LoginGeneration)
 		row = bsoncore.AppendInt64Element(row, "created_ms", u.CreatedMs)
 		row = bsoncore.AppendInt64Element(row, "password_changed_ms", u.PasswordChangedMs)
@@ -345,7 +352,13 @@ func decodeUserRow(raw []byte) (UserRow, error) {
 	if row.Salt, err = f.binaryBetween("salt", authrules.MinSaltLen, authrules.MaxSaltLen); err != nil {
 		return row, err
 	}
-	if row.Hash, err = f.binary("hash", authrules.Argon2HashLen); err != nil {
+	if row.MaskNonce, err = f.binary("mask_nonce", authrules.MaskNonceLen); err != nil {
+		return row, err
+	}
+	if row.StoredKey, err = f.binary("stored_key", authrules.CredentialKeyLen); err != nil {
+		return row, err
+	}
+	if row.ServerKey, err = f.binary("server_key", authrules.CredentialKeyLen); err != nil {
 		return row, err
 	}
 	if row.PepperKID, err = f.str("pepper_kid"); err != nil {
@@ -367,7 +380,7 @@ func decodeUserRow(raw []byte) (UserRow, error) {
 		key string
 		dst *int64
 	}{
-		{"epoch", &row.Epoch}, {"login_generation", &row.LoginGeneration}, {"created_ms", &row.CreatedMs},
+		{"login_generation", &row.LoginGeneration}, {"created_ms", &row.CreatedMs},
 		{"password_changed_ms", &row.PasswordChangedMs}, {"created_seq", &row.CreatedSeq}, {"changed_seq", &row.ChangedSeq},
 	} {
 		if *field.dst, err = f.int64(field.key); err != nil {

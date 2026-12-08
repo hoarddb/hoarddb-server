@@ -123,7 +123,7 @@ var fieldTypesNow = time.Now
 
 // The hourly line's bounds: it names at most five buckets, and counts
 // distinct buckets up to a thousand, so an hour of mismatches across a
-// million warn buckets holds a thousand names, not a million (rule 11).
+// million warn buckets holds a thousand names, not a million.
 const (
 	warnLineNames       = 5
 	warnDistinctBuckets = 1000

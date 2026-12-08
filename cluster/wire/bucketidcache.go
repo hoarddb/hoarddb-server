@@ -6,7 +6,7 @@ import (
 )
 
 // bucketIDCacheSize is how many bucket ids a node remembers. One cache serves the whole
-// node, not each bucket (rule 11): 512 entries cost about 150 bytes of map and list each
+// node, not each bucket: 512 entries cost about 150 bytes of map and list each
 // plus the two names, so roughly 100 KiB with ordinary names and under 1.2 MiB if every
 // name is the 1021-byte maximum.
 const bucketIDCacheSize = 512

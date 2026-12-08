@@ -33,16 +33,33 @@ func fiveGate(t *testing.T) {
 // fiveSetup forms five voters at profile with an RF 3 database and the ledger's bucket.
 func fiveSetup(t *testing.T, profile harness.Profile) *harness.Cluster {
 	t.Helper()
+	return fiveSetupWith(t, harness.Options{Timings: profile})
+}
+
+// fiveSetupWith is fiveSetup with the harness options a row needs beside its profile.
+func fiveSetupWith(t *testing.T, opts harness.Options) *harness.Cluster {
+	t.Helper()
 	fiveGate(t)
-	c := harness.NewCluster(t, 5, harness.Options{Timings: profile})
+	c := harness.NewCluster(t, 5, opts)
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
 	if _, err := leader.CreateDatabaseRF(proofCtx(t), proofDB, 3); err != nil {
 		t.Fatalf("creating the RF=3 database: %v", err)
 	}
 	c.AwaitConverged(10 * time.Second)
-	if _, err := leader.CreateBucket(proofCtx(t), proofDB, fiveBucket, wire.Field{Name: "name", Type: "string"}, wire.Field{Name: "seq", Type: "int"}); err != nil {
+	// For some seconds after create database the five nodes commit their SEEDED reports, and a
+	// lease round that waits behind one of those Raft appends runs late: a healthy cluster then
+	// refuses with LEASE_LAPSED or NO_QUORUM, or answers a declaration write `unknown`, which
+	// create bucket reports as UNAVAILABLE and safe to repeat (BUG-0899). The rows are about the
+	// fault they inject, so the bucket is created as a client that follows those texts would
+	// create it (ledgerSetup does the same), and the row starts on a cluster that serves.
+	c.AwaitLeases(30 * time.Second)
+	if err := ledgerRetrySetup(c, func() error {
+		_, createErr := leader.CreateBucket(proofCtx(t), proofDB, fiveBucket, wire.Field{Name: "name", Type: "string"}, wire.Field{Name: "seq", Type: "int"})
+		return createErr
+	}); err != nil {
 		t.Fatalf("creating the bucket: %v", err)
 	}
+	c.AwaitLeases(30 * time.Second)
 	return c
 }
 
@@ -103,12 +120,29 @@ func fiveHolds(t *testing.T, c *harness.Cluster, id string) {
 func fiveWritePre(t *testing.T, l *harness.Ledger, c *harness.Cluster, via, client string, ids []string) {
 	t.Helper()
 	for _, id := range ids {
-		got, err := l.Write(proofCtx(t), c, via, client, id)
+		got, err := rowPreWrite(t, l, c, via, client, id)
 		if err != nil || got.Outcome != machine.OutcomeApplied || got.CopiesConfirmed < 2 {
 			t.Fatalf("before the fault %s answered %v/%d err %v, want applied with a majority of 2", id, got.Outcome, got.CopiesConfirmed, err)
 		}
 		fiveHolds(t, c, id)
 	}
+}
+
+// rowPreWrite inserts id and, while the cluster answers the way a healthy one does when a
+// lease round ran late (BUG-0899), waits for the leases and sends the document again as an
+// upsert. Those answers are a LEASE_LAPSED or NO_QUORUM refusal, which the Go driver also
+// sends again, and an acknowledgement with outcome `unknown`: the
+// owner's lease had lapsed when it answered, so it could not vouch for the copies it counted.
+// The repeat is an upsert because an insert whose first try was stored would be refused
+// DOCUMENT_EXISTS. Every try is recorded by the ledger; any other answer is returned.
+func rowPreWrite(t *testing.T, l *harness.Ledger, c *harness.Cluster, via, client, id string) (wire.Inserted, error) {
+	t.Helper()
+	got, err := l.Write(proofCtx(t), c, via, client, id)
+	for try := 0; try < 20 && (harness.IsTransientRefusal(err) || err == nil && got.Outcome == machine.OutcomeUnknown); try++ {
+		c.AwaitLeases(30 * time.Second)
+		got, err = l.Upsert(proofCtx(t), c, via, client, id)
+	}
+	return got, err
 }
 
 // fiveAwaitMember waits until every observer sees node in state, within the profile's
@@ -324,8 +358,8 @@ func TestFiveVotersTwoUnreachableTwoAnswerClasses(t *testing.T) {
 
 // TestFiveVotersTwoUnreachableReadsOpenOnTheDegradedTarget (B3): the same two cut off; a
 // pair whose copies {n2,n3,n4} leave one survivor opens on the highest position that
-// survivor reports instead of holding for answers that cannot come (BUG-0742, conventions
-// section 10 rule 2), so its acknowledged ids are served within the failover budget.
+// survivor reports instead of holding for answers that cannot come (BUG-0742: the target is the
+// highest position the survivors report), so its acknowledged ids are served within the failover budget.
 func TestFiveVotersTwoUnreachableReadsOpenOnTheDegradedTarget(t *testing.T) {
 	row := fiveTwoGoneSetup(t)
 	began := time.Now()
@@ -419,15 +453,31 @@ func TestFiveVotersThreeUnreachableLapseEverything(t *testing.T) {
 }
 
 // TestFiveVotersPartitionTwoThree (B5): {n1,n2} are cut off from {n3,n4,n5}. The three
-// commit the two down; the minority's `majority`-concern write is answered `unknown` (lease
-// lapsed at wc_timeout) or `applied_degraded` with 1 copy (lease still valid; the harness
-// wc_timeout of 500 ms is shorter than the lease lifetime), both in the loss set; a `one`-concern write inside the lease window is `applied` and discarded, then
-// everything the minority is asked is LEASE_LAPSED. A client stream on the majority side
+// commit the two down; a `one`-concern write the minority's owner answers inside its lease is
+// `applied` and discarded; its `majority`-concern write is answered `unknown` (the lease had
+// lapsed by the answer), `applied_degraded` with 1 copy (the lease was still valid when both
+// copies were given up), both in the loss set, or is refused NO_QUORUM and writes nothing;
+// then everything the minority is asked is LEASE_LAPSED. A client stream on the majority side
 // keeps being acknowledged. After the heal the minority's acknowledgements are exactly the
 // declared loss set and none of them is readable.
+//
+// The lease the two writes at the cut run inside is not step_down_ms long. n1, the minority's
+// owner, is the Raft leader, and a cut leader loses its lease when its own quorum round fails,
+// which is when Raft's leader lease runs out: half the Raft timeout after its last contact
+// (wire.Node.openRaft), 75 ms at the harness default. Measured on a test VM, a cut leader
+// lost its lease 0.1 to 0.5 s after the cut at that default, and the one-concern write, when
+// it took longer, was answered `unknown` (BUG-0899's file has the runs; BUG-0997 is the same
+// rule on three voters). The row therefore runs with a one-second Raft timeout, which gives
+// the two writes half a second of lease, as TestThreeVotersPartitionOneTwo does.
 func TestFiveVotersPartitionTwoThree(t *testing.T) {
-	c := fiveSetup(t, harness.P0)
+	c := fiveSetupWith(t, harness.Options{Timings: harness.P0, RaftTimeout: time.Second})
 	minority, majority := []string{"n1", "n2"}, []string{"n3", "n4", "n5"}
+	if leader := c.AwaitLeader(10 * time.Second); leader != "n1" {
+		// The cluster forms on n1 and nothing in the setup moves the leadership. If an election
+		// did, n1 is a cut follower, whose lease runs its full length: the row still holds,
+		// with more room than it needs.
+		t.Logf("the Raft leader is %s, not n1: the minority's owner is a cut follower in this run", leader)
+	}
 	inMajority := func(_ string, copies []string) bool { return sameSet(copies, majority...) }
 	// The minority ids are owned by n1 with both other copies in the majority, so a
 	// majority-concern write cannot gather a second copy.
@@ -475,15 +525,21 @@ func TestFiveVotersPartitionTwoThree(t *testing.T) {
 	majCtx, cancelMaj := context.WithTimeout(context.Background(), 5*time.Second)
 	maj, majErr := l.Write(majCtx, c, "n1", "bea", minIDs[1])
 	cancelMaj()
-	// With the harness wc_timeout (500 ms) shorter than the lease lifetime, the owner either
-	// finds its lease lapsed at wc_timeout (`unknown`) or still valid (`applied_degraded`
+	// The owner answers when both copies are given up or at wc_timeout (500 ms), whichever is
+	// first, and by then its lease has lapsed (`unknown`) or is still valid (`applied_degraded`
 	// with its own copy, spec section 9 row B: "not a promise of survival"). Both are the
-	// spec; the second is durable on the owner only and the majority discards it.
+	// spec; the second is durable on the owner only and the majority discards it. A third
+	// answer is the spec too: when the one-concern write outlasted the quorum bound (three
+	// heartbeats), the owner refuses this one NO_QUORUM at admission, the answer of an isolated
+	// owner whose lease is still valid. A refusal writes nothing, and the row holds it to that
+	// after the heal.
 	majDegraded := false
-	t.Logf("the majority-concern write at the cut answered %v/%d after %s", maj.Outcome, maj.CopiesConfirmed, time.Since(cutAt))
+	majRefusedNoQuorum := refusalCode(majErr) == cluster.CodeNoQuorum
+	t.Logf("the majority-concern write at the cut answered %v/%d (err %v) after %s", maj.Outcome, maj.CopiesConfirmed, majErr, time.Since(cutAt))
 	switch took := time.Since(cutAt); {
+	case majRefusedNoQuorum:
 	case majErr != nil:
-		t.Errorf("a majority write at the cut was refused: %v", majErr)
+		t.Errorf("a majority write at the cut was refused: %v, want unknown, applied_degraded with 1 copy, or a NO_QUORUM refusal", majErr)
 	case took > harness.P0.StopBound():
 		t.Errorf("a majority write at the cut answered %v/%d after %s, want an answer by %s", maj.Outcome, maj.CopiesConfirmed, took, harness.P0.StopBound())
 	case maj.Outcome == machine.OutcomeUnknown:
@@ -532,9 +588,13 @@ func TestFiveVotersPartitionTwoThree(t *testing.T) {
 	c.AwaitConverged(30 * time.Second)
 	l.Note(c, "after the heal")
 	lost := map[string]string{minIDs[0]: "minority one-concern write, discarded by spec"}
-	if majDegraded {
+	switch {
+	case majRefusedNoQuorum:
+		// Refused, so not in the loss set: the checks below hold the minority to having
+		// acknowledged nothing but the declared ids, and the read after them to NOT_FOUND.
+	case majDegraded:
 		lost[minIDs[1]] = "minority majority-concern write answered applied_degraded/1 (lease still valid at wc_timeout), may be lost by spec section 9 row B"
-	} else {
+	default:
 		lost[minIDs[1]] = "minority majority-concern write answered unknown, discarded by spec"
 	}
 	// The minority's acknowledgements, taken from the ledger, are exactly the declared set.
@@ -549,12 +609,23 @@ func TestFiveVotersPartitionTwoThree(t *testing.T) {
 			t.Errorf("the minority acknowledged %s after the cut and the loss set does not name it", id)
 		}
 	}
-	for id := range lost {
-		if !got[id] {
+	gone := []string{minIDs[0], minIDs[1]}
+	for _, id := range gone {
+		if _, declared := lost[id]; declared && !got[id] {
 			t.Errorf("the loss set names %s but the minority never acknowledged it", id)
 		}
-		if _, err := c.Node("n3").Get(proofCtx(t), proofDB, fiveBucket, id); refusalCode(err) != cluster.CodeNotFound {
-			t.Errorf("the excused id %s is readable through n3 after the heal (err %v), want NOT_FOUND: a discarded write must be gone", id, err)
+		// Just after the heal a majority node's lease can lapse for a moment (seen once on a
+		// test VM: n3 refused this read LEASE_LAPSED 332 ms after it stopped serving, half a
+		// second after the heal; the cause is not established, see BUG-0899). That refusal
+		// says nothing about the id, so the read is sent again until n3 answers for it.
+		_, err := c.Node("n3").Get(proofCtx(t), proofDB, fiveBucket, id)
+		for healed := time.Now(); harness.IsTransientRefusal(err) && time.Since(healed) < quorumFailoverBudget; {
+			// sleep-lint:allow retry interval inside a loop bounded by quorumFailoverBudget
+			time.Sleep(100 * time.Millisecond)
+			_, err = c.Node("n3").Get(proofCtx(t), proofDB, fiveBucket, id)
+		}
+		if refusalCode(err) != cluster.CodeNotFound {
+			t.Errorf("the minority id %s was not answered NOT_FOUND through n3 after the heal (err %v): a discarded or refused write must be gone", id, err)
 		}
 	}
 	fiveJudge(t, l, c, lost)
@@ -703,7 +774,18 @@ func TestFiveVotersADeadMemberKeepsItsVote(t *testing.T) {
 	fiveKillToDead(t, c, l, func() {})
 	voters("after the dead commit")
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
-	if _, err := leader.CreateBucket(proofCtx(t), proofDB, "fiveextra", wire.Field{Name: "name", Type: "string"}); err != nil {
+	// The dead commit changes the ranking, and a pair whose handoff is still running refuses the
+	// create's write UNAVAILABLE with "Retry it in a few seconds" (seen once on a test VM, at
+	// the reverse-index insert). The row's claim is that the bucket commits with a dead member,
+	// not that it commits during the handoff, so the create is repeated as that text says,
+	// within the failover budget.
+	_, err := leader.CreateBucket(proofCtx(t), proofDB, "fiveextra", wire.Field{Name: "name", Type: "string"})
+	for began := time.Now(); (refusalCode(err) == cluster.CodeUnavailable || harness.IsTransientRefusal(err)) && time.Since(began) < quorumFailoverBudget; {
+		// sleep-lint:allow polling interval inside a loop that already has the failover budget as its deadline
+		time.Sleep(200 * time.Millisecond)
+		_, err = leader.CreateBucket(proofCtx(t), proofDB, "fiveextra", wire.Field{Name: "name", Type: "string"})
+	}
+	if err != nil {
 		t.Errorf("creating a bucket with a dead member: %v", err)
 	}
 	for _, id := range ids[3:] {

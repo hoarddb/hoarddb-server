@@ -601,6 +601,46 @@ func TestAPeerThatKeepsFailingLogsEachLongerHoldOnce(t *testing.T) {
 	}
 }
 
+// TestAFailingPeerLogsStillSuspectOnlyWhenTheHoldGrows: a peer that keeps failing gets one "still
+// suspect" line each time its hold grows, and none once the hold is at suspectMax, however many
+// strikes rise after that.
+// [BREAK: a strike logs "still suspect" whether or not the hold grew].
+func TestAFailingPeerLogsStillSuspectOnlyWhenTheHoldGrows(t *testing.T) {
+	logs := captureLogs(t)
+	rig := newHealthRig(t, "copy")
+	mark := func() {
+		rig.rep.mu.Lock()
+		defer rig.rep.mu.Unlock()
+		rig.rep.markSuspectLocked("copy", rig.rep.cfg.Now(), "a concern wait ran the whole wc_timeout")
+	}
+	mark()
+	for range 20 { // a failure every second: strikes every 2 s, holds of 4 s, 8 s, 16 s, then the 30 s cap
+		rig.advance(time.Second)
+		mark()
+	}
+	var still, first []string
+	for _, line := range logs.lines() {
+		switch {
+		case strings.Contains(line, "still suspect"):
+			still = append(still, line)
+		case strings.Contains(line, "is suspect:"):
+			first = append(first, line)
+		}
+	}
+	if len(first) != 1 {
+		t.Fatalf("the first-mark line was logged %d times, want once: %q", len(first), first)
+	}
+	want := []string{"hold=4s", "hold=8s", "hold=16s", "hold=30s"}
+	if len(still) != len(want) {
+		t.Fatalf("got %d still-suspect lines %q, want one per growth of the hold: %q", len(still), still, want)
+	}
+	for i, part := range want {
+		if !strings.Contains(still[i], part) {
+			t.Fatalf("still-suspect line %d is %q, want %s", i, still[i], part)
+		}
+	}
+}
+
 // onStateRig is a supervisor over a node that has only a replicator: enough for onState, which
 // reads the committed state and tells the replicator what it means.
 func onStateRig(t *testing.T, rig *healthRig) *supervisor {

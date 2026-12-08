@@ -178,6 +178,9 @@ func ringCheckEncID(encID []byte) error {
 	if width != len(encID) {
 		return ringRefusal("document id encoding is %d bytes but its component is %d", len(encID), width)
 	}
+	if !storage.ClientIDTextValid(encID) {
+		return ringRefusal("the document id is a string that is not valid UTF-8. Nothing was read. Send the id as UTF-8 text, for example the id's bytes written in hex or base64")
+	}
 	return nil
 }
 
@@ -198,7 +201,7 @@ func ringCheckVerbArgOf(verb byte, arg []byte, target manyEdgeTarget) error {
 		return ringRefusal("store verb %d needs a BSON arg and this one is empty. Send the document of conventions section 9.1", verb)
 	}
 	if manyVerb(verb) {
-		// A list of up to 1,000 elements: walked in place, never round-tripped (GAP-47 §5.1).
+		// A list of up to 1,000 elements: walked in place, never round-tripped.
 		return ringCheckManyArg(verb, arg, target)
 	}
 	if len(arg) > maxVerbArgBytes {

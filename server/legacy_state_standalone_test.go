@@ -87,9 +87,6 @@ func TestAStandaloneStartImportsAndDeletesTheLegacyStateFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a standalone start over a readable legacy state file: %v", err)
 	}
-	if first.core.cluster != nil {
-		t.Fatalf("the config is not standalone: the start built a cluster")
-	}
 	if _, err := os.Stat(statePath); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the standalone start left the legacy state file in place: %v", err)
 	}

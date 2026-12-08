@@ -80,13 +80,33 @@ func ringClusterService(t *testing.T, listen string, logs io.Writer, edit func(*
 		if edit != nil {
 			edit(cfg)
 		}
-		if len(cfg.HashRing.SeedNodes) > 0 {
-			// Seeds switch the legacy cluster on, which wants the token cmd/server writes first.
-			if _, _, err := (CredentialKeys{}).InitClusterToken(cfg.Storage.DataDir); err != nil {
-				t.Fatalf("writing the cluster token: %v", err)
-			}
-		}
 	}, logger)
+}
+
+// ringMemberWithRoot starts a one-voter cluster-mode node on dir and listen, and returns it with a
+// connection logged in as the bootstrap root. first seeds that root; a restart on the same dir and
+// listen passes false and finds the root in the replicated state. The caller stops it.
+func ringMemberWithRoot(t *testing.T, dir, listen string, first bool) (*Service, *tcpServerClient) {
+	t.Helper()
+	qs := newCapacityService(t, func(cfg *config.Config) {
+		cfg.Storage.DataDir = dir
+		cfg.Server.NodeID = "node-a"
+		cfg.Server.Listen = listen
+		cfg.TCP.Listen = "127.0.0.1:0"
+		cfg.Cluster.Enabled = true
+	}, discardLogger())
+	if first {
+		if err := qs.BootstrapUsersFrom("root", rootTestPassword, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
+			t.Fatalf("BootstrapUsersFrom: %v", err)
+		}
+	}
+	if err := qs.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	awaitClusterRoot(t, qs, "root")
+	client := dialTCPServer(t, qs.tcpListener.Addr().String())
+	client.loginAs("root", rootTestPassword)
+	return qs, client
 }
 
 func ringClusterStart(t *testing.T, qs *Service) {

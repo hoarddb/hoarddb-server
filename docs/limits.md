@@ -131,10 +131,10 @@ a node chose, and why.
 | Connections kept for other nodes | 64 | | `HOARDDB_MAX_PEER_CONNS` |
 | Idle time before a connection is closed, counted from its last answer with nothing in flight | 300 seconds | | `HOARDDB_TCP_IDLE_TIMEOUT` |
 | Time to read one frame | 30 seconds | | `HOARDDB_TCP_FRAME_TIMEOUT` |
-| Requests a client may have in flight on one connection | 4 | 1 to 64 | `HOARDDB_TCP_PIPELINE_FRAMES` |
+| Requests a client may have in flight on one connection | 16 | 1 to 64 | `HOARDDB_TCP_PIPELINE_FRAMES` |
 | Bytes of those requests | 1 MiB | 1 MiB to 16 MiB (a smaller value is raised to 1 MiB, with a warning) | `HOARDDB_TCP_PIPELINE_BYTES` |
 | Queries running at once | twice the CPU count | 4 to 256 | `HOARDDB_QUERY_CONCURRENCY` |
-| Failed logins in a row before an address is refused; also how many logins from one address are checked at once | 20 | `0` turns the limit off | `HOARDDB_TCP_AUTH_MAX_FAILS` |
+| Failed logins before an address is refused (a successful login does not reset the count; an IPv6 address counts with its /64); also how many logins from one address are checked at once | 20 | `0` turns the limit off | `HOARDDB_TCP_AUTH_MAX_FAILS` |
 | Logins from one address waiting for those being checked | four times `HOARDDB_TCP_AUTH_MAX_FAILS` (80), each for up to 5 seconds | fixed | follows `HOARDDB_TCP_AUTH_MAX_FAILS` |
 | Shortest user password, checked by the CLI on `create user` and `alter user ... password` | 12 characters | 1 to 1024 | `HOARDDB_PASSWORD_MIN_LENGTH` |
 

@@ -142,12 +142,7 @@ func TestErrorFrameCodeClassifiesKnownSentinels(t *testing.T) {
 		err  error
 		want transport.ErrorCode
 	}{
-		{ErrMemberMismatch, transport.ErrConflict},
-		// An owner's disagreement clears by itself: a retry (BUG-0704).
-		{ErrOwnerMembershipMismatch, transport.ErrUnavailable},
-		{ErrWriteConcernTimeout, transport.ErrTimeout},
-		{ErrJoinSyncIncomplete, transport.ErrUnavailable},
-		// User administration (BUG-0622, owner ruling 2026-10-19).
+		// User administration (BUG-0622).
 		{ErrUserExists, transport.ErrAlreadyExists},
 		{ErrUserNotFound, transport.ErrNotFound},
 		{ErrUserVersion, transport.ErrConflict},
@@ -158,8 +153,6 @@ func TestErrorFrameCodeClassifiesKnownSentinels(t *testing.T) {
 		{ErrSaltReused, transport.ErrInvalidArgument},
 		{ErrTooManyUsers, transport.ErrInvalidArgument},
 		{ErrLastAdmin, transport.ErrInvalidArgument},
-		{ErrNotMaster, transport.ErrUnavailable},
-		{ErrNoQuorum, transport.ErrUnavailable},
 	}
 	for _, c := range cases {
 		if got := codeFor(c.err); got != c.want {
@@ -171,18 +164,6 @@ func TestErrorFrameCodeClassifiesKnownSentinels(t *testing.T) {
 		if got := codeFor(wrapped); got != c.want {
 			t.Errorf("codeFor(wrapped %v) = %s, want %s", c.err, got, c.want)
 		}
-	}
-}
-
-// TestCodeForDiskFullRefusal is BUG-0552: a node at or above its disk
-// high-water mark refuses an operator's migrate to protect itself, not because
-// it is faulty, so the refusal must not fall through to INTERNAL. It is the
-// same "cannot answer here, now" as the other UNAVAILABLE refusals, and
-// codeFor must see the sentinel through the handler's wrap.
-func TestCodeForDiskFullRefusal(t *testing.T) {
-	err := fmt.Errorf("x: %w", ErrMemberDiskFull)
-	if got := codeFor(err); got != transport.ErrUnavailable {
-		t.Errorf("codeFor(%v) = %s, want %s: a deliberate disk refusal must not reach a driver as INTERNAL", err, got, transport.ErrUnavailable)
 	}
 }
 

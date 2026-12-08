@@ -121,7 +121,7 @@ func TestApplyUpdateOperatorsFillsPushAddToSetMulMinMaxRename(t *testing.T) {
 }
 
 // TestApplyUpdateOperatorsExplainsABadOperand: each new arm names the operator
-// and shows the form that works, as the $set and $inc arms do (rule 3).
+// and shows the form that works, as the $set and $inc arms do.
 func TestApplyUpdateOperatorsExplainsABadOperand(t *testing.T) {
 	tests := []struct {
 		statement string

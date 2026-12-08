@@ -517,12 +517,12 @@ func TestAMalformedRangeOverlapsNothing(t *testing.T) {
 	}
 }
 
-// TestBuildStateRangeIsTheLevelAlone: v1.2 broke from v1.1 by dump and restore and opens no
-// directory of level 1 to 5, so the range it declares starts at the level it shipped at.
+// TestBuildStateRangeIsTheLevelAlone: there is no v1.2 to v1.3 path, so v1.3 opens no
+// directory of level 1 to 6, so the range it declares starts at the level it shipped at.
 func TestBuildStateRangeIsTheLevelAlone(t *testing.T) {
 	got := BuildStateRange()
-	want := StateRange{Min: 6, Max: StateLevel, Writes: StateLevel}
+	want := StateRange{Min: 7, Max: StateLevel, Writes: StateLevel}
 	if got != want {
-		t.Fatalf("BuildStateRange() = %+v, want %+v: Min is the first rolling level, 6", got, want)
+		t.Fatalf("BuildStateRange() = %+v, want %+v: Min is the first rolling level, 7", got, want)
 	}
 }

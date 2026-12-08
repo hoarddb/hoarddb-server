@@ -31,7 +31,7 @@ func ResolvePath(flagValue string) string {
 }
 
 // readConfigFile reads the file and words a failure with the path and the way
-// out (AGENTS.md rule 3).
+// out.
 func readConfigFile(path string) ([]byte, error) {
 	content, err := os.ReadFile(path)
 	if err == nil {
@@ -78,6 +78,18 @@ func describeTypeErrors(path string, typeErr *yaml.TypeError) error {
 		section := sections[typeName]
 		if section.name == "cluster" {
 			if removed := removedClusterFileKey(path, line, key); removed != "" {
+				problems = append(problems, removed)
+				continue
+			}
+		}
+		if section.name == "auth" {
+			if removed := removedAuthFileKey(path, line, key); removed != "" {
+				problems = append(problems, removed)
+				continue
+			}
+		}
+		if section.name == "hash_ring" {
+			if removed := removedSeedFileKey(path, line, key); removed != "" {
 				problems = append(problems, removed)
 				continue
 			}

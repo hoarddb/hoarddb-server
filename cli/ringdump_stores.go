@@ -1,14 +1,13 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 	"github.com/hoarddb/hoarddb-server/config"
-	"github.com/hoarddb/hoarddb-server/ringclient"
 )
 
 // The store type words this step treats differently from the rest: a blobStore payload is
@@ -24,7 +23,7 @@ const (
 
 const (
 	// dumpStorePageSize is how many elements one StoreList page asks for: the ceiling
-	// ringclient.Bucket.StoreList accepts, so a field costs as few round trips as the
+	// ring.Bucket.StoreList accepts, so a field costs as few round trips as the
 	// server allows (section 3.2 item 5).
 	dumpStorePageSize = 1000
 	// dumpChunkElements is the most elements one elems record carries (section 3.1).
@@ -41,7 +40,7 @@ const (
 // starts, right after the bucket record is written, so a bucket with no entity is named too.
 // A blobStore field says nothing: no blob payload can exist on the ring (spec 4.5, T8 in
 // cluster/wire), so nothing of it is left out.
-func (r *ringDumpRun) noteBucketStores(database, bucket string, declaration ringclient.BucketInfo) {
+func (r *ringDumpRun) noteBucketStores(database, bucket string, declaration ring.BucketInfo) {
 	for _, field := range declaration.Fields {
 		if field.Type == dumpFifoStoreWord || field.Type == dumpLifoStoreWord {
 			r.heldQueueField = true
@@ -78,8 +77,8 @@ func (r *ringDumpRun) dumpStoreFields(entity dumpEntityRecord) error {
 // dumpStoreField reads one store field's chain once and writes it as elems records. A page
 // can fill several chunks and a chunk can span pages, so the partly filled chunk is
 // carried across pages and written when it is full or the chain ends: the run holds one
-// chunk and the page it came from, never a whole store (AGENTS.md rule 11).
-func (r *ringDumpRun) dumpStoreField(entity dumpEntityRecord, field ringclient.FieldInfo) error {
+// chunk and the page it came from, never a whole store.
+func (r *ringDumpRun) dumpStoreField(entity dumpEntityRecord, field ring.FieldInfo) error {
 	chunk := &dumpElemsChunk{}
 	seq := int32(0)
 	flush := func() error {
@@ -96,7 +95,7 @@ func (r *ringDumpRun) dumpStoreField(entity dumpEntityRecord, field ringclient.F
 	pageWhat := fmt.Sprintf("field %q of %s.%s id %q", field.Name, entity.database, entity.bucket, terminalSafeText(entity.id))
 	var cursor []byte
 	for {
-		var page ringclient.ElementPage
+		var page ring.ElementPage
 		// The closure captures the request, so a retried page is asked for with the same
 		// cursor (section 3.5).
 		call := func() error {
@@ -153,14 +152,14 @@ func (r *ringDumpRun) dumpStoreField(entity dumpEntityRecord, field ringclient.F
 // which is how a delete that lands between a List page and the read of its stores shows. A
 // dump is online, so that is an expected race and not a failure of the run.
 func documentIsGone(err error) bool {
-	var refusal *ringclient.Error
-	return errors.As(err, &refusal) && refusal.Code == cluster.CodeNotFound
+	code, isRefusal := ringRefusalCodeOf(err)
+	return isRefusal && code == ringwire.CodeNotFound
 }
 
 // checkStorePage refuses a page whose keys or priorities do not line up with its elements.
 // Restore puts by key, so a page without one key per element cannot be written to the
 // file, and reading past the reply's own keys below would be wrong.
-func checkStorePage(kind string, page ringclient.ElementPage) error {
+func checkStorePage(kind string, page ring.ElementPage) error {
 	switch kind {
 	case dumpHashStoreWord, dumpBTreeStoreWord:
 		if len(page.Keys) != len(page.Elements) {
@@ -179,7 +178,7 @@ func checkStorePage(kind string, page ringclient.ElementPage) error {
 // writeElemsChunk writes one elems record and counts its elements. The keys and priorities
 // members are present only for the kinds that have them, so the record's member set is the
 // one section 3.1's row lists for that store type.
-func (r *ringDumpRun) writeElemsChunk(entity dumpEntityRecord, field ringclient.FieldInfo, seq int32, chunk *dumpElemsChunk) error {
+func (r *ringDumpRun) writeElemsChunk(entity dumpEntityRecord, field ring.FieldInfo, seq int32, chunk *dumpElemsChunk) error {
 	record := &dumpElems{
 		T:     dumpKindElems,
 		DB:    entity.database,

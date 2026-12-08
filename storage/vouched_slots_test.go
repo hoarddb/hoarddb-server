@@ -259,8 +259,7 @@ func TestTheBytesOfOneMarkerSlotAreFrozen(t *testing.T) {
 // TestAMarkerWithBothSlotsTornIsRefusedNamingTheFile: [GUARD a marker file in which neither slot is
 // whole is refused, naming the file and the damage, with nothing changed and no advice (the ring node
 // adds it); red while the marker is one record]. One advance at a time writes one slot, so no crash
-// of this build leaves both torn: the state is damage, never a fallback (owner ruling, review R-2
-// item 3).
+// of this build leaves both torn: the state is damage, never a fallback.
 func TestAMarkerWithBothSlotsTornIsRefusedNamingTheFile(t *testing.T) {
 	dir := vouchedStoreWithData(t)
 	path := filepath.Join(dir, vouchedFileName)

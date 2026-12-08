@@ -53,9 +53,9 @@ under "Not available yet" the ones that parse and are refused.
   While a joining node holds pairs, `create database` at one copy (the default) is refused; wait
   for the join to finish (`status seeding` on the joining node follows it), or create the database
   at two copies or more.
-- **A scalar field's declared type is not checked on write.** A field declared `int`
-  holds a string if you write one. The server refuses a field name the bucket does
-  not declare, and nothing else about the value ([Data types](data-types.md)).
+- **A declared type is checked as a kind, not as a shape.** An `array` field takes any array and an
+  `object` field any document: the type of what is inside is not declared, and a field cannot be marked
+  `required` ([Data types](data-types.md#the-type-is-checked-on-write)).
 - **A store's type never changes.** `alter bucket` adds and drops fields. To change
   a store's type, add a new field, copy, and drop the old one.
 - **`pop` is at-most-once: an element whose answer does not reach you is gone.**
@@ -112,16 +112,19 @@ under "Not available yet" the ones that parse and are refused.
   when the membership changes while it runs ([Dump a cluster](backup-restore.md#dump-a-cluster)).
   The 1.1.0 CLI read only the member it connected to and wrote a partial file with exit `0`:
   upgrade the CLI before you trust a dump of a cluster of more than one node.
-- **`list`, `count` and `show buckets` typed in a session on a cluster answer for the member
-  you are connected to.** Each lists or counts only what that member owns, so on a cluster
-  of more than one node they show part of a bucket or of a database. `get` by id reads any
-  document from any member, and `hoarddb dump` reads every member.
+- **`list` and `count` typed in a session on a cluster answer for the member you are
+  connected to.** Each lists or counts only what that member owns, so on a cluster of more
+  than one node they show part of a bucket. `get` by id reads any document from any member,
+  and `hoarddb dump` reads every member. `show buckets` is not affected: it lists every
+  bucket of the database through any member, and refuses, naming the member, when one that
+  holds part of the list cannot answer.
 - **Data in a node's earlier single-node store is not dumped.** A ring node now refuses the
   earlier driver interface's data opcodes (the public Node and Python drivers, the Go driver's
   root package) with a message that names the ring client, so nothing new reaches that store;
-  data an earlier version wrote there is in a store the ring does not read. `hoarddb dump` refuses when a node holds such data,
-  naming each one, unless you pass `--leave-legacy-store-data`; dump and restore do not carry
-  it, and no command in this release copies it into the ring.
+  data an earlier version wrote there is in a store the ring does not read. Since 1.3 `hoarddb
+  dump` does not ask about it and does not carry it: the flag `--leave-legacy-store-data` is
+  gone, and no command in this release copies that data into the ring. Keep the data directory
+  of a node that may hold such data until you have moved it yourself.
 
 ### Cluster
 
@@ -135,14 +138,15 @@ under "Not available yet" the ones that parse and are refused.
   the cluster elects.
 - **Only a cluster of 3 or more nodes with databases at replication factor 2 or
   more can take a node while it holds data, and a join has no cancel.** A database
-  keeps one copy unless it was created with more, and `alter database` is not
-  available, so a 1- or 2-node cluster with data cannot take a node (`join`
+  keeps one copy unless it was created with more or raised afterwards with
+  `alter database app { replication_factor: n }` (a raise only; a lower factor is
+  refused), so a 1- or 2-node cluster with data cannot take a node (`join`
   refuses and names the database). The node copies its pairs and is then activated; a
   node you abandon stays `joining`, and `leave` and `remove-node` are not
   available (see [Add a node](cluster-add-a-node.md)).
 - **Databases with more than one copy are not yet a promise end to end.** `create database app { replication_factor: 2 }` is refused on a
   cluster that cannot hold it, and a cluster that can is not yet a promise that
-  every copy is written and readable. `alter database`, `show replication`,
+  every copy is written and readable. `show replication`,
   `show placement`, `leave` and `remove-node` parse and are refused.
   `replace-node` brings back a member that lost its data, at its own address
   only; a bucket whose declaration was on that member is not recovered, see
@@ -165,15 +169,16 @@ under "Not available yet" the ones that parse and are refused.
 ## User management and authorization
 
 - **In a cluster (`cluster.enabled` on), users are the cluster's, with these
-  limits in this build.** A user change needs a majority of the voters; a login
-  is checked against the member's own copy, so a member cut off from the others
-  keeps accepting an account dropped, disabled or re-passworded on the other side
-  until it rejoins. There is no
+  limits in this build.** A user change needs a majority of the voters, and so
+  does a login (the member catches up with the leader on users before it answers),
+  so a member cut off from the majority refuses logins rather than accept an account
+  dropped, disabled or re-passworded on the other side. There is no
   offline password reset in a cluster: `-reset-password` refuses on a cluster
-  member, so keep two administrators. User names, roles (with the database names in them) and password hashes
-  are kept in the cluster's metadata (`ring/raft`), which is not encrypted, at
-  every `encryption.mode`; the hashes cannot be checked without the cluster's
-  password key (`auth.cluster.pepper`), but the names and roles are readable.
+  member, so keep two administrators. User names, roles (with the database names in them) and each user's masked password
+  record are kept in the cluster's metadata (`ring/raft`), which is not encrypted, at
+  every `encryption.mode`; the masked records cannot be used to log in or unmasked
+  without the cluster's password key (`auth.cluster.pepper`), but the names and roles
+  are readable.
 - **Role changes apply at the next AUTH.** Authorization is decided per
   connection from the identity established at AUTH. A `grant`, `revoke`, or
   `alter user ... roles` does not change what an already authenticated
@@ -185,26 +190,26 @@ under "Not available yet" the ones that parse and are refused.
   change close every session that user has open on a member when that member
   applies the change, normally a moment after it is answered. `grant` and
   `revoke` do not close sessions.
-- **A member cut off from the cluster keeps serving logins from the users it
-  last applied, with no time bound.** It cannot learn of a drop, a disable or a
-  new password made on the other side until it rejoins: until then it accepts
-  that account's password and its unexpired tokens, and its open sessions of that account
-  go on. It changes no user while cut off (a change needs the cluster). This is
-  the deliberate trade-off: an administrator can always log in to a member of a
-  broken cluster to look at it. `auth_config_max_staleness_seconds` has no effect
-  on a cluster member.
-- **Revocation is per user, not per token.** Changing a password, disabling a
-  user, or a role change bumps that user's `epoch` and refuses all their
-  outstanding tokens at their next refresh. There is no way to revoke one
-  individual token without affecting the rest.
-- **Every node that holds users holds every password hash.** A node without a
+- **A member cut off from the majority refuses every login.** A login at a
+  member first catches up with the cluster's leader on users, so it needs the
+  majority: a member that cannot reach one cannot know of a drop, a disable or a
+  new password made on the other side, and refuses to guess. Its open sessions of
+  that account go on until it rejoins and applies the change. This is the
+  deliberate trade-off against accepting a password the cluster has revoked: log
+  in on a member that can reach the majority to look at a broken cluster.
+  There is no setting that relaxes it.
+- **Revocation is per user, not per connection.** Changing a password, disabling
+  or dropping a user ends all that user's sessions, and a role change reaches a
+  session at its next login. There is no way to end one connection's login without
+  affecting the rest.
+- **Every node that holds users holds every stored password record.** A node without a
   cluster keeps them in `users.json`. A cluster member has no `users.json`: every
   member, witnesses included, keeps the cluster's users in the cluster's metadata
   (`ring/raft`). Decommissioning a node means deleting that file or directory;
   a node taken out of service keeps its copy until you delete it.
 - **On a node without a cluster, the user store is sealed under a key your
   backups must keep.** `users.json` is encrypted under the node master key when
-  encryption at rest is on, and under the node's auth signing key when it is off.
+  encryption at rest is on, and under the node's password key (`auth.token.key`) when it is off.
   A node that starts without that key refuses to start, and `-reset-password`
   cannot recover it: it reads the same file. Losing the key loses every user and
   role in the file, not just the ability to check a password.

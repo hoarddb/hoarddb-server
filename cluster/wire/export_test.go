@@ -146,3 +146,41 @@ func SetCountOwnerTimeoutForTest(wait time.Duration) (restore func()) {
 
 // CountOwnerTimeoutForTest is the bound a count puts on one owner's answer.
 func CountOwnerTimeoutForTest() time.Duration { return countOwnerTimeout }
+
+// ServeSlotListForTest delivers one SLOT_LIST (kind 0x0E) for the slots of call.Slots to this
+// node's data channel, as the peer mux would, and returns the reply's kind and body. Want and
+// MaxBytes are generous, so one call returns every document in the slots.
+func (n *Node) ServeSlotListForTest(ctx context.Context, call SlotCountCall) (replyKind byte, body []byte, err error) {
+	ref, err := n.bucket(ctx, call.Database, call.Bucket)
+	if err != nil {
+		return 0, nil, err
+	}
+	var mask cluster.SlotMask
+	for _, slot := range call.Slots {
+		mask.Set(slot)
+	}
+	payload, err := EncodeSlotList(SlotListRequest{DBID: ref.dbID, BucketID: ref.entry.Decl.BucketID, Mask: mask[:], Want: maxPageLimit, MaxBytes: pageBytes})
+	if err != nil {
+		return 0, nil, err
+	}
+	epoch := call.Epoch
+	if epoch == 0 {
+		epoch = n.topology.Committed()
+	}
+	env := transport.Envelope{Version: transport.EnvelopeVersion, Kind: KindSlotList, Epoch: epoch, DBID: ref.dbID}
+	reply, err := n.serveData(ctx, transport.Handshake{NodeID: call.From}, transport.Message{Env: env, Body: payload})
+	if err != nil {
+		return 0, nil, fmt.Errorf("serving SLOT_LIST: %w", err)
+	}
+	if reply == nil {
+		return 0, nil, fmt.Errorf("SLOT_LIST was answered with no message")
+	}
+	return reply.Env.Kind, reply.Body, nil
+}
+
+// DecodeSlotListAnswerForTest reads a SLOT_LIST_REPLY body and returns how many entries it holds,
+// or the refusal it carries.
+func DecodeSlotListAnswerForTest(body []byte) (entries int, err error) {
+	reply, err := decodeSlotListAnswer(body)
+	return len(reply.Entries), err
+}

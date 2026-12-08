@@ -468,7 +468,7 @@ func requireUnknownOutcome(t *testing.T, err error) {
 	}
 }
 
-// TestAFailedFlushIsAnUnknownOutcomeAndTheRetryIsDeduped: [FAIL-FIRST, owner ruling on F3 and F12]. A flush
+// TestAFailedFlushIsAnUnknownOutcomeAndTheRetryIsDeduped: [FAIL-FIRST]. A flush
 // that fails poisons the log, so the client is told the outcome is unknown, with no refusal code. The record
 // may be on disk. After the replay, which stands in for the restart, a retry with the same request id is
 // deduped at the original position and nothing is appended again. The failed flush is an override, so the

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -10,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/sealed"
 )
 
@@ -20,9 +20,11 @@ func rootRecord(username string) UserRecord {
 		Username: username,
 		Roles:    []Grant{{Role: "root", DB: "*"}},
 		Credentials: CredentialMaterial{
-			Algo:      "argon2id",
+			Algo:      CredentialAlgo,
 			Salt:      testSalt("salt"),
-			Hash:      "aGFzaA==",
+			MaskNonce: base64.StdEncoding.EncodeToString(make([]byte, 16)),
+			StoredKey: testHash("stored"),
+			ServerKey: testHash("server"),
 			Params:    defaultArgon2Params(),
 			PepperKID: "deadbeef",
 		},
@@ -30,6 +32,14 @@ func rootRecord(username string) UserRecord {
 		CreatedAt:         time.Unix(1_700_000_000, 0).UTC(),
 		PasswordChangedAt: time.Unix(1_700_000_000, 0).UTC(),
 	}
+}
+
+// clientMaterialOf is a stored record's credential as a client sends it: a
+// client never sends the mask nonce, which the storing node draws.
+func clientMaterialOf(record UserRecord) CredentialMaterial {
+	material := record.Credentials
+	material.MaskNonce = ""
+	return material
 }
 
 func validUsersConfig() *usersConfig {
@@ -154,10 +164,10 @@ func TestLogicallyWrongConfigIsRefused(t *testing.T) {
 		}, "more than once"},
 		{"memory below floor", func(c *usersConfig) {
 			c.Users[0].Credentials.Params.Memory = 8
-		}, "memory 8"},
+		}, "its memory cost is 8 KiB and a cluster accepts 65536 to 131072 KiB"},
 		{"memory above ceiling", func(c *usersConfig) {
 			c.Users[0].Credentials.Params.Memory = 1 << 30
-		}, "memory 1073741824"},
+		}, "its memory cost is 1073741824 KiB and a cluster accepts 65536 to 131072 KiB"},
 		{"wrong algo", func(c *usersConfig) {
 			c.Users[0].Credentials.Algo = "bcrypt"
 		}, "argon2id"},
@@ -223,7 +233,7 @@ func TestUsersConfigJSONLayoutIsFrozen(t *testing.T) {
 	}
 	// The field names operators and scripts will point at (spec 3.2, 5.1).
 	for _, want := range []string{
-		`"format_version": 1`,
+		`"format_version": 2`,
 		`"term": 41`,
 		`"version": 12`,
 		`"master": "node-a"`,
@@ -335,34 +345,16 @@ func TestUsersFileAtParallelismFourLoadsOnOneCPU(t *testing.T) {
 	}
 
 	pinGOMAXPROCS(t, 1)
-	am := newTokenManager(t, nil, nil)
-	if _, _, err := am.LoadUsers(path, nil, nil); err != nil {
+	am := newKeyedAuthManager(t, nil)
+	if _, err := am.LoadUsers(path, nil); err != nil {
 		t.Fatalf("LoadUsers of a parallelism-4 file at GOMAXPROCS=1: %v", err)
 	}
 	loaded, err := LoadUsersConfig(path, nil, nil)
 	if err != nil {
 		t.Fatalf("LoadUsersConfig: %v", err)
 	}
-	if err := loaded.validateWith(am.argon2); err != nil {
-		t.Fatalf("validateWith at GOMAXPROCS=1: %v", err)
-	}
-}
-
-// TestPushedParallelismFourConfigAppliesOnOneCPU covers the pushed-config
-// refusal: a config authored on a 4+ CPU master was refused by a smaller
-// member, which then stayed on its old config.
-func TestPushedParallelismFourConfigAppliesOnOneCPU(t *testing.T) {
-	am := newTokenManager(t, nil, nil)
-	seedUser(t, am, "root")
-
-	pinGOMAXPROCS(t, 1)
-	pushed := &usersConfig{FormatVersion: usersFormatVersion, Term: 7, Version: 3, Master: "m",
-		Users: []UserRecord{rootRecord("root"), rootRecord("operator")}}
-	if err := am.ApplyConfig(pushed); err != nil {
-		t.Fatalf("ApplyConfig of a parallelism-4 config at GOMAXPROCS=1: %v", err)
-	}
-	if got := len(am.UserInfos()); got != 2 {
-		t.Fatalf("after the push the member holds %d users, want 2", got)
+	if err := loaded.Validate(); err != nil {
+		t.Fatalf("Validate at GOMAXPROCS=1: %v", err)
 	}
 }
 
@@ -377,21 +369,21 @@ func TestCredentialClampEdgesDoNotFollowTheHost(t *testing.T) {
 		mutate func(*Argon2Params)
 		want   string // "" means accepted
 	}{
-		{"parallelism lower guard: 0", func(p *Argon2Params) { p.Parallelism = 0 }, "parallelism 0 is outside the permitted range [1, 16]"},
+		{"parallelism lower guard: 0", func(p *Argon2Params) { p.Parallelism = 0 }, "its parallelism is 0 and a cluster accepts 1 to 16"},
 		{"parallelism at the floor: 1", func(p *Argon2Params) { p.Parallelism = 1 }, ""},
 		{"parallelism at the ceiling: 16", func(p *Argon2Params) { p.Parallelism = parallelismCeiling }, ""},
-		{"parallelism upper guard: 17", func(p *Argon2Params) { p.Parallelism = parallelismCeiling + 1 }, "parallelism 17 is outside the permitted range [1, 16]"},
-		{"parallelism upper guard: 255", func(p *Argon2Params) { p.Parallelism = 255 }, "parallelism 255 is outside the permitted range [1, 16]"},
-		{"memory lower guard", func(p *Argon2Params) { p.Memory = defaultArgon2Memory - 1 }, "memory 65535 is outside the permitted range"},
-		{"memory upper guard", func(p *Argon2Params) { p.Memory = 2*defaultArgon2Memory + 1 }, "memory 131073 is outside the permitted range"},
-		{"iterations lower guard", func(p *Argon2Params) { p.Iterations = defaultArgon2Iterations - 1 }, "iterations 2 is below the minimum of 3"},
+		{"parallelism upper guard: 17", func(p *Argon2Params) { p.Parallelism = parallelismCeiling + 1 }, "its parallelism is 17 and a cluster accepts 1 to 16"},
+		{"parallelism upper guard: 255", func(p *Argon2Params) { p.Parallelism = 255 }, "its parallelism is 255 and a cluster accepts 1 to 16"},
+		{"memory lower guard", func(p *Argon2Params) { p.Memory = defaultArgon2Memory - 1 }, "its memory cost is 65535 KiB and a cluster accepts 65536 to 131072 KiB"},
+		{"memory upper guard", func(p *Argon2Params) { p.Memory = 2*defaultArgon2Memory + 1 }, "its memory cost is 131073 KiB and a cluster accepts 65536 to 131072 KiB"},
+		{"iterations lower guard", func(p *Argon2Params) { p.Iterations = defaultArgon2Iterations - 1 }, "it takes 2 iterations and a cluster accepts 3 to 6"},
 	}
 	for _, procs := range []int{1, 64} {
 		pinGOMAXPROCS(t, procs)
 		for _, tc := range cases {
-			material := rootRecord("root").Credentials
+			material := clientMaterialOf(rootRecord("root"))
 			tc.mutate(&material.Params)
-			err := validateCredentialMaterial(material, defaultArgon2Params())
+			err := validateCredentialMaterial(material)
 			switch {
 			case tc.want == "" && err != nil:
 				t.Errorf("GOMAXPROCS=%d %s: refused, want accepted: %v", procs, tc.name, err)
@@ -400,43 +392,6 @@ func TestCredentialClampEdgesDoNotFollowTheHost(t *testing.T) {
 			case tc.want != "" && !strings.Contains(err.Error(), tc.want):
 				t.Errorf("GOMAXPROCS=%d %s: error %q does not contain %q", procs, tc.name, err, tc.want)
 			}
-		}
-	}
-}
-
-// TestCredentialValidatorUsesTheConfigRanges pins that the §6.2 clamp and the
-// config loader share one set of work-factor bounds. Config.Validate refuses
-// a configured default outside them at load (BUG-0228) and the validator
-// refuses a client value outside them on receipt, so a value one accepts and
-// the other refuses cannot drift apart again (BUG-0226's [1, 16] parallelism
-// bound). The validator is exercised at each config edge and one step past it.
-func TestCredentialValidatorUsesTheConfigRanges(t *testing.T) {
-	configured := defaultArgon2Params()
-	cases := []struct {
-		name   string
-		set    func(*Argon2Params)
-		refuse bool
-	}{
-		{"memory at config.MinArgon2Memory", func(p *Argon2Params) { p.Memory = config.MinArgon2Memory }, false},
-		{"memory below config.MinArgon2Memory", func(p *Argon2Params) { p.Memory = config.MinArgon2Memory - 1 }, true},
-		{"iterations at config.MinArgon2Iterations", func(p *Argon2Params) { p.Iterations = config.MinArgon2Iterations }, false},
-		{"iterations below config.MinArgon2Iterations", func(p *Argon2Params) { p.Iterations = config.MinArgon2Iterations - 1 }, true},
-		{"parallelism at config.MinArgon2Parallelism", func(p *Argon2Params) { p.Parallelism = config.MinArgon2Parallelism }, false},
-		{"parallelism at config.MaxArgon2Parallelism", func(p *Argon2Params) { p.Parallelism = config.MaxArgon2Parallelism }, false},
-		{"parallelism below config.MinArgon2Parallelism", func(p *Argon2Params) { p.Parallelism = config.MinArgon2Parallelism - 1 }, true},
-		{"parallelism above config.MaxArgon2Parallelism", func(p *Argon2Params) { p.Parallelism = config.MaxArgon2Parallelism + 1 }, true},
-	}
-	for _, tc := range cases {
-		params := configured
-		tc.set(&params)
-		material := rootRecord("root").Credentials
-		material.Params = params
-		err := validateCredentialMaterial(material, configured)
-		switch {
-		case tc.refuse && err == nil:
-			t.Errorf("%s: accepted, want a refusal", tc.name)
-		case !tc.refuse && err != nil:
-			t.Errorf("%s: refused, want accepted: %v", tc.name, err)
 		}
 	}
 }

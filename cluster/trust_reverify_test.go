@@ -7,7 +7,7 @@ import (
 
 // The re-verification proofs of concept of 2026-11-24, kept under their names.
 
-// TestReverifyRemovedVoterForkLocksOutTheLeader: [owner ruling 2026-11-24, fail closed on conflict:
+// TestReverifyRemovedVoterForkLocksOutTheLeader: [fail closed on conflict:
 // a removed voter forks the ledger from the prefix in which it still votes, re-keys n1 and pushes
 // first; the leader's genuine ledger then conflicts with it (neither continues the other). The node
 // must then believe neither pushed table: on a fresh joiner it trusts no key at all, n1's real key
@@ -55,7 +55,7 @@ func TestReverifyRemovedVoterForkLocksOutTheLeader(t *testing.T) {
 	}
 }
 
-// TestReverifyCommittedSelfSignedVoteBlocksEveryPush: [owner ruling 2026-11-24, never commit a
+// TestReverifyCommittedSelfSignedVoteBlocksEveryPush: [never commit a
 // self-signed vote: the state machine refuses a vote signed only by the member it makes a voter,
 // so no committed ledger holds one and every ledger stays pushable].
 func TestReverifyCommittedSelfSignedVoteBlocksEveryPush(t *testing.T) {

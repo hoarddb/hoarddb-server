@@ -9,7 +9,7 @@ import (
 // treeStructRows is every wire and storage struct of this package: the
 // struct targets of the API inventory's marshal and unmarshal sites (item 3)
 // and every struct type here that carries a bson tag (bson-codec-spec 9.1
-// rows 1 and 2, build doc step 6a).
+// rows 1 and 2).
 var treeStructRows = []bsonoracle.TreeStruct{
 	{Name: "transport/serve.go:authFailReasonOf", Zero: struct {
 		Reason uint8 `bson:"reason"`

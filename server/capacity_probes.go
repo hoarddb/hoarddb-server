@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"time"
 )
@@ -90,16 +91,49 @@ func defaultCapacityProbes(s *Server) *capacityProbes {
 			}
 			return sized.Size()
 		},
-		walBytes: func() (int64, bool, error) {
-			if s.wal == nil {
-				return 0, false, nil
-			}
-			segmentBytes, err := s.wal.SegmentBytes()
-			if err != nil {
-				return 0, true, err
-			}
-			return segmentBytes, true, nil
-		},
-		now: time.Now,
+		// The legacy core keeps no write-ahead log; the ring node reports its own.
+		walBytes: func() (int64, bool, error) { return 0, false, nil },
+		now:      time.Now,
 	}
+}
+
+// diskStat is one raw statfs reading of the filesystem holding the data
+// directory. The join guard's percentage and the capacity sampler's byte
+// gauges and ratio are all computed from one of these, so they describe the
+// same instant (node-capacity-spec.md §3.3). Blocks and Bavail are counted in
+// Frsize units (POSIX), which is why Frsize, not Bsize, is the multiplier.
+type diskStat struct {
+	Blocks, Bavail, Frsize uint64
+}
+
+// usedBytes counts blocks a non-root writer can no longer use as used: the
+// root reserve is exactly what an mmap'd storage write has no error path
+// through, so counting it as used keeps headroom conservative.
+func (st diskStat) usedBytes() uint64 { return (st.Blocks - st.Bavail) * st.Frsize }
+
+func (st diskStat) sizeBytes() uint64 { return st.Blocks * st.Frsize }
+
+// usedPercent is the guard's expression, unchanged from the one it replaced,
+// character for character: switching to integer arithmetic would move the
+// guard's decision at boundary values (node-capacity-build.md §4 D2).
+func (st diskStat) usedPercent() float64 {
+	return float64(st.Blocks-st.Bavail) / float64(st.Blocks) * 100
+}
+
+// validate refuses a reading whose size cannot be measured. It sits
+// downstream of the probe member, not inside the real statfs call, so an
+// injected zero-block fixture reaches the same check a real one does.
+func (st diskStat) validate(dir string) error {
+	if st.Blocks == 0 || st.Frsize == 0 {
+		return fmt.Errorf("filesystem holding %s reports zero blocks; its size cannot be measured", dir)
+	}
+	return nil
+}
+
+// diskBelowMark is the one comparison between a disk reading and the
+// high-water mark. The join guard and the capacity sampler's disk state both
+// call it, so the gauge's red line and the node's refusal cannot disagree,
+// even by one ulp. A mark of 0 or less disables the guard.
+func diskBelowMark(st diskStat, limitPct int) bool {
+	return limitPct <= 0 || st.usedPercent() < float64(limitPct)
 }

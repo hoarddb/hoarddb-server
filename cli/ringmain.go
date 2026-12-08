@@ -6,12 +6,29 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // ringConnectExit maps a failed dial to the exit table: a refused login is
-// ExitAuth (never retry), anything else is ExitConnect (nothing was sent).
+// ExitAuth (never retry), anything else is ExitConnect (nothing was sent). Only the refusal
+// counts: "reading the login reply" may be the server's per-host connection limit, which is
+// retryable.
+//
+// The driver exports no predicate for a refused login (its marker error is unexported), so the
+// wording is the marker: the driver's "the server refused the scram-argon2id login for ..." for a
+// refusal the server gave, apart from RATE_LIMITED, which a retry clears; ErrPasswordChanged and
+// ErrServerProofFailed, which end a Login for good; and the older ringclient's "rejected the
+// login". TestALoginReplyThatNeverCameIsExitConnect and TestDriverDialRefusedLoginIsExitAuth pin
+// them.
 func ringConnectExit(err error) int {
-	if strings.Contains(err.Error(), "login") {
+	text := err.Error()
+	switch {
+	case errors.Is(err, ring.ErrPasswordChanged), errors.Is(err, ring.ErrServerProofFailed):
+		return ExitAuth
+	case strings.Contains(text, "refused the scram-argon2id login") && !strings.Contains(text, "(RATE_LIMITED)"):
+		return ExitAuth
+	case strings.Contains(text, "rejected the login"):
 		return ExitAuth
 	}
 	return ExitConnect
@@ -24,7 +41,7 @@ func ringConnectExit(err error) int {
 func runRingSession(inv Invocation, flags *globalFlags, connection []CLIOption) int {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	client, addr, username, exit := dialRing(ctx, inv.Stderr, inv.Stdout, flags, connection)
+	client, addr, username, exit := dialDriverSession(ctx, inv.Stderr, inv.Stdout, flags, connection)
 	if client == nil {
 		return exit
 	}

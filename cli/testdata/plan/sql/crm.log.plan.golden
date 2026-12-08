@@ -79,7 +79,7 @@ The log has no timestamps, so the window it covers is not known: a report that r
   - cost: seek
 - read across owners (trace line 8)
   - source: `list accounts`
-  - hoardDB: `db.Account.list({filter: {F: ...}})`
+  - hoardDB: `db.Account.list({filter: {F: "<value>"}})`
   - cost: scan  needs indexes (not available yet)
 
 ## 4. Kinds and suggestions

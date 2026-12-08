@@ -20,7 +20,7 @@ const (
 )
 
 // VoteSignRequest asks a committed voter to sign the ledger entry that records the asker's own vote
-// at ledger position Position (owner ruling 2026-11-24: no node signs its own vote).
+// at ledger position Position (no node signs its own vote).
 type VoteSignRequest struct {
 	Position uint64
 }

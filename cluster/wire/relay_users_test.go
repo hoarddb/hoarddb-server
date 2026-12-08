@@ -45,8 +45,9 @@ func (ut *usersRaftTest) credential() cluster.UserCredential {
 	ut.next++
 	salt := bytes.Repeat([]byte{0x11}, authrules.MinSaltLen)
 	salt[0] = ut.next
-	hash := bytes.Repeat([]byte{0x22}, authrules.Argon2HashLen)
-	return cluster.UserCredential{Salt: salt, Hash: hash, Memory: authrules.MinArgon2MemoryKiB, Iterations: authrules.MinArgon2Iterations, Parallelism: 4, PepperKID: "0a1b2c3d"}
+	key := bytes.Repeat([]byte{0x22}, authrules.CredentialKeyLen)
+	nonce := bytes.Repeat([]byte{0x33}, authrules.MaskNonceLen)
+	return cluster.UserCredential{Salt: salt, MaskNonce: nonce, StoredKey: key, ServerKey: bytes.Clone(key), Memory: authrules.MinArgon2MemoryKiB, Iterations: authrules.MinArgon2Iterations, Parallelism: 4, PepperKID: "0a1b2c3d"}
 }
 
 func (ut *usersRaftTest) propose(kind byte, body []byte) {

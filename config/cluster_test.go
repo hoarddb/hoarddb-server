@@ -241,28 +241,26 @@ func TestEnvNamesAreDerived(t *testing.T) {
 
 func TestSeedKeysKeepTheirNames(t *testing.T) {
 	hashRing := reflect.TypeOf(HashRingConfig{})
-	for field, wantYAML := range map[string]string{"SeedNodes": "seed_nodes", "SeedFingerprints": "seed_fingerprints"} {
-		structField, ok := hashRing.FieldByName(field)
-		if !ok {
-			t.Fatalf("HashRingConfig has no field %s", field)
-		}
-		if got, _, _ := strings.Cut(structField.Tag.Get("yaml"), ","); got != wantYAML {
-			t.Errorf("%s yaml name %q, want %q", field, got, wantYAML)
-		}
+	structField, ok := hashRing.FieldByName("SeedNodes")
+	if !ok {
+		t.Fatal("HashRingConfig has no field SeedNodes")
 	}
-	// The file form: a strict decode of the names the tree already ships
-	// must accept them, so an existing configuration file needs no rewrite.
+	if got, _, _ := strings.Cut(structField.Tag.Get("yaml"), ","); got != "seed_nodes" {
+		t.Errorf("SeedNodes yaml name %q, want %q", got, "seed_nodes")
+	}
+	// The file form: a strict decode of the name the tree already ships
+	// must accept it, so an existing configuration file needs no rewrite.
 	cfg := DefaultConfig()
-	content := []byte("hash_ring:\n  seed_nodes: [\"192.0.2.1:4433\"]\n  seed_fingerprints: [\"SHA256:abc\"]\n")
+	content := []byte("hash_ring:\n  seed_nodes: [\"192.0.2.1:4433\"]\n")
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, content, 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
 	if err := decodeConfigFile(path, content, cfg); err != nil {
-		t.Fatalf("decode the shipped seed names: %v", err)
+		t.Fatalf("decode the shipped seed name: %v", err)
 	}
-	if len(cfg.HashRing.SeedNodes) != 1 || len(cfg.HashRing.SeedFingerprints) != 1 {
-		t.Errorf("seed names did not decode: %+v", cfg.HashRing)
+	if len(cfg.HashRing.SeedNodes) != 1 {
+		t.Errorf("the seed name did not decode: %+v", cfg.HashRing)
 	}
 }
 

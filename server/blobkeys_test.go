@@ -442,10 +442,11 @@ func TestBlobRegistryDecisionNeverReadsTheBlobRoot(t *testing.T) {
 	}
 }
 
-// TestWALRegistryPresentedAsTheBlobRegistryIsRefused copies wal/keys.wrapped
-// to keys/blobs.wrapped. Both are purpose 0x08 under the same node master; the
-// identity keeps them apart. The file is refused by name and never replaced,
-// whether or not the node record exists.
+// TestWALRegistryPresentedAsTheBlobRegistryIsRefused writes the ring log's
+// key registry (<ring>/keys/wal.wrapped) as keys/blobs.wrapped. Both are
+// purpose 0x08 under the same node master; the identity keeps them apart. The
+// file is refused by name and never replaced, whether or not the node record
+// exists.
 func TestWALRegistryPresentedAsTheBlobRegistryIsRefused(t *testing.T) {
 	for _, recorded := range []bool{false, true} {
 		t.Run(fmt.Sprintf("node record present: %t", recorded), func(t *testing.T) {
@@ -456,12 +457,9 @@ func TestWALRegistryPresentedAsTheBlobRegistryIsRefused(t *testing.T) {
 					t.Fatalf("removing the registry: %v", err)
 				}
 			}
-			if _, err := LoadOrCreateWALKeySource(node.cfg.Storage.DataDir, node.nm); err != nil {
-				t.Fatalf("creating the WAL registry: %v", err)
-			}
-			walRegistry, err := os.ReadFile(filepath.Join(node.cfg.Storage.DataDir, "wal", WALEpochRegistryFileName))
+			_, walRegistry, err := newSealedWALEpochRegistry(node.nm.Bytes(), ringWALKeyIdentity)
 			if err != nil {
-				t.Fatalf("reading the WAL registry: %v", err)
+				t.Fatalf("creating the WAL registry: %v", err)
 			}
 			if err := os.MkdirAll(node.keysDir(), 0o700); err != nil {
 				t.Fatalf("creating keys/: %v", err)

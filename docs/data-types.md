@@ -45,18 +45,28 @@ OK  id=e1
 
 Keys print in sorted order. A whole number above 9223372036854775807 is stored as a `double`, so it loses precision; write it as a string, or as a `decimal`, if you need every digit.
 
-## The type is recorded, not checked
+## The type is checked on write
 
-The ring records a field's type and prints it, but it does **not** check a written value against it. A field declared `int` will hold a string if you write one:
+A write of a value that the declared type does not take is refused, and nothing is written. A field declared `int` does not hold a string:
 
 ```text
 [h]oardDB [app]> db.Event.insert({_id_: "e2", Seats: "many"})
-OK  id=e2
-[h]oardDB [app]> db.Event["e2"].get()
-{"Seats": "many", "_id_": "e2"}
+CLI error: Field "Seats" in bucket "Event" (database "app") is declared int, but this document's Seats is a string, so the document was not written. Send Seats as int, for example {Seats: 36}; or declare a field that takes any value: 'alter bucket Event in app { add <NewField> any }'
 ```
 
-Check a value in your own code before you write it, and do not rely on the declared type to keep a wrong one out. What the server does refuse is a field name the bucket does not declare, with the list of the names it does:
+The message never repeats the value, only its type. The check covers `insert`, `upsert`, and the `set`, `min` and `max` of an update, from the CLI and from every driver. These rules decide what a type takes:
+
+- **Null and a missing field are always accepted.** A declared field is optional; `{Seats: null}` is stored, and a document with no `Seats` is stored.
+- **A whole number fits `int`, `int32`, `double` and `number`, within limits.** `int` takes 32-bit and 64-bit integers. `int32` takes a 64-bit integer only when it fits in 32 bits. `double` takes an integer only up to 2^53 in magnitude, where every integer is held exactly.
+- **A double is never an integer**, even a whole one such as `36.0`: send `36`.
+- **`decimal` takes a decimal only**: write `{$numberDecimal: "10"}`, not `10`.
+- **`number` takes any of the four numeric types**, and `any` takes any value.
+- **`uuid` is a 16-byte binary of subtype 4.** A string such as `"0192a3b4-..."` is a string, not a uuid; write `{$uuid: "..."}`.
+- **`array` and `object` check the kind of value only.** What is inside is not declared in this release.
+- **`inc`, `mul`, `push` and `addToSet` are not checked against the field's type.** `inc` and `mul` need a number, and `push` and `addToSet` write an element, not the field's own value.
+- **A document written before this check can hold a value of another type.** Reading it works; the next write of that field is checked.
+
+There is no `required` modifier and no mode that turns the check off. What the server also refuses is a field name the bucket does not declare, with the list of the names it does:
 
 ```text
 [h]oardDB [app]> db.Event.insert({_id_: "e3", Capacity: 10})

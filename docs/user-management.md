@@ -14,6 +14,33 @@ This page is the operator's view. It assumes a running server and a CLI session;
 [getting-started.md](getting-started.md) covers both. The user and role statements
 run over the same connection as every other statement.
 
+## How a login works
+
+A login is a challenge-response exchange, so the password never crosses the wire and
+the server stores nothing that can log in.
+
+- The driver (or the CLI) derives a key from the password with Argon2id **once per
+  process**, wipes the password and keeps only the key. A pool of connections, to
+  one node or to many, derives once.
+- **Each connection proves it holds the key** by answering a fresh challenge from
+  the node, and the node proves back that it holds the account's stored record. The
+  client checks that proof before it sends anything else.
+- The server keeps, per user, a salt and two derived values masked under its
+  password key. Neither can be presented as a login, so a copy of the user store logs
+  nobody in.
+- **One login per connection.** A second login on an authenticated connection is
+  refused; open a new connection to log in as someone else.
+- **A node catches up before it answers.** A login at a node that has not yet applied
+  a user you just created or a password you just changed waits for the node to catch
+  up with the cluster's leader, so it works at once on every node. A node cut off
+  from the majority of the cluster refuses the login.
+- After a password change, or after an account is dropped and created again, a
+  program that already derived its key from the old password reports `the password
+  for user "<name>" changed; reconnect with the new password` and needs a new client.
+
+The other side, the settings and what is and is not protected:
+[Security](security.md#users-and-authentication).
+
 ## Where user changes run
 
 **On a node without a cluster** a user change runs on that node and changes its
@@ -23,19 +50,20 @@ run over the same connection as every other statement.
 that member passes it to the cluster, every member applies it in the same order,
 and the answer comes once the member you asked shows the change, so a login on
 that member right after the answer sees it. A change needs a majority of the
-cluster's voters; a login does not, and is checked against the member's own copy
-of the users. What that means:
+cluster's voters. A login needs the majority too: before a member answers one it
+catches up with the leader on users, and a member cut off from the majority refuses
+it. What that means:
 
 - **When no majority answers**, a change ends with one of two texts, and both
   name what to run next. "was not applied ... so nothing changed" means no leader
   took it; run the statement again once a majority is up. "may or may not have
   been applied" means the member sent it and the answer was lost: look at the user
   (`user describe <name>`) before running it again.
-- **A member cut off from the others** keeps accepting logins from its own copy,
-  including logins of an account dropped, disabled or given a new password on the
-  other side. Its sessions of that account end when it rejoins and applies the
-  change. On a healthy cluster a change reaches every member a moment after it
-  is answered.
+- **A member cut off from the majority** refuses every login, so it cannot accept
+  a password the other side has changed. A session already open on it ends when it
+  rejoins and applies a drop, a disable or a new password. On a healthy cluster a
+  change reaches every member a moment after it is answered, and a login that
+  arrives first at a member still behind waits for it to catch up.
 - **The CLI's user and role statements work on any data member**: they send the
   same commands as a program does (see
   [Managing users from a program](#managing-users-from-a-program)).
@@ -46,8 +74,8 @@ The first data node of a new cluster, started with `HOARDDB_ROOT_PASSWORD` (or
 `HOARDDB_ROOT_PASSWORD_FILE`, or the password it asks for on its first start from
 a terminal), creates the cluster's first administrator, `root` on every database,
 once it has started, and logs `created the cluster's first administrator`. Only
-the password's hash is kept, in the cluster's state; the password is not stored
-and not logged.
+a salt and two derived values, masked under the cluster's password key, are kept
+in the cluster's state; the password is not stored and not logged.
 
 - A node of a cluster that already has users ignores a root password, and logs
   and prints `HOARDDB_ROOT_PASSWORD was not used: this cluster already has users.
@@ -68,16 +96,17 @@ with different people or vaults holding their passwords. A cluster cannot reset 
 password offline: `hoarddb-server -reset-password` refuses on a node with
 `cluster.enabled`, writes nothing, and says to log in on any node as another
 administrator and run `alter user <name> password` (or, from a program,
-`ringclient`'s `AlterUser` with a new password).
+the Go driver's `AlterUser` with a new password).
 
 If every administrator is locked out, the cluster's users cannot be recovered and
 the cluster must be rebuilt: stop every node, start each on a new, empty data
-directory (a new `ring` directory, `auth.token.key` and `auth.cluster.pepper`),
+directory (a new `ring` directory and a new `auth.cluster.pepper`),
 with `HOARDDB_ROOT_PASSWORD` set on one data node, join the others, and load the
 data again with `hoarddb restore` from a dump taken earlier. A dump needs a
 login, so take dumps while an administrator can still log in: the old data
 directories keep the data, but no account can read it. The rebuilt cluster
-refuses every token of the old one.
+holds none of the old accounts: log in as the administrator you seeded and
+create the others again.
 
 ### Logging in to a cluster member
 
@@ -109,11 +138,10 @@ runs with encryption at rest (see "Encryption at rest" in
 
 - **Encryption at rest on** (`encryption.mode` `on` or `require`): the file is
   sealed under the node master key, which the keystore protects and which is not
-  in the data directory. A copy of the data directory does not hand out password
-  hashes.
+  in the data directory. A copy of the data directory does not hand out the stored
+  user records.
 - **Encryption at rest off** (the default): the file is sealed under the node's
-  auth signing key, which *is* in the data directory: `auth.token.key`, on a
-  standalone node and on a ring cluster node alike. A copy of
+  node's password key, which *is* in the data directory: `auth.token.key`. A copy of
   the whole data directory can read it.
 
 What the two modes mean, in this version (the full account is in
@@ -197,8 +225,9 @@ because it may be a password; remove it from the script.
 There is no `--password` flag on any user command: a password on a command line
 is visible in `ps` and shell history, and a pre-hashed credential is an
 offline-crackable artifact of a password people reuse. The server never receives
-the plaintext on this path — the CLI derives the Argon2id hash locally and sends
-only the salt, hash and parameters, which the server peppers before storing.
+the plaintext on this path — the CLI derives the Argon2id credential locally and sends
+only the salt, the derived value and the parameters, from which the server computes the
+two values it stores and masks them under its password key before storing.
 Because the server never sees the password, the CLI applies the server's minimum
 length (`HOARDDB_PASSWORD_MIN_LENGTH`, which the server reports at login) and
 refuses a shorter password, naming the minimum, before it sends anything.
@@ -262,14 +291,14 @@ That drops every other account; create them again with the role names above.
 [h]oardDB> user list
 USERS (revision 2)
 ---
-admin: enabled, roles [root@*], epoch 0
-alice: enabled, roles [reader@logs, writer@app], epoch 0
+admin: enabled, roles [root@*], login_generation 0
+alice: enabled, roles [reader@logs, writer@app], login_generation 0
 
 [h]oardDB> user describe alice
 user:  alice
 status: enabled
 roles:  [reader@logs, writer@app]
-epoch:  0
+login_generation: 0
 created: 2026-09-19T06:45:01Z
 password changed: 2026-09-19T06:45:01Z
 ```
@@ -317,8 +346,18 @@ Repeat new password:
 user "alice" altered (revision 8)
 ```
 
-A password change bumps the user's `epoch`, which refuses every token minted
-before it at the next refresh. The old password stops working immediately.
+A password change bumps the user's `login_generation`, which is how every node
+sees that the old password and the keys a driver derived from it no longer fit.
+The old password stops working immediately; a program that holds the old one
+reports `the password for user "alice" changed` and needs a new client.
+
+If a session changes **its own** password (`alter user` naming the account it is
+logged in as), the server answers first and then ends the session, because a
+session opened with the old password must not outlive the change. The CLI prints
+the success line, then `session ended: ...`, and stops with exit 0; the same
+happens after `alter user <your own name> disable` and `drop user <your own
+name>`. Log in again with the new password. In a script, the statements after
+the change do not run.
 
 ## Drop a user
 
@@ -336,7 +375,7 @@ does not count. A lockout is not recoverable through the CLI.
 
 - **Role changes, grants and revokes** apply at the user's **next AUTH**. An
   already authenticated connection is not terminated and keeps the roles it
-  authenticated with; a token refresh picks up the narrowed or widened set.
+  authenticated with; open a new connection to pick up the narrowed or widened set.
 - **Disable, drop and a password change** close that user's existing sessions
   on the node that takes the change, at once. A request on such a connection is
   refused with `NOT_AUTHENTICATED` and the connection is closed; the client must
@@ -344,10 +383,14 @@ does not count. A lockout is not recoverable through the CLI.
   cluster, sessions the same user has open on other nodes are not touched. In a
   cluster every member ends its own sessions of that user when it applies the
   change.
+- **The session that makes such a change to its own account** is answered first
+  and ended after that answer: it reads the success line, then `session ended:
+  ...`, and the CLI stops with exit 0. The rest of a piped script does not run;
+  log in again with the new password to continue.
 
 ## Managing users from a program
 
-The Go client (`ringclient`) manages users over the same connection it reads and
+The Go driver's `ring` package (`github.com/hoarddb/hoarddb-go/ring`) manages users over the same connection it reads and
 writes with: `CreateUser`, `AlterUser`, `DropUser`, `GrantRole`, `RevokeRole`,
 `ShowUsers` and `DescribeUser`. Each needs a session holding `user-manager@*` or
 `root@*`; a grant on one database is not enough. The password never leaves the
@@ -363,14 +406,14 @@ if err != nil {
 	return err
 }
 _, err = client.CreateUser(ctx, "ada", password,
-	[]ringclient.UserGrant{{Role: "reader", DB: "app"}}, list.DropSeq)
+	[]ring.UserGrant{{Role: "reader", DB: "app"}}, list.DropSeq)
 ```
 
 - `CreateUser` takes the `DropSeq` of the last `ShowUsers` or `DescribeUser`. If a
   user was dropped since that read, the create is refused (`CONFLICT`) and nothing
   is created: read the users again and create with the new value. To retry a
   create whose answer you did not get, send it again with the same
-  `ringclient.WithRequestID` and the same `DropSeq`: it is applied at most once and
+  `ring.WithRequestID` and the same `DropSeq`: it is applied at most once and
   never brings back an account dropped in between.
 - `AlterUser`, `DropUser`, `GrantRole` and `RevokeRole` take an optional
   revision (`Revision` from `ShowUsers` or `DescribeUser`). With one, a change to
@@ -389,7 +432,7 @@ _, err = client.CreateUser(ctx, "ada", password,
   `CreateUser` or `AlterUser`, as the CLI does.
 
 - An account holds at most 64 grants; a grant beyond that is refused.
-- In a cluster, a change retried with the same `ringclient.WithRequestID` is
+- In a cluster, a change retried with the same `ring.WithRequestID` is
   answered as done while the cluster remembers that request id: until 256 later
   user changes have been made in the cluster (a driver retrying inside its own
   deadline is well within that, unless a script makes hundreds of user changes
@@ -403,7 +446,7 @@ _, err = client.CreateUser(ctx, "ada", password,
 - In a cluster the request id alone names a remembered change: the cluster does
   not compare the retried command or account with the first. A program that
   reused a request id for a different change would be answered as done with
-  nothing applied, so draw a new id for every change (ringclient does) and reuse
+  nothing applied, so draw a new id for every change (the driver does) and reuse
   one only to retry that same change. An all-zero id is refused. A change that found no majority answers
   `UNAVAILABLE` with one of the two texts of
   [Where user changes run](#where-user-changes-run); the server answers within

@@ -103,14 +103,14 @@ type firstSection struct {
 }
 
 // orderPipelined is order for an RF 1 database.
-func (w *Writer) orderPipelined(ctx context.Context, advancer PipelineAdvancer, req WriteRequest, dbRow DatabaseInfo, readmitted bool) (ordered, error) {
+func (w *Writer) orderPipelined(ctx context.Context, advancer PipelineAdvancer, req WriteRequest, dbRow DatabaseInfo, readmits int) (ordered, error) {
 	doc, dedupe := pendingKeys(req)
 	deadline := time.Now().Add(advanceBusyWait)
 	for {
 		var first firstSection
 		ref := w.cfg.Pairs.WithPipeline(req.Slot, req.DBID, func(p *cluster.Pair, pending *cluster.Pipeline) bool {
 			first = firstSection{}
-			return w.firstSection(p, pending, advancer, req, dbRow, readmitted, doc, dedupe, &first)
+			return w.firstSection(p, pending, advancer, req, dbRow, readmits, doc, dedupe, &first)
 		})
 		switch {
 		case first.busy != nil:
@@ -139,7 +139,7 @@ func (w *Writer) orderPipelined(ctx context.Context, advancer PipelineAdvancer, 
 
 // firstSection runs under the pair lock. It returns false only when the pair entry was dropped while it
 // waited, before it had decided anything, and the caller runs it again on a fresh entry.
-func (w *Writer) firstSection(p *cluster.Pair, pending *cluster.Pipeline, advancer PipelineAdvancer, req WriteRequest, dbRow DatabaseInfo, readmitted bool, doc, dedupe uint64, first *firstSection) bool {
+func (w *Writer) firstSection(p *cluster.Pair, pending *cluster.Pipeline, advancer PipelineAdvancer, req WriteRequest, dbRow DatabaseInfo, readmits int, doc, dedupe uint64, first *firstSection) bool {
 	var plan stagePlan
 	var committed uint64
 	var recordless bool
@@ -202,7 +202,7 @@ func (w *Writer) firstSection(p *cluster.Pair, pending *cluster.Pipeline, advanc
 		}
 		var out ordered
 		var proceed bool
-		plan, out, proceed, err = w.planStage(p, req, dbRow, readmitted, over, func() uint64 { return committed })
+		plan, out, proceed, err = w.planStage(p, req, dbRow, readmits, over, func() uint64 { return committed })
 		if onPending {
 			endView()
 		}

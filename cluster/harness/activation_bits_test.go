@@ -112,7 +112,6 @@ func TestTheActivationGateReadsTheBitsNotThePairs(t *testing.T) {
 // is pulled and reported again the joiner activates.
 // [BREAK: have ActivateAtStateSeq propose with base 0]
 func TestActivationIsRefusedStateMovedWhenABitArrivesLate(t *testing.T) {
-	t.Skip("BUG-0808: seeding activation gate; under the full gate leadership is lost during the run and state_seq does not move after the reseed commits its clear, it passes alone; skipped during the feature freeze (owner 2026-11-21), to be fixed in the replication rework")
 	c, _ := t3Cluster(t, 2, 10, harness.Options{Seed: wire.SeedOptions{SlotsInFlight: 8}})
 	added := t3SeededJoiner(t, c)
 	leader := c.Node(c.AwaitLeader(10 * time.Second))

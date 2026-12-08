@@ -183,7 +183,7 @@ func seedNoChunkYet(s *SeedRecord) bool {
 // epoch than the current one: the committed epoch moved mid-seed and the new
 // owner's history is not comparable (conv §7, S7). The cut itself may be in an
 // earlier epoch than the one it registered in: a quiet pair's cut is the last
-// position that exists (conv §10 rule 5), so only RegEpoch says when it was
+// position that exists, so only RegEpoch says when it was
 // taken. RegEpoch is runtime state; a record loaded from disk is stale until
 // the caller's resume registers it again.
 func seedStaleCut(s *SeedRecord, cfg SeedConfig) bool {

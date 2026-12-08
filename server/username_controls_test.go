@@ -11,7 +11,7 @@ import (
 // with the same rule database, bucket and field names follow; an account made
 // before the rule stays usable.
 func TestCreateUserRefusesControlCharactersInTheName(t *testing.T) {
-	material := CredentialMaterial{Algo: "argon2id", Salt: testSalt("salt"), Hash: testHash("pw"), Params: defaultArgon2Params()}
+	material := testMaterial("salt", "pw", defaultArgon2Params())
 	tests := []struct {
 		name     string
 		username string
@@ -57,7 +57,7 @@ func TestCreateUserRefusesControlCharactersInTheName(t *testing.T) {
 
 func TestCreateUserRefusesANameOverTheLimit(t *testing.T) {
 	s := userTestServer(t)
-	material := CredentialMaterial{Algo: "argon2id", Salt: testSalt("salt"), Hash: testHash("pw"), Params: defaultArgon2Params()}
+	material := testMaterial("salt", "pw", defaultArgon2Params())
 	err := s.auth.CreateUser(strings.Repeat("a", maxNameBytes+1), material, nil, true)
 	if !errors.Is(err, ErrUsernameInvalid) || !strings.Contains(err.Error(), "too long") || len(err.Error()) > 600 {
 		t.Fatalf("CreateUser over the limit = %v, want a short 'too long' refusal wrapping ErrUsernameInvalid", err)
@@ -69,7 +69,7 @@ func TestCreateUserRefusesANameOverTheLimit(t *testing.T) {
 
 func TestCreateUserKeepsAcceptingPrintableNames(t *testing.T) {
 	s := userTestServer(t)
-	material := CredentialMaterial{Algo: "argon2id", Salt: testSalt("salt"), Hash: testHash("pw"), Params: defaultArgon2Params()}
+	material := testMaterial("salt", "pw", defaultArgon2Params())
 	for _, username := range []string{"alice", "bob.smith@example.com", "Zoë", "日本語"} {
 		material.Salt = testSalt("salt-" + username)
 		if err := s.auth.CreateUser(username, material, nil, true); err != nil {

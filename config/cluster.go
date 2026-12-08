@@ -542,12 +542,12 @@ func sameListenPort(first, second string) bool {
 	return firstHost == secondHost || ListensOnWildcard(first) || ListensOnWildcard(second)
 }
 
-// RefuseOldReplicatedMode is the refusal of the earlier replicated mode: a replication factor
+// refuseOldReplicatedMode is the refusal of the earlier replicated mode: a replication factor
 // above one, or seed nodes, without cluster.enabled. The mode is no longer supported (before the
-// first public release nothing older is kept), so the start stops here, before any port is
-// opened or data directory touched, and names the setting that selected it and the ring setting
-// that replaces it. The mode's code is deleted in a later step.
-func (c *Config) RefuseOldReplicatedMode() error {
+// first public release nothing older is kept), so Validate — the check Load, cmd/server and the
+// server constructor all run — stops the start here, before any port is opened or data directory
+// touched, and names the setting that selected it and the ring setting that replaces it.
+func (c *Config) refuseOldReplicatedMode() error {
 	if c.Cluster.Enabled {
 		if c.Server.ReplicationFactor > 1 {
 			return fmt.Errorf( //nolint:staticcheck // ST1005: names the setting and the fix, ends in a full stop like the other start-up refusals

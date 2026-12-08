@@ -125,11 +125,29 @@ func readClusterVersionMarker(dir string) (uint8, error) {
 	return uint8(number), nil
 }
 
+// writeMarkerFile writes the CLUSTER_VERSION marker: storage.WriteFileDurably (temporary file,
+// fsync, rename, directory fsync). A variable so the crash tests can fail it
+// (SetClusterVersionMarkerHooksForTest).
+var writeMarkerFile = storage.WriteFileDurably
+
+// SetClusterVersionMarkerHooksForTest replaces, for tests only, the CLUSTER_VERSION writer (nil
+// keeps storage.WriteFileDurably) and the hook run between the marker write and the format raise
+// (nil runs none), and returns the function that restores both. Call it before the node opens and
+// restore after it closes: the FSM goroutine reads both. Exported because the node's tests live in
+// cluster/wire, which cannot reach this package's variables.
+func SetClusterVersionMarkerHooksForTest(write func(path string, contents []byte) error, after func(version uint8)) (restore func()) {
+	if write == nil {
+		write = storage.WriteFileDurably
+	}
+	writeMarkerFile, afterClusterVersionMarker = write, after
+	return func() { writeMarkerFile, afterClusterVersionMarker = storage.WriteFileDurably, nil }
+}
+
 // writeClusterVersionMarker records version durably: a temporary file, fsync, rename and a
 // directory fsync.
 func writeClusterVersionMarker(dir string, version uint8) error {
 	path := filepath.Join(dir, clusterVersionFile)
-	if err := storage.WriteFileDurably(path, []byte(clusterVersionPrefix+strconv.Itoa(int(version))+"\n")); err != nil {
+	if err := writeMarkerFile(path, []byte(clusterVersionPrefix+strconv.Itoa(int(version))+"\n")); err != nil {
 		return fmt.Errorf("writing the cluster version marker %s: %w", path, err)
 	}
 	return nil

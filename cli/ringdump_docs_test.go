@@ -11,7 +11,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // dumpDocsOf returns one bucket's doc records, in file order.
@@ -54,37 +54,37 @@ func dumpDocNamed(t *testing.T, records []dumpRecord, database, bucket, id strin
 // projection is nil). The dump therefore drops every declared store field's member by name,
 // from the declaration, whatever the projection returned.
 func TestDumpOfADocumentWithStoreFieldsHoldsNoMarkerStrings(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	dumpTestDatabase(t, client, "app")
-	if _, err := client.CreateBucket(ctx, "app", "User", []ringclient.FieldDecl{
+	if _, err := client.CreateBucket(ctx, "app", "User", []ring.FieldDecl{
 		{Name: "Name", Type: "string"},
 		{Name: "Purchases", Type: "fifoStore"},
 	}); err != nil {
 		t.Fatalf("creating app.User on the test host: %v", err)
 	}
 	user := client.Bucket("app", "User")
-	if _, err := user.Insert(ctx, "ada", ringclient.Doc{"Name": "Ada"}); err != nil {
+	if _, err := user.Insert(ctx, "ada", ring.Doc{"Name": "Ada"}); err != nil {
 		t.Fatalf("inserting ada into app.User: %v", err)
 	}
 	for _, product := range []string{"tea", "cake", "jam"} {
-		if _, err := user.Push(ctx, "ada", "Purchases", ringclient.Doc{"Product": product}); err != nil {
+		if _, err := user.Push(ctx, "ada", "Purchases", ring.Doc{"Product": product}); err != nil {
 			t.Fatalf("pushing %q into ada's Purchases: %v", product, err)
 		}
 	}
 	// A bucket with no scalar field at all: its List passes an empty non-nil Fields, which
 	// is the case item 15 asks about.
-	if _, err := client.CreateBucket(ctx, "app", "Events", []ringclient.FieldDecl{
+	if _, err := client.CreateBucket(ctx, "app", "Events", []ring.FieldDecl{
 		{Name: "Payload", Type: "fifoStore"},
 	}); err != nil {
 		t.Fatalf("creating app.Events on the test host: %v", err)
 	}
 	events := client.Bucket("app", "Events")
-	if _, err := events.Insert(ctx, "e1", ringclient.Doc{}); err != nil {
+	if _, err := events.Insert(ctx, "e1", ring.Doc{}); err != nil {
 		t.Fatalf("inserting e1 into app.Events: %v", err)
 	}
-	if _, err := events.Push(ctx, "e1", "Payload", ringclient.Doc{"Kind": "click"}); err != nil {
+	if _, err := events.Push(ctx, "e1", "Payload", ring.Doc{"Kind": "click"}); err != nil {
 		t.Fatalf("pushing into e1's Payload: %v", err)
 	}
 	outPath := filepath.Join(t.TempDir(), "app.hoarddump")
@@ -133,11 +133,11 @@ func TestDumpOfADocumentWithStoreFieldsHoldsNoMarkerStrings(t *testing.T) {
 // holds, never re-rendered: an ObjectId-shaped string, a prefixed-looking string and a
 // plain name all come back byte for byte (section 3.1, the doc row).
 func TestDumpCarriesIdsAsTheRingHoldsThem(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	dumpTestDatabase(t, client, "app")
-	if _, err := client.CreateBucket(ctx, "app", "User", []ringclient.FieldDecl{
+	if _, err := client.CreateBucket(ctx, "app", "User", []ring.FieldDecl{
 		{Name: "Name", Type: "string"},
 	}); err != nil {
 		t.Fatalf("creating app.User on the test host: %v", err)
@@ -145,7 +145,7 @@ func TestDumpCarriesIdsAsTheRingHoldsThem(t *testing.T) {
 	user := client.Bucket("app", "User")
 	wantIDs := []string{"507f1f77bcf86cd799439011", "~i:1", "alice"}
 	for _, id := range wantIDs {
-		if _, err := user.Insert(ctx, id, ringclient.Doc{"Name": id}); err != nil {
+		if _, err := user.Insert(ctx, id, ring.Doc{"Name": id}); err != nil {
 			t.Fatalf("inserting id %q into app.User: %v", id, err)
 		}
 	}
@@ -187,7 +187,7 @@ func TestDumpCarriesIdsAsTheRingHoldsThem(t *testing.T) {
 // looks like a backup of nothing (section 5, 3.2 item 1). It says how to list or create a
 // bucket, and it leaves no file and no .partial.
 func TestEmptyDumpIsAnError(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	dumpTestDatabase(t, client, "app")
@@ -216,21 +216,21 @@ func TestEmptyDumpIsAnError(t *testing.T) {
 // page, a repeated page or a dropped entry shows here (plan 7.4 item 15).
 func TestDumpOfABucketWithOnlyStoreFields(t *testing.T) {
 	t.Run("on the ring", func(t *testing.T) {
-		addr, client := newRingTestHost(t)
+		addr, client := newRingDriverHost(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		dumpTestDatabase(t, client, "app")
-		if _, err := client.CreateBucket(ctx, "app", "Events", []ringclient.FieldDecl{
+		if _, err := client.CreateBucket(ctx, "app", "Events", []ring.FieldDecl{
 			{Name: "Payload", Type: "fifoStore"},
 		}); err != nil {
 			t.Fatalf("creating app.Events on the test host: %v", err)
 		}
 		events := client.Bucket("app", "Events")
 		for _, id := range []string{"e1", "e2"} {
-			if _, err := events.Insert(ctx, id, ringclient.Doc{}); err != nil {
+			if _, err := events.Insert(ctx, id, ring.Doc{}); err != nil {
 				t.Fatalf("inserting %q into app.Events: %v", id, err)
 			}
-			if _, err := events.Push(ctx, id, "Payload", ringclient.Doc{"Kind": "click"}); err != nil {
+			if _, err := events.Push(ctx, id, "Payload", ring.Doc{"Kind": "click"}); err != nil {
 				t.Fatalf("pushing into %q's Payload: %v", id, err)
 			}
 		}
@@ -264,7 +264,7 @@ func TestDumpOfABucketWithOnlyStoreFields(t *testing.T) {
 
 	t.Run("paging a stub of 250 documents", func(t *testing.T) {
 		const documentCount = 250
-		entries := make([]ringclient.Entry, documentCount)
+		entries := make([]ring.Entry, documentCount)
 		wantIDs := make([]string, documentCount)
 		for index := range entries {
 			id := fmt.Sprintf("d%03d", index)
@@ -276,21 +276,21 @@ func TestDumpOfABucketWithOnlyStoreFields(t *testing.T) {
 			if err != nil {
 				t.Fatalf("building the body of %q: %v", id, err)
 			}
-			entries[index] = ringclient.Entry{ID: id, Body: bson.Raw(body)}
+			entries[index] = ring.Entry{ID: id, Body: bson.Raw(body)}
 		}
 		stub := &dumpStub{
-			databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 500),
-			bucketPages: map[string][]ringclient.BucketPage{
-				"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "Events", State: "active"}}, 500),
+			databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 500),
+			bucketPages: map[string][]ring.BucketPage{
+				"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "Events", State: "active"}}, 500),
 			},
-			descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-			declarations: map[string]ringclient.BucketInfo{
-				"app/Events": {Database: "app", Name: "Events", State: "active", Fields: []ringclient.FieldInfo{
+			descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+			declarations: map[string]ring.BucketInfo{
+				"app/Events": {Database: "app", Name: "Events", State: "active", Fields: []ring.FieldInfo{
 					{Name: dumpBucketIDField, Type: "string"},
 					{Name: "Payload", Type: "fifoStore"},
 				}},
 			},
-			documentPages: map[string][]ringclient.EntryPage{
+			documentPages: map[string][]ring.EntryPage{
 				"app/Events": dumpStubDocumentPages(entries, ringDumpListPageSize),
 			},
 		}

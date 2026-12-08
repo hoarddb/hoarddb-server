@@ -220,6 +220,9 @@ type t3Rig struct {
 	// answer after it is computed and before the Replicator reads it.
 	catchUps  []catchUpCall
 	catchHook func(source string, req CatchUpRequest, chunk CatchUpChunk)
+	// catchRefusal, when set and returning an error, is the source's answer to a catch-up
+	// instead of its log's: the refusal a node's role check gives.
+	catchRefusal func(source string) error
 }
 
 // catchUpCall is one catch-up the rig's Replicator sent: the source it dialled and the request.
@@ -342,8 +345,13 @@ func (r *t3Rig) call(_ context.Context, source string, msg transport.Message) (*
 func (r *t3Rig) catchUp(source string, req CatchUpRequest) (CatchUpChunk, error) {
 	r.mu.Lock()
 	r.catchUps = append(r.catchUps, catchUpCall{source: source, req: req})
-	hook := r.catchHook
+	hook, refusal := r.catchHook, r.catchRefusal
 	r.mu.Unlock()
+	if refusal != nil {
+		if err := refusal(source); err != nil {
+			return CatchUpChunk{}, err
+		}
+	}
 	target := r.sources[source]
 	if target == nil {
 		return CatchUpChunk{}, fmt.Errorf("no node %s", source)
@@ -399,8 +407,18 @@ func (r *t3Rig) requests(kind byte) []transport.Message {
 	return out
 }
 
-// pullUntil queues the pair and runs the puller until done reports true.
+// pullBudget is how long a pull test waits for its pair, sized on the dev host, where a pull of a
+// few chunks is under a second.
+const pullBudget = 20 * time.Second
+
+// pullUntil queues the pair and runs the puller until done reports true, within pullBudget.
 func (r *t3Rig) pullUntil(what string, done func() bool) {
+	r.pullUntilWithin(what, pullBudget, done)
+}
+
+// pullUntilWithin is pullUntil with a budget of its own, for a test whose pull costs far more
+// than the rig's: a budget that runs out still fails the test, only later.
+func (r *t3Rig) pullUntilWithin(what string, budget time.Duration, done func() bool) {
 	r.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	finished := make(chan struct{})
@@ -409,7 +427,8 @@ func (r *t3Rig) pullUntil(what string, done func() bool) {
 		r.puller.Run(ctx)
 	}()
 	r.puller.Queue(r.slot, reconDB)
-	deadline := time.Now().Add(20 * time.Second)
+	start := time.Now()
+	deadline := start.Add(budget)
 	for !done() && time.Now().Before(deadline) {
 		time.Sleep(2 * time.Millisecond)
 	}
@@ -418,8 +437,9 @@ func (r *t3Rig) pullUntil(what string, done func() bool) {
 	<-finished
 	if !ok {
 		status, _ := r.puller.Status(r.slot, reconDB)
-		r.t.Fatalf("timed out waiting for %s; pull status %+v", what, status)
+		r.t.Fatalf("timed out after %s waiting for %s; pull status %+v", budget, what, status)
 	}
+	r.t.Logf("%s in %s of the %s budget", what, time.Since(start).Round(time.Millisecond), budget)
 }
 
 func (r *t3Rig) isReady() bool {

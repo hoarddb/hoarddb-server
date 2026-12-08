@@ -14,6 +14,7 @@
     "note: capture window: 2026-11-23 12:00:01 to 2026-11-23 12:07:30",
     "trace: 9 lines"
   ],
+  "database": "app",
   "scorecard": {
     "rules": [
       {
@@ -470,5 +471,13 @@
       "text": "create bucket Stock { quantity int }",
       "alternative": false
     }
+  ],
+  "load": [
+    "`hoarddb ingest customers.jsonl --into app.Customer`",
+    "`hoarddb ingest orders.jsonl --into app.Order`",
+    "order_lines (order_lines.jsonl) has no ingest target: it becomes the OrderLines field of Order, and ingest loads documents into buckets, not elements into a store field. Add its elements from your application, or choose the design that makes it its own bucket and load it into that bucket",
+    "`hoarddb ingest products.jsonl --into app.Product`",
+    "`hoarddb ingest regions.jsonl --into app.Region`",
+    "`hoarddb ingest stock.jsonl --into app.Stock`"
   ]
 }

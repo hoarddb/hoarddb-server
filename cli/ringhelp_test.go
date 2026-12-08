@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // u82Mode says how much of the example world a help example needs before it runs.
@@ -248,7 +248,7 @@ func TestStoreVerbTableMatchesRefusals(t *testing.T) {
 				verb.Name, verb.Types, verb.NotYet, cells[u82Runs], cells[u82NotYet])
 		}
 		for _, store := range ringStoreWords {
-			refusal := ringUnwiredStoreVerb(ringStoreCall{verb: verb.Name, field: ringclient.FieldInfo{Name: "F", Type: store}, name: "User", id: "ada"})
+			refusal := ringUnwiredStoreVerb(ringStoreCall{verb: verb.Name, field: ring.FieldInfo{Name: "F", Type: store}, name: "User", id: "ada"})
 			switch {
 			case slices.Contains(verb.NotYet, store) && (refusal == nil || !strings.Contains(refusal.Message, "not available yet")):
 				t.Errorf("%s on a %s is in NotYet but the client does not say so: %v", verb.Name, store, refusal)
@@ -583,6 +583,26 @@ func TestSixStoreExampleParsesAndRuns(t *testing.T) {
 	}
 	if flat := strings.Join(strings.Fields(page), " "); !strings.Contains(flat, ringSixStores) {
 		t.Errorf("help types does not show the six-store example whole:\n%s", page)
+	}
+}
+
+// TestHelpStatusTitleNamesTheBareStatement: the page 'help status' opens with the description
+// of 'status' itself. 'status seeding' is a longer verb and comes first in the table, so the
+// page used to take that statement's Short and read 'status — slot pulls in progress'.
+func TestHelpStatusTitleNamesTheBareStatement(t *testing.T) {
+	page, err := HelpFor("status")
+	if err != nil {
+		t.Fatalf("help status: %v", err)
+	}
+	if first := strings.Split(page, "\n")[0]; first != "status — epoch, leader and lease" {
+		t.Fatalf("help status opens with %q, want %q", first, "status — epoch, leader and lease")
+	}
+	seeding, err := HelpFor("status seeding")
+	if err != nil {
+		t.Fatalf("help status seeding: %v", err)
+	}
+	if first := strings.Split(seeding, "\n")[0]; first != "status seeding — slot pulls in progress" {
+		t.Fatalf("help status seeding opens with %q, want %q", first, "status seeding — slot pulls in progress")
 	}
 }
 

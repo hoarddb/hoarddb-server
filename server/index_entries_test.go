@@ -14,7 +14,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// Index entries keyed by descriptor (GAP-14 build doc Step 3). The entry of a
+// Index entries keyed by descriptor. The entry of a
 // document for an index is [s][id][0x03] ‖ index id(2) ‖ EncodeKey(values) ‖
 // document key, with an empty value; these tests read the keys themselves.
 

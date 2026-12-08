@@ -21,6 +21,7 @@
     "note: data in the dump was skipped unread: 152 bytes",
     "trace: 0 lines"
   ],
+  "database": "app",
   "scorecard": {
     "rules": [
       {
@@ -367,5 +368,13 @@
       ],
       "alternative": false
     }
+  ],
+  "load": [
+    "`hoarddb ingest comments.jsonl --into app.Comment`",
+    "`hoarddb ingest page_views.jsonl --into app.PageView`",
+    "`hoarddb ingest post_tags.jsonl --into app.PostTag`",
+    "`hoarddb ingest posts.jsonl --into app.Post`",
+    "`hoarddb ingest tags.jsonl --into app.Tag`",
+    "`hoarddb ingest users.jsonl --into app.User`"
   ]
 }

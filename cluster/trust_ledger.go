@@ -125,7 +125,7 @@ func checkLedgerEntry(e LedgerEntry) error {
 // every signature is by a voter in force before the entry, made with that voter's committed key,
 // and enough of them signed. voters is sorted; keyOf returns a member's committed key.
 
-// No member signs its own vote (owner ruling 2026-11-24): a vote is signed by a voter already in
+// No member signs its own vote: a vote is signed by a voter already in
 // force, also for the leader that records itself after the leader that promoted it died
 // (Raft.recordOwnVote asks another voter to sign). So every committed ledger can be pushed and
 // replayed under this one rule.

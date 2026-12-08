@@ -60,7 +60,7 @@ var ErrStoreClosed = errors.New("the node store is closed because this node is s
 var _ KV = (*BadgerKV)(nil)
 
 // OpenBadgerKV opens the node's shared store at dir with today's per-bucket
-// Badger options unchanged (the shared-storage build doc's §2.3): the engine
+// Badger options unchanged: the engine
 // spike tunes the shared instance, and changing the literals here would
 // confound its baseline. key is nil for plaintext or a 32-byte data key.
 func OpenBadgerKV(dir string, tuning BadgerTuning, key []byte) (*BadgerKV, error) {

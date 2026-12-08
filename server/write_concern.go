@@ -30,24 +30,6 @@ const (
 	WcAll WriteConcernLevel = 3
 )
 
-// DefaultWriteConcernTimeout is the maximum time to wait for quorum
-// acknowledgement before returning a timeout error to the client.
-const DefaultWriteConcernTimeout = 5 * time.Second
-
-// String returns a human-readable name for the write concern level.
-func (wcl WriteConcernLevel) String() string {
-	switch wcl {
-	case WcOne:
-		return "1"
-	case WcMajority:
-		return "majority"
-	case WcAll:
-		return "all"
-	default:
-		return fmt.Sprintf("unknown(%d)", int(wcl))
-	}
-}
-
 // ErrUnknownWriteConcern is under every refusal of a write concern the server
 // does not recognise. It reaches the wire as INVALID_ARGUMENT: serving it at
 // some default would acknowledge a write more weakly than the caller asked.

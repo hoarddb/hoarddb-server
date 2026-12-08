@@ -52,7 +52,7 @@ func manyRowNamed(t *testing.T, name string) manyRow {
 	return manyRow{}
 }
 
-// TestManyRowsCarryPushManyAndPutMany: the Go driver's PushMany, PushHeapMany and PutMany (GAP-47 build 1b) are
+// TestManyRowsCarryPushManyAndPutMany: the Go driver's PushMany, PushHeapMany and PutMany are
 // held to a push many on a fifoStore (three elements), a push many on a heapStore, and a put many, each with the
 // ordinary write acknowledgement.
 func TestManyRowsCarryPushManyAndPutMany(t *testing.T) {

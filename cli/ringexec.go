@@ -17,7 +17,10 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/hoarddbwire/trust"
+	"github.com/hoarddb/hoarddb-go/ring"
+
+	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
 // RingSession runs ring statements against a RingAPI. It holds the database
@@ -109,6 +112,9 @@ func (s *RingSession) Execute(ctx context.Context, line string) (RingOutput, err
 	}
 	out, err := s.run(ctx, statement)
 	if err != nil {
+		if errors.Is(err, errSessionEnded) {
+			return out, err
+		}
 		return out, ringFailure(err)
 	}
 	return out, nil
@@ -150,12 +156,25 @@ func ringFailure(err error) *RingError {
 	if errors.As(err, &failed) {
 		return failed
 	}
-	var refusal *ringclient.Error
-	if errors.As(err, &refusal) {
+	if refusal, isRefusal := ringRefusalOf(err); isRefusal {
 		return &RingError{Code: refusal.Code.String(), Message: refusal.Message, Exit: refusal.Code.Exit(), Err: err}
 	}
-	message := strings.TrimPrefix(err.Error(), "ringclient: ")
+	var mismatch *trust.MismatchError
+	if errors.As(err, &mismatch) {
+		return &RingError{Message: pinMismatchText(mismatch, ""), Exit: ExitConnect, Err: err}
+	}
+	message := driverAdviceText(err.Error())
 	var network net.Error
+	if ringFrameUnknown(err) {
+		// The driver declares this frame's outcome unknown: it was written and never confirmed,
+		// so it may have been applied, and 8 tells a script not to resend it blindly. The
+		// sentence to read the document back is added by the predicate, never by the words: an
+		// error that merely says "may or may not have applied it" is a refusal.
+		if !strings.Contains(message, unknownWriteReadBack) {
+			message = strings.TrimSuffix(message, ".") + ". " + unknownWriteReadBack
+		}
+		return &RingError{Message: message, Exit: ExitUnavailable, Err: err}
+	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) ||
 		errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &network) {
 		return &RingError{Message: message, Exit: ExitUnavailable, Err: err}
@@ -221,7 +240,7 @@ func (s *RingSession) run(ctx context.Context, st Statement) (RingOutput, error)
 // membership runs join and promote: the server's own line is the output, because it alone knows
 // whether the node voted, was refused a slot or was already a member.
 func (s *RingSession) membership(ctx context.Context, st Statement) (RingOutput, error) {
-	var outcome ringclient.MembershipResult
+	var outcome ring.MembershipResult
 	var err error
 	if st.Verb == "join" {
 		outcome, err = s.api.Join(ctx, ringText(st, "node"), ringText(st, "addr"), ringText(st, "key_id"), false)
@@ -291,7 +310,7 @@ func (s *RingSession) createDatabase(ctx context.Context, st Statement) (RingOut
 		factor = int32(rfArg.Int)
 	}
 	if ringText(st, "storage") == "memory" {
-		return RingOutput{}, ringRefusal("INVALID_ARGUMENT", "%s", ringclient.MemoryStorageRefusal(name))
+		return RingOutput{}, ringRefusal("INVALID_ARGUMENT", "%s", cluster.MemoryStorageRefusal(name))
 	}
 	info, err := s.api.CreateDatabaseWithStorage(ctx, name, factor, ringText(st, "storage"))
 	if err != nil {
@@ -348,7 +367,7 @@ func alterStorageRefusal(database string) string {
 		`Create a new database with 'create database <name> { storage: disk }', then move the data with dump and restore`, database)
 }
 
-func ringFieldList(fields []ringclient.FieldInfo) (text string, count int) {
+func ringFieldList(fields []ring.FieldInfo) (text string, count int) {
 	parts := make([]string, 0, len(fields))
 	for _, field := range fields {
 		if field.Name != "_id_" {
@@ -378,11 +397,11 @@ func (s *RingSession) createBucket(ctx context.Context, st Statement) (RingOutpu
 	if len(fieldsArg.Indexes) > 0 {
 		return RingOutput{}, ringUnbuiltRefusal("created", "Create the bucket")
 	}
-	declared := make([]ringclient.FieldDecl, len(fieldsArg.Fields))
+	declared := make([]ring.FieldDecl, len(fieldsArg.Fields))
 	for i, field := range fieldsArg.Fields {
-		declared[i] = ringclient.FieldDecl{Name: field.Name, Type: field.Type, ExpirePath: field.ExpirePath, Of: field.Of}
+		declared[i] = ring.FieldDecl{Name: field.Name, Type: field.Type, ExpirePath: field.ExpirePath, Of: field.Of}
 		for _, aggregate := range field.Aggregates {
-			declared[i].Aggregates = append(declared[i].Aggregates, ringclient.AggregateDecl{Kind: aggregate.Kind, Field: aggregate.Field, By: aggregate.By})
+			declared[i].Aggregates = append(declared[i].Aggregates, ring.AggregateDecl{Kind: aggregate.Kind, Field: aggregate.Field, By: aggregate.By})
 		}
 	}
 	database, name := ringText(st, "database"), ringText(st, "bucket")
@@ -409,16 +428,16 @@ func (s *RingSession) alterBucket(ctx context.Context, st Statement) (RingOutput
 	if err != nil {
 		return RingOutput{}, err
 	}
-	change := ringclient.AlterChange{SetExpire: changes.ExpireField, DropExpire: changes.DropExpire}
+	change := ring.AlterChange{SetExpire: changes.ExpireField, DropExpire: changes.DropExpire}
 	hasAdd := slices.ContainsFunc(changes.Changes, func(edit FieldChange) bool { return edit.Add })
 	for _, edit := range changes.Changes {
 		if edit.Add {
-			change.Add = append(change.Add, ringclient.FieldDecl{Name: edit.Name, Type: edit.Type})
+			change.Add = append(change.Add, ring.FieldDecl{Name: edit.Name, Type: edit.Type})
 			continue
 		}
 		// Only a statement that drops and adds nothing is checked for a typo: one that also adds
 		// may be the repeat of an alter that finished, which the server answers as a no-op.
-		if !hasAdd && !slices.ContainsFunc(before.Fields, func(field ringclient.FieldInfo) bool { return field.Name == edit.Name }) {
+		if !hasAdd && !slices.ContainsFunc(before.Fields, func(field ring.FieldInfo) bool { return field.Name == edit.Name }) {
 			text, _ := ringFieldList(before.Fields)
 			return RingOutput{}, ringRefusal("INVALID_ARGUMENT", "field %q is not declared in %s.%s, so there is nothing to drop (declared: %s). Nothing was changed. "+
 				"Run 'describe bucket %s in %s' to see the fields; if an earlier drop of %s finished, it is already gone",
@@ -432,12 +451,12 @@ func (s *RingSession) alterBucket(ctx context.Context, st Statement) (RingOutput
 	}
 	var added, dropped []string
 	for _, field := range after.Fields {
-		if !slices.ContainsFunc(before.Fields, func(old ringclient.FieldInfo) bool { return old.ID == field.ID }) {
+		if !slices.ContainsFunc(before.Fields, func(old ring.FieldInfo) bool { return old.ID == field.ID }) {
 			added = append(added, terminalSafe(field.Name)+" "+terminalSafe(field.Type))
 		}
 	}
 	for _, field := range before.Fields {
-		if !slices.ContainsFunc(after.Fields, func(now ringclient.FieldInfo) bool { return now.ID == field.ID }) {
+		if !slices.ContainsFunc(after.Fields, func(now ring.FieldInfo) bool { return now.ID == field.ID }) {
 			dropped = append(dropped, terminalSafe(field.Name))
 		}
 	}
@@ -483,7 +502,7 @@ func (s *RingSession) describeBucket(ctx context.Context, st Statement) (RingOut
 	}
 	rows := []fact{{"Id", fmt.Sprintf("%016x", info.ID)}, {"State", info.State}, {"Declaration version", fmt.Sprint(info.DeclVersion)}}
 	lines := []string{fmt.Sprintf("BUCKET %s.%s", terminalSafe(database), terminalSafe(name)), "---"}
-	declared := make([]ringclient.FieldInfo, 0, len(info.Fields))
+	declared := make([]ring.FieldInfo, 0, len(info.Fields))
 	for _, field := range info.Fields {
 		if field.Name != "_id_" {
 			declared = append(declared, field)
@@ -513,7 +532,7 @@ func (s *RingSession) describeBucket(ctx context.Context, st Statement) (RingOut
 // ringExpireLines is the Expires block of describe bucket: the datetime field the bucket expires its
 // documents at, then each queue field with the element path it expires at. Nothing when the bucket
 // declares no expiry. The last line counts what is past its time and not yet removed.
-func ringExpireLines(described ringclient.BucketInfo, declared []ringclient.FieldInfo) []string {
+func ringExpireLines(described ring.BucketInfo, declared []ring.FieldInfo) []string {
 	if described.ExpireField == "" && len(described.ExpireStores) == 0 {
 		return nil
 	}
@@ -541,7 +560,7 @@ func ringExpireLines(described ringclient.BucketInfo, declared []ringclient.Fiel
 
 // ringAggregateClause renders the with (...) clause of one store field the way the create
 // grammar writes it, so a describe line parses back; "" when the field keeps none.
-func ringAggregateClause(aggregates []ringclient.AggregateInfo, store string) string {
+func ringAggregateClause(aggregates []ring.AggregateInfo, store string) string {
 	var parts []string
 	for _, aggregate := range aggregates {
 		if aggregate.Store != store {
@@ -590,14 +609,14 @@ func (s *RingSession) showBuckets(ctx context.Context, st Statement) (RingOutput
 
 func (s *RingSession) use(ctx context.Context, st Statement) (RingOutput, error) {
 	database := ringText(st, "database")
-	if _, err := s.api.ShowBuckets(ctx, database, ringclient.PageRequest{Limit: 1}); err != nil {
+	if _, err := s.api.ShowBuckets(ctx, database, ring.PageRequest{Limit: 1}); err != nil {
 		return RingOutput{}, err
 	}
 	s.selected = database
 	return ringLines(fmt.Sprintf("Switched to database '%s'", database)), nil
 }
 
-// ringBSON turns a literal into the value ringclient marshals.
+// ringBSON turns a literal into the value the driver marshals.
 func ringBSON(v Value) any {
 	switch v.Kind {
 	case ValueString:
@@ -622,6 +641,8 @@ func ringBSON(v Value) any {
 		return doc
 	case ValueBinary:
 		return primitive.Binary{Subtype: v.Subtype, Data: v.Bytes}
+	case ValueWrapped:
+		return v.Wrapped
 	}
 	return nil
 }
@@ -634,4 +655,4 @@ func ringDecodeCursor(text string) ([]byte, error) {
 	return cursor, nil
 }
 
-func ringPage(cursor []byte) ringclient.PageRequest { return ringclient.PageRequest{Cursor: cursor} }
+func ringPage(cursor []byte) ring.PageRequest { return ring.PageRequest{Cursor: cursor} }

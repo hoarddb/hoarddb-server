@@ -140,6 +140,9 @@ const (
 	ValueArray
 	// ValueBinary is a BSON binary held in Bytes and Subtype.
 	ValueBinary
+	// ValueWrapped is an Extended JSON wrapper, such as {$date: "..."}, held
+	// decoded in Wrapped; Text keeps the wrapper as it was written.
+	ValueWrapped
 )
 
 // Value is a parsed literal: the content of a document or a store verb argument.
@@ -161,6 +164,8 @@ type Value struct {
 	// Bytes carries a binary's content and Subtype its BSON subtype byte.
 	Bytes   []byte
 	Subtype byte
+	// Wrapped carries the BSON value an Extended JSON wrapper names.
+	Wrapped any
 }
 
 // DocEntry is one key and value of a document literal.

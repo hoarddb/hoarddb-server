@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 
@@ -120,12 +121,16 @@ func TestUseOfATypoWhileAMemberIsDownFailsOnTheFirstStatement(t *testing.T) {
 }
 
 // TestUseKeepsFailingOnEveryOtherUnavailableAnswer pins that the BUG-0687
-// forgiveness fires on the listing refusal alone. A node that has not been
-// added yet, one holding its start hold, one without quorum, and a membership
-// change in flight all answer UNAVAILABLE too; selecting a database on any of
+// forgiveness fires on the listing refusal alone. A cluster member whose
+// control channel is down, a node that is stopping, and a restore that does
+// not fit the disk all answer UNAVAILABLE too; selecting a database on any of
 // them would hide an error that must fail.
 func TestUseKeepsFailingOnEveryOtherUnavailableAnswer(t *testing.T) {
-	for _, cause := range []error{server.ErrNotYetAdded, server.ErrStartHold, server.ErrNoQuorum, server.ErrEpochInProgress} {
+	for _, cause := range []error{
+		errors.New("this cluster member cannot reach the other members yet: retry in a moment"),
+		errors.New("the server is stopping"),
+		server.ErrRestoreInsufficientDiskSpace,
+	} {
 		payload, err := bson.Marshal(server.ErrorResponse{Code: int(transport.ErrUnavailable), Message: cause.Error()})
 		if err != nil {
 			t.Fatalf("encoding %v: %v", cause, err)

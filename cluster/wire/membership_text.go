@@ -89,13 +89,13 @@ func identityUnreachable(id, addr string, cause error) error {
 
 // joinStateRangeRefused is the leader's refusal of a joiner that cannot act at the cluster's version
 // (mixed-build spec 9.3). Nothing has been registered when it is returned. Before the committed
-// cluster version exists the cluster's version is the leader's own Writes, and every build declares
-// Min == Max == Writes, so a joiner above it is refused in the same shape (Phase 2 admits no range
-// that merely contains the version).
-func joinStateRangeRefused(id, addr, build string, joiner, leader cluster.StateRange) error {
+// cluster version exists the cluster's version is the leader's own Writes. A joiner whose range
+// contains that version is admitted (cluster.JoinAdmits), so only one wholly below, wholly above or
+// declaring no range is refused here.
+func joinStateRangeRefused(id, addr, build string, joiner cluster.StateRange, version uint8) error {
 	return joinRangeText(joinRefusal{
-		ID: id, Addr: addr, Build: build, Joiner: joiner, Leader: leader,
-		Release: cluster.ReleaseOf(leader.Writes),
+		ID: id, Addr: addr, Build: build, Joiner: joiner, Version: version,
+		Release: cluster.ReleaseOf(version),
 	})
 }
 
@@ -104,35 +104,43 @@ func joinStateRangeRefused(id, addr, build string, joiner, leader cluster.StateR
 type joinRefusal struct {
 	ID, Addr, Build string
 	Joiner, Leader  cluster.StateRange
-	Release         string
+	// Version is the cluster version the leader applied. When zero the text reads it from
+	// Leader.Writes, which equals it for a leader that is not held (what the text tests build).
+	Version uint8
+	Release string
 }
 
 // joinRangeText words the refusal of a joiner that cannot act at the leader's version. The release
 // is a field, not a lookup, so a test can name a release this build does not record yet.
 func joinRangeText(r joinRefusal) error {
 	id, addr, build, joiner, release := r.ID, r.Addr, r.Build, r.Joiner, r.Release
-	version := r.Leader.Writes
+	version := r.Version
+	if version == 0 {
+		version = r.Leader.Writes
+	}
 	runs := "node <node> runs build " + build
 	if build == "" {
 		runs = "node <node> runs a build from before the version check"
 	}
-	if joiner == (cluster.StateRange{}) {
+	// A joiner whose range contains the version is admitted (cluster.JoinAdmits), so what reaches
+	// this text is one with no range, one wholly below the version, or one wholly above it.
+	moreThanOneNewer := joiner != (cluster.StateRange{}) && joiner.Min > version
+	switch {
+	case joiner == (cluster.StateRange{}):
 		runs += ", which sends no state version"
-	} else if joiner.Max < version {
+	case moreThanOneNewer:
+		runs += fmt.Sprintf(", which supports cluster versions %d to %d and is more than one release newer than this cluster", joiner.Min, joiner.Max)
+	default:
 		runs += fmt.Sprintf(", which supports cluster versions %d to %d", joiner.Min, joiner.Max)
-	} else {
-		runs += fmt.Sprintf(", which supports cluster versions %d to %d and is newer than this cluster", joiner.Min, joiner.Max)
 	}
 	const retry = "then run 'join <node>@<addr>' again."
 	var fix string
 	switch {
-	case joiner.Max > version && joiner != (cluster.StateRange{}):
-		// A newer build cannot join an older cluster until the cluster is upgraded (phase 3 admits it).
-		if release != "" {
-			fix = "A newer build cannot join an older cluster until the cluster is upgraded. Start <node> on " + release + ", the release that carries version " + fmt.Sprint(version) + ", or upgrade every member to <node>'s build first, " + retry
-		} else {
-			fix = fmt.Sprintf("A newer build cannot join an older cluster until the cluster is upgraded. This build records no release for version %d: run hoarddb-server -v on a cluster member and start <node> on the same build as the cluster, or upgrade every member to <node>'s build first, ", version) + retry
-		}
+	case moreThanOneNewer:
+		// No quoted finalize statement yet: v1.3 has none (RU-4 adds it to this text and to the
+		// grammar test), so the step is named without a command.
+		fix = fmt.Sprintf("A cluster moves one release at a time: upgrade every member to the next release and finalize the cluster, one release at a time, until it runs version %d, "+
+			"or start <node> on a build whose state_range includes %d (hoarddb-server -v prints state_range on each), ", joiner.Min, version) + retry
 	case release != "":
 		fix = "Upgrade <node> to " + release + " or later, " + retry
 	default:

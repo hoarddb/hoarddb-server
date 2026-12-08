@@ -136,8 +136,8 @@ func TestTheDivergenceTextsAreWholeAndNameNoOtherRelease(t *testing.T) {
 	wantFatal := "this node's cluster state and the node that proposed committed entry 7 (term 3, the leader of that term, n1) disagree: the cause. " +
 		"Stopping so this node cannot serve a stale view or drop what the cluster accepted. " +
 		"The proposer's build is the one that wrote the entry and the only one that can apply the log: start the nodes that stop with this message on the build the proposer runs ('nodes' lists the members). " +
-		"Starting a node on a different build can be blocked by local formats it has already written, in which case keep its data directory untouched. " +
-		"If the node stops again with this message after that, its stored state is stale or its raft log is damaged (the log store has no page checksums, and a hard kill cannot truncate its tail, so damage means disk trouble). " +
+		"Starting a node on a different build can be blocked by local formats it has already written: if this node will not start on that build, follow its start refusal, which names what to do for that refusal, and keep its data directory untouched. " +
+		"If the node starts and stops again with this message after that, its stored state is stale or its raft log is damaged (the log store has no page checksums, and a hard kill cannot truncate its tail, so damage means disk trouble). " +
 		"Keep its data directory untouched (do not delete it: with replication factor 1 it holds the only copy) and replace the node: move its ring directory aside and keep it, " +
 		"start it again with the same node id, keys and address, wait until 'nodes' shows it down, then run 'replace-node <node> --with <node>@<addr>' on any member. " +
 		"Exit code 70."

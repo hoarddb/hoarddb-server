@@ -50,7 +50,7 @@ func TestAJoinerServesIdentityBeforeItIsAMember(t *testing.T) {
 // TestIdentityIsRefusedToAnUnpinnedKey: a caller whose key no node pins is refused at TLS, and a
 // pinned key speaking as a node it is not (n1's name, another key) is refused at the handshake;
 // neither reaches the identity handler. A member that the cluster has reached answers only its own
-// members (owner ruling 2026-11-23: no member answers a node it does not know), so a non-member is
+// members (no member answers a node it does not know), so a non-member is
 // refused even under its own id.
 func TestIdentityIsRefusedToAnUnpinnedKey(t *testing.T) {
 	c, _ := identityNodes(t, 0)
@@ -122,7 +122,7 @@ func TestAnUnansweredIdentityRequestSaysNothingWasChanged(t *testing.T) {
 }
 
 // TestAnAlreadyBootstrappedNodeNamesAnotherCluster: a node that started a cluster of its own
-// answers only that cluster's members (owner ruling 2026-11-23), so it refuses the other leader's
+// answers only that cluster's members, so it refuses the other leader's
 // connection before any reply, and the join is refused naming that cause and the fix.
 func TestAnAlreadyBootstrappedNodeNamesAnotherCluster(t *testing.T) {
 	c, leader := identityNodes(t, 1)

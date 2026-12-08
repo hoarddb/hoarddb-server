@@ -1,30 +1,14 @@
 package server
 
 import (
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 	"unicode/utf8"
 
-	"golang.org/x/crypto/argon2"
-
 	"github.com/hoarddb/hoarddb-server/config"
 )
-
-// argon2ParamsFromConfig is the configured work factor with the package
-// defaults applied to any zero field.
-func argon2ParamsFromConfig(cfg *config.Config) Argon2Params {
-	return Argon2Params{
-		Memory:      cfg.Auth.Argon2Memory,
-		Iterations:  cfg.Auth.Argon2Iterations,
-		Parallelism: cfg.Auth.Argon2Parallelism,
-		SaltLen:     cfg.Auth.Argon2SaltLen,
-		HashLen:     cfg.Auth.Argon2HashLen,
-	}.withDefaults()
-}
 
 // PasswordCharacters returns the length of password in characters, the unit
 // the password minimum is documented in. Bytes would count a two-byte
@@ -90,27 +74,20 @@ func ResetPassword(cfg *config.Config, username, password string, force bool, lo
 	// users.json is encrypted, loading it needs the key material it was written
 	// under, and reset-password runs with the server stopped (spec encryption
 	// §7.2). Open them first and reuse them for the write, so the reset does not
-	// rewrite the file under another key or as plaintext. The cluster token, the
-	// signing key and users.json may be sealed under the node master; open them
+	// rewrite the file under another key or as plaintext. The pepper key
+	// and users.json may be sealed under the node master; open them
 	// with the keystore the configuration names (never creating a node master).
 	credentials, err := OpenCredentialKeys(cfg)
 	if err != nil {
 		return 0, 0, fmt.Errorf("reset password: %w", err)
 	}
-	clusterToken, err := clusterAuthToken(cfg, credentials)
+	keyring, err := buildKeyring(keyringRequest{dataDir: cfg.Storage.DataDir, credentials: credentials, logger: logger})
 	if err != nil {
-		return 0, 0, err
-	}
-	keyring, err := buildKeyring(keyringRequest{
-		dataDir: cfg.Storage.DataDir, clusterToken: clusterToken, deploymentID: cfg.Auth.AuthDeploymentID,
-		credentials: credentials, logger: logger,
-	})
-	if err != nil {
-		return 0, 0, fmt.Errorf("build auth signing keyring: %w", err)
+		return 0, 0, fmt.Errorf("build the password pepper keyring: %w", err)
 	}
 	key := keyring.Current()
 	if len(key.Bytes) == 0 {
-		return 0, 0, errors.New("reset password: no signing key available")
+		return 0, 0, errors.New("reset password: no password pepper key available")
 	}
 
 	nodeMaster := credentials.nodeMaster
@@ -120,41 +97,34 @@ func ResetPassword(cfg *config.Config, username, password string, force bool, lo
 	}
 	if err != nil {
 		// The other way this load fails is key material, not a missing file: the
-		// store is encrypted with the signing key, so a node that no longer
+		// store is encrypted with the pepper key, so a node that no longer
 		// holds the key it was written under cannot read it. That error already
 		// names the kid and the fix (encrypt-users-json spec §4) — appending the
 		// "start the server once" hint would send the operator looking for a
 		// file that is sitting right there.
 		return 0, 0, fmt.Errorf("reset password for %q: %w", username, err)
 	}
-	if err := loaded.validateWith(argon2ParamsFromConfig(cfg)); err != nil {
+	if err := loaded.Validate(); err != nil {
 		return 0, 0, fmt.Errorf("reset password: users file %s is invalid: %w", usersPath, err)
 	}
-	if !force && loaded.Master != "" {
-		// The file names the master by its ring id, so compare with this
-		// node's ring id: the configured id defaults to the host name, which
-		// every node of a one-host cluster shares (BUG-0596).
-		selfID, err := ringSelfID(cfg)
-		if err != nil {
-			return 0, 0, fmt.Errorf("reset password: cannot tell whether this node is the recorded master (%s): %w; pass --force if you have confirmed it is", loaded.Master, err)
-		}
-		if loaded.Master != selfID {
-			return 0, 0, fmt.Errorf("reset password: this node (%s) is not the recorded master (%s); run the reset on the master, or pass --force if you have confirmed it is safe. "+
-				"A users.json written before ring ids were recorded names the master by its host name; if this node is the master, pass --force once, and the next user change records %s",
-				selfID, loaded.Master, selfID)
-		}
+	if !force && loaded.Master != "" && loaded.Master != cfg.Server.NodeID {
+		// The file names the node that wrote it. A node without a cluster is its own master and
+		// writes its configured id, so this only refuses a file copied from another node (or one
+		// the earlier replicated mode wrote, which named a ring id).
+		return 0, 0, fmt.Errorf("reset password: this node (%s) is not the node recorded in %s (%s); run the reset on that node, or pass --force if you have confirmed it is safe",
+			cfg.Server.NodeID, usersPath, loaded.Master)
 	}
 
-	pepper := PepperForKey(key, cfg.Auth.AuthDeploymentID)
-	params := argon2ParamsFromConfig(cfg)
-
-	salt := make([]byte, params.SaltLen)
-	if _, err := rand.Read(salt); err != nil {
-		return 0, 0, fmt.Errorf("generate salt: %w", err)
+	params := defaultArgon2Params()
+	salt, keys, err := deriveServerSide(password, params)
+	if err != nil {
+		return 0, 0, fmt.Errorf("reset password for %q: %w", username, err)
 	}
-	clientHash := argon2.IDKey([]byte(password), salt,
-		params.Iterations, params.Memory, params.Parallelism, uint32(params.HashLen))
-	storedHash := PepperHash(pepper, clientHash)
+	defer clearKeys(&keys)
+	material, err := storedMaterial(pepperMasker(PepperForKey(key, cfg.Auth.AuthDeploymentID)), key.ID, salt, params, keys)
+	if err != nil {
+		return 0, 0, fmt.Errorf("reset password for %q: %w", username, err)
+	}
 
 	index := -1
 	for i := range loaded.Users {
@@ -168,21 +138,14 @@ func ResetPassword(cfg *config.Config, username, password string, force bool, lo
 			username, usersPath)
 	}
 
-	loaded.Users[index].Credentials = CredentialMaterial{
-		Algo:      "argon2id",
-		Salt:      base64.StdEncoding.EncodeToString(salt),
-		Hash:      base64.StdEncoding.EncodeToString(storedHash),
-		Params:    params,
-		PepperKID: key.ID,
-	}
+	loaded.Users[index].Credentials = material
 	loaded.Users[index].PasswordChangedAt = time.Now().UTC()
-	loaded.Users[index].Epoch++
 	// A node applying this file ends the user's open logins only when the
 	// login generation moves, as in an online password change.
 	loaded.Users[index].LoginGeneration++
 	loaded.Term++
 	loaded.Version++
-	if err := loaded.Save(usersPath, usersSealing{Keyring: keyring, NodeMaster: nodeMaster, Mode: usersSealingMode(cfg, credentials), Argon2: params}); err != nil {
+	if err := loaded.Save(usersPath, usersSealing{Keyring: keyring, NodeMaster: nodeMaster, Mode: usersSealingMode(cfg, credentials)}); err != nil {
 		return 0, 0, fmt.Errorf("reset password: %w", err)
 	}
 

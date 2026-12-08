@@ -216,26 +216,30 @@ type AuthRequest struct {
 	Capabilities []string `json:"capabilities" bson:"capabilities"`
 	// Client is a driver name/version string, for logs and support.
 	Client string `json:"client" bson:"client"`
-	// Token is a resumption credential minted by a previous password AUTH.
-	// A non-empty Token means token semantics and the Password in the same
-	// frame is ignored entirely (spec 3.2 rule 3). Appended last with
-	// omitempty so a password AUTH frame stays byte-identical on the wire.
-	Token string `json:"token,omitempty" bson:"token,omitempty"`
+	// Mechanism names the login exchange, "scram-argon2id"; a frame
+	// carrying it is client-first, and Message is the client-first message.
+	// Username and Password stay only for the node identity on the internode
+	// listener.
+	Mechanism string `json:"mechanism,omitempty" bson:"mechanism,omitempty"`
+	Message   string `json:"message,omitempty" bson:"message,omitempty"`
+}
+
+// AuthChallenge is OpAuthChallenge's payload: the server-first message of
+// the login exchange.
+type AuthChallenge struct {
+	Message string `json:"message" bson:"message"`
+}
+
+// AuthProof is OpAuthProof's payload: the client-final message of the login
+// exchange.
+type AuthProof struct {
+	Message string `json:"message" bson:"message"`
 }
 
 // AuthResponse is returned after authentication.
 type AuthResponse struct {
 	Success bool   `json:"success"`
-	Token   string `json:"token,omitempty"`
 	Message string `json:"message,omitempty"`
-	// TokenExpiresAt is this token's own expiry (unix seconds); a driver
-	// refreshes at half of it. TokenDeadline is the absolute end of the
-	// refresh chain, inherited and never extended; when it passes the pool
-	// must fall back to a password. They are deliberately two fields (spec
-	// 4.1: an earlier draft conflated them, which would have refreshed a
-	// 900 s token hours after it died).
-	TokenExpiresAt int64 `json:"token_expires_at" bson:"token_expires_at"`
-	TokenDeadline  int64 `json:"token_deadline" bson:"token_deadline"`
 	// ProtocolVersion is the version the server allocated to this
 	// connection, so a driver can detect a mismatch at AUTH instead of
 	// mid-session.
@@ -251,6 +255,10 @@ type AuthResponse struct {
 	// (BUG-0493). A client that skips the check is not measured. Zero means
 	// the server did not report a minimum.
 	PasswordMinLength int32 `json:"password_min_length" bson:"password_min_length"`
+	// ServerFinal is the login exchange's server-final, "v=" base64 of the
+	// ServerSignature: the client checks it before it adopts anything else in
+	// this response. Empty for the node identity.
+	ServerFinal string `json:"server_final,omitempty" bson:"server_final,omitempty"`
 }
 
 // AuthFailResponse is the optional payload carried by an OpAuthFail frame:
@@ -367,7 +375,6 @@ type HealthLoad struct {
 
 // The values of HealthResponse.Membership.
 const (
-	MembershipConfirmed   = "confirmed"
 	MembershipNotAddedYet = "not added yet"
 	// MembershipRefused is a node that cannot be confirmed because a member
 	// and it refuse to exchange membership (an encryption-mode mismatch);
@@ -527,7 +534,7 @@ type DeleteRequest struct {
 	Key      string `json:"key"`
 	// ExpireIf makes the delete conditional: a TTL sweep's expiry, which
 	// removes the document only if it is still expired when the delete
-	// applies, on each node that applies it (GAP-14 build doc Step 16).
+	// applies, on each node that applies it.
 	ExpireIf *ExpireCondition `bson:"expire_if,omitempty" json:"expire_if,omitempty"`
 	// RepairBound is node-internal: only a consistent get's repair of a key
 	// its owner no longer holds sets it, and a client frame carrying it is
@@ -714,7 +721,7 @@ type SearchResponse struct {
 	// paged, so the answer to a truncated search is a larger limit.
 	HasMore bool `bson:"has_more" json:"has_more"`
 	// IndexUsed names the index that served the search, or says it was a
-	// full scan (GAP-27): a slow answer that says why it is slow.
+	// full scan: a slow answer that says why it is slow.
 	IndexUsed string `bson:"index_used" json:"index_used"`
 }
 
@@ -759,7 +766,7 @@ type ScanResponse struct {
 	BucketID int64 `bson:"bucket_id,omitempty" json:"bucket_id,omitempty"`
 	// IndexUsed is always "none — full scan": find has no index path in this
 	// release, and saying so is what tells a developer why find is slower
-	// than search (GAP-27, index-parity build doc RD-9).
+	// than search.
 	IndexUsed string `bson:"index_used,omitempty" json:"index_used,omitempty"`
 }
 
@@ -1318,14 +1325,16 @@ type UserRole struct {
 	DB   string `bson:"db" json:"db"`
 }
 
-// UserCredential is the wire form of a client-derived Argon2id credential.
-// The hash is the client's raw Argon2id output; the server peppers it before
-// storing (spec 6.2.1).
+// UserCredential is the wire form of a client-derived credential: algo CredentialAlgo, the salt,
+// and the two SCRAM keys the client made from the Argon2id output (base64). Neither key logs in,
+// and the Argon2id output itself never leaves the client; the server masks both keys before it
+// stores them.
 type UserCredential struct {
-	Algo   string       `bson:"algo" json:"algo"`
-	Salt   string       `bson:"salt" json:"salt"`
-	Hash   string       `bson:"hash" json:"hash"`
-	Params Argon2Params `bson:"params" json:"params"`
+	Algo      string       `bson:"algo" json:"algo"`
+	Salt      string       `bson:"salt" json:"salt"`
+	StoredKey string       `bson:"stored_key" json:"stored_key"`
+	ServerKey string       `bson:"server_key" json:"server_key"`
+	Params    Argon2Params `bson:"params" json:"params"`
 }
 
 // UserCreateRequest creates a user. It carries no plaintext password.
@@ -1386,12 +1395,13 @@ type UserRevokeRequest struct {
 
 // UserInfo is a user as the wire reports it: never a hash, salt or pepper.
 type UserInfo struct {
-	Username          string     `bson:"username" json:"username"`
-	Roles             []UserRole `bson:"roles" json:"roles"`
-	Enabled           bool       `bson:"enabled" json:"enabled"`
-	Epoch             uint32     `bson:"epoch" json:"epoch"`
-	CreatedAt         time.Time  `bson:"created_at" json:"created_at"`
-	PasswordChangedAt time.Time  `bson:"password_changed_at" json:"password_changed_at"`
+	Username string     `bson:"username" json:"username"`
+	Roles    []UserRole `bson:"roles" json:"roles"`
+	Enabled  bool       `bson:"enabled" json:"enabled"`
+	// LoginGeneration is the record's login generation: a new password or a disable moves it.
+	LoginGeneration   uint32    `bson:"login_generation" json:"login_generation"`
+	CreatedAt         time.Time `bson:"created_at" json:"created_at"`
+	PasswordChangedAt time.Time `bson:"password_changed_at" json:"password_changed_at"`
 }
 
 // UserMutationResponse is returned by create/alter/drop/grant/revoke.
@@ -1436,3 +1446,125 @@ type UserGetResponse struct {
 	Version uint64   `bson:"version,omitempty" json:"version,omitempty"`
 	Message string   `bson:"message,omitempty" json:"message,omitempty"`
 }
+
+// MigrateRequest is the operator-facing trigger to pull a bucket onto this node
+// (the ring owner) so it can serve it.
+type MigrateRequest struct {
+	Database string `bson:"database"`
+	Bucket   string `bson:"bucket"`
+}
+
+// MigrateResponse reports the outcome of the operator trigger.
+type MigrateResponse struct {
+	Success bool   `bson:"success"`
+	Message string `bson:"message,omitempty"`
+	Error   string `bson:"error,omitempty"`
+	// DroppedIncarnation is set on a refusal because the copy the asker would
+	// hand over is of an incarnation this node dropped: the asker drops its
+	// copy of exactly that incarnation (R8-C).
+	DroppedIncarnation uint64 `bson:"dropped_incarnation,omitempty"`
+	// HandOffTaken is set on a refusal of a peer's ask by the bucket's owner
+	// when it recorded the ask as a removed node's hand-off (noteHandedOff):
+	// the name stays awaited there until its copy lands. A removed node counts
+	// only such a refusal as named (BUG-0698).
+	HandOffTaken bool `bson:"handoff_taken,omitempty"`
+}
+
+// ClusterAddRequest is the operator-facing request to add a node.
+type ClusterAddRequest struct {
+	// Address is "host:port" or "id@host:port" for the node being added.
+	Address string `bson:"address"`
+}
+
+// ClusterAddResponse reports the outcome of the join.
+type ClusterAddResponse struct {
+	Success bool   `bson:"success"`
+	Epoch   uint64 `bson:"epoch"`
+	Message string `bson:"message,omitempty"`
+	Error   string `bson:"error,omitempty"`
+}
+
+// ClusterRemoveRequest is the operator-facing request to remove a node.
+type ClusterRemoveRequest struct {
+	// NodeID is the member being removed.
+	NodeID string `bson:"node_id"`
+}
+
+// ClusterRemoveResponse reports the outcome of the removal.
+type ClusterRemoveResponse struct {
+	Success bool   `bson:"success"`
+	Epoch   uint64 `bson:"epoch"`
+	Message string `bson:"message,omitempty"`
+	Error   string `bson:"error,omitempty"`
+}
+
+// ConsistentGetRequest is the opt-in quorum read.
+type ConsistentGetRequest struct {
+	Database string `bson:"database"`
+	Bucket   string `bson:"bucket"`
+	Key      string `bson:"key"`
+}
+
+// ConsistentGetResponse returns the freshest document found across a quorum of
+// holders, whether a stale holder was repaired, and the version used.
+type ConsistentGetResponse struct {
+	Found    bool     `bson:"found"`
+	Data     bson.Raw `bson:"data,omitempty"`
+	Version  uint64   `bson:"version"`
+	Repaired bool     `bson:"repaired"`
+	Message  string   `bson:"message,omitempty"`
+}
+
+// NodeInfo holds metadata about a known cluster node.
+type NodeInfo struct {
+	// NodeID is the unique identifier of the node.
+	NodeID string `json:"node_id"`
+	// Addr is the gRPC listen address.
+	Addr string `json:"addr"`
+	// Fingerprint is the SHA-256 fingerprint of the node's TLS certificate.
+	Fingerprint string `json:"fingerprint"`
+	// JoinedAt records when the node first joined.
+	JoinedAt time.Time `json:"joined_at"`
+	// Status is "active", "leaving", or "drained".
+	Status string `json:"status"`
+	// Duplicate is set while this node sees two live processes running under
+	// the node's id (BUG-0600); 'status' has the full sentence and the fix.
+	Duplicate string `bson:"duplicate,omitempty" json:"duplicate,omitempty"`
+}
+
+// Peer is a cluster member as it travels on the node-to-node wire: the stable
+// id and the dial address placement needs.
+type Peer struct {
+	ID   string `bson:"id"`
+	Addr string `bson:"addr,omitempty"`
+	// Store is set by a node on its own record, and only there: whether its
+	// store is encrypted at rest, "sealed" or "plaintext". A node of this
+	// version always says one of the two, so an absent value means only that
+	// the node does not say — a version from before the field, or a record one
+	// node relays about another, which never carries it (sealed_peers.go). A
+	// sealed node gives such a peer nothing, and never calls it plaintext.
+	Store storeClaim `bson:"store,omitempty"`
+	// Driver is where a client reaches this node (its tcp.listen), set by a
+	// node on its own record only, like Store (peer_drivers.go). Absent means
+	// the node does not say: a version from before the field, or a record one
+	// node relays about another.
+	Driver string `bson:"driver,omitempty"`
+}
+
+// MembershipRecord is one epoch of a node's membership history, as a gossip
+// answer carries it to a node that is behind (step 9.4).
+type MembershipRecord struct {
+	Epoch   uint64 `bson:"epoch" json:"epoch"`
+	Members []Peer `bson:"members" json:"members"`
+}
+
+// PlacementToCopy is a copy a node lacks after a membership change, which the
+// operator makes with 'migrate <database> <bucket>' run on Node.
+type PlacementToCopy struct {
+	Database string `bson:"database" json:"database"`
+	Bucket   string `bson:"bucket" json:"bucket"`
+	Node     string `bson:"node" json:"node"`
+}
+
+// storeClaim is a node's own word on whether its store is encrypted at rest.
+type storeClaim string

@@ -8,6 +8,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -16,6 +17,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hoarddb/hoarddb-bson/bson"
+
+	"github.com/hoarddb/hoarddb-server/ringclient"
 	"github.com/hoarddb/hoarddb-server/server"
 	"github.com/hoarddb/hoarddb-server/termio"
 	"github.com/hoarddb/hoarddb-server/transport"
@@ -24,18 +28,13 @@ import (
 
 // CLI is the main command-line interface for hoardDB.
 type CLI struct {
-	addr           string
-	currentDB      string
-	token          string
-	bearerToken    string
-	tokenAddr      string
-	tokenExpiresAt time.Time
-	tokenDeadline  time.Time
-	username       string
-	noPrompt       bool
-	noPager        bool
-	password       string
-	terminal       io.Writer
+	addr      string
+	currentDB string
+	username  string
+	noPrompt  bool
+	noPager   bool
+	password  string
+	terminal  io.Writer
 	// stdoutIsTTY is whether the session's output goes to a terminal. It is
 	// resolved once at construction (from the writer, before any of it is
 	// written) and decides two things: whether colour is emitted, and whether
@@ -64,6 +63,12 @@ type CLI struct {
 	pretty           bool
 	handler          *CommandHandler
 	conn             *transport.DriverClient
+	// login is the session's credential once it first logs in: it derives the keys once and
+	// drops the password, and every later connection of the session reuses it.
+	login *ringclient.Login
+	// refusal is the AUTH_FAIL the server answered the current exchange with; endedBy is the one
+	// that ended login, which every later connect reports again.
+	refusal, endedBy *AuthError
 
 	// themeFlag is the --theme value (highest precedence); theme is the
 	// resolved prompt theme (default, file, env or --theme). theme is resolved
@@ -209,16 +214,6 @@ func WithNoPrompt(enabled bool) CLIOption {
 	}
 }
 
-// WithToken sets the AUTH resumption token. It is a bearer credential,
-// equivalent to a password for anyone who can read it: presented instead of
-// a password, kept in memory only, and never written by the CLI to disk.
-// Also read from HOARDDB_AUTH_TOKEN.
-func WithToken(token string) CLIOption {
-	return func(c *CLI) {
-		c.bearerToken = token
-	}
-}
-
 // WithNoPager turns off paging for a session, for a user who would rather
 // scroll their own terminal than press keys in ours.
 func WithNoPager() CLIOption {
@@ -236,10 +231,6 @@ func NewCLI(opts ...CLIOption) *CLI {
 	}
 	for _, opt := range opts {
 		opt(c)
-	}
-	// Read a bearer AUTH token from the environment if not set via option.
-	if c.bearerToken == "" {
-		c.bearerToken = os.Getenv("HOARDDB_AUTH_TOKEN")
 	}
 	// Read root credentials from environment if not set via option.
 	if c.username == "" {
@@ -457,7 +448,7 @@ func (c *CLI) runCommand(cmd *Cmd) error {
 func (c *CLI) dispatch(cmd *Cmd) error {
 	if cmd.Type == "global" && cmd.Method == "version" {
 		// Offline verb: the same version string the -v flag and the banner
-		// print, so an agent can ask in-band (GAP-4).
+		// print, so an agent can ask in-band.
 		_, _ = fmt.Fprintf(c.out, "hoardDB %s protocol=%d\n", version.String(), transport.ProtocolMajor)
 		return nil
 	}
@@ -496,14 +487,10 @@ func (c *CLI) dispatch(cmd *Cmd) error {
 }
 
 // sessionState is what Reconnect must put back when the new server cannot be
-// reached: the address, the live connection and the AUTH token minted for it.
+// reached: the address and the live connection.
 type sessionState struct {
-	addr           string
-	conn           *transport.DriverClient
-	token          string
-	tokenAddr      string
-	tokenExpiresAt time.Time
-	tokenDeadline  time.Time
+	addr string
+	conn *transport.DriverClient
 }
 
 // Reconnect dials another server and, only when that succeeds, closes the
@@ -514,17 +501,13 @@ func (c *CLI) Reconnect(addr string) error {
 	if addr == "" {
 		return usagef("usage: connect <host:port>")
 	}
-	previous := sessionState{
-		addr: c.addr, conn: c.conn, token: c.token, tokenAddr: c.tokenAddr,
-		tokenExpiresAt: c.tokenExpiresAt, tokenDeadline: c.tokenDeadline,
-	}
+	previous := sessionState{addr: c.addr, conn: c.conn}
 	// Detach, do not close: the dial's failure path closes whatever c.conn
 	// holds, and that must be the new connection only.
 	c.conn = nil
 	c.addr = addr
 	if err := c.Connect(); err != nil {
-		c.addr, c.conn, c.token, c.tokenAddr = previous.addr, previous.conn, previous.token, previous.tokenAddr
-		c.tokenExpiresAt, c.tokenDeadline = previous.tokenExpiresAt, previous.tokenDeadline
+		c.addr, c.conn = previous.addr, previous.conn
 		c.handler.SetConn(previous.conn)
 		if previous.conn != nil {
 			return fmt.Errorf("%w (the session is still connected to %s)", err, previous.addr)
@@ -615,93 +598,80 @@ func (c *CLI) promptTrust(host, fingerprint string) bool {
 	return answer == "y" || answer == "yes"
 }
 
-// authenticate performs the AUTH handshake. It resumes with a token when one
-// is available — an explicit bearer token, or the session token minted for
-// this same address and still inside its per-token lifetime — and falls back
-// to the password exactly once on a TOKEN_* failure (spec 4 item 3c).
+// authenticate logs the connection in with the user and password: the challenge-response exchange,
+// through the session's one ringclient.Login.
 func (c *CLI) authenticate() error {
-	bearer := c.bearerToken
-	if bearer == "" && c.token != "" && c.tokenAddr == c.addr &&
-		(c.tokenExpiresAt.IsZero() || time.Now().Before(c.tokenExpiresAt)) {
-		bearer = c.token
-	}
-	if bearer != "" {
-		err := c.authWithToken(bearer)
-		if err == nil {
-			c.notef("Authenticated as %s (resumed by token)\n", c.username)
-			return nil
-		}
-		// Only a TOKEN_* failure earns one password retry; a credential or
-		// rate-limit failure must surface. A password-less pool cannot fall
-		// back, so it reports the token failure plainly.
-		if !isTokenFallback(err) || c.username == "" || c.password == "" {
-			return err
-		}
-		c.notef("Token resume failed; falling back to password\n")
-	}
-	return c.authWithPassword()
-}
-
-func (c *CLI) authWithToken(token string) error {
-	var resp server.AuthResponse
-	if err := c.handler.send(transport.OpAuth, &server.AuthRequest{Token: token}, &resp); err != nil {
-		return err
-	}
-	if !resp.Success {
-		return &RefusedError{Message: "server rejected the AUTH token without a reason"}
-	}
-	c.recordAuth(resp)
-	return nil
-}
-
-func (c *CLI) authWithPassword() error {
 	if c.username == "" {
 		return errNoCredentials()
 	}
-
-	var resp server.AuthResponse
-	req := &server.AuthRequest{Username: c.username, Password: c.password}
-	if err := c.handler.send(transport.OpAuth, req, &resp); err != nil {
-		return fmt.Errorf("authenticate as %s: %w", c.username, err)
+	// One Login per CLI: a 'connect' to another node reuses its keys instead of deriving again.
+	if c.login == nil {
+		c.login = ringclient.NewLogin(c.username, c.password)
 	}
-	if !resp.Success {
-		return refusedf("authenticate as %s: server rejected the credentials", c.username)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c.refusal = nil
+	result, err := c.login.Exchange(ctx, c.addr, c.loginRoundTrip(ctx))
+	if err != nil {
+		return c.loginFailure(err)
 	}
-
-	c.recordAuth(resp)
+	c.handler.passwordMinLength = result.PasswordMinLength
 	c.notef("Authenticated as %s\n", c.username)
 	return nil
 }
 
-// recordAuth stores the minted token and both expiry numbers so a reconnect
-// can decide whether a resume is still worth trying, and the server's password
-// minimum, which a new password is checked against.
-func (c *CLI) recordAuth(resp server.AuthResponse) {
-	c.token = resp.Token
-	c.tokenAddr = c.addr
-	c.handler.passwordMinLength = int(resp.PasswordMinLength)
-	c.tokenExpiresAt = time.Time{}
-	c.tokenDeadline = time.Time{}
-	if resp.TokenExpiresAt > 0 {
-		c.tokenExpiresAt = time.Unix(resp.TokenExpiresAt, 0)
-	}
-	if resp.TokenDeadline > 0 {
-		c.tokenDeadline = time.Unix(resp.TokenDeadline, 0)
-	}
+// endedLoginError is the *AuthError that ended the session's Login. It stays the CLI's answer to
+// every later connect, which never reaches the server: the Login refuses a dial once it ended.
+type endedLoginError struct {
+	refusal *AuthError
+	ended   error
 }
 
-// isTokenFallback reports whether err is a TOKEN_* failure that a driver
-// should answer once with a password.
-func isTokenFallback(err error) bool {
-	var authErr *AuthError
-	if !errors.As(err, &authErr) {
-		return false
+func (e *endedLoginError) Error() string { return e.refusal.Error() }
+
+func (e *endedLoginError) Unwrap() []error { return []error{e.refusal, e.ended} }
+
+// loginFailure types a failed exchange. The Login sees the server's refusal itself, so it can end
+// (§6.1's terminal rule); the CLI keeps the refusal it saw so the caller still gets the
+// *AuthError (exit 7, the reason's advice) and not the library's text.
+func (c *CLI) loginFailure(err error) error {
+	if errors.Is(err, ringclient.ErrLoginEnded) {
+		if c.refusal != nil {
+			c.endedBy = c.refusal
+		}
+		if c.endedBy != nil {
+			return &endedLoginError{refusal: c.endedBy, ended: err}
+		}
+	} else if c.refusal != nil {
+		return fmt.Errorf("authenticate as %s: %w", c.username, c.refusal)
 	}
-	switch authErr.Reason {
-	case transport.AuthFailTokenExpired, transport.AuthFailTokenInvalid, transport.AuthFailTokenUnsupported:
-		return true
+	return fmt.Errorf("authenticate as %s: %w", c.username, err)
+}
+
+// loginRoundTrip sends the login exchange's frames on the session's connection and hands the
+// reply, a refusal included, to the Login. An AUTH_FAIL is also remembered as the *AuthError the
+// rest of the CLI classifies.
+func (c *CLI) loginRoundTrip(ctx context.Context) ringclient.RoundTrip {
+	return func(op transport.Opcode, payload []byte) (*transport.Frame, error) {
+		reply, err := c.handler.conn.SendRequest(ctx, op, payload)
+		if err != nil {
+			return nil, err
+		}
+		// An ERROR frame in answer to the login (OVERLOADED at the connection limit) is the
+		// server's, not a refusal of the credentials: classifyAuthenticateFailure makes it a
+		// connect failure.
+		if reply.Opcode == transport.OpError {
+			return nil, decodeServerError(reply.Payload)
+		}
+		if reply.Opcode == transport.OpAuthFail {
+			c.refusal = &AuthError{Reason: transport.AuthFailCredentials}
+			var fail server.AuthFailResponse
+			if len(reply.Payload) > 0 && bson.Unmarshal(reply.Payload, &fail) == nil && fail.Reason != 0 {
+				c.refusal.Reason, c.refusal.Message = transport.AuthFailReason(fail.Reason), fail.Message
+			}
+		}
+		return reply, nil
 	}
-	return false
 }
 
 // Close closes the driver connection.

@@ -24,7 +24,7 @@ type Admission struct {
 	Decl              Declaration // the entry this operation was admitted with, pending table included
 	Seen              int64       // the entry's schema_version_seen (conv §20)
 	Published         int64       // this owner's PUBLISHED schema_version, read at this instant (§20 step 6)
-	ReAdmitted        bool        // the one transparent re-admission already happened
+	ReAdmitted        bool        // the transparent re-admissions are spent (MaxReAdmissions of them happened)
 	PayloadBucketID   uint64
 	AdmittedVersion   int64 // the effective declaration version the operation carries (Formats 1)
 	WrittenFieldIDs   []uint16
@@ -40,7 +40,10 @@ type AdmissionResult struct {
 	Forward    bool         // this node is not the owner
 	MarkBehind bool
 	Deduped    bool
-	ReAdmit    bool // leave the section (no position taken), refetch, re-enter once with the new seen
+	ReAdmit    bool // leave the section (no position taken), refetch, re-enter with the new seen
+	// DatabaseMoved qualifies a SCHEMA_NOT_CURRENT refusal: the re-admissions are spent and each
+	// miss was only the database's schema_version moving, never this bucket's own declaration.
+	DatabaseMoved bool
 	// PreconditionRefused is check 6a: no code and no position, the caller returns its own
 	// refusal. It is a flag because the caller has to tell it from "admitted".
 	PreconditionRefused bool
@@ -57,7 +60,16 @@ func (r AdmissionResult) Admitted() bool {
 type FenceResult struct {
 	Code    cluster.Code
 	ReAdmit bool
+	// DatabaseMoved is set with CodeSchemaNotCurrent when the refusal is only that the
+	// database's schema_version moved again after the last re-admission allowed.
+	DatabaseMoved bool
 }
+
+// MaxReAdmissions bounds the transparent re-admissions of one request (conv §8 check 4): each
+// follows a bump that left the request's own bucket alone, so several alters or drops of other
+// buckets in a row stay invisible to the client, and a database whose schema never stops
+// moving cannot keep a request refetching without end.
+const MaxReAdmissions = 4
 
 // Check is conventions §8's ordered checks 1, 2, 3, 3a, 4, 5, 6 and 6a. The first failing
 // check is the one reported, and a refusal changes no state.
@@ -79,7 +91,7 @@ func Check(a Admission) AdmissionResult {
 	}
 
 	fence := Fence(a)
-	decision := AdmissionResult{Code: fence.Code, ReAdmit: fence.ReAdmit}
+	decision := AdmissionResult{Code: fence.Code, ReAdmit: fence.ReAdmit, DatabaseMoved: fence.DatabaseMoved}
 	if a.Present && !a.Missing {
 		_, decision.EffectiveVersion = EffectiveTable(a.Decl, a.Published)
 	}
@@ -142,15 +154,19 @@ func Fence(a Admission) FenceResult {
 	}
 
 	table, version := EffectiveTable(a.Decl, a.Published)
-	if a.Seen < a.Published && !a.ReAdmitted &&
-		a.Decl.BucketID == a.PayloadBucketID && version == a.AdmittedVersion {
+	onlyDatabaseMoved := a.Seen < a.Published &&
+		a.Decl.BucketID == a.PayloadBucketID && version == a.AdmittedVersion
+	if onlyDatabaseMoved && !a.ReAdmitted {
 		// The database moved and this bucket's own table did not: no position is taken yet,
 		// so leaving the section leaves nothing to undo.
 		return FenceResult{ReAdmit: true}
 	}
 	if a.Seen != a.Published || version > a.Published ||
 		a.Decl.State != StateActive || a.Decl.BucketID != a.PayloadBucketID {
-		return FenceResult{Code: cluster.CodeSchemaNotCurrent}
+		return FenceResult{
+			Code:          cluster.CodeSchemaNotCurrent,
+			DatabaseMoved: onlyDatabaseMoved && version <= a.Published && a.Decl.State == StateActive,
+		}
 	}
 	for _, id := range a.WrittenFieldIDs {
 		if !writable(table, id) && !systemOnlyField(a.Decl.BucketID, id) && !systemWritable(a.Decl.BucketID, id) {

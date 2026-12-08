@@ -81,14 +81,18 @@ func bug0933ActivateOnce(t *testing.T, c *harness.Cluster, id string) error {
 }
 
 // requireRF1ActivationRefusal checks the refusal names the member and each RF 1 database, says
-// nothing changed, and gives the fix with the sentence that this build lacks it (rule 3).
+// nothing changed, and names the fix the build has: 'alter database', never a claim that it is
+// missing (BUG-1035).
 func requireRF1ActivationRefusal(t *testing.T, err error, joiner string, databases ...string) {
 	t.Helper()
 	if err == nil {
 		t.Fatalf("%s was activated with an RF 1 database present", joiner)
 	}
+	if strings.Contains(err.Error(), "is not available in this build yet") {
+		t.Errorf("the refusal says the 'alter database' it names is not available in this build:\n%s", err)
+	}
 	words := []string{"cannot activate " + joiner, "replication factor 1", "Nothing was changed", joiner + " stays joining",
-		"'alter database " + databases[0] + " { replication_factor: 2 }'", "later build", "not available in this build yet"}
+		"'alter database " + databases[0] + " { replication_factor: 2 }'", "later build"}
 	for _, database := range databases {
 		words = append(words, `"`+database+`"`)
 	}

@@ -39,9 +39,20 @@ A variable that holds a number or a switch must parse. A number is a plain integ
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `HOARDDB_ROOT_USER` | `admin` | Root username for first start. |
-| `HOARDDB_ROOT_PASSWORD` | asked on a terminal on first start | Root password, used only to create the root user on the first start. If unset, a first start from a terminal asks for one (twice), and a first start with no terminal refuses, writes nothing and says to set it. Only its hash is kept, in `<HOARDDB_DATA_DIR>/users.json` (in a cluster, in the cluster's state: the first data node started with it creates the cluster's first administrator, and a node of a cluster that has users, a joiner or a witness ignores it with a warning); the password itself is never written to disk. The environment value is wiped after use. Later changes go through `hoarddb-server -reset-password`. A container always needs it (the image sets `HOARDDB_REQUIRE_ROOT_PASSWORD=true`). |
+| `HOARDDB_ROOT_PASSWORD` | asked on a terminal on first start | Root password, used only to create the root user on the first start. If unset, a first start from a terminal asks for one (twice), and a first start with no terminal refuses, writes nothing and says to set it. Only a salted record that cannot log in by itself is kept, in `<HOARDDB_DATA_DIR>/users.json` (in a cluster, in the cluster's state: the first data node started with it creates the cluster's first administrator, and a node of a cluster that has users, a joiner or a witness ignores it with a warning); the password itself is never written to disk. The environment value is wiped after use. Later changes go through `hoarddb-server -reset-password`. A container always needs it (the image sets `HOARDDB_REQUIRE_ROOT_PASSWORD=true`). |
 | `HOARDDB_ROOT_PASSWORD_FILE` | (none) | Path to a file holding the root password, read instead of putting it in the environment (an environment variable is visible in `docker inspect` and `/proc`; a file is readable only by whoever can read the file). Keep it at 0600; a broader mode is warned about, an empty or unreadable file stops the server at start-up. If both this and `HOARDDB_ROOT_PASSWORD` are set the file wins, and the server logs a warning when they differ. Like `HOARDDB_ROOT_PASSWORD`, it only seeds the root user on the first start. |
 | `HOARDDB_REQUIRE_ROOT_PASSWORD` | `false` | With `true`, a first start that is not given `HOARDDB_ROOT_PASSWORD` or `HOARDDB_ROOT_PASSWORD_FILE` refuses to start, naming the variable, instead of asking for one on a terminal. The recommended production setting, so an unattended node never invents its own root password. Restarts are unaffected: once the root user exists, nothing is asked for. YAML: `auth.require_root_password`. |
+
+**Login settings that are gone.** A login is a challenge-response exchange and no login token exists, so these
+settings are removed, and a start that sets one in the file or the environment is refused, naming it and saying
+to remove it: the configuration-file keys `auth.token_expiry_hours`, `auth.token_ttl_seconds`,
+`auth.token_max_lifetime_hours`, `auth.auth_skew_seconds` and `auth.auth_keyring_window_seconds`, and the
+environment variable of each of the last four (the refusal names the variable to unset).
+The work-factor keys `auth.argon2_memory`, `auth.argon2_iterations`, `auth.argon2_parallelism`,
+`auth.argon2_salt_length` and `auth.argon2_hash_length` are removed too, and refused the same way: every
+password is derived at the one work factor every hoardDB client uses, so an unknown name's login challenge
+cannot be told from a real account's.
+The password settings that remain are in [Defaults](defaults.md#authentication).
 
 ### Cluster mode
 
@@ -55,7 +66,7 @@ An address with an IPv6 zone, such as `[fe80::1%eth0]:4433`, only means somethin
 
 **Which node starts the cluster.** One rule: a node starts a new cluster when `HOARDDB_SEED_NODES` is empty or names only itself, and joins when it names any other node. So the first node lists nobody (or only itself), and every later node lists the nodes that already exist, not itself. Do not give every node the same list: all of them would wait to be joined and none would start the cluster. A node that waits to be joined logs a warning, and `entry-ring node open` shows `join` instead of `bootstrap`.
 
-**Trust.** A node is not started with its peers' keys. Each node prints its own key id on its start-up line (`entry-ring node open`, field `key_id`), and a member admits the node with `join <node>@<host:port> --key-id <key id>`. List the nodes in `HOARDDB_SEED_NODES` as `<node-id>@<address>`; seeds need no fingerprints. A seed that names this node's own id at an address other than its advertised one is refused, naming both. The start-up line shows the node id (`id`), its key id (`key_id`), the cluster's identity (`cluster_identity`, or `none yet (waiting to be joined: ...)`), its advertised address (`data_addr`), `bootstrap` or `join` (`mode`) and its directory (`dir`). A node that founds a cluster prints its cluster identity once the cluster exists. `hash_ring.seed_fingerprints` (`HOARDDB_SEED_FINGERPRINTS`) is removed: a start that sets either is refused, with the text `hash_ring.seed_fingerprints (HOARDDB_SEED_FINGERPRINTS) is set, and a node is no longer started with its peers' keys. Remove seed_fingerprints from the configuration file and unset HOARDDB_SEED_FINGERPRINTS, then restart this node. ...`.
+**Trust.** A node is not started with its peers' keys. Each node prints its own key id on its start-up line (`entry-ring node open`, field `key_id`), and a member admits the node with `join <node>@<host:port> --key-id <key id>`. List the nodes in `HOARDDB_SEED_NODES` as `<node-id>@<address>`; seeds need no fingerprints. A seed that names this node's own id at an address other than its advertised one is refused, naming both. The start-up line shows the node id (`id`), its key id (`key_id`), the cluster's identity (`cluster_identity`, or `none yet (waiting to be joined: ...)`), its advertised address (`data_addr`), `bootstrap` or `join` (`mode`) and its directory (`dir`). A node that founds a cluster prints its cluster identity once the cluster exists.
 
 **The cluster identity.** A cluster has an identity, `SHA256:<64 hex>`: the key id of the anchor key the founding node minted. Every member prints it on its start-up line. Set it on a node that is about to join, with `HOARDDB_CLUSTER_IDENTITY` (`cluster.identity`) or `--cluster-identity` (the flag wins over the setting), and that node refuses any other cluster from the start. It is optional but recommended. Without it, a node that holds no cluster state accepts the first cluster that admits it, logs `this node joined cluster SHA256:... and is bound to it: it refuses any other cluster from now on. Start it with --cluster-identity SHA256:... to say so from the start`, and records that identity in the file `cluster.identity` in its ring directory (`<data dir>/ring/`). From then on it refuses any other cluster, with a text that names the identity it is bound to; to move the node to another cluster, stop it, move its data directory aside (keep it) and start it again on an empty one. A node started with a `--cluster-identity` that differs from the one it is bound to, or from its own log, refuses to start and names both. **Without `--cluster-identity`, whoever reaches the new node's internode port first binds it.** Any process that can connect to that port and presents a self-consistent ledger of its own (one it minted itself) is accepted as the node's cluster, and the node then refuses your real cluster. On any network you do not fully control, start a joining node with `--cluster-identity`.
 
@@ -97,17 +108,18 @@ A node that votes is promoted by the join while the cluster has a free voter slo
 |----------|---------|-------------|
 | `HOARDDB_REPLICATION_FACTOR` | `1` | Above `1` without `HOARDDB_CLUSTER_ENABLED=true`, the server refuses to start: this setting used to select the old replicated mode, which is gone (see [Replication Factor](#replication-factor)). Above `1` is refused too, because the ring would ignore it and keep one copy; a database sets its own copies with `create database <name> { replication_factor: N }`. |
 | `HOARDDB_SEED_NODES` | (none) | Comma-separated seed addresses (`host:port`, or `node-id@host:port`). With `HOARDDB_CLUSTER_ENABLED=true` it lists the nodes of the entry-ring cluster, as `node-id@host:port`, and a later node is admitted by `join <node>@<host:port> --key-id <key id>` on a member (see [Cluster mode](#cluster-mode)). Without `HOARDDB_CLUSTER_ENABLED=true` a seed list is refused at start (it used to select the old replicated mode, which is gone). See [Cluster mode](#cluster-mode) (the first node lists nobody else). A list that names one node id at two addresses, or one address under two node ids, stops the server at start, naming both; a node whose list places a node id at another address than a member's list is never confirmed by that member and serves nothing, naming the id and both addresses. |
-| `HOARDDB_SEED_FINGERPRINTS` | (none) | **Removed.** A server start that sets it, or `hash_ring.seed_fingerprints`, is refused: a node is no longer started with its peers' keys. Unset it and restart (see [Cluster mode](#cluster-mode)). |
 | `HOARDDB_WRITE_CONCERN` | per RF | `1` (or `one`), `majority` or `all`; default is `majority` for RF>1, `one` otherwise. Any other value stops the server at start and names these |
 | `HOARDDB_TTL_SWEEP_SECONDS` | `60` | Seconds between TTL sweeps (YAML `server.ttl_sweep_seconds`). A document in a bucket with a TTL index can be read for up to one interval after it expires, plus the time a backlog takes to drain. `0` disables the sweeper: nothing expires. See [indexes.md](indexes.md). |
 | `HOARDDB_TTL_SWEEP_BUDGET_SECONDS` | `5` | Longest one TTL sweep runs (YAML `server.ttl_sweep_budget_seconds`). A sweep that ends on its budget with expired documents left starts the next one at once. `0` or less uses the default. |
-| `HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS` | `60` | Seconds between the entry-ring node's retention checks (YAML `replication.retention_check_seconds`, 1 to 3600). Each tick also sweeps the dedupe entries that have left `replication.dedupe_window`, on the `storage.reclaim_keys_per_second` budget every background sweep shares. A value outside the range stops the server at start, naming the key. |
-| `HOARDDB_WAL_RETENTION_INTERVAL` | `60` | Seconds between WAL retention passes: each prunes segments every other member has confirmed and every local store has been synced past, so a lagging or stopped member always stays repairable from the log. `0` disables the loop (log grows for the life of the node). |
+| `HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS` | `60` | Seconds between the entry-ring node's background reclaim ticks (YAML `replication.retention_check_seconds`, 1 to 3600). Each tick sweeps the dedupe entries that have left `replication.dedupe_window`, retired fields, dropped buckets and expired records, on the `storage.reclaim_keys_per_second` budget every background sweep shares. A tick does not remove write-ahead log segments, and nothing else does ([Replication](replication.md#the-log-only-grows)). A value outside the range stops the server at start, naming the key. |
+| `HOARDDB_WAL_RETENTION_INTERVAL` | `60` | Nothing on a ring node: it set the retention pass of the earlier stack, which a ring node never runs. No pass removes a ring node's write-ahead log segments, so the log grows for as long as the node takes writes ([Replication](replication.md#the-log-only-grows)). (`server.wal_retention_seconds`) |
 | `HOARDDB_DISK_HIGH_WATER` | `85` | Used-disk percent (0-100) at or above which this node copies in no bucket it does not already hold and votes against a new cluster member: an mmap-backed write into a full disk crashes the node (SIGBUS). A bucket it refuses stays on its other copies, and is unwritable if this node is its owner, until space is freed. `0` disables the guard. |
 | `HOARDDB_AUTO_REBALANCE` | `true` | No effect on a node this build starts: it belonged to a replicated mode without cluster mode, which is refused at start. YAML: `server.auto_rebalance`. |
 
-Write concern and retention apply to replicated (multi-node) deployments; a single node
-serves with no WAL and no replication. See [replication.md](replication.md).
+Write concern applies to a database with more than one copy. No log retention runs on a
+ring node: every ring node keeps a write-ahead log and nothing removes its segments in
+this build, so the log grows with writes even on a single node
+([Replication](replication.md#the-log-only-grows)).
 
 A cluster with exactly two members can permanently lose the ability to change
 membership at all if either node dies (a majority of 2 is 2) — this is logged
@@ -116,7 +128,7 @@ member count of three or more in production.
 
 ### Cluster trust
 
-hoardDB uses self-signed certificates, so a node cannot learn a peer's identity from a CA. A cluster records the key of every member in its own state: a founding record signed by the anchor key, and a signed entry for every node admitted since. A node that joins is told which node to trust by the `--key-id` of the `join` statement, and the members learn its key from the committed member row. No node is started with a list of peer keys, and `hash_ring.seed_fingerprints` (`HOARDDB_SEED_FINGERPRINTS`) is removed. See [Cluster mode](#cluster-mode) and [Add a node to a cluster](cluster-add-a-node.md).
+hoardDB uses self-signed certificates, so a node cannot learn a peer's identity from a CA. A cluster records the key of every member in its own state: a founding record signed by the anchor key, and a signed entry for every node admitted since. A node that joins is told which node to trust by the `--key-id` of the `join` statement, and the members learn its key from the committed member row. No node is started with a list of peer keys, and `hash_ring.seed_fingerprints` is removed. See [Cluster mode](#cluster-mode) and [Add a node to a cluster](cluster-add-a-node.md).
 
 ### Storage (BadgerDB tuning)
 
@@ -292,17 +304,21 @@ Any other value (`true`, `ON`, or `wal_preallocate: ""` in the YAML file) stops 
 server from starting, with an error that names the key, the variable and the three values. (An empty
 `HOARDDB_WAL_PREALLOCATE=` is ignored and gives the default.) A change
 needs a restart. In a cluster, change it one node at a time: change it on one
-node and restart it, wait until `hoarddb_replication_peers_not_in_sync` is 0 and
-`status` shows the expected `WAL` row, then do the next. The setting does not
+node and restart it, wait until `status` shows the expected `WAL` row, then do
+the next. Wait for the restarted
+node's `Catch-up: 0 pairs behind` line in `status` too, before you stop the next
+node
+([Restarting a member under writes](compatibility.md#restarting-a-member-under-writes)):
+a write held by one copy is lost if that copy is stopped first. The setting does not
 change the log's format: every node with a log writes segment format 2.
 
 **What the 128 MiB moves.** With preallocation in effect (the default on ext2/3/4, or `on`), an idle node already holds about 128 MiB
-of log, so `hoarddb_node_data_bytes{part="wal"}` reads that much at rest, and
-the disk high-water mark (`server.disk_high_water_pct`) is reached 128 MiB sooner.
+of log at rest, so the disk high-water mark (`server.disk_high_water_pct`) is reached 128 MiB sooner.
 A node that cannot make its next segment because the disk has no room refuses
 writes, and `status`, `HEALTH_CHECK` and `/ready` say so with the fix: free
-space, or turn preallocation off. Each start begins a new log segment, which
-retention removes later.
+space, or turn preallocation off. Each start begins a new log segment and nothing removes
+the old ones in this build, so the log keeps growing with writes
+([Replication](replication.md#the-log-only-grows)).
 
 **What each start logs** (INFO, with the fields `mode`, `configured`,
 `filesystem` and `reason`):
@@ -316,15 +332,11 @@ retention removes later.
 
 `status` shows the same on its `WAL:` row, for example `WAL:          preallocated
 (auto: ext2/3/4), spare ready`, and `HEALTH_CHECK` carries it as the `wal` field.
-Ten node-wide series, `hoarddb_wal_preallocated`, `hoarddb_wal_flush_seconds`,
-`hoarddb_wal_rotations_total`, `hoarddb_wal_rotation_waits_total`,
-`hoarddb_wal_rotation_wait_seconds_total`, `hoarddb_wal_zero_fill_bytes_total`,
-`hoarddb_wal_zero_fill_seconds_total`, `hoarddb_wal_spare_fill_failures_total`,
-`hoarddb_wal_spare_ready` and `hoarddb_wal_bytes_appended_total`, are exported when
-metrics are on, and only by a node that keeps a log. None carries a bucket or
-database label. `hoarddb_wal_bytes_appended_total` is the framed bytes of every
-entry the log wrote since the node started and starts again at a restart, so read
-its rate over a run rather than a total.
+Three node-wide series, `hoarddb_node_log_bytes`, `hoarddb_node_log_segments`
+and `hoarddb_node_log_reclaimable_bytes`, report the log on disk when metrics are
+on: its bytes (the spare included), the segment files it holds, and the bytes
+below the lowest position this node's own slots and catch-ups still need. None
+carries a bucket or database label.
 
 **Where to put the log.** A separate device can be mounted at
 `<data_dir>/wal`; hoardDB has no setting to move the log elsewhere. A mount there
@@ -334,8 +346,7 @@ overlayfs, so `auto` resolves to `off`; mount a volume to get the gain.
 
 **A rotation can wait.** When the log fills a segment faster than a fill of the
 next one, the rotation waits for the fill and every write and every
-replication read waits with it, for the rest of the fill. That is counted in
-`hoarddb_wal_rotation_waits_total` and `hoarddb_wal_rotation_wait_seconds_total`.
+replication read waits with it, for the rest of the fill.
 
 #### New table files and your filesystem
 
@@ -563,15 +574,8 @@ tls:
   mode: auto                   # the only mode in this version; any other value stops the server
 
 auth:
-  token_ttl_seconds: 900
-  token_max_lifetime_hours: 12
   password_min_length: 12
   require_root_password: true  # a first start needs HOARDDB_ROOT_PASSWORD; recommended in production
-  argon2_memory: 65536         # KiB, so 64 MiB
-  argon2_iterations: 3
-  argon2_parallelism: 4
-  argon2_salt_length: 16       # bytes
-  argon2_hash_length: 32       # bytes
 
 logging:
   level: info                  # debug, info, warn, error
@@ -711,29 +715,19 @@ Prometheus endpoint at `http://<listen>:9090/metrics` (when enabled).
 | `hoarddb_node_disk_used_bytes`, `hoarddb_node_disk_size_bytes` | gauge | The data directory's filesystem, used and total |
 | `hoarddb_node_blob_disk_used_bytes`, `hoarddb_node_blob_disk_size_bytes` | gauge | The blob directory's filesystem, used and total; present only when it is not the data directory's |
 | `hoarddb_node_data_bytes` | gauge | Bytes hoardDB itself holds, by `part` (`store_lsm`, `store_vlog`, `wal`) |
-| `hoarddb_replication_peers_not_in_sync` | gauge | Members whose replication stream from this node is stalled, or is still being sent what it missed; 0 is healthy |
-| `hoarddb_replication_lag_entries` | gauge | Entries of this node's log the furthest-behind member has not confirmed; a member sent nothing counts 0 |
-| `hoarddb_replication_lag_seconds` | gauge | How long the member that is owed entries has gone without confirming any of them |
-| `hoarddb_cluster_peers_unreachable` | gauge | Members whose membership check from this node fails |
-| `hoarddb_replication_entries_stranded_total` | counter | Writes this node did not send before it stopped owning their bucket; they are not sent late |
-| `hoarddb_membership_changes_total` | counter | Membership changes this node proposed, by `outcome` (`committed`, `finished_another`, `already_committed`, `refused`, `no_majority`, `indeterminate`); one series per outcome per node |
-| `hoarddb_handoffs_in_progress` | gauge | Buckets on this node with a hand-off record; after a `join` or `remove-node` it reads 0 on every node once every moved bucket is taken over. Read every node: one with no copy yet, and every node before its placement pass, reads 0 |
-| `hoarddb_handoff_copies_total` | counter | Buckets this node copied whole to take them over or to follow their new owner |
-| `hoarddb_handoffs_without_previous_owner_total` | counter | Buckets this node took over without their previous owner, after it was removed while down |
-| `hoarddb_handoff_entries_reconciled_total` | counter | Writes this node applied from a node that no longer owned their bucket, while the bucket was changing owner |
 | `hoarddb_node_slots_ready` | gauge | Slots this node holds ready, each a copy it can serve; one series per node, no label |
 | `hoarddb_node_slots_seeding` | gauge | Slots this node is copying from another node, queued or pulling; one series per node, no label |
 | `hoarddb_node_slots_retired` | gauge | Slots this node gave up, retired or retiring, whose range is kept until the deletion gate passes; one series per node, no label |
 | `hoarddb_node_seed_bytes_total` | counter | Bytes of seed chunks this node applied as a receiver since the process started; one series per node, no label |
 | `hoarddb_node_seed_retries_total` | counter | Seed pulls this node moved to another source or restarted on a fresh cut since the process started; one series per node, no label |
+| `hoarddb_node_log_bytes`, `hoarddb_node_log_segments` | gauge | Bytes the node's write-ahead log holds on disk (the spare included) and the segment files it holds; one series each per node, no label |
+| `hoarddb_node_log_reclaimable_bytes` | gauge | Bytes of the log below the lowest position that every slot this node holds, and every catch-up it serves, still needs. A measure only: this version removes none, so the log grows until the disk is full, and the figure leaves out what other copies of your buckets on other nodes need. The node's start-up INFO line names the slot and database that holds the rest; one series per node, no label |
 | `hoarddb_document_cache_hits_total`, `hoarddb_document_cache_misses_total` | counter | Document reads the cache answered, and ones that read the store; present only when `HOARDDB_DOCUMENT_CACHE_MB` is set; one series per node, no label |
 | `hoarddb_document_cache_fills_refused_total`, `hoarddb_document_cache_invalidations_total`, `hoarddb_document_cache_downgrades_total`, `hoarddb_document_cache_evictions_total` | counter | Fills the cache refused because a write landed during the read; documents it dropped because a write changed them; documents that stopped answering reads of every field because a store field changed; documents evicted to stay within the budget |
 | `hoarddb_document_cache_bytes`, `hoarddb_document_cache_entries`, `hoarddb_document_cache_budget_bytes` | gauge | What the cache holds now (bytes charged, documents) and its budget |
 
 Which resource is red decides what to do, and for disk, adding a node is not the
-fix. None of the
-replication series is labelled: one series per node, nothing per bucket. The
-membership change counter's one label is its outcome.
+fix. None of these series carries a bucket label.
 
 ## Audit Logging
 
@@ -807,7 +801,7 @@ to check every node are on the [Security](security.md#encryption-at-rest) page.
 ### The node's credentials
 
 An encrypted node seals its credential files under the node master, in the same authenticated
-envelope as `users.json`: a standalone node's signing key
+envelope as `users.json`: a standalone node's password key
 (`auth.token.key`), the TLS private key (`keys/server.key`) and, on a data node of a cluster, the
 cluster's password key (`auth.cluster.pepper`). The certificate, `keys/server.crt`, stays
 plaintext because it is public. With encryption off, `auth.cluster.pepper` is a plaintext file
@@ -816,7 +810,7 @@ readable by the owner only (`0600`).
 - **A first start writes them sealed.** They are never written in the clear.
 - **An existing node seals them on its next start.** A node that ran with encryption on before
   these files were sealed finds them in plaintext and replaces each with its sealed form under the
-  same name, keeping the same signing key and certificate. A start stopped part-way leaves
+  same name, keeping the same keys and certificate. A start stopped part-way leaves
   each file either plaintext or sealed, never missing, and the next start finishes the job.
 - **A file the node master does not open stops the start.** The error names the file and how to
   restore it; the node never generates a new key over a sealed file. A sealed file
@@ -847,8 +841,8 @@ same `encryption.mode` on every node before its first start, give each node its 
 every node after each join ([Security](security.md#check-every-node-of-a-cluster)).
 
 What reaches every node's metadata (`ring/raft`) whatever the mode, and is not sealed there: the
-names of databases, member ids and addresses, settings, and the cluster's users, roles and password
-hashes.
+names of databases, member ids and addresses, settings, and the cluster's users, roles and the masked records that check their passwords
+(nothing in them can log in, and they are masked under the cluster's password key).
 
 ### The key-encryption key and the keystore
 

@@ -7,20 +7,17 @@ import (
 	"fmt"
 	"time"
 
-	"golang.org/x/crypto/argon2"
-
-	"github.com/hoarddb/hoarddb-server/cluster"
+	"github.com/hoarddb/hoarddb-server/authscram"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 )
 
 // The work factors a credential is derived with: the server's defaults (Argon2id, 64 MiB, three
-// passes, four lanes, a 16-byte salt, a 32-byte hash), inside the window every server accepts.
+// passes, four lanes, a 16-byte salt), inside the window every server accepts.
 const (
 	credentialMemoryKiB   = 64 * 1024
 	credentialIterations  = 3
 	credentialParallelism = 4
 	credentialSaltLen     = 16
-	credentialHashLen     = 32
 )
 
 // UserGrant is one role on one database; DB "*" is every database.
@@ -49,8 +46,8 @@ type UserInfo struct {
 	Name    string
 	Roles   []UserGrant
 	Enabled bool
-	// Epoch moves when the password changes or the account is disabled.
-	Epoch           int64
+	// LoginGeneration moves when the password changes or the account is disabled.
+	LoginGeneration int64
 	Created         time.Time
 	PasswordChanged time.Time
 	// Revision is what a later change of this account passes as ExpectSeq.
@@ -71,8 +68,9 @@ type UserDescription struct {
 	DropSeq int64
 }
 
-// deriveCredential derives the credential of password with a fresh random salt. Only the result
-// leaves the process.
+// deriveCredential derives the credential of password with a fresh random salt: Argon2id, then the
+// two SCRAM keys. Only the keys leave the process, never the password or anything a login proof
+// could be built from.
 func deriveCredential(password string) (*wire.RingUserCredential, error) {
 	if password == "" {
 		return nil, errors.New("ringclient: the password is empty. Pass the password the account will log in with")
@@ -81,9 +79,14 @@ func deriveCredential(password string) (*wire.RingUserCredential, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return nil, fmt.Errorf("ringclient: drawing a salt: %w", err)
 	}
-	hash := argon2.IDKey([]byte(password), salt, credentialIterations, credentialMemoryKiB, credentialParallelism, credentialHashLen)
-	return &wire.RingUserCredential{Algo: cluster.UserAlgo, Salt: salt, Hash: hash, Memory: credentialMemoryKiB,
-		Iterations: credentialIterations, Parallelism: credentialParallelism}, nil
+	keys, err := authscram.Derive([]byte(password), salt, authscram.Params{Iterations: credentialIterations,
+		MemoryKiB: credentialMemoryKiB, Parallelism: credentialParallelism})
+	if err != nil {
+		return nil, fmt.Errorf("ringclient: deriving the credential: %w", err)
+	}
+	defer clear(keys.ClientKey[:])
+	return &wire.RingUserCredential{Algo: wire.RingCredentialAlgo, Salt: salt, StoredKey: keys.StoredKey[:], ServerKey: keys.ServerKey[:],
+		Memory: credentialMemoryKiB, Iterations: credentialIterations, Parallelism: credentialParallelism}, nil
 }
 
 func wireGrants(grants []UserGrant) []wire.RingUserGrant {
@@ -99,7 +102,7 @@ func userInfoOf(row wire.RingUserRow) UserInfo {
 	for i, grant := range row.Roles {
 		roles[i] = UserGrant(grant)
 	}
-	return UserInfo{Name: row.Name, Roles: roles, Enabled: row.Enabled, Epoch: row.Epoch, Created: time.UnixMilli(row.CreatedMs).UTC(),
+	return UserInfo{Name: row.Name, Roles: roles, Enabled: row.Enabled, LoginGeneration: row.LoginGeneration, Created: time.UnixMilli(row.CreatedMs).UTC(),
 		PasswordChanged: time.UnixMilli(row.PasswordChangedMs).UTC(), Revision: row.Revision}
 }
 

@@ -18,7 +18,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The unique constraint (GAP-14 build doc Steps 5 and 6). unique is not a kind
+// The unique constraint. unique is not a kind
 // of index: its entries are laid out like any other's, and the write path
 // refuses a second document with the same key inside the apply, before the
 // batch commits (RD-1, RD-2).

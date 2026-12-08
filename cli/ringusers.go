@@ -2,26 +2,28 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // ringGrant reads a role the grammar accepted: <role>@<db>, or a bare <role>, which is every database.
-func ringGrant(text string) ringclient.UserGrant {
+func ringGrant(text string) ring.UserGrant {
 	role, database, found := strings.Cut(text, "@")
 	if !found {
-		return ringclient.UserGrant{Role: role, DB: "*"}
+		return ring.UserGrant{Role: role, DB: "*"}
 	}
-	return ringclient.UserGrant{Role: role, DB: database}
+	return ring.UserGrant{Role: role, DB: database}
 }
 
 // ringGrants reads the roles list of create user and alter user roles; an empty list is a
 // non-nil empty slice, which alter user takes as "remove every grant".
-func ringGrants(st Statement) []ringclient.UserGrant {
-	grants := []ringclient.UserGrant{}
+func ringGrants(st Statement) []ring.UserGrant {
+	grants := []ring.UserGrant{}
 	roles, _ := st.Arg("roles")
 	for _, text := range strings.Split(roles.Text, ",") {
 		if text = strings.TrimSpace(text); text != "" {
@@ -29,6 +31,56 @@ func ringGrants(st Statement) []ringclient.UserGrant {
 		}
 	}
 	return grants
+}
+
+// The reads that show whether a user change of unknown outcome landed. They replace the driver's
+// "pass WithRequestID" advice, which a command line user cannot follow, and the document read-back
+// the data writes print, which says nothing about an account. Their quoted statements are parsed by
+// TestOneGrammarForEveryQuotedFix.
+const (
+	userChangeDescribeAdvice = "Run 'user describe <name>' to see whether the change landed before running it again"
+	userDropListAdvice       = "Run 'show users' to see whether the change landed before running it again"
+)
+
+// userChangeFailure gives a user change whose answer was lost (the driver's unknown-outcome text)
+// the advice of a user statement and exit 8, so a script does not resend it blindly. Any other error
+// is returned as it is, for ringFailure. Building the error here keeps the data writes' read-back.
+func userChangeFailure(err error, verb, name string) error {
+	if !ringFrameUnknown(err) {
+		return err
+	}
+	if !ringNameOK(name) {
+		name = strconv.Quote(name)
+	}
+	advice := strings.Replace(userChangeDescribeAdvice, "<name>", name, 1)
+	if verb == "drop user" {
+		advice = userDropListAdvice
+	}
+	message := driverAdviceText(driverRequestIDAdvice.ReplaceAllLiteralString(err.Error(), advice))
+	return &RingError{Message: message, Exit: ExitUnavailable, Err: err}
+}
+
+// errSessionEnded stops a run whose session the server ended because the statement changed the
+// account it was logged in as. The success line and the notice are already printed, so it ends the
+// run without an error and without exit 8: the change landed (BUG-1007).
+var errSessionEnded = errors.New("the session ended")
+
+// ringSelfChangeNotice says that the session ended because it changed its own account, and what to
+// do next: the server ends every session of an account whose password changed or which was
+// disabled or dropped, this one included, after answering it.
+func ringSelfChangeNotice(name, action string) string {
+	quoted := strconv.Quote(name)
+	switch action {
+	case "password":
+		return "session ended: this session changed its own password, so the server ends every session of the account. " +
+			"To continue, log in again with the new password, then run 'user describe " + quoted + "' to check the change."
+	case "disable":
+		return "session ended: this session disabled its own account, so the server ends every session of it. " +
+			"Log in again after an administrator runs 'alter user " + quoted + " enable'."
+	default:
+		return "session ended: this session dropped its own account, so the server ends every session of it. " +
+			"Ask an administrator to run 'create user " + quoted + "' if it is still needed."
+	}
 }
 
 // userStatement runs a user or role statement on the session's own connection. Every refusal
@@ -45,21 +97,26 @@ func (s *RingSession) userStatement(ctx context.Context, st Statement) (RingOutp
 		return s.alterUser(ctx, users, st, name)
 	case "drop user":
 		if _, err := users.DropUser(ctx, name, nil); err != nil {
-			return RingOutput{}, err
+			return RingOutput{}, userChangeFailure(err, st.Verb, name)
 		}
-		return ringLines(fmt.Sprintf("user %q dropped", name)), nil
+		out := ringLines(fmt.Sprintf("user %q dropped", name))
+		if name == s.user {
+			out.Lines = append(out.Lines, ringSelfChangeNotice(name, "drop"))
+			return out, errSessionEnded
+		}
+		return out, nil
 	case "grant role":
 		grant := ringGrant(ringText(st, "role"))
 		result, err := users.GrantRole(ctx, name, grant, nil)
 		if err != nil {
-			return RingOutput{}, err
+			return RingOutput{}, userChangeFailure(err, st.Verb, name)
 		}
 		return ringLines(fmt.Sprintf("granted %s@%s to %q (revision %d)", grant.Role, grant.DB, name, result.Revision)), nil
 	case "revoke role":
 		grant := ringGrant(ringText(st, "role"))
 		result, err := users.RevokeRole(ctx, name, grant, nil)
 		if err != nil {
-			return RingOutput{}, err
+			return RingOutput{}, userChangeFailure(err, st.Verb, name)
 		}
 		return ringLines(fmt.Sprintf("revoked %s@%s from %q (revision %d)", grant.Role, grant.DB, name, result.Revision)), nil
 	case "user describe":
@@ -83,7 +140,7 @@ func (s *RingSession) userStatement(ctx context.Context, st Statement) (RingOutp
 		if !user.Enabled {
 			status = "disabled"
 		}
-		out.Lines = append(out.Lines, fmt.Sprintf("%s: %s, roles [%s], epoch %d", user.Name, status, ringRoleList(user.Roles, "(none)"), user.Epoch))
+		out.Lines = append(out.Lines, fmt.Sprintf("%s: %s, roles [%s], login_generation %d", user.Name, status, ringRoleList(user.Roles, "(none)"), user.LoginGeneration))
 	}
 	return out, nil
 }
@@ -102,7 +159,7 @@ func (s *RingSession) createUser(ctx context.Context, users RingUsers, st Statem
 	}
 	result, err := users.CreateUser(ctx, name, password, ringGrants(st), list.DropSeq)
 	if err != nil {
-		return RingOutput{}, err
+		return RingOutput{}, userChangeFailure(err, st.Verb, name)
 	}
 	return ringLines(fmt.Sprintf("user %q created (revision %d)", name, result.Revision)), nil
 }
@@ -114,8 +171,9 @@ func (s *RingSession) alterUser(ctx context.Context, users RingUsers, st Stateme
 	if err != nil {
 		return RingOutput{}, err
 	}
-	change := ringclient.UserChange{ExpectSeq: &described.User.Revision}
-	switch action := ringText(st, "action"); {
+	change := ring.UserChange{ExpectSeq: &described.User.Revision}
+	action := ringText(st, "action")
+	switch {
 	case st.Verb == "alter user roles":
 		grants := ringGrants(st)
 		change.Roles = &grants
@@ -131,13 +189,18 @@ func (s *RingSession) alterUser(ctx context.Context, users RingUsers, st Stateme
 	}
 	result, err := users.AlterUser(ctx, name, change)
 	if err != nil {
-		return RingOutput{}, err
+		return RingOutput{}, userChangeFailure(err, st.Verb, name)
 	}
-	return ringLines(fmt.Sprintf("user %q altered (revision %d)", name, result.Revision)), nil
+	out := ringLines(fmt.Sprintf("user %q altered (revision %d)", name, result.Revision))
+	if name == s.user && (action == "password" || action == "disable") {
+		out.Lines = append(out.Lines, ringSelfChangeNotice(name, action))
+		return out, errSessionEnded
+	}
+	return out, nil
 }
 
 // ringRoleList renders grants as role@db, sorted, or empty when there are none.
-func ringRoleList(grants []ringclient.UserGrant, empty string) string {
+func ringRoleList(grants []ring.UserGrant, empty string) string {
 	roles := make([]string, 0, len(grants))
 	for _, grant := range grants {
 		roles = append(roles, grant.Role+"@"+grant.DB)
@@ -150,7 +213,7 @@ func ringRoleList(grants []ringclient.UserGrant, empty string) string {
 }
 
 // ringDescribeUser renders one account as v1.0 did, never with credential material.
-func ringDescribeUser(user ringclient.UserInfo) RingOutput {
+func ringDescribeUser(user ring.UserInfo) RingOutput {
 	status := "enabled"
 	if !user.Enabled {
 		status = "disabled"
@@ -160,7 +223,7 @@ func ringDescribeUser(user ringclient.UserInfo) RingOutput {
 		"user:  "+user.Name,
 		"status: "+status,
 		"roles:  ["+ringRoleList(user.Roles, "")+"]",
-		fmt.Sprintf("epoch:  %d", user.Epoch),
+		fmt.Sprintf("login_generation: %d", user.LoginGeneration),
 		"created: "+user.Created.Format(stamp),
 		"password changed: "+user.PasswordChanged.Format(stamp))
 }

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 const u80RootPassword = "live-test-password"
@@ -30,12 +30,7 @@ func u80Live(t *testing.T, addr, user, password, passwordFile string) (*RingSess
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	t.Cleanup(cancel)
-	client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, User: user, Password: password, Insecure: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-	return NewRingSession(NewRingAPI(client), WithRingPasswordSource(passwordFile, false, io.Discard)), ctx
+	return NewRingSession(ringAPIAt(t, addr, user, password), WithRingPasswordSource(passwordFile, false, io.Discard)), ctx
 }
 
 // TestU80LiveUsersAreCreatedGrantedListedAndRevoked runs the lifecycle against the real server's
@@ -67,7 +62,7 @@ func TestU80LiveUsersAreCreatedGrantedListedAndRevoked(t *testing.T) {
 		"status: enabled",
 		"roles:  [reader@app, writer@app]",
 		"USERS (revision ",
-		"alice: enabled, roles [reader@app, writer@app], epoch ",
+		"alice: enabled, roles [reader@app, writer@app], login_generation ",
 		`revoked reader@app from "alice" (revision `,
 		`user "alice" altered (revision `,
 		"alice: enabled, roles [db-manager@app, reader@*]",
@@ -133,7 +128,7 @@ func TestU80LivePipedSessionReadsThePasswordFromTheScript(t *testing.T) {
 		t.Fatalf("status %d\nstdout %q\nstderr %q", status, out.String(), errOut.String())
 	}
 	// The new user can log in with that password.
-	client, err := ringclient.Dial(context.Background(), ringclient.Options{Addr: addr, User: "alice", Password: "alice-s3cret-pw", Insecure: true})
+	client, err := ring.Dial(context.Background(), ring.Options{Addr: addr, User: "alice", Password: "alice-s3cret-pw", Insecure: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +158,7 @@ func TestRingLivePasswordFlagsReachTheRingSession(t *testing.T) {
 		t.Fatalf("file run printed\n%s\n%s", stdout, stderr)
 	}
 	for user, password := range map[string]string{"bob": "bob-stdin-password", "carol": "carol-file-password"} {
-		client, err := ringclient.Dial(context.Background(), ringclient.Options{Addr: addr, User: user, Password: password, Insecure: true})
+		client, err := ring.Dial(context.Background(), ring.Options{Addr: addr, User: user, Password: password, Insecure: true})
 		if err != nil {
 			t.Fatalf("%s cannot log in with the password the CLI read: %v", user, err)
 		}
@@ -198,13 +193,51 @@ func TestRingLiveAlterPasswordReplacesTheCredential(t *testing.T) {
 	u52Transcript(t, ctx, create, "create user dora")
 	alter, ctx2 := u80Live(t, addr, "root", u80RootPassword, u80Passwords(t, "second-password-2"))
 	u52Transcript(t, ctx2, alter, "alter user dora password")
-	client, err := ringclient.Dial(ctx2, ringclient.Options{Addr: addr, User: "dora", Password: "second-password-2", Insecure: true})
+	client, err := ring.Dial(ctx2, ring.Options{Addr: addr, User: "dora", Password: "second-password-2", Insecure: true})
 	if err != nil {
 		t.Fatalf("the new password does not log in: %v", err)
 	}
 	_ = client.Close()
-	if old, err := ringclient.Dial(ctx2, ringclient.Options{Addr: addr, User: "dora", Password: "first-password-1", Insecure: true}); err == nil {
+	if old, err := ring.Dial(ctx2, ring.Options{Addr: addr, User: "dora", Password: "first-password-1", Insecure: true}); err == nil {
 		_ = old.Close()
 		t.Fatal("the old password still logs in after alter user password")
 	}
+}
+
+// TestChangingYourOwnPasswordReportsTheChange (BUG-1007): a session that changes the password of
+// the account it is logged in as is answered before the server ends it, so the run prints the
+// success line and then says the session ended and how to get back in. It does not print a bare
+// connection error, and a following statement of the same script is not read as a refused login.
+func TestChangingYourOwnPasswordReportsTheChange(t *testing.T) {
+	addr := u52LiveServer(t)
+	const newPassword = "rotated-s3cret-pw"
+	var out, errOut bytes.Buffer
+	status := RunMain(Invocation{
+		Args:   []string{"-insecure", "-address", addr, "-user", "root", "-password=" + u80RootPassword, "-password-file", u80Passwords(t, newPassword)},
+		Stdin:  strings.NewReader("alter user root password\nshow users\n"),
+		Stdout: &out, Stderr: &errOut, Getenv: func(string) string { return "" },
+	})
+	got := out.String()
+	if status != ExitOK {
+		t.Fatalf("status %d\nstdout %q\nstderr %q", status, got, errOut.String())
+	}
+	if !strings.Contains(got, `user "root" altered (revision `) {
+		t.Errorf("stdout lacks the success line:\n%s", got)
+	}
+	if !strings.Contains(got, "session ended") || !strings.Contains(got, "log in again with the new password") {
+		t.Errorf("stdout does not say the session ended and how to log in again:\n%s", got)
+	}
+	if strings.Contains(got+errOut.String(), "refused the scram-argon2id login") {
+		t.Errorf("the run continues into a refused login:\nstdout %s\nstderr %s", got, errOut.String())
+	}
+	if strings.Contains(got+errOut.String(), newPassword) {
+		t.Errorf("the new password was printed:\nstdout %s\nstderr %s", got, errOut.String())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	client, err := ring.Dial(ctx, ring.Options{Addr: addr, User: "root", Password: newPassword, Insecure: true})
+	if err != nil {
+		t.Fatalf("the change the CLI reported as applied did not land: the new password does not log in: %v", err)
+	}
+	_ = client.Close()
 }

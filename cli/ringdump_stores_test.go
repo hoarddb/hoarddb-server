@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // dumpElemsOf returns the elems records of one field of one entity, in file order.
@@ -80,11 +80,11 @@ func dumpChunkInt32(t *testing.T, chunks []*dumpElems, member string) []int32 {
 // key order. The heap is on the stub, because a heap push client call does not exist yet.
 func TestDumpCarriesEveryStoreTypeInStoreOrder(t *testing.T) {
 	t.Run("fifo, lifo, hash and btree on the ring", func(t *testing.T) {
-		addr, client := newRingTestHost(t)
+		addr, client := newRingDriverHost(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		dumpTestDatabase(t, client, "app")
-		if _, err := client.CreateBucket(ctx, "app", "User", []ringclient.FieldDecl{
+		if _, err := client.CreateBucket(ctx, "app", "User", []ring.FieldDecl{
 			{Name: "Name", Type: "string"},
 			{Name: "Purchases", Type: "fifoStore"},
 			{Name: "Photos", Type: "lifoStore"},
@@ -94,27 +94,27 @@ func TestDumpCarriesEveryStoreTypeInStoreOrder(t *testing.T) {
 			t.Fatalf("creating app.User on the test host: %v", err)
 		}
 		user := client.Bucket("app", "User")
-		if _, err := user.Insert(ctx, "ada", ringclient.Doc{"Name": "Ada"}); err != nil {
+		if _, err := user.Insert(ctx, "ada", ring.Doc{"Name": "Ada"}); err != nil {
 			t.Fatalf("inserting ada into app.User: %v", err)
 		}
 		// The order each store is written in; what StoreList must answer is pinned below.
 		for _, product := range []string{"tea", "cake", "jam"} {
-			if _, err := user.Push(ctx, "ada", "Purchases", ringclient.Doc{"Product": product}); err != nil {
+			if _, err := user.Push(ctx, "ada", "Purchases", ring.Doc{"Product": product}); err != nil {
 				t.Fatalf("pushing %q into ada's Purchases: %v", product, err)
 			}
 		}
 		for _, photo := range []string{"beach", "hike", "sunset"} {
-			if _, err := user.Push(ctx, "ada", "Photos", ringclient.Doc{"Title": photo}); err != nil {
+			if _, err := user.Push(ctx, "ada", "Photos", ring.Doc{"Title": photo}); err != nil {
 				t.Fatalf("pushing %q into ada's Photos: %v", photo, err)
 			}
 		}
 		for _, friend := range []string{"zoe", "amy", "mia"} {
-			if _, err := user.Put(ctx, "ada", "Friends", friend, ringclient.Doc{"Name": friend}); err != nil {
+			if _, err := user.Put(ctx, "ada", "Friends", friend, ring.Doc{"Name": friend}); err != nil {
 				t.Fatalf("putting %q into ada's Friends: %v", friend, err)
 			}
 		}
 		for _, recipe := range []string{"pear", "apple", "fig"} {
-			if _, err := user.Put(ctx, "ada", "Recipes", recipe, ringclient.Doc{"Title": recipe}); err != nil {
+			if _, err := user.Put(ctx, "ada", "Recipes", recipe, ring.Doc{"Title": recipe}); err != nil {
 				t.Fatalf("putting %q into ada's Recipes: %v", recipe, err)
 			}
 		}
@@ -218,22 +218,22 @@ func TestDumpCarriesEveryStoreTypeInStoreOrder(t *testing.T) {
 			t.Fatalf("building the body of b1: %v", err)
 		}
 		stub := &dumpStub{
-			databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 500),
-			bucketPages: map[string][]ringclient.BucketPage{
-				"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "Book", State: "active"}}, 500),
+			databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 500),
+			bucketPages: map[string][]ring.BucketPage{
+				"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "Book", State: "active"}}, 500),
 			},
-			descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-			declarations: map[string]ringclient.BucketInfo{
-				"app/Book": {Database: "app", Name: "Book", State: "active", Fields: []ringclient.FieldInfo{
+			descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+			declarations: map[string]ring.BucketInfo{
+				"app/Book": {Database: "app", Name: "Book", State: "active", Fields: []ring.FieldInfo{
 					{Name: dumpBucketIDField, Type: "string"},
 					{Name: "Name", Type: "string"},
 					{Name: "Books", Type: "heapStore"},
 				}},
 			},
-			documentPages: map[string][]ringclient.EntryPage{
-				"app/Book": dumpStubDocumentPages([]ringclient.Entry{{ID: "b1", Body: bson.Raw(documentBody)}}, ringDumpListPageSize),
+			documentPages: map[string][]ring.EntryPage{
+				"app/Book": dumpStubDocumentPages([]ring.Entry{{ID: "b1", Body: bson.Raw(documentBody)}}, ringDumpListPageSize),
 			},
-			elementPages: map[string][]ringclient.ElementPage{
+			elementPages: map[string][]ring.ElementPage{
 				"app/Book/b1/Books": {{
 					Elements: elements, Keys: entryIDs, Priorities: priorities,
 				}},
@@ -291,22 +291,22 @@ func TestDumpChunksALargeStore(t *testing.T) {
 		t.Fatalf("building the body of u1: %v", err)
 	}
 	stub := &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 500),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "User", State: "active"}}, 500),
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 500),
+		bucketPages: map[string][]ring.BucketPage{
+			"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "User", State: "active"}}, 500),
 		},
-		descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		declarations: map[string]ringclient.BucketInfo{
-			"app/User": {Database: "app", Name: "User", State: "active", Fields: []ringclient.FieldInfo{
+		descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		declarations: map[string]ring.BucketInfo{
+			"app/User": {Database: "app", Name: "User", State: "active", Fields: []ring.FieldInfo{
 				{Name: dumpBucketIDField, Type: "string"},
 				{Name: "Feed", Type: "fifoStore"},
 			}},
 		},
-		documentPages: map[string][]ringclient.EntryPage{
-			"app/User": dumpStubDocumentPages([]ringclient.Entry{{ID: "u1", Body: bson.Raw(documentBody)}}, ringDumpListPageSize),
+		documentPages: map[string][]ring.EntryPage{
+			"app/User": dumpStubDocumentPages([]ring.Entry{{ID: "u1", Body: bson.Raw(documentBody)}}, ringDumpListPageSize),
 		},
-		elementPages: map[string][]ringclient.ElementPage{
-			"app/User/u1/Feed": dumpStubElementPages(ringclient.ElementPage{Elements: elements}, 1000),
+		elementPages: map[string][]ring.ElementPage{
+			"app/User/u1/Feed": dumpStubElementPages(ring.ElementPage{Elements: elements}, 1000),
 		},
 	}
 	outPath := filepath.Join(t.TempDir(), "large.hoarddump")
@@ -372,22 +372,22 @@ func TestDumpChunksOneElementLargerThanTheByteCap(t *testing.T) {
 		t.Fatalf("building the body of u1: %v", err)
 	}
 	stub := &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 500),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "User", State: "active"}}, 500),
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 500),
+		bucketPages: map[string][]ring.BucketPage{
+			"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "User", State: "active"}}, 500),
 		},
-		descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		declarations: map[string]ringclient.BucketInfo{
-			"app/User": {Database: "app", Name: "User", State: "active", Fields: []ringclient.FieldInfo{
+		descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		declarations: map[string]ring.BucketInfo{
+			"app/User": {Database: "app", Name: "User", State: "active", Fields: []ring.FieldInfo{
 				{Name: dumpBucketIDField, Type: "string"},
 				{Name: "Blobs", Type: "fifoStore"},
 			}},
 		},
-		documentPages: map[string][]ringclient.EntryPage{
-			"app/User": dumpStubDocumentPages([]ringclient.Entry{{ID: "u1", Body: bson.Raw(documentBody)}}, ringDumpListPageSize),
+		documentPages: map[string][]ring.EntryPage{
+			"app/User": dumpStubDocumentPages([]ring.Entry{{ID: "u1", Body: bson.Raw(documentBody)}}, ringDumpListPageSize),
 		},
-		elementPages: map[string][]ringclient.ElementPage{
-			"app/User/u1/Blobs": dumpStubElementPages(ringclient.ElementPage{Elements: []bson.Raw{bson.Raw(large), small[0], small[1]}}, 1000),
+		elementPages: map[string][]ring.ElementPage{
+			"app/User/u1/Blobs": dumpStubElementPages(ring.ElementPage{Elements: []bson.Raw{bson.Raw(large), small[0], small[1]}}, 1000),
 		},
 	}
 	outPath := filepath.Join(t.TempDir(), "big.hoarddump")
@@ -431,24 +431,24 @@ func TestDumpChunksOneElementLargerThanTheByteCap(t *testing.T) {
 // file. The dump says so. This pins today's limitation: bringing a queue-state read back
 // has to change this test.
 func TestDumpOfAQueueWithAClaimedMessageLeavesItOutAndSaysSo(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if _, err := client.CreateDatabase(ctx, "app", 1); err != nil {
 		t.Fatalf("creating database app on the test host: %v", err)
 	}
-	if _, err := client.CreateBucket(ctx, "app", "Jobs", []ringclient.FieldDecl{
+	if _, err := client.CreateBucket(ctx, "app", "Jobs", []ring.FieldDecl{
 		{Name: "Name", Type: "string"},
 		{Name: "Queue", Type: "fifoStore"},
 	}); err != nil {
 		t.Fatalf("creating app.Jobs on the test host: %v", err)
 	}
 	jobs := client.Bucket("app", "Jobs")
-	if _, err := jobs.Insert(ctx, "job-7", ringclient.Doc{"Name": "seven"}); err != nil {
+	if _, err := jobs.Insert(ctx, "job-7", ring.Doc{"Name": "seven"}); err != nil {
 		t.Fatalf("inserting job-7 into app.Jobs: %v", err)
 	}
 	for _, message := range []string{"m1", "m2", "m3", "m4", "m5"} {
-		if _, err := jobs.Push(ctx, "job-7", "Queue", ringclient.Doc{"Message": message}); err != nil {
+		if _, err := jobs.Push(ctx, "job-7", "Queue", ring.Doc{"Message": message}); err != nil {
 			t.Fatalf("pushing %q into job-7's Queue: %v", message, err)
 		}
 	}
@@ -508,34 +508,34 @@ func TestDumpOfADocumentDeletedAfterItsListEntryKeepsItAndGoesOn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building an element: %v", err)
 	}
-	entries := make([]ringclient.Entry, 0, 2)
+	entries := make([]ring.Entry, 0, 2)
 	for _, id := range []string{"u1", "u2"} {
 		body, err := bson.Marshal(bson.D{{Key: dumpBucketIDField, Value: id}})
 		if err != nil {
 			t.Fatalf("building the body of %s: %v", id, err)
 		}
-		entries = append(entries, ringclient.Entry{ID: id, Body: bson.Raw(body)})
+		entries = append(entries, ring.Entry{ID: id, Body: bson.Raw(body)})
 	}
 	stub := &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 500),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "User", State: "active"}}, 500),
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 500),
+		bucketPages: map[string][]ring.BucketPage{
+			"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "User", State: "active"}}, 500),
 		},
-		descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		declarations: map[string]ringclient.BucketInfo{
-			"app/User": {Database: "app", Name: "User", State: "active", Fields: []ringclient.FieldInfo{
+		descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		declarations: map[string]ring.BucketInfo{
+			"app/User": {Database: "app", Name: "User", State: "active", Fields: []ring.FieldInfo{
 				{Name: dumpBucketIDField, Type: "string"},
 				{Name: "Feed", Type: "fifoStore"},
 			}},
 		},
-		documentPages: map[string][]ringclient.EntryPage{
+		documentPages: map[string][]ring.EntryPage{
 			"app/User": dumpStubDocumentPages(entries, ringDumpListPageSize),
 		},
-		elementPages: map[string][]ringclient.ElementPage{
+		elementPages: map[string][]ring.ElementPage{
 			"app/User/u1/Feed": {{Elements: []bson.Raw{bson.Raw(feed)}}},
 		},
 		failures: map[string]error{
-			"StoreList app/User/u2/Feed": &ringclient.Error{Code: cluster.CodeNotFound,
+			"StoreList app/User/u2/Feed": &ring.Error{Code: ringwire.CodeNotFound,
 				Message: `document "u2" is not in app.User. Run 'db.User.list({limit: 10})' to see what exists`},
 		},
 	}

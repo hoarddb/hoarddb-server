@@ -197,7 +197,7 @@ func TestWALv2StaleGenerationEndsTheLog(t *testing.T) {
 // not rise is the end of the log in the tail and damage in an earlier segment;
 // and a segment whose first sequence is not above the last of the previous
 // non-empty segment, with an empty segment between them, is damage to a reader.
-// Break by: dropping rule 5 of spec §3.3, or comparing against the empty
+// Break by: dropping the rising-sequence rule of spec §3.3, or comparing against the empty
 // segment. Fails on the parent: a repeated entry is read as the log.
 func TestWALv2SequenceMustRise(t *testing.T) {
 	for _, mode := range walKeyModes {
@@ -357,8 +357,8 @@ func TestWALv2ZeroRegionNeverAuthenticates(t *testing.T) {
 // followed by zeros (a preallocated segment's tail) or not (the file ends
 // there). The scan ends exactly where that entry starts, with the entries
 // before it, and the reopened log gives the next append the next sequence with
-// no entry read twice. Break by: rule 4 of spec §3.3 (either variant); rule 3
-// (a length longer than what remains) only the unpadded variant can catch,
+// no entry read twice. Break by: the CRC rule of spec §3.3 (either variant);
+// the length rule only the unpadded variant can catch,
 // because the zeros make every claimed length fit (mutation M27 of the S3
 // verifier).
 func TestWALv2TornTailAtEveryByte(t *testing.T) {
@@ -578,7 +578,7 @@ func walHeader(bodyLen int, body []byte) []byte {
 }
 
 // scanWholeSegment scans one segment on its own, as the scan sees it with no
-// earlier segment to apply rule 5 against (prevSeq 0). The open does not scan
+// earlier segment to carry a sequence from (prevSeq 0). The open does not scan
 // this way: it compares a v2 candidate with the segment below it
 // (WAL.retireSegment).
 func scanWholeSegment(w *WAL, seg segmentRef) (walScanResult, error) {

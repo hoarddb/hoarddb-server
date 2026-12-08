@@ -12,7 +12,6 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/ring"
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
@@ -107,14 +106,6 @@ func TestDisplayBucketIsTheOneNameAClientSees(t *testing.T) {
 	if err := bucketNotFoundErr("app", partName("User", 3)); strings.Contains(err.Error(), unitSeparator) || !strings.Contains(err.Error(), `"User"`) {
 		t.Errorf("the not-found error for a part is %q; want the displayed name and no 0x1F", err)
 	}
-	if text := notHolderErrText("app", partName("User", 3)); strings.Contains(text, unitSeparator) {
-		t.Errorf("the not-holder text for a part is %q; want no 0x1F", text)
-	}
-}
-
-// notHolderErrText is notHolderErr for a name, with a placeholder owner.
-func notHolderErrText(database, bucket string) string {
-	return notHolderErr(database, bucket, ring.Node{ID: "n1", Addr: "n1.example:4433"})
 }
 
 // TestSpreadTemplateRecordsPartsAtCreate is the catalog half of the template:
@@ -412,10 +403,7 @@ func TestPartsStayOutOfListingsAndCounts(t *testing.T) {
 		if len(names) != int(wantBuckets) {
 			t.Errorf("%s: LIST_BUCKETS = %v, want %d buckets", when, names, wantBuckets)
 		}
-		databases, err := s.listDatabases(false)
-		if err != nil {
-			t.Fatalf("%s: listDatabases: %v", when, err)
-		}
+		databases := s.listDatabases()
 		if len(databases.Databases) != 1 || int64(databases.Databases[0].BucketCount) != wantBuckets {
 			t.Errorf("%s: LIST_DATABASES = %+v, want a count of %d", when, databases.Databases, wantBuckets)
 		}
@@ -448,9 +436,9 @@ func TestPartsAreDroppedWithoutMovingTheCounts(t *testing.T) {
 	if got := s.bucketsAttached.Load(); got != 1 {
 		t.Errorf("hoarddb_node_buckets = %d after dropping a part, want 1 (it was never counted)", got)
 	}
-	databases, err := s.listDatabases(false)
-	if err != nil || databases.Databases[0].BucketCount != 1 {
-		t.Errorf("LIST_DATABASES = %+v, %v after dropping a part, want a count of 1", databases, err)
+	databases := s.listDatabases()
+	if databases.Databases[0].BucketCount != 1 {
+		t.Errorf("LIST_DATABASES = %+v after dropping a part, want a count of 1", databases)
 	}
 }
 
@@ -484,12 +472,12 @@ func TestPartFieldsAreReadForAMovingPart(t *testing.T) {
 }
 
 // TestEveryCatalogEntryWriterCopiesThePartFields is T-63 for the fields of
-// this step: the two literals that write a hash entry from a request or a
-// pulled copy set Parts, Part and PartOf. A dropped field fails the next start
+// this step: the literal that writes a hash entry from a request sets Parts,
+// Part and PartOf. A dropped field fails the next start
 // (a template without parts is a pre-spread entry) or turns a part into a
 // plain bucket that nothing lists.
 func TestEveryCatalogEntryWriterCopiesThePartFields(t *testing.T) {
-	writers := map[string]bool{"service.go:createBucketLocked": false, "migrate.go:materializeRange": false}
+	writers := map[string]bool{"service.go:createBucketLocked": false}
 	fset := token.NewFileSet()
 	for key := range writers {
 		file, function, _ := strings.Cut(key, ":")

@@ -1,11 +1,9 @@
 package server
 
 import (
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,17 +14,15 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"golang.org/x/crypto/hkdf"
 )
 
-// File names for the two pieces of auth state that live beside the cluster
-// token. Both are 0600 and both are read at startup; a missing file is a
-// first start, a corrupt one is a startup error (spec 11).
+// authKeyFile is the one-voter node's pepper root: 32 random bytes, 0600, read at
+// startup. A missing file is a first start, a corrupt one is a startup error (spec 11).
+// The name predates the removal of login tokens and is kept so a data directory keeps opening.
 const (
 	authKeyFile = "auth.token.key"
-	epochsFile  = "auth.token.epochs"
 
 	// rootPasswordFile is where older versions kept the
 	// generated root password in plain text. It is never written now: a start
@@ -34,13 +30,8 @@ const (
 	rootPasswordFile = "root.password"
 )
 
-// HKDF parameters. The salt and info are frozen: changing them after tokens
-// are in the field invalidates every outstanding token (spec 3.5).
-const (
-	authKeySalt     = "hoarddb"
-	authKeyInfoBase = "auth-token-v1:"
-	authKeyLen      = 32
-)
+// authKeyLen is the length of the key file's contents.
+const authKeyLen = 32
 
 // Pepper HKDF parameters. These two strings are frozen once a users.json has
 // shipped: changing either re-derives every pepper and stops every stored
@@ -51,51 +42,39 @@ const (
 	pepperLen      = 32
 )
 
-// SigningKey is one HMAC-SHA256 signing key generation. ID is the `kid`
-// carried in token claims so a validator selects a key by ID rather than
-// trying every key (spec 3.4 requirement 6).
-type SigningKey struct {
+// PepperKey is one generation of the key a one-voter node derives its password pepper from
+// and seals users.json under. ID is the pepper_kid a stored credential names so a reader
+// selects the key by ID rather than trying every key.
+type PepperKey struct {
 	ID    string
 	Bytes []byte
 }
 
-// newSigningKey derives the `kid` (8 hex chars of sha256(key)) and wraps the
+// newPepperKey derives the kid (8 hex chars of sha256(key)) and wraps the
 // key material. The bytes are never logged.
-func newSigningKey(keyBytes []byte) SigningKey {
+func newPepperKey(keyBytes []byte) PepperKey {
 	sum := sha256.Sum256(keyBytes)
-	return SigningKey{
+	return PepperKey{
 		ID:    hex.EncodeToString(sum[:])[:8],
 		Bytes: keyBytes,
 	}
 }
 
-// keyEntry is one key generation and when it was added to the ring. AddedAt
-// is the rotation time for a previous key, so the window measures how long a
-// token signed just before a rotation keeps validating.
-type keyEntry struct {
-	Key     SigningKey
-	AddedAt time.Time
-}
-
-// Keyring holds at most two signing keys — the current one and the
-// immediately previous one — while every stored password is written under a
-// key no record references. Validation selects by `kid`; there is no
-// try-every-key fallback (spec 3.4 requirement 6).
+// Keyring holds the current pepper key and any older one a stored credential still
+// names. Every stored password is written under the current key; a reader selects by the
+// credential's kid, and there is no try-every-key fallback (spec 3.4 requirement 6).
 //
-// Pruning is lazy — Current and KeyByID compare time.Now() against
-// AddedAt+window on read — so there is no ticker and no goroutine. The
-// mutex is required because pruning mutates the ring while concurrent
-// validations read it.
+// Pruning is lazy: Current and KeyByID drop a previous key no credential names on
+// read, so there is no ticker and no goroutine. The mutex is required because
+// pruning mutates the ring while concurrent readers use it.
 //
 // A key named by a stored credential survives pruning however old it is:
-// dropping it is not a failed token, it is a user who can never authenticate
-// again (spec 6.2.1). keyInUse reports how many credentials name a kid; a nil
-// callback is treated as "unknown", which keeps every key rather than
-// guessing a key is unused.
+// dropping it is a user who can never authenticate again (spec 6.2.1). keyInUse reports
+// how many credentials name a kid; a nil callback is treated as "unknown", which keeps
+// every key rather than guessing a key is unused.
 type Keyring struct {
 	mu       sync.Mutex
-	entries  []keyEntry
-	window   time.Duration
+	entries  []PepperKey
 	keyInUse func(kid string) int
 	logger   *slog.Logger
 
@@ -105,7 +84,7 @@ type Keyring struct {
 	// there inverts the established lock order (a concurrent VerifyUser holds
 	// keyring.mu while pruning and blocks on am.mu for the keyInUse callback).
 	// The write path never prunes, so it reads the mirrored current key only.
-	current atomic.Value // SigningKey
+	current atomic.Value // PepperKey
 }
 
 // currentKeyLocked mirrors the newest key for Save. Caller holds k.mu.
@@ -113,7 +92,7 @@ func (k *Keyring) currentKeyLocked() {
 	if len(k.entries) == 0 {
 		return
 	}
-	k.current.Store(k.entries[len(k.entries)-1].Key)
+	k.current.Store(k.entries[len(k.entries)-1])
 }
 
 // SetKeyInUse installs the callback pruneLocked consults before dropping a
@@ -125,17 +104,16 @@ func (k *Keyring) SetKeyInUse(fn func(kid string) int) {
 	k.keyInUse = fn
 }
 
-// Current returns the key new tokens are signed with, after dropping any
-// previous key whose overlap window has expired. The last entry is never
-// pruned: it is the key the node is currently signing with.
-func (k *Keyring) Current() SigningKey {
+// Current returns the key new credentials are masked under, after dropping any
+// previous key no credential names. The last entry is never pruned.
+func (k *Keyring) Current() PepperKey {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.pruneLocked()
 	if len(k.entries) == 0 {
-		return SigningKey{}
+		return PepperKey{}
 	}
-	return k.entries[len(k.entries)-1].Key
+	return k.entries[len(k.entries)-1]
 }
 
 // currentNoPrune returns the key Save encrypts a users file under: the same
@@ -144,47 +122,45 @@ func (k *Keyring) Current() SigningKey {
 // paths, and taking keyring.mu there would invert the lock order against a
 // concurrent prune (which calls back into am.mu via the keyInUse callback).
 // The mirrored snapshot is maintained by add and BuildKeyring.
-func (k *Keyring) currentNoPrune() SigningKey {
+func (k *Keyring) currentNoPrune() PepperKey {
 	if v := k.current.Load(); v != nil {
-		return v.(SigningKey)
+		return v.(PepperKey)
 	}
-	return SigningKey{}
+	return PepperKey{}
 }
 
 // KeyByID returns the key with the given `kid`. An unknown kid is a miss;
 // it never falls back to trying every key.
-func (k *Keyring) KeyByID(id string) (SigningKey, bool) {
+func (k *Keyring) KeyByID(id string) (PepperKey, bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.pruneLocked()
 	for i := len(k.entries) - 1; i >= 0; i-- {
-		if k.entries[i].Key.ID == id {
-			return k.entries[i].Key, true
+		if k.entries[i].ID == id {
+			return k.entries[i], true
 		}
 	}
-	return SigningKey{}, false
+	return PepperKey{}, false
 }
 
-// add installs a new current key, then prunes. The ring keeps the current key
-// and the previous one while their window is open, and additionally keeps any
+// add installs a new current key, then prunes. The ring additionally keeps any
 // older key a stored credential still names, so a rotation can never lock a
 // user out (spec 6.2.1).
-func (k *Keyring) add(key SigningKey, at time.Time) {
+func (k *Keyring) add(key PepperKey) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.entries = append(k.entries, keyEntry{Key: key, AddedAt: at})
+	k.entries = append(k.entries, key)
 	k.currentKeyLocked()
 	retained := k.pruneLocked()
 	if retained > 0 && k.logger != nil {
-		k.logger.Warn("auth signing keys kept because stored passwords still reference them",
+		k.logger.Warn("pepper keys kept because stored passwords still reference them",
 			"referenced_keys", retained,
 			"fix", "have those users change their passwords, or keep the previous key material")
 	}
 }
 
-// pruneLocked drops previous keys that are both past their overlap window and
-// referenced by no stored credential. It returns the number of keys retained
-// only because a credential references them. Caller holds k.mu.
+// pruneLocked drops previous keys that no stored credential references. It returns the
+// number of keys retained only because a credential references them. Caller holds k.mu.
 //
 // A nil keyInUse is "unknown": every key is retained, because a pruned
 // pepper is a user who can never authenticate again, and guessing the other
@@ -193,63 +169,58 @@ func (k *Keyring) pruneLocked() int {
 	if len(k.entries) <= 1 {
 		return 0
 	}
-	now := time.Now()
 	current := k.entries[len(k.entries)-1]
 	previous := k.entries[:len(k.entries)-1]
-	survivors := make([]keyEntry, 0, len(k.entries))
+	survivors := make([]PepperKey, 0, len(k.entries))
 	referenced := 0
-	for i, entry := range previous {
+	for _, entry := range previous {
 		count := -1
 		if k.keyInUse != nil {
-			count = k.keyInUse(entry.Key.ID)
+			count = k.keyInUse(entry.ID)
 		}
-		inUse := count != 0 // -1 (unknown) or >0 both mean "keep"
-		windowOpen := k.window > 0 && now.Before(entry.AddedAt.Add(k.window))
-		lastPrevious := i == len(previous)-1
-		if inUse || (lastPrevious && windowOpen) {
+		if count != 0 { // -1 (unknown) or >0 both mean "keep"
 			survivors = append(survivors, entry)
-			if inUse && count > 0 && !windowOpen {
+			if count > 0 {
 				referenced++
 			}
 		}
 	}
-	survivors = append(survivors, current)
-	k.entries = survivors
+	k.entries = append(survivors, current)
 	return referenced
 }
 
-// LoadOrCreateAuthKey returns the standalone node's signing key from
+// LoadOrCreateAuthKey returns the one-voter node's pepper key from
 // {dataDir}/auth.token.key, on a node that does not seal its credential files.
 func LoadOrCreateAuthKey(dataDir string) ([]byte, error) {
 	return CredentialKeys{}.loadOrCreateAuthKey(dataDir)
 }
 
-// loadOrCreateAuthKey returns the standalone node's signing key from
+// loadOrCreateAuthKey returns the one-voter node's pepper key from
 // {dataDir}/auth.token.key, opening it under the node master when it is
 // sealed. A missing file is a first start and is created with 32 random
 // bytes at 0600, sealed when k seals the node's credentials. An existing file
 // that does not hold exactly 32 bytes is corrupt, and one that does not open
-// is refused: silently regenerating either would invalidate every
-// outstanding token while looking like a normal boot.
+// is refused: silently regenerating either would leave every stored password
+// unverifiable while looking like a normal boot.
 func (k CredentialKeys) loadOrCreateAuthKey(dataDir string) ([]byte, error) {
 	path := authKeyCredential.path(dataDir)
 	key, _, err := k.readCredential(dataDir, authKeyCredential)
 	if err == nil {
 		if len(key) != authKeyLen {
-			return nil, fmt.Errorf("auth signing key %s is corrupt: got %d bytes, want %d; restore it from backup, or delete it to generate a new key (this invalidates all outstanding tokens)", path, len(key), authKeyLen)
+			return nil, fmt.Errorf("password pepper key %s is corrupt: got %d bytes, want %d. Restore it from backup. If it is lost for good, every stored password is lost with it: move it and users.json aside, start the node with HOARDDB_ROOT_PASSWORD set, and create the other accounts again", path, len(key), authKeyLen)
 		}
 		return key, nil
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("read auth signing key: %w", err)
+		return nil, fmt.Errorf("read password pepper key: %w", err)
 	}
 
 	key = make([]byte, authKeyLen)
 	if _, err := rand.Read(key); err != nil {
-		return nil, fmt.Errorf("generate auth signing key: %w", err)
+		return nil, fmt.Errorf("generate password pepper key: %w", err)
 	}
 	if err := k.writeCredential(dataDir, authKeyCredential, key); err != nil {
-		return nil, fmt.Errorf("write auth signing key: %w", err)
+		return nil, fmt.Errorf("write password pepper key: %w", err)
 	}
 	return key, nil
 }
@@ -299,11 +270,11 @@ func RetireRootPasswordFile(dataDir string) error {
 	return nil
 }
 
-// PepperForKey derives the per-kid password pepper from an existing signing
-// key's bytes (spec 6.2.1). The key never leaves the process and the derived
+// PepperForKey derives the per-kid password pepper from a pepper key's
+// bytes (spec 6.2.1). The key never leaves the process and the derived
 // pepper is never persisted: it exists so a stolen users.json is inert
 // without the key material. The parameters are frozen once records exist.
-func PepperForKey(key SigningKey, deploymentID string) []byte {
+func PepperForKey(key PepperKey, deploymentID string) []byte {
 	reader := hkdf.New(sha256.New, key.Bytes,
 		[]byte(pepperHKDFSalt), []byte(pepperInfoBase+deploymentID))
 	pepper := make([]byte, pepperLen)
@@ -313,48 +284,15 @@ func PepperForKey(key SigningKey, deploymentID string) []byte {
 	return pepper
 }
 
-// PepperHash applies the pepper to a client-derived Argon2 hash. HMAC, not a
-// second Argon2: the work factor was already paid by the client, and a pepper
-// is a secret rather than a stretch parameter (spec 6.2.1).
-func PepperHash(pepper, clientHash []byte) []byte {
-	mac := hmac.New(sha256.New, pepper)
-	mac.Write(clientHash)
-	return mac.Sum(nil)
+// BuildKeyring builds the pepper keyring of a one-voter node from {dataDir}/auth.token.key,
+// creating the file on a first start.
+func BuildKeyring(dataDir string, logger *slog.Logger) (*Keyring, error) {
+	return buildKeyring(keyringRequest{dataDir: dataDir, logger: logger})
 }
 
-// DeriveAuthKey derives a cluster-wide signing key from the cluster token
-// with HKDF-SHA256. The info string includes the deployment identifier so two
-// deployments that share a cluster token do not trust each other's tokens.
-// The parameters are frozen once tokens are in the field.
-func DeriveAuthKey(clusterToken, deploymentID string) []byte {
-	reader := hkdf.New(sha256.New, []byte(clusterToken),
-		[]byte(authKeySalt), []byte(authKeyInfoBase+deploymentID))
-	key := make([]byte, authKeyLen)
-	// hkdf.Reader over SHA-256 cannot fail for 32 bytes; there is no
-	// recoverable error to propagate.
-	_, _ = io.ReadFull(reader, key)
-	return key
-}
-
-// BuildKeyring builds the signing keyring. Precedence is the whole point: if
-// a cluster token is present the derived key is used and auth.token.key is
-// not loaded at all — not current, not previous. The ignored file is named in
-// one log line so an operator who joined a standalone node to a cluster is
-// not left guessing why tokens stopped validating. The stale file is left on
-// disk (deleting a key file during a transition turns a recoverable state
-// into an unrecoverable one).
-func BuildKeyring(dataDir, clusterToken, deploymentID string, window time.Duration, logger *slog.Logger) (*Keyring, error) {
-	return buildKeyring(keyringRequest{
-		dataDir: dataDir, clusterToken: clusterToken, deploymentID: deploymentID, window: window, logger: logger,
-	})
-}
-
-// keyringRequest is what buildKeyring builds the signing keyring from.
+// keyringRequest is what buildKeyring builds the pepper keyring from.
 type keyringRequest struct {
-	dataDir      string
-	clusterToken string
-	deploymentID string
-	window       time.Duration
+	dataDir string
 	// credentials reads and creates auth.token.key, sealed when the node
 	// seals its credential files.
 	credentials CredentialKeys
@@ -365,82 +303,16 @@ type keyringRequest struct {
 // sealed.
 func buildKeyring(req keyringRequest) (*Keyring, error) {
 	keyPath := filepath.Join(req.dataDir, authKeyFile)
-	logger := req.logger
-
-	var keyBytes []byte
-	var source string
-	if req.clusterToken != "" {
-		keyBytes = DeriveAuthKey(req.clusterToken, req.deploymentID)
-		source = "derived from cluster token"
-		if _, err := os.Stat(keyPath); err == nil {
-			logger.Warn("auth signing key ignored: cluster token present, using derived signing key",
-				"path", keyPath)
-		}
-	} else {
-		var err error
-		keyBytes, err = req.credentials.loadOrCreateAuthKey(req.dataDir)
-		if err != nil {
-			return nil, err
-		}
-		source = "loaded from " + keyPath
-	}
-
-	if len(keyBytes) == 0 {
-		return nil, fmt.Errorf("auth signing key is empty (source: %s)", source)
-	}
-
-	key := newSigningKey(keyBytes)
-	logger.Info("auth signing key ready", "kid", key.ID, "source", source)
-	kr := &Keyring{
-		entries: []keyEntry{{Key: key, AddedAt: time.Now()}},
-		window:  req.window,
-		logger:  logger,
-	}
-	kr.currentKeyLocked()
-	return kr, nil
-}
-
-// EpochStore persists the per-user revocation counters. A restart must not
-// roll revocation back: with a persisted signing key, an in-memory counter
-// would return to zero and re-validate exactly the tokens it was bumped to
-// revoke (spec 3.6).
-//
-// Every write is atomic (temp file + rename). A torn write that loses the
-// last bump would revive the revoked tokens on the next start, silently.
-type EpochStore struct {
-	path   string
-	mu     sync.Mutex
-	epochs map[string]uint32
-}
-
-// LoadEpochStore reads {dataDir}/auth.token.epochs. A missing file is a
-// first start; a corrupt one is an error, because starting with zeroed
-// counters would silently un-revoke tokens.
-func LoadEpochStore(dataDir string) (*EpochStore, error) {
-	path := filepath.Join(dataDir, epochsFile)
-	store := &EpochStore{path: path, epochs: make(map[string]uint32)}
-
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return store, nil
-	}
+	keyBytes, err := req.credentials.loadOrCreateAuthKey(req.dataDir)
 	if err != nil {
-		return nil, fmt.Errorf("read auth epoch store %s: %w", path, err)
+		return nil, err
 	}
-	if err := json.Unmarshal(data, &store.epochs); err != nil {
-		return nil, fmt.Errorf("parse auth epoch store %s: %w", path, err)
+	if len(keyBytes) == 0 {
+		return nil, fmt.Errorf("password pepper key %s is empty", keyPath)
 	}
-	return store, nil
+	key := newPepperKey(keyBytes)
+	req.logger.Info("password pepper key ready", "kid", key.ID, "source", "loaded from "+keyPath)
+	keyring := &Keyring{entries: []PepperKey{key}, logger: req.logger}
+	keyring.currentKeyLocked()
+	return keyring, nil
 }
-
-// Get returns the persisted epoch for a user; absent users are epoch 0.
-func (e *EpochStore) Get(username string) uint32 {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.epochs[username]
-}
-
-// The write side of EpochStore is retired: the record's epoch is the only
-// authority now, and this file is folded into users.json on load and never
-// written again (spec 6.4). Deleting the file would turn a rollback into a
-// silent security regression, so it stays on disk.

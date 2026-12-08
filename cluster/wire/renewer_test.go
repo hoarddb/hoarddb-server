@@ -101,7 +101,7 @@ type scriptQuorum struct {
 	confirmed []time.Duration
 }
 
-func (*scriptQuorum) noteQuorum() {}
+func (*scriptQuorum) noteQuorum(time.Duration) {}
 
 func (q *scriptQuorum) confirmEpoch(_ uint64, sentAt time.Duration) {
 	q.confirmed = append(q.confirmed, sentAt)

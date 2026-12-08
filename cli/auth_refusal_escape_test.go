@@ -73,8 +73,9 @@ func TestAuthRefusalTextIsEscapedOnEveryPrintPath(t *testing.T) {
 		for verbName, args := range verbs {
 			t.Run(reasonName+"/"+verbName, func(t *testing.T) {
 				stderr := runCapturingProcessStderr(t, args...)
-				// The session and every verb dial the ring, whose client words the refusal its own way.
-				reached := strings.Contains(stderr, "authentication failed") || strings.Contains(stderr, "rejected the login")
+				// The session dials through the driver and dump, restore and ingest through the older ringclient; each words the refusal its own way.
+				reached := strings.Contains(stderr, "authentication failed") || strings.Contains(stderr, "refused the scram-argon2id login") ||
+					strings.Contains(stderr, "rejected the login")
 				if !reached {
 					t.Fatalf("this invocation did not reach the server's refusal:\n%s", stderr)
 				}

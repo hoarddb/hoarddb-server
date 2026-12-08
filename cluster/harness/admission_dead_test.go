@@ -248,7 +248,7 @@ func TestADeadVoterThatRunsStillLetsTheClusterElect(t *testing.T) {
 	})
 }
 
-// TestAReplaceIsHeldToTheKeyIDTheOperatorGave: [owner ruling 2026-11-24, S3-e: replace-node takes
+// TestAReplaceIsHeldToTheKeyIDTheOperatorGave: replace-node takes
 // --key-id like join. The machine that answers for a down member may be a new one, so the key id
 // the operator copied from its start-up line is the check: a replace without it is refused and says
 // to run it with that key id; one under another key id is refused naming both, and the node there

@@ -68,7 +68,10 @@ type memtableInputs struct {
 	// explicitFromEnv says HOARDDB_MEMTABLE_MB set it, not the config file.
 	explicitFromEnv bool
 	// clustered says the node is or may become a cluster member, whose fix
-	// for a too-large memtable involves every member.
+	// for a too-large memtable involves every member. It is cluster mode, not
+	// the old replicated mode's shapes: the WARN's advice names the peers, and
+	// a ring node's first start has none yet (memtable_resolve_test.go,
+	// TestMemtableClusteredFollowsClusterMode).
 	clustered   bool
 	memoryLimit func() (memoryLimit, error)
 	// onLinux is false where hostMemoryLimit always fails, so a failure there
@@ -83,7 +86,7 @@ func memtableInputsFor(cfg *config.Config) memtableInputs {
 		storeDir:        filepath.Join(cfg.Storage.DataDir, nodeStoreDirName),
 		explicitMB:      cfg.Storage.MemtableMB,
 		explicitFromEnv: os.Getenv(memtableEnvVar) != "",
-		clustered:       cfg.Server.ReplicationFactor > 1 || len(cfg.HashRing.SeedNodes) > 0,
+		clustered:       cfg.Cluster.Enabled,
 		memoryLimit:     memtableMemoryLimit,
 		onLinux:         runtime.GOOS == "linux",
 		now:             time.Now,

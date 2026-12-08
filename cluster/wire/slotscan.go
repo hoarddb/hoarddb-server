@@ -39,6 +39,12 @@ type SlotScannerConfig struct {
 	// CorruptKeyAdvice is added to a CORRUPT_KEY refusal: the advice for this node's kind
 	// (ringDirAdvice). Empty adds none.
 	CorruptKeyAdvice string
+	// CatchUp waits for this member to apply what the cluster has committed and reports
+	// true when it is still behind at the end (Node.catchUpToLeader). A create database
+	// is answered when the leader and the member it ran on have applied it, so a peer
+	// asked to scan the new database can be a commit behind and not know its id yet; nil
+	// means the member never lags (a test scanner).
+	CatchUp func(ctx context.Context) (behind bool)
 }
 
 // SlotScanner answers SLOT_LIST and SLOT_COUNT from this node's own Badger (queries
@@ -119,7 +125,17 @@ func (s *SlotScanner) admit(ctx context.Context, epoch, db, bucketID uint64, mas
 		return scanError(cluster.CodeStaleEpoch, cluster.CondStaleEpoch, ids)
 	}
 	if _, ok := s.cfg.Topology.Database(db); !ok {
-		return scanError(cluster.CodeNotFound, cluster.CondBucketNotFound, ids)
+		// BUG-1076: a member that has not applied the create yet must not say the database
+		// does not exist; it waits to catch up, and says "run it again" if it cannot.
+		behind := s.cfg.CatchUp != nil && s.cfg.CatchUp(ctx)
+		if _, ok := s.cfg.Topology.Database(db); !ok {
+			if behind {
+				return &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+					"database id %d is not known on %s yet: this node is still applying commits the leader has made, so it cannot say whether the database exists. Nothing was read. Run the statement again in a moment; run 'nodes' if it keeps happening",
+					db, s.cfg.Topology.Self())}
+			}
+			return scanError(cluster.CodeNotFound, cluster.CondBucketNotFound, ids)
+		}
 	}
 	return s.cfg.Gate.AdmitMask(ctx, db, bucketID, mask)
 }

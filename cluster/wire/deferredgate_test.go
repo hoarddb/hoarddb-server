@@ -648,8 +648,9 @@ func TestTheGateEndsWithTheDeferral(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	// Row 11: a stored read forwarded by a peer is answered whatever the pair's fence says. It
-	// is how another node's deferred pair reads a declaration, so it must stay ungated.
+	// Row 11: a stored read forwarded by a peer is answered whatever the pair's fence says, when it
+	// finds the document. It is how another node's deferred pair reads a declaration, so a hit must
+	// stay ungated; only a miss is refused.
 	encoded, err := store.EncodeComponent("Box")
 	if err != nil {
 		t.Fatal(err)
@@ -662,8 +663,13 @@ func TestTheGateEndsWithTheDeferral(t *testing.T) {
 	if err != nil || stored == nil || stored.Env.Kind != transport.KindForwardReadReply {
 		t.Fatalf("a stored read of the deferred pair's slot was not answered: %v", err)
 	}
-	if _, _, err := DecodeForwardReadStored(stored.Body); err != nil {
-		t.Fatalf("the stored read of the deferred pair's slot answered something that is not a stored document: %v", err)
+	// "Box" is not declared in this slot, so the read is a miss, and a deferred pair cannot say a
+	// document is absent: it refuses with UNAVAILABLE (BUG-0981). A hit stays served whatever the
+	// fence says (TestHeldPairStillServesTheDocumentItHolds).
+	_, _, storedErr := DecodeForwardReadStored(stored.Body)
+	var missRefusal *cluster.Error
+	if !errors.As(storedErr, &missRefusal) || missRefusal.Code != cluster.CodeUnavailable {
+		t.Fatalf("the stored read of a missing document in the deferred pair's slot answered %v, want an UNAVAILABLE refusal", storedErr)
 	}
 
 	// The release: every gated row answers as before the change.

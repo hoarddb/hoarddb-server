@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -10,8 +12,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hoarddb/hoarddb-server/authscram"
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
+	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // This file binds the ring user commands (cluster/wire/ringusers.go) to this node's AuthManager:
@@ -39,16 +43,19 @@ func ringRequestKey(request [16]byte, cmd, name string) string {
 	return "ring:" + hex.EncodeToString(request[:]) + ":" + cmd + ":" + name
 }
 
-// ringCredentialMaterial is the AuthManager form of a wire credential: base64 text and the
-// lengths the legacy parameters carry.
+// ringCredentialMaterial is the AuthManager form of a wire credential: the client material of the
+// two keys the wire carries, unmasked, and the lengths the parameters carry. A key of the wrong
+// length is left out, which validateCredentialMaterial refuses (checkUserCredential has already
+// refused it on the wire).
 func ringCredentialMaterial(c *wire.RingUserCredential) CredentialMaterial {
-	return CredentialMaterial{
-		Algo: c.Algo,
-		Salt: base64.StdEncoding.EncodeToString(c.Salt),
-		Hash: base64.StdEncoding.EncodeToString(c.Hash),
+	material := CredentialMaterial{Algo: CredentialAlgo, Salt: base64.StdEncoding.EncodeToString(c.Salt),
 		Params: Argon2Params{Memory: uint32(c.Memory), Iterations: uint32(c.Iterations), Parallelism: uint8(c.Parallelism),
-			SaltLen: len(c.Salt), HashLen: len(c.Hash)},
+			SaltLen: len(c.Salt), HashLen: authscram.KeyLen}}
+	if len(c.StoredKey) == authscram.KeyLen && len(c.ServerKey) == authscram.KeyLen {
+		material.StoredKey = base64.StdEncoding.EncodeToString(c.StoredKey)
+		material.ServerKey = base64.StdEncoding.EncodeToString(c.ServerKey)
 	}
+	return material
 }
 
 // NewRingCredential derives the wire credential of a password on the client, with a fresh salt
@@ -57,22 +64,26 @@ func NewRingCredential(password string) (*wire.RingUserCredential, error) {
 	return ringCredential(password, DefaultArgon2Params())
 }
 
-// ringCredential is NewRingCredential at the work factor params.
+// ringCredential is NewRingCredential at the work factor params: the admin wire's form, the salt
+// and the two SCRAM keys. SaltedPassword and ClientKey stay inside authscram.Derive's result and
+// are wiped here; the wire never carries anything that can log in.
 func ringCredential(password string, params Argon2Params) (*wire.RingUserCredential, error) {
-	material, err := NewCredential(password, params)
-	if err != nil {
-		return nil, err
+	if password == "" {
+		return nil, errors.New("derive credential: the password is empty")
 	}
-	salt, err := base64.StdEncoding.DecodeString(material.Salt)
-	if err != nil {
-		return nil, fmt.Errorf("derive credential: decode the salt just drawn: %w", err)
+	params = params.withDefaults()
+	salt := make([]byte, params.SaltLen)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, fmt.Errorf("derive credential: generate salt: %w", err)
 	}
-	hash, err := base64.StdEncoding.DecodeString(material.Hash)
+	keys, err := authscram.Derive([]byte(password), salt, scramParams(params))
 	if err != nil {
-		return nil, fmt.Errorf("derive credential: decode the hash just derived: %w", err)
+		return nil, fmt.Errorf("derive credential: %w", err)
 	}
-	return &wire.RingUserCredential{Algo: material.Algo, Salt: salt, Hash: hash, Memory: int64(material.Params.Memory),
-		Iterations: int64(material.Params.Iterations), Parallelism: int32(material.Params.Parallelism)}, nil
+	defer clearKeys(&keys)
+	return &wire.RingUserCredential{Algo: wire.RingCredentialAlgo, Salt: salt, StoredKey: bytes.Clone(keys.StoredKey[:]),
+		ServerKey: bytes.Clone(keys.ServerKey[:]), Memory: int64(params.Memory),
+		Iterations: int64(params.Iterations), Parallelism: int32(params.Parallelism)}, nil
 }
 
 func ringGrants(grants []wire.RingUserGrant) []Grant {
@@ -84,7 +95,7 @@ func ringGrants(grants []wire.RingUserGrant) []Grant {
 }
 
 // ringUserRefusal gives an AuthManager error the ring code ring-user-store.md 4.2 gives the same
-// refusal in the cluster, so both bindings answer one command alike (rule 7); the text is the
+// refusal in the cluster, so both bindings answer one command alike; the text is the
 // AuthManager's. An error it does not know stays as it is (UNAVAILABLE with its text).
 func ringUserRefusal(err error) error {
 	var coded *cluster.Error
@@ -153,6 +164,30 @@ func (r *ringUsers) closeSessions(name, why string) {
 	}
 }
 
+// ownSessionEndsAfterReply marks the requesting session, when it is the account being changed, to
+// be closed after its reply rather than by this change's close pass: the requester learns the
+// outcome and its session still ends (BUG-1007). A nil return means the change is another
+// account's, so nothing special applies.
+func ownSessionEndsAfterReply(ctx context.Context, name string) *transport.Session {
+	if name == "" || sessionUser(ctx) != name {
+		return nil
+	}
+	sess, ok := transport.SessionFromContext(ctx)
+	if !ok || sess == nil {
+		return nil
+	}
+	sess.EndAfterReply()
+	return sess
+}
+
+// undoEndAfterReply clears the mark of a change that was refused: nothing happened, so the
+// session goes on as before.
+func undoEndAfterReply(sess *transport.Session) {
+	if sess != nil {
+		sess.UndoEndAfterReply()
+	}
+}
+
 // CreateUser creates the account. The drop fence is judged after the name: a create of a name that
 // exists answers "exists" whatever its fence.
 func (r *ringUsers) CreateUser(ctx context.Context, request [16]byte, user wire.RingUserRequest) (wire.UserOutcome, error) {
@@ -203,10 +238,16 @@ func (r *ringUsers) AlterUser(ctx context.Context, request [16]byte, user wire.R
 		spec.Credential = &material
 		changed = append(changed, "credentials")
 	}
+	endsSessions := (user.Enabled != nil && !*user.Enabled) || user.Credential != nil
+	var own *transport.Session
+	if endsSessions {
+		own = ownSessionEndsAfterReply(ctx, user.Name)
+	}
 	if _, err := r.server.auth.AlterUser(spec); err != nil {
+		undoEndAfterReply(own)
 		return wire.UserOutcome{}, ringUserRefusal(err)
 	}
-	if (user.Enabled != nil && !*user.Enabled) || user.Credential != nil {
+	if endsSessions {
 		r.closeSessions(user.Name, "closed sessions for a user whose access was revoked")
 	}
 	return r.done(ctx, request, wire.AdminAlterUser, EventUserAlter, user.Name, "changed: "+strings.Join(changed, ","), fmt.Sprintf("user %s altered (%s)", clipQuoted(user.Name), strings.Join(changed, ", "))), nil
@@ -224,7 +265,9 @@ func (r *ringUsers) DropUser(ctx context.Context, request [16]byte, user wire.Ri
 	if err := r.checkRevisionLocked(statement, user); err != nil {
 		return wire.UserOutcome{}, err
 	}
+	own := ownSessionEndsAfterReply(ctx, user.Name)
 	if err := r.server.auth.DropUserAs(requestGrantor(ctx), user.Name); err != nil {
+		undoEndAfterReply(own)
 		if errors.Is(err, ErrUserNotFound) {
 			return wire.UserOutcome{}, &cluster.Error{Code: cluster.CodeNotFound, Message: fmt.Sprintf(
 				"%s was not applied: there is no user %s. Run 'show users' to list the users.", statement, clipQuoted(user.Name))}
@@ -279,14 +322,14 @@ func unixMs(t time.Time) int64 {
 	return t.UnixMilli()
 }
 
-// ringUserRow is an account as the wire reports it: never a salt, hash or key id. Every row's
+// ringUserRow is an account as the wire reports it: never a salt, key or key id. Every row's
 // revision is the store's: the per-node store keeps one version, not one per account.
 func ringUserRow(info UserInfo, revision int64) wire.RingUserRow {
 	roles := make([]wire.RingUserGrant, len(info.Roles))
 	for i, role := range info.Roles {
 		roles[i] = wire.RingUserGrant{Role: role.Role, DB: role.DB}
 	}
-	return wire.RingUserRow{Name: info.Username, Roles: roles, Enabled: info.Enabled, Epoch: int64(info.Epoch),
+	return wire.RingUserRow{Name: info.Username, Roles: roles, Enabled: info.Enabled, LoginGeneration: int64(info.LoginGeneration),
 		CreatedMs: unixMs(info.CreatedAt), PasswordChangedMs: unixMs(info.PasswordChangedAt), Revision: revision}
 }
 

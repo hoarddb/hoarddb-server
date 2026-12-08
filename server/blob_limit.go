@@ -11,7 +11,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The blob size cap (GAP-35).
+// The blob size cap.
 //
 // Where it is enforced matters more than how. A blob write reaches storage by
 // three routes: a client's frame, a replica applying the owner's entry, and a
@@ -189,8 +189,8 @@ func checkReplicationFits(label, key, bucket string, payloadBytes, aroundBytes i
 }
 
 // blobSizeRefusalText is the refusal for a blob over the cap: what was sent,
-// what the limit is, where it is set, and what to do instead (AGENTS.md
-// rule 3). A size that rounds to the limit's own text is given in bytes, so
+// what the limit is, where it is set, and what to do instead, so the reader
+// can act on it. A size that rounds to the limit's own text is given in bytes, so
 // the two numbers cannot read as equal.
 func blobSizeRefusalText(key string, size, limit int64) string {
 	sizeText, limitText := formatBytesIEC(size), formatBlobLimit(limit)

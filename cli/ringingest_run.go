@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 	"github.com/hoarddb/hoarddb-server/server"
 )
 
@@ -42,7 +42,7 @@ Flags:
 `
 
 // removedIngestFlags are the flags of the legacy ingest that the ring port does not have, each
-// with the sentence that says what to do instead (AGENTS.md rule 3). There is no alias.
+// with the sentence that says what to do instead. There is no alias.
 var removedIngestFlags = map[string]string{
 	"type":              "--type is gone: a bucket has no type. Declare what it holds with 'create bucket <name> in <db> { <Field> <type> }', then load the file with --into <database>.<bucket>.",
 	"id-as":             "--id-as is gone: an _id is rendered by one fixed rule, an ObjectId as its 24 hex digits and any other type with a prefix such as ~i:1. Nothing to pass; 'hoarddb ingest --help' lists the rule.",
@@ -173,7 +173,7 @@ func parseRingIngestArgs(args []string, env ringIngestEnv) (*ringIngestFlags, er
 			if errors.Is(err, flag.ErrHelp) {
 				_, _ = io.WriteString(env.stdout, ringIngestUsageText)
 				fs.SetOutput(env.stdout)
-				fs.PrintDefaults()
+				printFlagDefaults(fs)
 				return nil, flag.ErrHelp
 			}
 			return nil, &ingestUsageError{Message: fmt.Sprintf("%s. Run 'hoarddb ingest --help' for the flags and examples.", firstLine(usage.String(), err))}
@@ -378,7 +378,7 @@ func runRingIngest(ctx context.Context, args []string, env ringIngestEnv) int {
 			}
 		}()
 	}
-	client, redial, exit := dialRingForVerb(ctx, env.stderr, flags.flagSet, flags.connection)
+	client, exit := dialDriverForVerb(ctx, env.stderr, flags.flagSet, flags.connection)
 	if client == nil {
 		if flags.jsonOut {
 			report := newRingIngestReport(input.name, string(input.format), flags.dryRun)
@@ -389,7 +389,7 @@ func runRingIngest(ctx context.Context, args []string, env ringIngestEnv) int {
 		return exit
 	}
 	defer func() { _ = client.Close() }()
-	return run.execute(ctx, client, redial)
+	return run.execute(ctx, client)
 }
 
 // ringIngestOutcome is what pass 2 did, for the summary.
@@ -406,7 +406,7 @@ type ringIngestOutcome struct {
 	failures []ringIngestFailure
 }
 
-func (r *ringIngestRun) execute(ctx context.Context, client *ringclient.Client, redial ringRedial) int {
+func (r *ringIngestRun) execute(ctx context.Context, client *ring.Client) int {
 	scan, err := scanFile(r.input.open(ctx))
 	if err != nil {
 		return r.failScan(ctx, err)
@@ -426,7 +426,7 @@ func (r *ringIngestRun) execute(ctx context.Context, client *ringclient.Client, 
 		r.printDryRun(scan, prepared)
 		return ExitOK
 	}
-	sender := newRingBatchSender(client, redial, r.database, r.bucket, r.flags.batch)
+	sender := newRingBatchSender(client, r.database, r.bucket, r.flags.batch)
 	defer sender.close()
 	outcome := r.write(ctx, scan, sender)
 	return r.finish(scan, prepared, outcome)
@@ -572,7 +572,7 @@ func newRingIngestDoc(next readDocument, id string) (ringIngestDoc, error) {
 	if err != nil {
 		return ringIngestDoc{}, fmt.Errorf("reading its fields: %w", err)
 	}
-	fields := make(ringclient.Doc, len(elements))
+	fields := make(ring.Doc, len(elements))
 	for _, element := range elements {
 		if element.Key() != "_id" {
 			fields[element.Key()] = element.Value()
@@ -711,7 +711,7 @@ func newRingIngestReport(input, format string, dryRun bool) *ringIngestReport {
 	return &ringIngestReport{Input: input, Format: format, DryRun: dryRun, Declaration: []ringIngestField{}, Warnings: []string{}, Errors: []ringIngestFailure{}}
 }
 
-func declarationReport(fields []ringclient.FieldDecl) []ringIngestField {
+func declarationReport(fields []ring.FieldDecl) []ringIngestField {
 	report := make([]ringIngestField, len(fields))
 	for i, field := range fields {
 		report[i] = ringIngestField{Name: field.Name, Type: field.Type}
@@ -730,7 +730,7 @@ func writeRingIngestJSON(env ringIngestEnv, report *ringIngestReport) {
 }
 
 // describeDeclaration renders "2 fields: name string, age int".
-func describeDeclaration(fields []ringclient.FieldDecl) string {
+func describeDeclaration(fields []ring.FieldDecl) string {
 	if len(fields) == 0 {
 		return "no fields"
 	}

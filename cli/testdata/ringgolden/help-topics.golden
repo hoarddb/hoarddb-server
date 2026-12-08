@@ -391,8 +391,16 @@ nodes — list the members
   epoch. Which members are witnesses is not shown yet.
 
 ##### help status
-status — slot pulls in progress
-===============================
+status — epoch, leader and lease
+================================
+
+Epoch, leader and lease:
+  status
+
+  status
+
+  Show this node's view: its epoch, the leader it knows, whether it is
+  serving, and the voters.
 
 List the slots this node is copying:
   status seeding [<db> [<slot>]]
@@ -409,14 +417,6 @@ List the slots this node is copying:
   statement that fixes it. Slots that are ready and serving are not listed.
   Add a database, and a slot, to narrow it; the slot is decimal or 0x hex.
   It lists up to 2000 rows. Needs the cluster-manager role.
-
-Epoch, leader and lease:
-  status
-
-  status
-
-  Show this node's view: its epoch, the leader it knows, whether it is
-  serving, and the voters.
 
 Next: seeding retry <db> <slot>, for a stalled row
 
@@ -1278,8 +1278,16 @@ status seeding — slot pulls in progress
 Next: seeding retry <db> <slot>, for a stalled row
 
 ##### help status
-status — slot pulls in progress
-===============================
+status — epoch, leader and lease
+================================
+
+Epoch, leader and lease:
+  status
+
+  status
+
+  Show this node's view: its epoch, the leader it knows, whether it is
+  serving, and the voters.
 
 List the slots this node is copying:
   status seeding [<db> [<slot>]]
@@ -1296,14 +1304,6 @@ List the slots this node is copying:
   statement that fixes it. Slots that are ready and serving are not listed.
   Add a database, and a slot, to narrow it; the slot is decimal or 0x hex.
   It lists up to 2000 rows. Needs the cluster-manager role.
-
-Epoch, leader and lease:
-  status
-
-  status
-
-  Show this node's view: its epoch, the leader it knows, whether it is
-  serving, and the voters.
 
 Next: seeding retry <db> <slot>, for a stalled row
 

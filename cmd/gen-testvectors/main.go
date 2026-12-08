@@ -21,6 +21,9 @@
 // clients/testdata/driver-vectors/ring-routing.json (routing_vectors.go), the
 // placements and frame plans the three drivers are held to; they need no server
 // either and leave v1.json alone.
+// -scram-out and -scram-check do the same for the scram-argon2id login corpus,
+// clients/testdata/driver-vectors/scram-argon2id.json (scram_vectors.go), which needs no server
+// either.
 package main
 
 import (
@@ -56,18 +59,20 @@ func run(args []string, stdout, stderr io.Writer) error {
 	trustCheckPath := flags.String("trust-check", "", "regenerate the known_servers trust corpus in memory and compare with this committed file instead of writing")
 	routingOutDir := flags.String("routing-out", "", "directory to write the ring routing vectors "+routingVectorsFileName+" into (clients/testdata/driver-vectors); needs no server")
 	routingCheckPath := flags.String("routing-check", "", "regenerate the ring routing vectors in memory and compare with this committed file instead of writing")
+	scramOutDir := flags.String("scram-out", "", "directory to write the scram-argon2id login corpus "+scramVectorsFileName+" into (clients/testdata/driver-vectors); needs no server")
+	scramCheckPath := flags.String("scram-check", "", "regenerate the scram-argon2id login corpus in memory and compare with this committed file instead of writing")
 	keepGoing := flags.Bool("keep-going", false, "capture every exchange and report every failure, instead of stopping at the first")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	modes := 0
-	for _, given := range []string{*outDir, *checkPath, *bsonOutDir, *bsonCheckPath, *trustOutDir, *trustCheckPath, *routingOutDir, *routingCheckPath} {
+	for _, given := range []string{*outDir, *checkPath, *bsonOutDir, *bsonCheckPath, *trustOutDir, *trustCheckPath, *routingOutDir, *routingCheckPath, *scramOutDir, *scramCheckPath} {
 		if given != "" {
 			modes++
 		}
 	}
 	if modes > 1 {
-		return fmt.Errorf("give exactly one of -out, -check, -bson-out, -bson-check, -trust-out, -trust-check, -routing-out or -routing-check")
+		return fmt.Errorf("give exactly one of -out, -check, -bson-out, -bson-check, -trust-out, -trust-check, -routing-out, -routing-check, -scram-out or -scram-check")
 	}
 	if *bsonOutDir != "" || *bsonCheckPath != "" {
 		return runBSONCorpus(*bsonOutDir, *bsonCheckPath, stdout)
@@ -77,6 +82,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	if *routingOutDir != "" || *routingCheckPath != "" {
 		return runRoutingVectors(*routingOutDir, *routingCheckPath, stdout)
+	}
+	if *scramOutDir != "" || *scramCheckPath != "" {
+		return runScramVectors(*scramOutDir, *scramCheckPath, stdout)
 	}
 	if (*outDir == "") == (*checkPath == "") {
 		return fmt.Errorf("give exactly one of -out <dir> or -check <file>")

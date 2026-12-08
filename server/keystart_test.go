@@ -243,53 +243,6 @@ func TestNewServiceRefusesASealedDirectoryWhoseNodeMasterIsGone(t *testing.T) {
 	}
 }
 
-// TestMissingWALRegistryBesideSealedSegmentsIsRefusedNotMinted: the WAL epoch
-// registry holds the only copy of the keys its segments are sealed under, so a
-// registry minted beside sealed segments can never open them.
-func TestMissingWALRegistryBesideSealedSegmentsIsRefusedNotMinted(t *testing.T) {
-	master := encryptionTestNodeMaster()
-
-	t.Run("sealed segments and no registry", func(t *testing.T) {
-		dataDir := t.TempDir()
-		writeTestFile(t, filepath.Join(dataDir, "wal", "wal_00001.log"), sealedWALSegment())
-		before := dataDirSnapshot(t, dataDir)
-
-		source, err := LoadOrCreateWALKeySource(dataDir, master)
-		if err == nil {
-			t.Fatalf("a WAL key source (%v) was minted beside a sealed segment", source)
-		}
-		for _, want := range []string{"wal/" + WALEpochRegistryFileName, "wal_00001.log", "backup"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("the refusal does not mention %q: %v", want, err)
-			}
-		}
-		if after := dataDirSnapshot(t, dataDir); !reflect.DeepEqual(before, after) {
-			t.Errorf("the refused start changed the WAL directory:\nbefore %v\nafter  %v", before, after)
-		}
-	})
-
-	for _, tc := range []struct {
-		name     string
-		contents []byte
-	}{
-		{"no segments", nil},
-		{"only plaintext segments", []byte("plaintext wal bytes")},
-	} {
-		t.Run("still mints with "+tc.name, func(t *testing.T) {
-			dataDir := t.TempDir()
-			if tc.contents != nil {
-				writeTestFile(t, filepath.Join(dataDir, "wal", "wal_00001.log"), tc.contents)
-			}
-			if _, err := LoadOrCreateWALKeySource(dataDir, master); err != nil {
-				t.Fatalf("a WAL with no sealed segment must mint its registry: %v", err)
-			}
-			if _, err := os.Stat(filepath.Join(dataDir, "wal", WALEpochRegistryFileName)); err != nil {
-				t.Errorf("no registry was written: %v", err)
-			}
-		})
-	}
-}
-
 // TestImportKeyRefusesAMasterThatDoesNotOpenTheStoreKey: -import-key -force
 // used to install any 32 bytes, leaving a node that cannot start and no trace
 // of the file that was overwritten.

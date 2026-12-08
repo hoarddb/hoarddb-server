@@ -7,35 +7,24 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestTokenFallbackClassification pins the client rule: only TOKEN_* earns a
-// password retry. A nil-payload OpAuthFail decodes as AuthFailCredentials and
-// must not; RATE_LIMITED must not (it means back off); PROTOCOL_MISMATCH and
-// ALREADY_AUTHED must not.
-func TestTokenFallbackClassification(t *testing.T) {
-	cases := []struct {
-		reason transport.AuthFailReason
-		want   bool
-	}{
-		{transport.AuthFailCredentials, false},
-		{transport.AuthFailTokenExpired, true},
-		{transport.AuthFailTokenInvalid, true},
-		{transport.AuthFailTokenUnsupported, true},
-		{transport.AuthFailProtocolMismatch, false},
-		{transport.AuthFailRateLimited, false},
-		{transport.AuthFailAlreadyAuthed, false},
-		{transport.AuthFailInternal, false},
-	}
-	for _, tc := range cases {
-		if got := isTokenFallback(&AuthError{Reason: tc.reason}); got != tc.want {
-			t.Errorf("isTokenFallback(%s) = %v, want %v", tc.reason, got, tc.want)
+// TestAuthErrorMessagesNameTheFix: a refusal's text says what the user does next, not only that
+// it happened.
+func TestAuthErrorMessagesNameTheFix(t *testing.T) {
+	for _, reason := range []transport.AuthFailReason{transport.AuthFailProtocolMismatch, transport.AuthFailAlreadyAuthed} {
+		msg := (&AuthError{Reason: reason}).Error()
+		if msg == "" || msg == "authentication failed" || !strings.Contains(msg, reason.String()) {
+			t.Errorf("%s error message is not actionable: %q", reason, msg)
 		}
 	}
 }
 
-func TestAuthErrorMessagesNameTheFix(t *testing.T) {
-	err := &AuthError{Reason: transport.AuthFailTokenExpired}
-	if msg := err.Error(); msg == "" || msg == "authentication failed" {
-		t.Fatalf("token-expired error message is not actionable: %q", msg)
+// TestRetiredTokenReasonsPrintAsUnknown: reasons 2 to 4 named login tokens; no server sends them,
+// so the CLI gives them no name and no advice.
+func TestRetiredTokenReasonsPrintAsUnknown(t *testing.T) {
+	for reason := transport.AuthFailReason(2); reason <= 4; reason++ {
+		if msg := (&AuthError{Reason: reason}).Error(); strings.Contains(strings.ToLower(msg), "token") {
+			t.Errorf("reason %d still mentions a token: %q", reason, msg)
+		}
 	}
 }
 

@@ -204,8 +204,8 @@ func (r *Raft) hasUnrecordedServer(conf hraft.Configuration, state ClusterState)
 // voteSignTimeout bounds one ask of a voter for its signature on this leader's own vote.
 const voteSignTimeout = 2 * time.Second
 
-// recordOwnVote commits SET_VOTERS for this leader itself, signed by a voter already in force
-// (owner ruling 2026-11-24: no node signs its own vote, so every committed ledger stays pushable).
+// recordOwnVote commits SET_VOTERS for this leader itself, signed by a voter already in force:
+// no node signs its own vote, so every committed ledger stays pushable.
 // It asks the committed voters in turn and commits with the first signature that verifies. When none
 // answers it records nothing and returns false with no error: the supervisor's next step asks
 // again, and until then this leader proposes no other SET_VOTERS, which it could not sign either.

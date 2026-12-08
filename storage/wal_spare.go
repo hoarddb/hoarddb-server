@@ -74,7 +74,7 @@ var errSpareUnusable = errors.New("the ready spare segment is not usable")
 
 // beginFill claims the spare for one fill, from idle only: the background
 // filler and a rotation's synchronous fill both claim it here, so two fills
-// never exist and none writes into a file a rotation has taken (owner D11).
+// never exist and none writes into a file a rotation has taken.
 func (w *WAL) beginFill() (*spareFill, bool) {
 	w.spareMu.Lock()
 	defer w.spareMu.Unlock()
@@ -332,7 +332,7 @@ func (w *WAL) stopFiller() {
 
 // prepareSpareSegment is a preallocating log's R0 for segment idx, under mu:
 // it takes the ready spare; waits, with mu held, for a fill in flight and
-// takes what it made (D11); or, when the spare is idle, fills one itself under
+// takes what it made; or, when the spare is idle, fills one itself under
 // the single-fill rule. A spare that fails validation is deleted and the
 // rotation goes on as if none were ready, filling one itself, once. waited is
 // whether it held mu for a fill, its own or the filler's.

@@ -17,9 +17,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 )
 
-// The two-slot cycle of the review of the deferred-pair gate (finding F1, 2026-11-16), built
-// from the reviewer's probe. Section 5 of the deferred pair gate spec says waits
-// through another pair end; the review constructed one that, through a membership change,
+// The two-slot cycle a reviewer's probe found in the deferred-pair gate (finding F1), built
+// from that probe. Section 5 of the deferred pair gate spec says waits
+// through another pair end; the probe constructed one that, through a membership change,
 // closes into a cycle the local declaration read does not break:
 //
 //   - bucket One declares in slot T, which moves to the joiner; the joiner pulled T before One

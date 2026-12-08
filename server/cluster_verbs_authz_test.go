@@ -36,14 +36,14 @@ func clusterVerbsUsername(grant UserRole) string {
 // credential: the store refuses a salt it has seen.
 func clusterVerbsCreateRequest(t *testing.T, grant UserRole) *UserCreateRequest {
 	t.Helper()
-	credential, err := NewCredential(clusterVerbsTestPassword, DefaultArgon2Params())
+	credential, err := legacyTestCredential(clusterVerbsTestPassword)
 	if err != nil {
 		t.Fatalf("NewCredential: %v", err)
 	}
 	return &UserCreateRequest{
 		RequestID:  fmt.Sprintf("create-%s-%d", clusterVerbsUsername(grant), time.Now().UnixNano()),
 		Username:   clusterVerbsUsername(grant),
-		Credential: UserCredential{Algo: credential.Algo, Salt: credential.Salt, Hash: credential.Hash, Params: credential.Params},
+		Credential: credential,
 		Roles:      []UserRole{grant},
 	}
 }

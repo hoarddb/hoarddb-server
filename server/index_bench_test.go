@@ -13,10 +13,9 @@ import (
 
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/storage"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The index and TTL measurements (GAP-14 build doc Step 21). A cost claim
+// The index and TTL measurements. A cost claim
 // arrives with the experiment that settles it. The benchmarks run under
 // -bench; the measurements that seed a large bucket run only when
 // HOARDDB_INDEX_MEASUREMENTS is set, and log their numbers:
@@ -203,42 +202,6 @@ func TestMeasureSweepDrainRateStandalone(t *testing.T) {
 		t.Fatalf("%d documents left after draining", left)
 	}
 	t.Logf("MEASURE sweep drain, standalone: %d expiries in %v = %.0f documents/s", deleted, elapsed, float64(deleted)/elapsed.Seconds())
-}
-
-// TestMeasureSweepDrainRateRF3: the same on the owner of a three-node RF 3
-// cluster, where each expiry is appended, applied and shipped.
-func TestMeasureSweepDrainRateRF3(t *testing.T) {
-	count := measurementSize(t, 5_000)
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	now := time.Now()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: "sessions", Type: BucketTypeHash,
-		Options: map[string]interface{}{"indices": []interface{}{ttlDeclaration("CreatedAt", 3600)}}})
-	for start := 0; start < count; start += 500 {
-		var batch []map[string]interface{}
-		for i := start; i < start+500 && i < count; i++ {
-			batch = append(batch, map[string]interface{}{"_id_": fmt.Sprintf("s%07d", i),
-				"CreatedAt": primitive.NewDateTimeFromTime(now.Add(-2 * time.Hour))})
-		}
-		tc.ok(0, transport.OpBatchPut, BatchInsertRequest{Database: testDatabase, Bucket: "sessions", Data: batch})
-	}
-	owner, err := tc.nodes[0].server.core.cluster.Owner(placementOf(testDatabase, "sessions"))
-	if err != nil {
-		t.Fatalf("Owner: %v", err)
-	}
-	ownerCore := tc.nodes[nodeIndexByAddr(t, tc.addrs, owner.ID)].server.core
-	started := time.Now()
-	deleted := 0
-	for {
-		pass := ownerCore.sweepTTL(context.Background(), now)
-		deleted += pass.deleted
-		if !pass.exhausted {
-			break
-		}
-	}
-	elapsed := time.Since(started)
-	t.Logf("MEASURE sweep drain, RF 3 owner: %d expiries in %v = %.0f documents/s", deleted, elapsed, float64(deleted)/elapsed.Seconds())
 }
 
 // TestMeasureStoreAfterMassExpiry: whether the node store shrinks after every

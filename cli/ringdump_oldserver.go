@@ -8,7 +8,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 	"github.com/hoarddb/hoarddb-server/version"
 )
 
@@ -62,37 +62,37 @@ func (g ringDumpOldServerGuard) refuse(err error, request, what string) error {
 }
 
 // ShowDatabases guards show_databases.
-func (g ringDumpOldServerGuard) ShowDatabases(ctx context.Context, page ringclient.PageRequest) (ringclient.DatabasePage, error) {
+func (g ringDumpOldServerGuard) ShowDatabases(ctx context.Context, page ring.PageRequest) (ring.DatabasePage, error) {
 	listed, err := g.inner.ShowDatabases(ctx, page)
 	return listed, g.refuse(err, "show_databases", "the list of databases")
 }
 
 // DescribeDatabase guards describe_database.
-func (g ringDumpOldServerGuard) DescribeDatabase(ctx context.Context, database string, page ringclient.PageRequest) (ringclient.DatabaseDescription, error) {
+func (g ringDumpOldServerGuard) DescribeDatabase(ctx context.Context, database string, page ring.PageRequest) (ring.DatabaseDescription, error) {
 	described, err := g.inner.DescribeDatabase(ctx, database, page)
 	return described, g.refuse(err, "describe_database", "each database's copies and storage")
 }
 
 // ShowBuckets guards show_buckets.
-func (g ringDumpOldServerGuard) ShowBuckets(ctx context.Context, database string, page ringclient.PageRequest) (ringclient.BucketPage, error) {
+func (g ringDumpOldServerGuard) ShowBuckets(ctx context.Context, database string, page ring.PageRequest) (ring.BucketPage, error) {
 	listed, err := g.inner.ShowBuckets(ctx, database, page)
 	return listed, g.refuse(err, "show_buckets", "the list of buckets")
 }
 
 // DescribeBucket guards describe_bucket.
-func (g ringDumpOldServerGuard) DescribeBucket(ctx context.Context, database, bucket string) (ringclient.BucketInfo, error) {
+func (g ringDumpOldServerGuard) DescribeBucket(ctx context.Context, database, bucket string) (ring.BucketInfo, error) {
 	described, err := g.inner.DescribeBucket(ctx, database, bucket)
 	return described, g.refuse(err, "describe_bucket", "each bucket's declaration")
 }
 
 // ListDocuments guards the document list.
-func (g ringDumpOldServerGuard) ListDocuments(ctx context.Context, database, bucket string, page ringclient.PageRequest) (ringclient.EntryPage, error) {
+func (g ringDumpOldServerGuard) ListDocuments(ctx context.Context, database, bucket string, page ring.PageRequest) (ring.EntryPage, error) {
 	listed, err := g.inner.ListDocuments(ctx, database, bucket, page)
 	return listed, g.refuse(err, "the document list", "the documents")
 }
 
 // StoreList guards the store list.
-func (g ringDumpOldServerGuard) StoreList(ctx context.Context, database, bucket, id, field string, limit int, after []byte) (ringclient.ElementPage, error) {
+func (g ringDumpOldServerGuard) StoreList(ctx context.Context, database, bucket, id, field string, limit int, after []byte) (ring.ElementPage, error) {
 	listed, err := g.inner.StoreList(ctx, database, bucket, id, field, limit, after)
 	return listed, g.refuse(err, "the store list", "the store elements")
 }

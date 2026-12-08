@@ -283,7 +283,7 @@ func describeProgress(state cluster.ClusterState, id int64, table *cluster.SlotT
 
 // alterDenied is the one PERMISSION_DENIED answer of alter_database. It names no database: a
 // raise spends every member's disk and network, so it is run by the cluster-manager role granted
-// on every database, as the seeding commands are (owner ruling 2026-11-23).
+// on every database, as the seeding commands are.
 func alterDenied() error {
 	return &cluster.Error{Code: cluster.CodePermissionDenied, Message: "this session cannot run that command: raising a database's replication factor is run by the cluster-manager role granted on every database (cluster-manager@*). " +
 		"Nothing was done. Ask an administrator to run 'grant role cluster-manager@* to <user>' if the user should run it"}
@@ -449,7 +449,8 @@ func (s *ringServer) referenceText(ctx context.Context, ref bucketRef, fieldID u
 }
 
 // showBuckets lists one page of the declared buckets by paging the _buckets system bucket
-// and skipping the reverse-index documents that share it (conventions 19). A page of
+// across every owner of its slots (list_fanout.go; BUG-0765: a declaration lives with the
+// owner of its slot, so one node's share is not the database's buckets) and skipping the reverse-index documents that share it (conventions 19). A page of
 // documents may hold few declarations, so it reads on until it has the limit or the bucket
 // ends, then resumes after the last declaration it returned.
 func (s *ringServer) showBuckets(ctx context.Context, req RingAdminRequest) (RingAdminReply, error) {
@@ -474,7 +475,7 @@ func (s *ringServer) showBuckets(ctx context.Context, req RingAdminRequest) (Rin
 	}
 	listed := make([]RingAdminListed, 0, want)
 	for {
-		page, err := s.node.listPage(ctx, pageRequest{ref: system, limit: want, cursor: cursor, ceiling: pageBytes})
+		page, err := s.node.listPageAcrossOwners(ctx, pageRequest{ref: system, limit: want, cursor: cursor, ceiling: pageBytes})
 		if err != nil {
 			return RingAdminReply{}, err
 		}

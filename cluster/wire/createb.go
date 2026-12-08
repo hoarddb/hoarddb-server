@@ -27,6 +27,25 @@ const maxUserFields = store.MaxFieldTableEntries - 1
 // maxIDAttempts is how many ids a create tries before BUCKET_ID_COLLISION (conv 21).
 const maxIDAttempts = 3
 
+// createBucketFeatures is what a create-bucket statement needs from the cluster version. It is
+// empty in v1.3: no create clause writes vocabulary above the first rolling level. The clause that
+// adds one appends its row here in the same commit, and the gate at the top of
+// Node.CreateBucketDeclared refuses it until the cluster runs that version. A test replaces the list
+// to exercise the gate.
+var createBucketFeatures []cluster.Feature
+
+// requireCreateBucketFeatures refuses a create whose statement declares a clause the cluster's
+// version does not carry. It is judged before anything is read or written, so a statement that is
+// off says so instead of answering NOT_FOUND for a database it would refuse anyway.
+func requireCreateBucketFeatures(version uint8) error {
+	for _, feature := range createBucketFeatures {
+		if err := cluster.RequireFeature(version, feature); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // The _buckets field ids a create writes (conv 19).
 const (
 	createFieldState uint16 = 4
@@ -408,11 +427,11 @@ func (r *createRun) write(step ringWrite) error {
 		Slot: slot, DBID: r.dbID, Op: op, Concern: machine.ConcernMajority, RequestID: r.requestID(step),
 	})
 	if err != nil {
-		return fmt.Errorf("%s of bucket %q in database %q: %w", what, r.name, r.dbName, err)
+		return fmt.Errorf("%s of bucket %q in database %q: %w", what, r.name, r.dbName, r.namedRefusal(err))
 	}
 	switch {
 	case answer.Held || answer.Forward:
-		return refuse(cluster.CodeUnavailable, "%s of bucket %q in database %q was not ordered here because %s. Retry 'create bucket %s in %s { … }' in a few seconds: it is safe to repeat",
+		return refuse(cluster.CodeUnavailable, "%s of bucket %q in database %q was not ordered here because %s. Run 'create bucket %s in %s { … }' again once that has ended: it is safe to repeat, and 'nodes' shows whether a copy the pair waits for is down",
 			what, r.name, r.dbName, answer.notOrderedBecause(), r.name, r.dbName)
 	case answer.ApplyFailure != nil:
 		return errors.Join(refuse(cluster.CodeUnavailable, "%s of bucket %q in database %q is durable at %s but applying it failed on this node, so it was not confirmed. Run 'create bucket %s in %s { … }' again once the pair has recovered: it is safe to repeat",
@@ -431,6 +450,34 @@ func (r *createRun) write(step ringWrite) error {
 	}
 	return refuse(cluster.CodeUnavailable, "%s of bucket %q in database %q has an unknown outcome. Retry 'create bucket %s in %s { … }': it is safe to repeat",
 		what, r.name, r.dbName, r.name, r.dbName)
+}
+
+// unappliedDatabasePhrase marks the refusals of a member that has not applied the database a
+// statement is about: the forwarded frame's text (peer_serve.go:Node.notAppliedYet) and the
+// database verb's (node.go:Node.database) both word it this way.
+const unappliedDatabasePhrase = "is not known on"
+
+// namedRefusal answers the two refusals that name this create's pair by number with the names the
+// developer used (BUG-0763 proposed fix 3). Every write of a create lands on the _buckets system
+// bucket of its database, and the member that orders it holds ids, not names: a database it has not
+// applied is answered NOT_FOUND naming the system bucket's id (writepath.go:Writer.refusal), and a
+// frame forwarded to it before it applied the database is answered with the phrase above. A ring
+// client shows that coded text alone, because ringRefusalOf keeps the first *cluster.Error's
+// message and drops the wrapper, so the create answers with the names and the fix itself. The code
+// is kept: a retry of a create depends on it. The refusal is replaced rather than joined, as
+// ringBatchOpError replaces one: it says nothing the names do not, and joining it would print the
+// ids again.
+func (r *createRun) namedRefusal(err error) error {
+	var coded *cluster.Error
+	if !errors.As(err, &coded) {
+		return err
+	}
+	if coded.Code != cluster.CodeNotFound && !strings.Contains(coded.Message, unappliedDatabasePhrase) {
+		return err
+	}
+	return &cluster.Error{Code: coded.Code, Message: fmt.Sprintf(
+		"creating bucket %q in database %q: the member that orders it has not applied that database yet, so this attempt wrote nothing. Run 'create bucket %s in %s { … }' again in a moment: it is safe to repeat, and a create that partly ran finishes when it is run again",
+		r.name, r.dbName, r.name, r.dbName)}
 }
 
 // refuse is a coded refusal whose text names the fix. SEMANTICS: the specs do not decide

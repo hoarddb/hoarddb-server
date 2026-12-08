@@ -69,12 +69,7 @@ func (c *tcpServerClient) call(op transport.Opcode, req, resp interface{}) *tran
 
 func (c *tcpServerClient) login() AuthResponse {
 	c.t.Helper()
-	var authResp AuthResponse
-	resp := c.call(transport.OpAuth, &LoginRequest{Username: "admin", Password: "test123"}, &authResp)
-	if resp.Opcode != transport.OpAuthOK {
-		c.t.Fatalf("login opcode = %s, want AUTH_OK", resp.Opcode)
-	}
-	return authResp
+	return c.loginResponse("admin", "test123")
 }
 
 // newTCPEnabledServer builds a Service with the TCP driver listener on
@@ -182,10 +177,7 @@ func TestTCPServerMaxConnsNamedRefusal(t *testing.T) {
 	_ = fresh.conn.SetDeadline(time.Now().Add(10 * time.Second))
 	// The fresh connection is admitted; it must be able to AUTH, proving
 	// the slot was freed and the refusal was not permanent.
-	resp := fresh.call(transport.OpAuth, &LoginRequest{Username: "admin", Password: "test123"}, nil)
-	if resp.Opcode != transport.OpAuthOK {
-		t.Fatalf("post-release auth opcode = %s, want AUTH_OK", resp.Opcode)
-	}
+	fresh.loginResponse("admin", "test123")
 }
 
 // TestTCPServerNodeToNodeRefused guards spec 7 over the real server: a

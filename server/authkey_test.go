@@ -2,12 +2,10 @@ package server
 
 import (
 	"bytes"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestLoadOrCreateAuthKeyCreates0600AndReuses(t *testing.T) {
@@ -55,106 +53,76 @@ func TestLoadOrCreateAuthKeyTruncatedIsError(t *testing.T) {
 	}
 }
 
-func TestDeriveAuthKeyIsDeterministicAndDeploymentSeparated(t *testing.T) {
-	a := DeriveAuthKey("cluster-secret", "prod")
-	b := DeriveAuthKey("cluster-secret", "prod")
-	if !bytes.Equal(a, b) {
-		t.Fatal("DeriveAuthKey is not deterministic")
-	}
-	if len(a) != authKeyLen {
-		t.Fatalf("derived key length = %d, want %d", len(a), authKeyLen)
-	}
-	c := DeriveAuthKey("cluster-secret", "staging")
-	if bytes.Equal(a, c) {
-		t.Fatal("deployment id must separate derived keys")
-	}
-	if bytes.Equal(a, DeriveAuthKey("other-cluster", "prod")) {
-		t.Fatal("different cluster tokens must derive different keys")
-	}
-}
-
-func TestBuildKeyringUsesDerivedKeyAndIgnoresKeyFile(t *testing.T) {
+// TestBuildKeyringReadsTheKeyFileAndCreatesItOnce: the pepper key is the contents of auth.token.key,
+// created with 32 random bytes on a first start and read back unchanged on the next, so stored
+// passwords keep verifying across restarts. Nothing else seeds it: the cluster token and the
+// deployment id play no part in which key a node holds.
+func TestBuildKeyringReadsTheKeyFileAndCreatesItOnce(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := LoadOrCreateAuthKey(dir); err != nil {
-		t.Fatalf("create standalone key: %v", err)
-	}
-
-	var logBuf bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
-
-	ring, err := BuildKeyring(dir, "cluster-secret", "prod", time.Minute, logger)
+	first, err := BuildKeyring(dir, discardLogger())
 	if err != nil {
-		t.Fatalf("BuildKeyring: %v", err)
+		t.Fatalf("BuildKeyring on a first start: %v", err)
 	}
-	want := DeriveAuthKey("cluster-secret", "prod")
-	if !bytes.Equal(ring.Current().Bytes, want) {
-		t.Fatal("cluster token present: keyring must use the derived key, not auth.token.key")
+	onDisk, err := LoadOrCreateAuthKey(dir)
+	if err != nil {
+		t.Fatalf("read the key file: %v", err)
 	}
-	if !strings.Contains(logBuf.String(), "ignored") {
-		t.Fatalf("ignored key file was not named in the log; got %q", logBuf.String())
+	if !bytes.Equal(first.Current().Bytes, onDisk) {
+		t.Fatal("the keyring's key is not the contents of auth.token.key")
 	}
-
-	// The ignored file is left on disk, not deleted.
-	if _, err := os.Stat(filepath.Join(dir, authKeyFile)); err != nil {
-		t.Fatalf("auth.token.key was removed during the switch: %v", err)
+	second, err := BuildKeyring(dir, discardLogger())
+	if err != nil {
+		t.Fatalf("BuildKeyring on a restart: %v", err)
+	}
+	if first.Current().ID != second.Current().ID {
+		t.Fatalf("a restart changed the pepper key from %s to %s, so every stored password would stop verifying", first.Current().ID, second.Current().ID)
 	}
 }
 
-func TestKeyringPreviousKidWindow(t *testing.T) {
-	previous := newSigningKey([]byte("previous-key-material-32-bytes!"))
-	current := newSigningKey([]byte("current-key-material-32-bytes!!"))
+// TestKeyringDropsAnUnreferencedPreviousKeyAtOnce: the overlap window only served token key
+// rotation, so a superseded key no stored credential names is gone on
+// the next read, and an unknown kid misses with no try-every-key fallback.
+func TestKeyringDropsAnUnreferencedPreviousKeyAtOnce(t *testing.T) {
+	previous := newPepperKey([]byte("previous-key-material-32-bytes!"))
+	current := newPepperKey([]byte("current-key-material-32-bytes!!"))
 	ring := &Keyring{
-		window: time.Minute,
-		entries: []keyEntry{
-			{Key: previous, AddedAt: time.Now()},
-			{Key: current, AddedAt: time.Now()},
-		},
+		entries:  []PepperKey{previous, current},
 		keyInUse: func(string) int { return 0 },
 	}
 
-	if _, ok := ring.KeyByID(previous.ID); !ok {
-		t.Fatal("previous kid inside the overlap window must validate")
-	}
-	if got, ok := ring.KeyByID(current.ID); !ok || got.ID != current.ID {
-		t.Fatal("current kid must validate")
-	}
 	if _, ok := ring.KeyByID("deadbeef"); ok {
 		t.Fatal("unknown kid must miss; there is no try-every-key fallback")
 	}
 	if got := ring.Current(); got.ID != current.ID {
 		t.Fatalf("Current() = %s, want the newest key %s", got.ID, current.ID)
 	}
-
-	// window 0 means no overlap: a superseded key is retired immediately.
-	ring.window = 0
 	if _, ok := ring.KeyByID(previous.ID); ok {
-		t.Fatal("previous kid must be refused once the overlap window is disabled")
+		t.Fatal("an unreferenced superseded key must be dropped at once")
 	}
 	if _, ok := ring.KeyByID(current.ID); !ok {
 		t.Fatal("current kid must survive pruning")
 	}
 }
 
-func TestKeyringHoldsAtMostTwoKeys(t *testing.T) {
-	ring := &Keyring{window: time.Hour, keyInUse: func(string) int { return 0 }}
+func TestKeyringHoldsOnlyTheCurrentKeyWhenNothingNamesAnother(t *testing.T) {
+	ring := &Keyring{keyInUse: func(string) int { return 0 }}
 	for i := 0; i < 4; i++ {
-		ring.add(newSigningKey([]byte{byte(i) + 1, 2, 3, 4}), time.Now())
+		ring.add(newPepperKey([]byte{byte(i) + 1, 2, 3, 4}))
 	}
-	if got := len(ring.entries); got != 2 {
-		t.Fatalf("keyring holds %d keys, want at most 2", got)
+	if got := len(ring.entries); got != 1 {
+		t.Fatalf("keyring holds %d keys, want only the current one", got)
 	}
 }
 
 // TestKeyringPruneRefusesAReferencedKid is the invariant that, if wrong,
-// locks users out permanently: a stored credential names a kid, the key's
-// window has closed, and the prune must keep it anyway (spec 6.2.1).
+// locks users out permanently: a stored credential names a kid, the key
+// is superseded, and the prune must keep it anyway (spec 6.2.1).
 func TestKeyringPruneRefusesAReferencedKid(t *testing.T) {
-	referenced := newSigningKey([]byte("referenced-key-material-32-bytes"))
-	unreferenced := newSigningKey([]byte("unreferenced-key-material-32-by"))
-	current := newSigningKey([]byte("current-key-material-32-bytes!!!"))
+	referenced := newPepperKey([]byte("referenced-key-material-32-bytes"))
+	unreferenced := newPepperKey([]byte("unreferenced-key-material-32-by"))
+	current := newPepperKey([]byte("current-key-material-32-bytes!!!"))
 	ring := &Keyring{
-		window:   0, // no overlap: prune would drop both previous keys
-		entries:  []keyEntry{{Key: referenced, AddedAt: time.Now()}, {Key: unreferenced, AddedAt: time.Now()}, {Key: current, AddedAt: time.Now()}},
+		entries:  []PepperKey{referenced, unreferenced, current},
 		keyInUse: func(kid string) int { return 0 },
 	}
 	ring.keyInUse = func(kid string) int {
@@ -173,7 +141,7 @@ func TestKeyringPruneRefusesAReferencedKid(t *testing.T) {
 		t.Fatal("a kid a stored credential names must never be pruned")
 	}
 	if _, ok := ring.KeyByID(unreferenced.ID); ok {
-		t.Fatal("an unreferenced kid past its window must be pruned")
+		t.Fatal("an unreferenced superseded kid must be pruned")
 	}
 }
 
@@ -181,12 +149,9 @@ func TestKeyringPruneRefusesAReferencedKid(t *testing.T) {
 // the keyring cannot prove a kid is unreferenced, so it keeps it rather than
 // guessing (spec 6.2.1, build-doc trap 4).
 func TestKeyringPruneRefusesWithNilStore(t *testing.T) {
-	previous := newSigningKey([]byte("previous-key-material-32-bytes!"))
-	current := newSigningKey([]byte("current-key-material-32-bytes!!"))
-	ring := &Keyring{
-		window:  0,
-		entries: []keyEntry{{Key: previous, AddedAt: time.Now()}, {Key: current, AddedAt: time.Now()}},
-	}
+	previous := newPepperKey([]byte("previous-key-material-32-bytes!"))
+	current := newPepperKey([]byte("current-key-material-32-bytes!!"))
+	ring := &Keyring{entries: []PepperKey{previous, current}}
 	if _, ok := ring.KeyByID(previous.ID); !ok {
 		t.Fatal("with no user store, pruning must not drop a possibly-referenced key")
 	}
@@ -226,50 +191,5 @@ func TestReadLegacyRootPasswordEmptyErrorNamesTheFix(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "HOARDDB_ROOT_PASSWORD") {
 		t.Fatalf("error %q does not name a real product action for the corrupt file", err)
-	}
-}
-
-// TestEpochStoreLoadsAndStaysReadOnly proves the retired side file is never
-// written again: the file is made read-only and every read still works
-// (spec 6.4).
-func TestEpochStoreLoadsAndStaysReadOnly(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, epochsFile)
-	if err := os.WriteFile(path, []byte(`{"alice":7}`), 0600); err != nil {
-		t.Fatalf("write epochs: %v", err)
-	}
-	if err := os.Chmod(path, 0400); err != nil {
-		t.Fatalf("chmod epochs: %v", err)
-	}
-
-	store, err := LoadEpochStore(dir)
-	if err != nil {
-		t.Fatalf("LoadEpochStore: %v", err)
-	}
-	if got := store.Get("alice"); got != 7 {
-		t.Fatalf("epoch = %d, want 7", got)
-	}
-	if got := store.Get("bob"); got != 0 {
-		t.Fatalf("absent user epoch = %d, want 0", got)
-	}
-
-	// A write would fail on the read-only file, so a successful re-read of
-	// the source proves nothing attempted one.
-	reloaded, err := LoadEpochStore(dir)
-	if err != nil {
-		t.Fatalf("reload read-only epoch store: %v", err)
-	}
-	if got := reloaded.Get("alice"); got != 7 {
-		t.Fatalf("epoch after reload = %d, want 7", got)
-	}
-}
-
-func TestLoadEpochStoreCorruptIsError(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, epochsFile), []byte("{not json"), 0600); err != nil {
-		t.Fatalf("write corrupt epochs: %v", err)
-	}
-	if _, err := LoadEpochStore(dir); err == nil {
-		t.Fatal("corrupt epoch store must fail the start, not silently zero the counters")
 	}
 }

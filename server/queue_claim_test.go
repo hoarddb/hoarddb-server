@@ -621,7 +621,7 @@ func TestPopReturnsExpiredLeasesThroughTheWire(t *testing.T) {
 	}
 }
 
-// TestNoDeliveryMetricHasABucketLabel (rule 11): no delivery metric, and none of
+// TestNoDeliveryMetricHasABucketLabel: no delivery metric, and none of
 // requestsTotal's labels, names a bucket or a database.
 func TestNoDeliveryMetricHasABucketLabel(t *testing.T) {
 	collectors := []prometheus.Collector{

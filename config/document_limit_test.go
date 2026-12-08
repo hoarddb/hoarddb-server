@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// GAP-36: one document has an explicit size limit. It is 24 MiB by default, an
+// One document has an explicit size limit. It is 24 MiB by default, an
 // operator may lower it to 4 KiB or raise it to 30 MiB, and nothing outside
 // that starts the server.
 
@@ -46,8 +46,8 @@ func TestLoadRefusesDocumentLimitOutsideItsRange(t *testing.T) {
 	}
 }
 
-// assertDocumentLimitRefusal checks Rule 3: the error names the key, the
-// allowed range and the fix.
+// assertDocumentLimitRefusal checks the refusal names the key, the allowed
+// range and the fix.
 func assertDocumentLimitRefusal(t *testing.T, err error) {
 	t.Helper()
 	if err == nil {

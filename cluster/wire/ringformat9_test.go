@@ -20,7 +20,7 @@ import (
 // ringFormat, and TestEveryStateLevelBumpBumpsTheRingFormat holds the constant to its level.
 // Against: reading the previous format's directory with this build's state vocabulary.
 func TestAPreviousFormatDirectoryIsRefusedAndAFreshOneIsMarkedCurrent(t *testing.T) {
-	previous := ringFormatPrefix + strconv.Itoa(ringFormat-1)
+	previous := ringFormatPrefix + strconv.Itoa(ringFormat-2)
 	development := filepath.Join(t.TempDir(), "ring")
 	mustMkdir(t, filepath.Join(development, "badger"))
 	mustMkdir(t, filepath.Join(development, "wal"))
@@ -47,7 +47,7 @@ func TestAPreviousFormatDirectoryIsRefusedAndAFreshOneIsMarkedCurrent(t *testing
 		t.Errorf("the refusal is\n  %q\nwant\n  %q", err.Error(), want)
 	}
 	// No other build was released, so the text names none and no format but the one it reads.
-	for _, removed := range []string{"written in format", "build that wrote", "earlier build", "development build", "migrate", "(format " + strconv.Itoa(ringFormat-1) + ")"} {
+	for _, removed := range []string{"written in format", "build that wrote", "earlier build", "development build", "migrate", "(format " + strconv.Itoa(ringFormat-2) + ")"} {
 		if strings.Contains(err.Error(), removed) {
 			t.Errorf("the refusal still says %q: %s", removed, err.Error())
 		}

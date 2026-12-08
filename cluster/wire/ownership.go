@@ -22,8 +22,8 @@ type targetTopology struct {
 	targets HandoffTargets
 }
 
-// WithHandoffTarget returns topo with Target answered by the Handoff's cached target
-// (conv §10 rule 2): the highest position a ready old copy reported, the zero Position
+// WithHandoffTarget returns topo with Target answered by the Handoff's cached target:
+// the highest position a ready old copy reported, the zero Position
 // when the pair never moved to this node.
 func WithHandoffTarget(topo Topology, targets HandoffTargets) Topology {
 	return targetTopology{Topology: topo, targets: targets}
@@ -217,9 +217,22 @@ func (s *TailScanner) ScanBoot(ctx context.Context, from uint64, d *replayDeferr
 	return nil
 }
 
-// Scan replays every record from cursor on that its pair has not applied.
-func (s *TailScanner) Scan(_ context.Context, from uint64) error {
-	if err := s.replayer.Replay(cluster.Cursor(from), cluster.Position{}, s.writer.Replay); err != nil {
+// Scan replays every record from cursor on that its pair has not applied. It makes no claim about
+// where the scan starts relative to any pair, so it is for a scan from the log's first sequence; a scan
+// that starts at one pair's cursor is ScanRecovering.
+func (s *TailScanner) Scan(ctx context.Context, from uint64) error {
+	return s.scan(ctx, from, scanStart{})
+}
+
+// ScanRecovering is Scan for the recovery of one pair, which starts at that pair's cursor: another
+// pair whose own cursor is below that start is left to its own recovery (Writer.replayFrom, BUG-0841).
+func (s *TailScanner) ScanRecovering(ctx context.Context, from uint64, recovering pairKey) error {
+	return s.scan(ctx, from, scanStart{cursor: from, recovering: recovering})
+}
+
+func (s *TailScanner) scan(_ context.Context, from uint64, start scanStart) error {
+	replay := func(rec cluster.WALRecord) error { return s.writer.replayFrom(rec, nil, start) }
+	if err := s.replayer.Replay(cluster.Cursor(from), cluster.Position{}, replay); err != nil {
 		return fmt.Errorf("scanning the log tail from cursor %d: %w", from, err)
 	}
 	return nil

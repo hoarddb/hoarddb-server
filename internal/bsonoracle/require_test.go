@@ -39,7 +39,7 @@ func isLibraryModule(modulePath string) bool {
 
 // TestLibraryIsRequiredAtATag fails when go.mod pins hoarddb-bson, or its
 // oracle module, at anything but a release tag, or replaces it: a replace or
-// a pseudo-version builds here and nowhere else (build doc §0 rule 8).
+// a pseudo-version builds here and nowhere else.
 func TestLibraryIsRequiredAtATag(t *testing.T) {
 	editOutput, err := exec.Command("go", "mod", "edit", "-json").Output()
 	if err != nil {

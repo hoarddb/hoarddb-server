@@ -47,8 +47,8 @@ type Invocation struct {
 //
 // Signals is nil on purpose. Registering signal.Notify here would make Ctrl-C a
 // no-op in the REPL and in piped mode, because nothing reads the channel until
-// the one-shot path does (GAP-24 Part 14), and a hung statement would no longer
-// be interruptible. The one-shot path registers for itself.
+// the one-shot path does, and a hung statement would no longer be interruptible.
+// The one-shot path registers for itself.
 func ProcessInvocation() Invocation {
 	stdinInfo, err := os.Stdin.Stat()
 	return Invocation{
@@ -64,7 +64,7 @@ func ProcessInvocation() Invocation {
 
 // verbRunners are the standalone verbs, each a complete command with its own
 // flag set. They take the arguments after the verb and, for now, use the
-// process's own streams (GAP-24 Part 8b converts them to the Invocation).
+// process's own streams; they still have to move to the Invocation.
 var verbRunners = map[string]func(args []string) int{
 	"dump":    RunRingDumpCommand,
 	"restore": restoreEntry,
@@ -78,7 +78,6 @@ type globalFlags struct {
 	address        string
 	debug          bool
 	configPath     string
-	authToken      string
 	user           string
 	password       string
 	passwordPrompt bool
@@ -101,6 +100,7 @@ type globalFlags struct {
 // (the dump-restore-build record, trap 9). Everything else is a
 // session.
 func RunMain(inv Invocation) int {
+	inv.Args = withoutRetiredTokenValue(inv.Args)
 	if len(inv.Args) > 0 {
 		if runVerb, isVerb := verbRunners[inv.Args[0]]; isVerb {
 			return runVerb(inv.Args[1:])
@@ -200,8 +200,8 @@ func registerGlobalFlags(fs *flag.FlagSet) *globalFlags {
 	fs.StringVar(&flags.address, "address", "localhost:7433", addressFlagUsage)
 	fs.BoolVar(&flags.debug, "debug", false, "enable debug output")
 	fs.StringVar(&flags.configPath, "config", "", "path to YAML configuration file")
-	fs.StringVar(&flags.authToken, "auth-token", "", "AUTH resumption token, a bearer credential (env: HOARDDB_AUTH_TOKEN)")
 	fs.StringVar(&flags.user, "user", "", "root username (env: HOARDDB_ROOT_USER)")
+	registerRetiredTokenFlag(fs)
 	fs.Var(&passwordFlag{flags: flags}, "password", "root password: a bare -password asks for it on a terminal, -password=VALUE gives it on the command line (env: HOARDDB_ROOT_PASSWORD)")
 	fs.BoolVar(&flags.insecure, "insecure", false, "skip TLS certificate verification (local development only — the connection cannot be trusted)")
 	fs.Var(&flags.fingerprints, "fingerprint", "pin the server's certificate fingerprint, SHA256:<64 hex>, which the server prints when it starts")
@@ -240,13 +240,13 @@ Examples:
 
 Flags:
 `)
-	fs.PrintDefaults()
+	printFlagDefaults(fs)
 }
 
 // leftoverArgumentsMessage is the usage error for a word that is neither a
 // flag nor a verb. It names both things the user most likely meant (spec F12).
-// The statement half says "pipe it" because -c is not built yet (GAP-24
-// Part 10); the message then points to -c.
+// The statement half says "pipe it" because -c is not built yet; the message
+// then points to -c.
 func leftoverArgumentsMessage(word string) string {
 	if _, isVerb := verbRunners[word]; isVerb {
 		return fmt.Sprintf("a verb must come first: hoarddb %s ... (flags go after the verb, not before it)", word)
@@ -277,7 +277,7 @@ func runSession(inv Invocation, fs *flag.FlagSet, flags *globalFlags) int {
 	}
 	spec := ConnectSpec{
 		Address: flags.address, ExplicitAddress: flagWasProvided(fs, "address"), Config: flags.configPath,
-		AuthToken: flags.authToken, User: flags.user, Password: flags.password,
+		User: flags.user, Password: flags.password,
 		Insecure: flags.insecure,
 		Stdin:    inv.Stdin, Getenv: inv.Getenv,
 	}
@@ -309,8 +309,7 @@ const insecureTrustRecord = "TLS certificate verification disabled by an explici
 // The session calls it with its -debug flag, which turns the whole stream on,
 // duplicate included; the verbs (dump, restore, ingest) call it with false,
 // because they carry no debug flag — if one of them grows one, the flag is the
-// argument to pass. GAP-24's RunMain consolidation is where a shared -debug
-// belongs.
+// argument to pass. RunMain is where a shared -debug belongs.
 func installClientLogger(debug bool) {
 	slog.SetDefault(slog.New(clientLogHandler(os.Stderr, debug)))
 }

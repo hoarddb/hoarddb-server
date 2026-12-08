@@ -55,8 +55,8 @@ func TestNoClusterTokenSurfaceInCLIText(t *testing.T) {
 	}
 }
 
-// clusterTokenFlag matches -token and --token as a flag of their own, so
-// -auth-token and --auth-token are not hits. The removed options of join,
+// clusterTokenFlag matches -token and --token as a flag of their own. The
+// removed options of join,
 // remove-node, ingest and dump were spelled --token.
 var clusterTokenFlag = regexp.MustCompile(`(^|[^\w-])--?token($|[^\w-])`)
 
@@ -70,8 +70,6 @@ func TestTheClusterTokenFlagPatternMatchesBothSpellings(t *testing.T) {
 		"join n2@host:7433 --token t": true,
 		"  -token string":             true,
 		"[--token=<token>]":           true,
-		"--auth-token":                false,
-		"-auth-token <t>":             false,
 		"--token-file":                false,
 		"a login token":               false,
 	} {

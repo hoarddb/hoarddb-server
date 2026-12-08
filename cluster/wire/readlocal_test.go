@@ -130,7 +130,7 @@ func TestLocalReadRefusesACopyThatStoppedApplying(t *testing.T) {
 
 // TestAForwardedReadIsNotAnsweredByACopy: [GUARD a node frame asked the owner by name, so a copy
 // never answers it from its own store, even with stale_reads on and a frame epoch equal to the
-// committed epoch (owner ruling 2026-11-08)].
+// committed epoch].
 func TestAForwardedReadIsNotAnsweredByACopy(t *testing.T) {
 	world := newU36World(t)
 	world.fx.mustWrite(world.slot, "p1")

@@ -25,7 +25,7 @@ const ringGroup = "ring"
 
 // strictDecodersOnly starts the notes of a refusal row that a lenient decoder does not share. A runner reads it as a
 // tag (handbook testing.md section 1.1): the server's own decoder refuses the row; the Go driver's reply decoders skip an unknown
-// top-level member by owner ruling (A10) and hold the row back; Node.js and Python have no ring decoder yet and run no ring row.
+// top-level member and hold the row back; Node.js and Python have no ring decoder yet and run no ring row.
 const strictDecodersOnly = "Applies to strict decoders only (the server's decoder; Go is lenient since A10; Node and Python have no ring decoder yet)."
 
 // ringJSONLimit is the largest payload that also gets an Extended JSON rendering: a topology
@@ -279,16 +279,18 @@ func ringVectors() ([]vector, error) {
 	b.userVectors()
 	// Last, so no earlier vector's request id moves.
 	b.alterDatabaseVectors()
-	// The cut-over's rows, so no earlier request id moves, the user and alter_database rows included.
+	// The move to ring mode's rows, so no earlier request id moves, the user and alter_database rows included.
 	b.cutoverVectors()
 	// The class and form rows are new to the corpus as well, so they follow every row next already has:
 	// TestRowsOnNextKeepTheirRequestIDs holds the user and alter_database rows (public in the bson library) to it.
 	b.classVectors(stamp, encID)
 	b.formVectors(stamp, encID)
-	// The second cut-over dispatch's rows (A7, A8), after every row next has.
+	// The rows of the move's second stage, after every row next has.
 	b.a2Vectors(stamp, encID)
-	// GAP-47 build 1b: push many and put many, after every row next and the cut-over have.
+	// Push many and put many, after every row next already has and after the rows of the move.
 	b.manyVectors(stamp, encID)
+	// The write outcomes the corpus would otherwise lose with the legacy-only rows, after everything else.
+	b.writeOutcomeVectors(stamp, encID)
 	if b.err != nil {
 		return nil, b.err
 	}
@@ -550,8 +552,8 @@ func (b *ringBuilder) topologyVectors() {
 		{ID: "node-c", DataAddr: "192.0.2.3:4433", State: hc.MemberActive, Suffrage: "nonvoter"},
 		{ID: "node-w", DataAddr: "192.0.2.4:4433", ClientAddr: "w.example:7434", State: hc.MemberActive, Suffrage: "voter", Witness: true}}}
 	databases := []wire.RingTopologyDatabase{{Name: "app", ID: 1, RF: 2}, {Name: "logs", ID: 2, RF: 1}}
-	three := b.must(wire.EncodeRingTopologyReply(wire.RingTopologyReply{Epoch: 4, StateSeq: 9, Table: hc.BuildTable(state), Witnesses: []hc.Member{state.Members[3]}, Voters: 3, Databases: databases}))
-	b.exchange("ring topology: the first call after AUTH", "epoch 0 and state_seq 0 ask for everything. members is count, then per member state byte, a flags byte (bit 0: the member votes), id, data address and client address (empty means the data address; a driver connects to the client address when there is one); witnesses, absent when there are none, lists the witnesses (members that hold no documents, voting or not) in the same layout (they are never ranked, so never in members or the table); voters, absent when 0, is how many members vote, counting one that is joining or dead and so is on neither list; table is 8192 slots of count and rank indices into members (the full ranking, a down member keeps its rank, never truncated by RF). The owner of a slot is the first of the first rf names whose state is not down.",
+	three := b.must(wire.EncodeRingTopologyReply(wire.RingTopologyReply{Epoch: 4, StateSeq: 9, Table: hc.BuildTable(state), Witnesses: wire.TopologyWitnessRows([]hc.Member{state.Members[3]}), Voters: 3, Databases: databases}))
+	b.exchange("ring topology: the first call after AUTH", "epoch 0 and state_seq 0 ask for everything. members is count, then per member state byte, a flags byte (bit 0: the member votes), id, data address and client address (empty means the data address; a driver connects to the client address when there is one); witnesses, absent when there are none, lists the witnesses (members that hold no documents, voting or not) in the same layout, but a witness's client address is not published (its row is empty there, because a witness refuses every login; they are never ranked, so never in members or the table); voters, absent when 0, is how many members vote, counting one that is joining or dead and so is on neither list; table is 8192 slots of count and rank indices into members (the full ranking, a down member keeps its rank, never truncated by RF). The owner of a slot is the first of the first rf names whose state is not down.",
 		transport.OpRingTopology, fields, first, replyFields, three)
 	single := hc.ClusterState{Epoch: 1, StateSeq: 3, Members: []hc.Member{{ID: "node-a", DataAddr: "127.0.0.1:4433", State: hc.MemberActive, Suffrage: "voter"}}}
 	b.exchange("ring topology: a single node", "One member and a table that names it for every slot.",
@@ -595,9 +597,9 @@ func (b *ringBuilder) topologyVectors() {
 	b.refusal("ring topology reply refused: a reserved flag bit", "Only bit 0 of a member's flags byte is defined; the other seven must be zero.", transport.OpRingTopology, "reply", replyFields, reply(reservedFlag, tableBlob, int32(2)))
 	b.refusal("ring topology reply refused: a witness that is also ranked", "node-a is in members and in witnesses; a witness is never ranked.", transport.OpRingTopology, "reply", replyFields, replyWith(rankedWitness))
 	b.refusal("ring topology reply refused: an empty witnesses blob", "witnesses is absent when there is no witness, never written with a count of zero.", transport.OpRingTopology, "reply", replyFields, replyWith([]byte{0}))
-	b.exchange("ring topology: a witness is listed apart from the members", "A witness is in witnesses, not in members or the table, so no slot is ever routed to it; voters counts the votes.",
+	b.exchange("ring topology: a witness is listed apart from the members", "A witness is in witnesses, not in members or the table, so no slot is ever routed to it; voters counts the votes. A witness's client address is not published: a witness refuses every login.",
 		transport.OpRingTopology, fields, first, replyFields,
-		b.must(wire.EncodeRingTopologyReply(wire.RingTopologyReply{Epoch: 4, StateSeq: 9, Table: table, Witnesses: []hc.Member{{ID: "node-w", DataAddr: "192.0.2.4:4433", State: hc.MemberActive, Suffrage: "voter", Witness: true}}, Voters: 3, Databases: databases[:1]})))
+		b.must(wire.EncodeRingTopologyReply(wire.RingTopologyReply{Epoch: 4, StateSeq: 9, Table: table, Witnesses: wire.TopologyWitnessRows([]hc.Member{{ID: "node-w", DataAddr: "192.0.2.4:4433", State: hc.MemberActive, Suffrage: "voter", Witness: true}}), Voters: 3, Databases: databases[:1]})))
 	b.refusal("ring topology reply refused: a widened integer", "rf is an int32.", transport.OpRingTopology, "reply", replyFields, reply(memberBlob, tableBlob, int64(2)))
 	b.refusal("ring topology reply refused: a non-canonical varint", "An id length written as the two-byte varint 0x86 0x00.", transport.OpRingTopology, "reply", replyFields, reply(nonCanonical, tableBlob, int32(2)))
 	b.refusal("ring topology reply refused: a truncated table", "The table ends one byte early.", transport.OpRingTopology, "reply", replyFields, reply(memberBlob, tableBlob[:len(tableBlob)-1], int32(2)))

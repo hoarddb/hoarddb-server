@@ -53,8 +53,18 @@ func TestGuardAddsNoResidentBytes(t *testing.T) {
 	const writes = 200
 	plainObjects, plainScannable := guardHistoryResidentPerWrite(t, writes, false)
 	guardedObjects, guardedScannable := guardHistoryResidentPerWrite(t, writes, true)
+	// The objects check is the sharp one and runs everywhere: a guard kept per write is a whole
+	// object per write, against a limit of 0.1.
 	if extra := guardedObjects - plainObjects; extra >= 0.1 {
 		t.Errorf("a guarded history keeps %.4f more heap objects per write than an unguarded one; the limit is 0.1", extra)
+	}
+	// The scannable-byte figure is a difference of two whole-process collector samples, so its
+	// noise is not bounded by what the guard code keeps. Under -race on a loaded test VM it was
+	// as large as the 16 B limit (BUG-0843: 18.32 B, -count=20); without the detector it sits well
+	// under it. The objects check above still catches a guard kept per write in both builds.
+	if raceEnabled {
+		t.Logf("a guarded history keeps %.2f more scannable heap bytes per write than an unguarded one; not judged under -race (BUG-0843)", guardedScannable-plainScannable)
+		return
 	}
 	if extra := guardedScannable - plainScannable; extra >= 16 {
 		t.Errorf("a guarded history keeps %.2f more scannable heap bytes per write than an unguarded one; the limit is 16", extra)

@@ -72,8 +72,8 @@ func TestInsertIsIndexedAndSearchable(t *testing.T) {
 		t.Fatalf("Search total = %d, want 1", hits.Total)
 	}
 
-	// A field with no index is answered by a full scan that says so (GAP-14
-	// S-8) — not by zero hits, which is the failure this assertion guarded.
+	// A field with no index is answered by a full scan that says so, not by
+	// zero hits, which is the failure this assertion guarded.
 	unindexed, err := s.Search(SearchRequest{
 		Database: "app",
 		Bucket:   "users",

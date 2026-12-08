@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"os"
 	"path/filepath"
@@ -58,7 +59,7 @@ const clusterAnchorPurposeByte = 0x0D
 // which is the only place a test can learn them once the files are sealed.
 func liveCredentialSecrets(t *testing.T, qs *Service) credentialSecrets {
 	t.Helper()
-	token, err := qs.core.RequestClusterToken()
+	token, err := storedClusterToken(qs)
 	if err != nil {
 		t.Fatalf("reading the node's cluster token: %v", err)
 	}
@@ -196,15 +197,30 @@ func plaintextCredentialDir(t *testing.T, dataDir string) (credentialSecrets, st
 	return credentialSecrets{authKey: authKey, clusterToken: token, tlsSeed: parsed.(ed25519.PrivateKey).Seed(), clusterPepper: pepper.Bytes(), clusterAnchor: anchor.Seed()}, fingerprint
 }
 
+// storedClusterToken is the token in the cluster.token file of qs's data
+// directory, read with the node's own credential keys: as it is when the file
+// is plaintext, opened under the node master when it is sealed.
+func storedClusterToken(qs *Service) (string, error) {
+	contents, _, err := qs.core.credentials.readCredential(qs.config.Storage.DataDir, clusterTokenCredential)
+	if err != nil {
+		return "", err
+	}
+	var token ClusterToken
+	if err := json.Unmarshal(contents, &token); err != nil {
+		return "", err
+	}
+	return token.Token, nil
+}
+
 // assertSameCredentials fails unless the running node uses the credentials the
 // plaintext files held: sealing them must not invalidate an outstanding login
 // token, change the cluster secret, or change the node's TLS identity.
 func assertSameCredentials(t *testing.T, qs *Service, want credentialSecrets, wantFingerprint string) {
 	t.Helper()
-	if got, wantKid := qs.core.auth.keyring.Current().ID, newSigningKey(want.authKey).ID; got != wantKid {
+	if got, wantKid := qs.core.auth.keyring.Current().ID, newPepperKey(want.authKey).ID; got != wantKid {
 		t.Errorf("the node signs with key %s, want %s from the original auth.token.key", got, wantKid)
 	}
-	if token, err := qs.core.RequestClusterToken(); err != nil || token != want.clusterToken {
+	if token, err := storedClusterToken(qs); err != nil || token != want.clusterToken {
 		t.Errorf("the node reads cluster token %q (err %v), want the original", token, err)
 	}
 	if qs.core.fingerprint != wantFingerprint {

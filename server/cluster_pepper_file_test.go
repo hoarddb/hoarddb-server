@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hoarddb/hoarddb-server/authscram"
 	"github.com/hoarddb/hoarddb-server/clusterpepper"
 	"github.com/hoarddb/hoarddb-server/sealed"
 )
@@ -128,26 +129,34 @@ func TestTheClusterPepperIsNotTheAuthTokenKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signing := newSigningKey(keyBytes)
+	signing := newPepperKey(keyBytes)
 	pepper, err := clusterpepper.Generate()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var clusterID [16]byte
 	clusterID[0] = 7
-	clientHash := bytes.Repeat([]byte{0x41}, 32)
+	salt, nonce := bytes.Repeat([]byte{0x41}, 16), [authscram.MaskNonceLen]byte{0x41}
 	nodePepper := PepperForKey(signing, "deployment")
+	clusterMask, err := pepper.Key(clusterID).Mask(authscram.LabelStoredKey, nonce, salt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodeMask, err := authscram.Mask(nodePepper, authscram.LabelStoredKey, nonce, salt)
+	if err != nil {
+		t.Fatal(err)
+	}
 	switch {
 	case bytes.Equal(pepper.Bytes(), keyBytes):
 		t.Fatal("the cluster pepper is the node's auth.token.key")
 	case bytes.Equal(pepper.Bytes(), nodePepper):
 		t.Fatal("the cluster pepper is the node's own pepper")
-	case bytes.Equal(pepper.Key(clusterID).Hash(clientHash), PepperHash(nodePepper, clientHash)):
-		t.Fatal("a hash made with the cluster pepper equals one made with the node's own pepper")
+	case clusterMask == nodeMask:
+		t.Fatal("a mask made with the cluster pepper equals one made with the node's own pepper")
 	}
 }
 
-// TestThePepperRestoreTextNamesTheBackupFix (review F2, rule 3): the refusal of an unreadable
+// TestThePepperRestoreTextNamesTheBackupFix: the refusal of an unreadable
 // auth.cluster.pepper names both ways out: move it aside to fetch it again, or, when no member
 // holds it, restore it from a backup of this node's own data directory, because a sealed copy opens
 // only on the node that sealed it. Break: drop the backup sentence from the restore text; red.

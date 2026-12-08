@@ -23,6 +23,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 
 	"github.com/hoarddb/hoarddb-server/config"
+	"github.com/hoarddb/hoarddb-server/ringclient"
 	"github.com/hoarddb/hoarddb-server/server"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
@@ -375,26 +376,30 @@ func (c *wireConn) close() {
 	_ = c.conn.Close()
 }
 
-// authenticate sends the root password AUTH and requires AUTH_OK.
+// authenticate logs the connection in as root and requires AUTH_OK.
 func (c *wireConn) authenticate() error {
 	return c.authenticateAs(rootUser, rootPassword)
 }
 
-// authenticateAs sends a password AUTH and requires AUTH_OK.
+// authenticateAs logs the connection in with the login exchange, through ringclient's Login: the
+// way a client of this version logs in.
 func (c *wireConn) authenticateAs(username, password string) error {
-	payload, err := bson.Marshal(server.AuthRequest{
-		Username: username, Password: password, ProtocolVersion: 1,
-		Capabilities: []string{}, Client: "hoarddb-vectors/1",
-	})
-	if err != nil {
-		return fmt.Errorf("encoding AUTH: %w", err)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	// An ERROR frame (a connection refused by its cap) is returned with its text, which the
+	// callers match on; ringclient names only its size.
+	roundTrip := func(op transport.Opcode, payload []byte) (*transport.Frame, error) {
+		answer, err := c.roundTrip(op, fixedRequestID(0), payload)
+		if err != nil {
+			return nil, err
+		}
+		if answer.Opcode == transport.OpError {
+			return nil, fmt.Errorf("%s answered ERROR: %s", op, describePayload(answer.Payload))
+		}
+		return answer, nil
 	}
-	answer, err := c.roundTrip(transport.OpAuth, fixedRequestID(0), payload)
-	if err != nil {
-		return err
-	}
-	if answer.Opcode != transport.OpAuthOK {
-		return fmt.Errorf("AUTH as %s answered %s: %s", username, answer.Opcode, describePayload(answer.Payload))
+	if _, err := ringclient.NewLogin(username, password).Exchange(ctx, c.conn.RemoteAddr().String(), roundTrip); err != nil {
+		return fmt.Errorf("logging in as %s: %w", username, err)
 	}
 	return nil
 }

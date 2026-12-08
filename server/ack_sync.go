@@ -18,8 +18,8 @@ import (
 // applied: the log is synced first, and replay covers anything the store
 // lost. Every other write commits to a store opened with Badger's SyncWrites
 // off, which is store-wide, and would be answered while a power cut or a
-// kernel crash can still lose it. Owner ruling 43: such a write is
-// synced before it is answered. Whether the node has a log does not decide
+// kernel crash can still lose it. Such a write is synced before it is
+// answered. Whether the node has a log does not decide
 // it: a node with one that is alone in its ring — a seed before its peers
 // join, seeds that name only itself, a cluster removed down to one member —
 // does not route (Cluster.Enabled), so its writes are dispatched locally and
@@ -112,7 +112,7 @@ func (e *writeNotDurableError) forPop(target string) error {
 // answerPop is the answer to a pop whose removal committed and whose sync
 // then failed: answer, the pop's own answer with the entry it removed,
 // restamped with write_outcome applied and a message that says the removal
-// is not yet durable (BUG-0548, owner ruling of 2026-10-14). It is a pop-only
+// is not yet durable (BUG-0548). It is a pop-only
 // exception to not acknowledging a write that is not synced. The answer is
 // the only copy of the entry, so an error in its place loses the entry for
 // certain, while this answer at worst serves it again after a restart or a

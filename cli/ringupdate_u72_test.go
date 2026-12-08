@@ -8,7 +8,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // TestUpdateStatementTakesEveryOperator: [GUARD updateDocument turns each operator into the
@@ -29,7 +29,7 @@ func TestUpdateStatementTakesEveryOperator(t *testing.T) {
 	if len(updates) != 1 {
 		t.Fatalf("the bucket was sent %d updates, want one", len(updates))
 	}
-	want := ringclient.Update{
+	want := ring.Update{
 		Set: bson.D{{Key: "Qty", Value: int64(4)}}, Unset: []string{"Label"}, Inc: bson.D{{Key: "Qty2", Value: int64(1)}},
 		Mul: bson.D{{Key: "Qty", Value: int64(2)}}, Min: bson.D{{Key: "Qty", Value: int64(1)}}, Max: bson.D{{Key: "Qty", Value: int64(9)}},
 		Push: bson.D{{Key: "Tags", Value: "x"}}, AddToSet: bson.D{{Key: "Tags", Value: "y"}}, Rename: bson.D{{Key: "Label", Value: "Alias"}},

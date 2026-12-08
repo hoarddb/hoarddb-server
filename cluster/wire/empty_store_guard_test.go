@@ -23,7 +23,7 @@ import (
 // anything, so the next start is refused again; red when the open takes it as a first start]. The
 // signals are the Raft state and the log, never the incarnation record, which every start rewrites
 // before the store opens, so a crash inside a real first start would trip it. A single node is
-// TestASingleNodeRebuildsAnEmptyStoreFromAWholeLog's (owner ruling 2026-11-19, review R2 F-3).
+// TestASingleNodeRebuildsAnEmptyStoreFromAWholeLog's.
 func TestAnEmptyRingStoreAfterAnEarlierLifeIsRefused(t *testing.T) {
 	rows := []struct {
 		name string
@@ -202,7 +202,7 @@ func ranWithATruncatedLog(t *testing.T) (string, uint64) {
 // and it opens. The guard's signals are the Raft state and the log, not those two files.
 func TestARealFirstStartStillOpens(t *testing.T) {
 	dir := t.TempDir()
-	if err := ensureRingFormat(dir); err != nil {
+	if _, err := ensureRingFormat(dir, ringFormatRule{reads: []int{ringFormat}, rows: ringFormatOfLevel}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := nextIncarnation(NodeConfig{Dir: dir, Now: time.Now}); err != nil {

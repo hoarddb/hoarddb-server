@@ -34,8 +34,8 @@ func (e *ingestIDTooLongError) Error() string {
 	return fmt.Sprintf("the _id renders to a text of %d bytes, which encodes to %d and a document id encodes to at most %d", e.Rendered, e.Encoded, ringMaxEncodedID)
 }
 
-// ingestID renders the _id of one document as the string the ring keeps as _id_ (build plan
-// 4.4). An ObjectId and a plain string are bare; every other type, and a string that could be
+// ingestID renders the _id of one document as the string the ring keeps as _id_. An
+// ObjectId and a plain string are bare; every other type, and a string that could be
 // mistaken for one of them, carries a "~", a type letter and a colon.
 func ingestID(doc bson.Raw) (string, error) {
 	value, err := doc.LookupErr("_id")
@@ -62,7 +62,7 @@ func renderID(value bson.RawValue) (string, error) {
 	return rendered, nil
 }
 
-// renderIDText is the table of build plan 4.4 and nothing else.
+// renderIDText is the per-type table and nothing else.
 func renderIDText(value bson.RawValue) (string, error) {
 	switch value.Type {
 	case bsontype.ObjectID:
@@ -160,7 +160,7 @@ func isLowercaseHex24(text string) bool {
 }
 
 // ingestIDRefusalText is the sentence for a document whose _id cannot be used, naming the
-// document by its position in the file and the change that fixes it (rule 3).
+// document by its position in the file and the change that fixes it.
 func ingestIDRefusalText(err error, ordinal int64, file string) string {
 	var tooLong *ingestIDTooLongError
 	switch {

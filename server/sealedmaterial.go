@@ -191,16 +191,6 @@ func missingNodeMasterError(dataDir string, found []string) error {
 		NodeMasterFileName, dataDir, strings.Join(found, ", "))
 }
 
-// missingWALRegistryError is the same refusal for the WAL epoch registry, which
-// holds the only copy of the keys its segments are sealed under.
-func missingWALRegistryError(dataDir string, sealedSegments []string) error {
-	return fmt.Errorf("refusing to start: %[1]s/%[2]s is missing from data directory %[3]q, but the write-ahead log holds sealed segments (%[4]s) "+
-		"that only the epoch keys in that file can open. A new registry would hold different keys, so none was created and nothing was written. "+
-		"Restore %[1]s/%[2]s from a backup of this data directory: the epoch keys exist nowhere else, and the node master escrow does not cover them. "+
-		"Only if you accept losing the whole log, move the %[1]s directory aside and start again",
-		walDirName, WALEpochRegistryFileName, dataDir, strings.Join(sealedSegments, ", "))
-}
-
 // verifyImportedMaster refuses a node master that does not open the sealed
 // keys already in dataDir. -import-key -force otherwise installs any 32 bytes
 // and leaves a node that cannot start, having overwritten the file that could
@@ -280,7 +270,7 @@ func verifyImportedMasterOpensRingKeys(dataDir string, master []byte) error {
 
 // verifyImportedMasterOpensUsers refuses an imported node master that does not
 // open users.json when that file is sealed under a node master. A legacy
-// signing-key envelope or plaintext file does not depend on the node master.
+// pepper-key envelope or plaintext file does not depend on the node master.
 func verifyImportedMasterOpensUsers(dataDir string, master []byte) error {
 	usersPath := UsersFilePath(dataDir)
 	contents, err := os.ReadFile(usersPath)

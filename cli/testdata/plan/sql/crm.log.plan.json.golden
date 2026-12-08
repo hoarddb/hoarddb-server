@@ -24,6 +24,7 @@
     "note: no sessions: rule 5 not decided",
     "trace: 9 lines"
   ],
+  "database": "app",
   "scorecard": {
     "rules": [
       {
@@ -138,7 +139,7 @@
     {
       "shape": "read across owners",
       "source": "list accounts",
-      "replacement": "db.Account.list({filter: {F: ...}})",
+      "replacement": "db.Account.list({filter: {F: \"<value>\"}})",
       "cost_class": "scan",
       "needs": "indexes (not available yet)",
       "lines": [
@@ -776,5 +777,16 @@
       ],
       "alternative": false
     }
+  ],
+  "load": [
+    "`hoarddb ingest account_grants.jsonl --into app.AccountGrant`",
+    "`hoarddb ingest accounts.jsonl --into app.Account`",
+    "`hoarddb ingest contacts.jsonl --into app.Contact`",
+    "activities (activities.jsonl) has no ingest target: it becomes the Activities field of Contact, and ingest loads documents into buckets, not elements into a store field. Add its elements from your application, or choose the design that makes it its own bucket and load it into that bucket",
+    "`hoarddb ingest deals.jsonl --into app.Deal`",
+    "deal_lines (deal_lines.jsonl) has no ingest target: it becomes the DealLines field of Deal, and ingest loads documents into buckets, not elements into a store field. Add its elements from your application, or choose the design that makes it its own bucket and load it into that bucket",
+    "`hoarddb ingest group_members.jsonl --into app.GroupMember`",
+    "`hoarddb ingest groups.jsonl --into app.Group`",
+    "`hoarddb ingest users.jsonl --into app.User`"
   ]
 }

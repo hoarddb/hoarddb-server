@@ -10,7 +10,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 )
 
-// The index descriptor in the catalog record (GAP-14 build doc Step 1). These
+// The index descriptor in the catalog record. These
 // tests read and write the catalog as raw BSON on purpose: the record is the
 // contract a restart, a migration and a rollback all read, and a test that
 // went through the Go types would pass for a field the types agree on and the

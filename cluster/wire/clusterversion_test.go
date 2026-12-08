@@ -157,7 +157,7 @@ func TestADirectoryALaterReleaseFinalizedNamesTheBuildToStart(t *testing.T) {
 // wrote, at its level, is not refused by OpenNode's file check for a build whose range starts above
 // it (a stub: the branch cannot fire in a build before its second release, whose Min is
 // StateLevel). The marker and the newest snapshot are lower bounds of the cluster's committed
-// version (owner ruling 2026-11-09), so a value below Min proves nothing; the lower bound is judged
+// version, so a value below Min proves nothing; the lower bound is judged
 // only by a holder of the committed version (cluster TestADirectoryBelowTheBuildsMinStartsFromTheLog
 // and TestALaggingMemberUpgradedAfterAFinalizeCatchesUp). Against: the lower bound judged from the
 // files, which refuses a node the cluster's entries would bring up.

@@ -603,7 +603,7 @@ func TestManyVerbOnWrongStoreTypeNamesTheVerbThatFits(t *testing.T) {
 }
 
 // TestManyVerbTablesHaveEveryVerb: every verb 1 to 7 has a row in each table keyed by verb, so no
-// verb is named "" in a refusal or matched against no store types (GAP-47 §16 item 4).
+// verb is named "" in a refusal or matched against no store types.
 func TestManyVerbTablesHaveEveryVerb(t *testing.T) {
 	for verb := cluster.VerbPush; verb <= cluster.VerbPutMany; verb++ {
 		name, ok := ringVerbNames[verb]
@@ -637,7 +637,7 @@ func TestManyVerbTablesHaveEveryVerb(t *testing.T) {
 }
 
 // TestManyOpsAreCountedNodeWide: an applied push many and put many are counted once each with
-// their elements; a deduped retry and a refusal are not (GAP-47 §11).
+// their elements; a deduped retry and a refusal are not.
 func TestManyOpsAreCountedNodeWide(t *testing.T) {
 	type observed struct {
 		verb     byte

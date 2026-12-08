@@ -36,7 +36,7 @@ import (
 // the parts (S4-2). The drop of a part carries no template-level stamp (S4-3):
 // only the template's payload is stamped, in Cluster.stampDropIncarnation.
 //
-// Cost (rule 11): O(parts created) <= K = 256 logged drops and one mark, in the
+// Cost: O(parts created) <= K = 256 logged drops and one mark, in the
 // collection's own time; nothing per bucket of the node, no goroutine, no file
 // descriptor, no per-bucket metric.
 

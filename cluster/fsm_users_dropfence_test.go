@@ -9,7 +9,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/authrules"
 )
 
-// TestACreateBuiltBeforeALaterDropIsRefused: the create-side fence (owner ruling 2026-11-20, R3)
+// TestACreateBuiltBeforeALaterDropIsRefused: the create-side fence
 // refuses a create whose proposer read the users before a drop committed, even a drop of another
 // name; read again, the same create applies. Break: drop the expect_drop_seq check; red.
 func TestACreateBuiltBeforeALaterDropIsRefused(t *testing.T) {

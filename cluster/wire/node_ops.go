@@ -29,7 +29,7 @@ var verbStoreTypes = map[string]string{
 	"peek": "a fifoStore, lifoStore or heapStore",
 	"put":  "a hashStore or btreeStore",
 	"inc":  "a hashStore or btreeStore",
-	// The many forms take what their single verbs take (GAP-47 §5.1).
+	// The many forms take what their single verbs take.
 	"push many": "a fifoStore, lifoStore or heapStore",
 	"put many":  "a hashStore or btreeStore",
 	"take":      "a hashStore, btreeStore or heapStore",

@@ -201,7 +201,7 @@ func (n *Node) serveRelay(ctx context.Context, from transport.Handshake, req tra
 //     member, and the bits it holds are the point of the report.
 //   - The user commands: from a committed member that is not a witness and is joining, active
 //     or down (never dead or leaving). A witness holds no
-//     password key and serves no logins (owner ruling, 2026-11-19), so no user change can come
+//     password key and serves no logins, so no user change can come
 //     from a session on one. Who asked (by, by_seq) is the sender's account of it, judged by the
 //     FSM against the committed table, as CREATE_DATABASE trusts the relaying voter.
 func (n *Node) relayAuthority(ctx context.Context, sender string, req transport.RelayProposal) error {

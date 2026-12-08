@@ -41,11 +41,11 @@ const (
 )
 
 // encryptConfig seals plaintext with AES-256-GCM under key, prefixed by the
-// magic, the version, the kid and a fresh random nonce. The signing key is 32
+// magic, the version, the kid and a fresh random nonce. The pepper key is 32
 // bytes (authKeyLen), which is exactly one AES-256 key, so the bytes are used
 // directly — no derivation, no format change to auth.token.key.
 // It is the mode=off writer: with no node master, usersConfig.Save seals
-// users.json this way under the auth signing key, exactly as before
+// users.json this way under the pepper key, exactly as before
 // encryption at rest existed. Under mode=on or require the node master seals
 // it instead, through sealUsersWithNodeMaster.
 func encryptConfig(plaintext, key []byte, kid string) ([]byte, error) {
@@ -74,8 +74,7 @@ func encryptConfig(plaintext, key []byte, kid string) ([]byte, error) {
 }
 
 // ErrUsersKeyMissing is a users.json sealed under a key the keyring does not
-// hold. On a cluster member the keyring comes from the cluster token, so the
-// caller says that token changed (NewService).
+// hold: auth.token.key is not the one the file was written under.
 var ErrUsersKeyMissing = errors.New("users.json is sealed under a key this node does not hold")
 
 // decryptConfig reverses encryptConfig: it checks the magic and the version,

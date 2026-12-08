@@ -27,7 +27,7 @@ const (
 	// or its replication factor changed, with the old and the new factor in
 	// the entry's result.
 	EventSchemaAlter = "schema.alter"
-	// EventAuthzDenied is a privilege refusal (spec 4 rule 5). Repeats are
+	// EventAuthzDenied is a privilege refusal. Repeats are
 	// batched so one misconfigured client cannot flood the log.
 	EventAuthzDenied = "authz.denied"
 
@@ -55,14 +55,15 @@ type AuditEntry struct {
 	Event  string    `json:"event"`
 	User   string    `json:"user,omitempty"`
 	Result string    `json:"result,omitempty"`
-	// AuthMethod is "password" or "token" on auth events; it is what makes
-	// Identity.Resumed a read field rather than decoration (spec 2.5).
+	// AuthMethod is "scram" (the login exchange), "password" (the plaintext
+	// login the exchange is replacing, and the node identity) or "token" (a
+	// refused AUTH that still carried one) on auth events.
 	AuthMethod    string `json:"auth_method,omitempty"`
 	SourceIP      string `json:"source_ip,omitempty"`
 	Target        string `json:"target,omitempty"`
 	CorrelationID string `json:"correlation_id,omitempty"`
 	// Version is the server build, stamped into every entry so an audit trail
-	// can say which build wrote what (GAP-4; additive to a JSON line, so no
+	// can say which build wrote what (additive to a JSON line, so no
 	// reader breaks).
 	Version string `json:"version,omitempty"`
 }

@@ -86,8 +86,8 @@ func admitBreakers() []admitBreaker {
 			fenceEV(AdmissionResult{Code: cluster.CodeSchemaNotCurrent})},
 		{"4 seen behind, re-admit", 4, func(a *Admission) { a.Seen = admitPublished - 1 },
 			fenceEV(AdmissionResult{ReAdmit: true})},
-		{"4 seen behind, second miss", 4, func(a *Admission) { a.Seen = admitPublished - 1; a.ReAdmitted = true },
-			fenceEV(AdmissionResult{Code: cluster.CodeSchemaNotCurrent})},
+		{"4 seen behind, re-admissions spent", 4, func(a *Admission) { a.Seen = admitPublished - 1; a.ReAdmitted = true },
+			fenceEV(AdmissionResult{Code: cluster.CodeSchemaNotCurrent, DatabaseMoved: true})},
 		{"4 seen behind, other bucket id", 4, func(a *Admission) { a.Seen = admitPublished - 1; a.PayloadBucketID = admitBucket + 1 },
 			fenceEV(AdmissionResult{Code: cluster.CodeSchemaNotCurrent})},
 		{"4 seen behind, version moved", 4, func(a *Admission) { a.Seen = admitPublished - 1; a.AdmittedVersion = admitVersion + 1 },
@@ -241,18 +241,25 @@ func TestSchemaMissIsReAdmittedOnce(t *testing.T) {
 	}
 }
 
-// TestTheSecondMissIsRefused: after the one re-admission, a version miss is the refusal.
-// Guard: re-admit twice (ignore ReAdmitted).
-func TestTheSecondMissIsRefused(t *testing.T) {
+// TestTheMissAfterTheLastReAdmissionIsRefused: once the re-admissions are spent
+// (MaxReAdmissions of them, which the caller counts and reports as ReAdmitted), a version miss
+// is the refusal, and it says that only the database moved when that is all that happened.
+// Guard: re-admit without end (ignore ReAdmitted).
+func TestTheMissAfterTheLastReAdmissionIsRefused(t *testing.T) {
 	a := admitGood()
 	a.Seen = admitPublished - 1
 	a.ReAdmitted = true
 	got := Check(a)
 	if got.ReAdmit || got.Code != cluster.CodeSchemaNotCurrent {
-		t.Fatalf("second miss: %+v, want SCHEMA_NOT_CURRENT and no re-admit", got)
+		t.Fatalf("the miss after the last re-admission: %+v, want SCHEMA_NOT_CURRENT and no re-admit", got)
 	}
-	if fence := Fence(a); fence != (FenceResult{Code: cluster.CodeSchemaNotCurrent}) {
-		t.Fatalf("Fence on a second miss = %+v, want SCHEMA_NOT_CURRENT", fence)
+	if fence := Fence(a); fence != (FenceResult{Code: cluster.CodeSchemaNotCurrent, DatabaseMoved: true}) {
+		t.Fatalf("Fence after the last re-admission = %+v, want SCHEMA_NOT_CURRENT marked as the database's move alone", fence)
+	}
+	moved := a
+	moved.AdmittedVersion = a.AdmittedVersion - 1 // the request was built on the table before this one
+	if fence := Fence(moved); fence != (FenceResult{Code: cluster.CodeSchemaNotCurrent}) {
+		t.Fatalf("Fence when the bucket's own table moved = %+v, want SCHEMA_NOT_CURRENT without the database-moved mark", fence)
 	}
 	cold := admitGood()
 	cold.Present = false

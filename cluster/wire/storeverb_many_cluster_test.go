@@ -114,8 +114,7 @@ func rawOf(t *testing.T, doc bson.D) []byte {
 
 // TestManyOpAtRF2CopiesHoldTheSameKeys: a push many to an expiring fifoStore with aggregates, a heap
 // push many and a put many that replaces, on an RF 2 pair, leave the copy holding the owner's element,
-// state, expiry and aggregate keys byte for byte: the copy runs the same fill on the same record
-// (GAP-47 §6.1).
+// state, expiry and aggregate keys byte for byte: the copy runs the same fill on the same record.
 func TestManyOpAtRF2CopiesHoldTheSameKeys(t *testing.T) {
 	c, ctx := manyCluster(t)
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
@@ -174,7 +173,7 @@ func TestManyOpAtRF2CopiesHoldTheSameKeys(t *testing.T) {
 // bound is about 40 MB, and its copy the smallest a member may run, about 5 MB. A list whose batch is
 // over the cluster-wide room is refused before a position, and the largest list the owner admits (the
 // fit R6 names) is applied by the copy too, which is not left marked for a replay. With the owner's own
-// bound the whole list would be admitted, and the copy could never commit it (GAP-47 §3, §16 item 7).
+// bound the whole list would be admitted, and the copy could never commit it.
 func TestManyOpAtRF2CopyWithTheSmallestMemtableApplies(t *testing.T) {
 	c, ctx := manyCluster(t)
 	if owner, copyBound := c.Node("n1").MaxBatchBytesForTest(), c.Node("n2").MaxBatchBytesForTest(); owner < 8*copyBound/2 || copyBound > 6_000_000 {

@@ -81,7 +81,7 @@ var ringLegacyOpcode = map[wire.RingClass]transport.Opcode{
 	wire.RingClassSeedingRetry:  transport.OpMigrate,
 	wire.RingClassSeedingForget: transport.OpMigrate,
 	// alter_database raises the copies of a database on every member: node-wide spend, so the
-	// legacy migrate's rule, cluster-manager on every database (owner ruling 2026-11-23).
+	// legacy migrate's rule, cluster-manager on every database.
 	wire.RingClassAlterDatabase: transport.OpMigrate,
 	// The user commands stand for the legacy user opcodes, which opRules gives user-manager with no
 	// database; all seven are ruled by authorizeUnscoped (ring_authz_users.go). This reads the

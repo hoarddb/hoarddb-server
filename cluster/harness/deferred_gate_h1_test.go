@@ -550,7 +550,7 @@ func (r *h1Run) logReports() {
 
 // h1KnownJoinerBug is the open bug behind one audit failure H1 sees that the gate does not
 // cause: a joiner that became a copy of a pair whose owner stays is left at 0:0 until the pair's
-// next write (found by the review of this build, filed from it).
+// next write (found while auditing this build, and filed from there).
 const h1KnownJoinerBug = "BUG-0834"
 
 // audit checks, for a document that is served, that every copy holds every acknowledged push

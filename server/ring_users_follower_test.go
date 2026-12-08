@@ -48,13 +48,13 @@ func (f *fakeUserTable) set(view cluster.UserView) {
 	}
 }
 
-// tableRow is a row of the cluster's table whose hash is password peppered under key.
+// tableRow is a row of the cluster's table whose keys are password's, masked under key.
 func tableRow(name, password string, key clusterpepper.Key, kid string, createdSeq, changedSeq int64) cluster.UserRow {
 	record := clusterRecord(name, password, key, kid, createdSeq)
 	salt := bytes.Repeat([]byte(name[:1]), DefaultArgon2Params().SaltLen)
-	hash := mustB64(record.Credentials.Hash)
 	params := DefaultArgon2Params()
-	return cluster.UserRow{Name: name, Roles: []authrules.Grant{{Role: "reader", DB: "*"}}, Algo: cluster.UserAlgo, Salt: salt, Hash: hash,
+	return cluster.UserRow{Name: name, Roles: []authrules.Grant{{Role: "reader", DB: "*"}}, Algo: cluster.UserAlgo, Salt: salt,
+		MaskNonce: mustB64(record.Credentials.MaskNonce), StoredKey: mustB64(record.Credentials.StoredKey), ServerKey: mustB64(record.Credentials.ServerKey),
 		PepperKID: kid, Memory: int64(params.Memory), Iterations: int64(params.Iterations), Parallelism: int32(params.Parallelism),
 		Enabled: true, CreatedMs: 1_700_000_000_000, PasswordChangedMs: 1_700_000_000_000, CreatedSeq: createdSeq, ChangedSeq: changedSeq}
 }
@@ -64,7 +64,7 @@ func tableRow(name, password string, key clusterpepper.Key, kid string, createdS
 func followedManager(t *testing.T) (*AuthManager, *fakeUserTable, *userFollower, clusterpepper.Key, string, func() []string) {
 	t.Helper()
 	am := clusterMemberManager(t)
-	pepper, key := testClusterPepper(t)
+	pepper, key := clusterPepperForTest(t)
 	am.SetClusterPasswordKey(fakeClusterKey{key: key, kid: pepper.KID()})
 	table := newFakeUserTable()
 	var mu sync.Mutex
@@ -173,9 +173,9 @@ func TestANewPasswordOrADisableEndsTheLoginsAndAGrantDoesNot(t *testing.T) {
 		standings[name] = standing
 	}
 	next := slices.Clone(rows)
-	next[0].LoginGeneration, next[0].Epoch, next[0].ChangedSeq = 1, 1, 5
+	next[0].LoginGeneration, next[0].ChangedSeq = 1, 5
 	next[1].Enabled, next[1].ChangedSeq = false, 6
-	next[2].Roles, next[2].Epoch, next[2].ChangedSeq = append(slices.Clone(next[2].Roles), authrules.Grant{Role: "writer", DB: "app"}), 1, 7
+	next[2].Roles, next[2].ChangedSeq = append(slices.Clone(next[2].Roles), authrules.Grant{Role: "writer", DB: "app"}), 7
 	table.set(cluster.UserView{Users: next, PepperKID: kid, StateSeq: 7})
 	awaitInstalled(t, follower, 7)
 	if !standings["ada"].Revoked() || !standings["bob"].Revoked() {
@@ -186,7 +186,7 @@ func TestANewPasswordOrADisableEndsTheLoginsAndAGrantDoesNot(t *testing.T) {
 	}
 }
 
-// TestAuthConfigVersionReportsTheLastInstalledStateSeq (spec 6.3, rule 11): in cluster mode the
+// TestAuthConfigVersionReportsTheLastInstalledStateSeq (spec 6.3): in cluster mode the
 // gauge hoarddb_auth_config_version is the state_seq the follower last installed, no new series.
 func TestAuthConfigVersionReportsTheLastInstalledStateSeq(t *testing.T) {
 	am, table, follower, key, kid, _ := followedManager(t)
@@ -208,7 +208,7 @@ func TestAuthConfigVersionReportsTheLastInstalledStateSeq(t *testing.T) {
 	}
 }
 
-// TestTheFollowerInstallsOnlyWhenTheTableChanged (spec 6.3, rule 11): copy-on-write makes a new
+// TestTheFollowerInstallsOnlyWhenTheTableChanged (spec 6.3): copy-on-write makes a new
 // table a new slice, so a commit that leaves the table alone costs an identity check, not an
 // O(users) install. Break: install on every wake; red (the installs counter moves).
 func TestTheFollowerInstallsOnlyWhenTheTableChanged(t *testing.T) {

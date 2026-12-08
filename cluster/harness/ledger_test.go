@@ -1,6 +1,7 @@
 package harness_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -22,7 +23,13 @@ const ledgerBucket = proofBucket
 // that declares the name and seq fields the ledger writes.
 func ledgerSetup(t *testing.T, rf int, opts harness.Options) *harness.Cluster {
 	t.Helper()
-	c := harness.NewCluster(t, 3, opts)
+	return ledgerSetupN(t, 3, rf, opts)
+}
+
+// ledgerSetupN is ledgerSetup for a ring of n nodes (the wide schedule also runs a lone member).
+func ledgerSetupN(t *testing.T, nodes, rf int, opts harness.Options) *harness.Cluster {
+	t.Helper()
+	c := harness.NewCluster(t, nodes, opts)
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
 	if _, err := leader.CreateDatabaseRF(proofCtx(t), proofDB, rf); err != nil {
 		t.Fatalf("creating the RF=%d database: %v", rf, err)
@@ -42,6 +49,9 @@ func ledgerSetup(t *testing.T, rf int, opts harness.Options) *harness.Cluster {
 		t.Fatalf("creating the bucket: %v", err)
 	}
 	c.AwaitLeases(30 * time.Second)
+	// The first test step may kill a node: let each node's pass over the new database and bucket end
+	// first, or the node comes back to thousands of pairs it must pull one at a time (BUG-1011).
+	c.AwaitSeedPassesCurrent(30 * time.Second)
 	return c
 }
 
@@ -325,12 +335,22 @@ func TestADeadlineFromARunningNodeIsAViolationAndFromAKilledNodeIsNot(t *testing
 	if verdict := judge(t, unnamed, c, harness.InvRefusalsAreNamed); verdict.OK {
 		t.Fatalf("a live node's SEQ_GAP was judged %+v, want a violation: it is not a refusal a fault may cause", verdict)
 	}
-	endless := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket})
-	for range 4 {
-		endless.FeedObs(harness.Obs{Client: "ada", ID: "x", Seq: -1, Via: "n1", Code: cluster.CodeLeaseLapsed, ViaRunning: true})
+	// The bound is a time: 500 refusals inside three seconds are a fast client meeting a short
+	// fault, and three refusals spread over more than three seconds are a node that serves nothing.
+	began := time.Unix(1_800_000_000, 0)
+	burst := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket})
+	for i := range 500 {
+		burst.FeedObs(harness.Obs{Client: "ada", ID: "x", Seq: -1, Via: "n1", Code: cluster.CodeLeaseLapsed, ViaRunning: true, At: began.Add(time.Duration(i) * 4 * time.Millisecond)})
 	}
-	if verdict := verdictNamed(t, endless.Check(proofCtx(t), c, harness.CheckOptions{Settle: 50 * time.Millisecond, MaxRefused: 3}), harness.InvRefusalsAreNamed); verdict.OK {
-		t.Fatalf("four refusals in a row with a bound of three were judged %+v", verdict)
+	if verdict := judge(t, burst, c, harness.InvRefusalsAreNamed); !verdict.OK {
+		t.Fatalf("500 refusals in a row inside 3 s were judged %+v, want OK: the bound is a time, not a count", verdict)
+	}
+	endless := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket})
+	for i := range 3 {
+		endless.FeedObs(harness.Obs{Client: "ada", ID: "x", Seq: -1, Via: "n1", Code: cluster.CodeLeaseLapsed, ViaRunning: true, At: began.Add(time.Duration(i) * 1600 * time.Millisecond)})
+	}
+	if verdict := judge(t, endless, c, harness.InvRefusalsAreNamed); verdict.OK || !strings.Contains(verdict.Detail, "n1 refused every request for 3.2s (3 in a row), longer than 3s") {
+		t.Fatalf("three refusals in a row over 3.2 s were judged %+v, want a violation naming the node and the time", verdict)
 	}
 }
 
@@ -455,7 +475,7 @@ func TestTwoWritersOnOneIdAreNotARegression(t *testing.T) {
 
 // TestAnAnswerOlderThanWhatTheClientAlreadyHadIsARegression: the spec's handoff promise is "no
 // stale read" (write-path-and-replication, HANDOFF_READY: "B is current (no missed write) and A
-// has stopped ordering and answering (no stale read)"; conventions rule 35). So after a served
+// has stopped ordering and answering (no stale read)"). So after a served
 // read, NOT_FOUND is a regression; and a client that holds an applied (majority) ack for its own
 // seq must not read an older seq of its own writes. An applied_degraded ack promises less.
 func TestAnAnswerOlderThanWhatTheClientAlreadyHadIsARegression(t *testing.T) {
@@ -648,6 +668,160 @@ func TestADocumentWithNoNameFieldIsReportedNotAPanic(t *testing.T) {
 	}
 }
 
+// TestARefusalFromAStoppedInstanceIsNotARunningNodesRefusal is BUG-1044's acceptance test: a
+// write parked in a restart hold on one node instance and refused after that instance was killed
+// and replaced must not count as the running node's refusal. The ledger asked Running(), which
+// lists names, so the late refusal of the stopped instance started or extended the row of the
+// instance that replaced it. It runs without HOARDDB_HARNESS_FAULT.
+func TestARefusalFromAStoppedInstanceIsNotARunningNodesRefusal(t *testing.T) {
+	c := ledgerSetup(t, 2, harness.Options{NoDetection: true})
+	node, copyNode := "n3", "n2"
+	id := proofIDsOwnedBy(t, c, node, copyNode, "parked", 1)[0]
+	// A restarted member holds its pairs for its stop bound (step_down_ms + heartbeat_ms), so a
+	// higher bound keeps the pair held long enough for the write below to park in it.
+	if err := c.Node(c.AwaitLeader(10*time.Second)).SetSetting(proofCtx(t), "step_down_ms", 6000); err != nil {
+		t.Fatalf("raising step_down_ms: %v", err)
+	}
+	c.AwaitConverged(10 * time.Second)
+	c.AwaitLeases(30 * time.Second)
+	l := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket, ProbeID: id})
+
+	// The first restart opens the restart hold on every pair the member owns, at their first use.
+	c.Kill(node)
+	c.Restart(node)
+
+	// Wait until the pair's restart hold is the thing that refuses, not the boot replay in front
+	// of it. Each refusal below is a real one of the running instance, and starts the row the
+	// late refusal used to extend.
+	var readErr error
+	for deadline := time.Now().Add(4 * time.Second); ; {
+		readCtx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		_, readErr = l.Read(readCtx, c, node, "ada", id)
+		cancel()
+		// The overdue answer, not the immediate Held one: the pair is in the Handoff's restart
+		// barrier and the read parked in it, so a write through the same pair parks too.
+		if readErr != nil && strings.Contains(readErr.Error(), "had not finished when this request's deadline passed") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the pair is not in its restart hold through %s after 4 s of reads: last answer %v", node, readErr)
+		}
+		// sleep-lint:allow poll the restarted node's own gate while its boot replay and restart hold open; the server exposes no signal for 'the pair is now held'
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	answered := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		defer cancel()
+		_, err := l.Write(ctx, c, node, "ada", id)
+		answered <- err
+	}()
+	// sleep-lint:allow the node exposes no signal for 'the write is parked'; the 6.1 s hold and the call's own 10 s budget leave this as the gap between parking and the kill
+	time.Sleep(300 * time.Millisecond)
+	select {
+	case err := <-answered:
+		t.Fatalf("the write returned (%v) before the instance serving it was replaced, want it parked in the hold", err)
+	default:
+	}
+	// Kill and restart the instance the write is parked on: its answer comes from the old
+	// object, refused when the parked call's budget runs out after the name is running again.
+	c.Kill(node)
+	c.Restart(node)
+	select {
+	case err := <-answered:
+		if err == nil {
+			t.Fatalf("the parked write was acknowledged after the instance serving it was killed, want a refusal")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the parked write never returned")
+	}
+	var late *harness.Obs
+	for _, o := range l.Obs() {
+		if o.ID == id && o.Seq == -1 {
+			o := o
+			late = &o
+		}
+	}
+	if late == nil {
+		t.Fatalf("the parked write's refusal was not recorded: %+v", l.Obs())
+	}
+	if late.ViaRunning {
+		t.Errorf("the refusal handed back by the stopped instance is recorded as a running node's (via %s at %s): no client of a stopped process receives that answer", late.Via, late.At)
+	}
+	if verdict := verdictNamed(t, l.Check(proofCtx(t), c, harness.CheckOptions{Settle: 50 * time.Millisecond, MaxRefusedFor: 500 * time.Millisecond}), harness.InvRefusalsAreNamed); !verdict.OK {
+		t.Fatalf("the late refusal of a stopped instance was judged a running node's: %+v", verdict)
+	}
+}
+
+// TestARowOfRefusalsDoesNotSpanTheTimeANodeWasOutOfService: a refusal before a node is killed
+// and one after it is back are not one stretch of a running node refusing, however long it was
+// away, because no request reached it meanwhile. The same two refusals with no stop between
+// them are one row.
+func TestARowOfRefusalsDoesNotSpanTheTimeANodeWasOutOfService(t *testing.T) {
+	c := ledgerSetup(t, 2, harness.Options{})
+	began := time.Unix(1_800_000_000, 0)
+	refusedAt := func(after time.Duration) harness.Obs {
+		return harness.Obs{Client: "ada", ID: "x", Seq: -1, Via: "n3", Code: cluster.CodeLeaseLapsed, ViaRunning: true, At: began.Add(after)}
+	}
+	away := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket})
+	away.FeedObs(refusedAt(0))
+	away.FaultStopping("kill n3", "n3")
+	away.Fault("restart n3")
+	away.FeedObs(refusedAt(9 * time.Second))
+	if verdict := judge(t, away, c, harness.InvRefusalsAreNamed); !verdict.OK {
+		t.Fatalf("a refusal before a kill and one 9 s later, after the restart, were judged %+v, want OK", verdict)
+	}
+	running := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket})
+	running.FeedObs(refusedAt(0))
+	running.Fault("partition n3")
+	running.FeedObs(refusedAt(9 * time.Second))
+	if verdict := judge(t, running, c, harness.InvRefusalsAreNamed); verdict.OK {
+		t.Fatalf("two refusals 9 s apart from a node that kept running were judged %+v, want a violation", verdict)
+	}
+}
+
+// TestARowOfRefusalsIsNotCountedWhileTheNodesDiskIsFailed: a node whose disk the schedule failed
+// refuses every write until the fault is lifted, which is the fault working, not a node refusing
+// forever (BUG-0998, seed 33106634). Its refusals inside the fault start no row,
+// and a row starts afresh once the disk is back. A healthy node refusing as long still fails.
+func TestARowOfRefusalsIsNotCountedWhileTheNodesDiskIsFailed(t *testing.T) {
+	c := ledgerSetup(t, 2, harness.Options{})
+	began := time.Unix(1_800_000_000, 0)
+	refusedAt := func(via string, after time.Duration) harness.Obs {
+		return harness.Obs{Client: "ada", ID: "x", Seq: -1, Via: via, Code: cluster.CodeUnavailable, ViaRunning: true, At: began.Add(after)}
+	}
+	failed := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket})
+	failed.FeedObs(refusedAt("n1", 0))
+	failed.DiskFailed("fail-disk n1", "n1")
+	for ms := 0; ms <= 6000; ms += 500 {
+		failed.FeedObs(refusedAt("n1", 100*time.Millisecond+time.Duration(ms)*time.Millisecond))
+	}
+	failed.DiskRestored("undo fail-disk n1", "n1")
+	failed.FeedObs(refusedAt("n1", 7*time.Second))
+	failed.FeedObs(refusedAt("n1", 8*time.Second))
+	if verdict := judge(t, failed, c, harness.InvRefusalsAreNamed); !verdict.OK {
+		t.Fatalf("refusals for 6 s from a node whose disk was failed, then 1 s after it was restored, were judged %+v, want OK", verdict)
+	}
+	healthy := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket})
+	healthy.DiskFailed("fail-disk n2", "n2")
+	for ms := 0; ms <= 6000; ms += 500 {
+		healthy.FeedObs(refusedAt("n1", time.Duration(ms)*time.Millisecond))
+	}
+	if verdict := judge(t, healthy, c, harness.InvRefusalsAreNamed); verdict.OK {
+		t.Fatalf("a healthy n1 refusing for 6 s while n2's disk was failed was judged %+v, want a violation", verdict)
+	}
+	after := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket})
+	after.DiskFailed("fail-disk n1", "n1")
+	after.DiskRestored("undo fail-disk n1", "n1")
+	for ms := 0; ms <= 6000; ms += 500 {
+		after.FeedObs(refusedAt("n1", time.Duration(ms)*time.Millisecond))
+	}
+	if verdict := judge(t, after, c, harness.InvRefusalsAreNamed); verdict.OK {
+		t.Fatalf("n1 refusing for 6 s after its disk was restored was judged %+v, want a violation", verdict)
+	}
+}
+
 // TestStaleEpochIsANamedRefusalButNotForever: STALE_EPOCH is the client face of the fence
 // (entry-ring-conventions section 7), so a running node answering it while a membership change
 // commits is judged clean; a run of it longer than the bound is still "refusing forever".
@@ -663,11 +837,56 @@ func TestStaleEpochIsANamedRefusalButNotForever(t *testing.T) {
 		t.Fatalf("a short run of STALE_EPOCH was judged %+v, want OK", verdict)
 	}
 	endless := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket})
-	for range 4 {
-		endless.FeedObs(harness.Obs{Client: "ada", ID: "x", Seq: -1, Via: "n3", Code: cluster.CodeStaleEpoch, ViaRunning: true})
+	began := time.Unix(1_800_000_000, 0)
+	for i := range 4 {
+		endless.FeedObs(harness.Obs{Client: "ada", ID: "x", Seq: -1, Via: "n3", Code: cluster.CodeStaleEpoch, ViaRunning: true, At: began.Add(time.Duration(i) * 100 * time.Millisecond)})
 	}
-	if verdict := verdictNamed(t, endless.Check(proofCtx(t), c, harness.CheckOptions{Settle: 50 * time.Millisecond, MaxRefused: 3}), harness.InvRefusalsAreNamed); verdict.OK {
-		t.Fatalf("four STALE_EPOCH answers in a row with a bound of three were judged %+v", verdict)
+	if verdict := verdictNamed(t, endless.Check(proofCtx(t), c, harness.CheckOptions{Settle: 50 * time.Millisecond, MaxRefusedFor: 250 * time.Millisecond}), harness.InvRefusalsAreNamed); verdict.OK {
+		t.Fatalf("STALE_EPOCH answers in a row for 300 ms with a bound of 250 ms were judged %+v", verdict)
+	}
+}
+
+// TestAnAnswerThatServedEndsARunOfRefusals: I5's "in a row" is ended by any answer that shows the
+// entry node served, not only by a read that found its document. DOCUMENT_EXISTS is the owner
+// reading the pair under a valid lease and saying the insert's id is taken, and an applied
+// acknowledgement is a write that was ordered. The seeded schedules insert into twelve ids, so
+// after the first writes seven requests in ten are answered DOCUMENT_EXISTS; counted as
+// refusals they joined the refusals of separate faults, seconds apart, into one run (BUG-0998).
+// An unknown outcome proves nothing was served, so it ends no run.
+func TestAnAnswerThatServedEndsARunOfRefusals(t *testing.T) {
+	c := ledgerSetup(t, 2, harness.Options{})
+	began := time.Unix(1_800_000_000, 0)
+	lapsedAt := func(ms int) harness.Obs {
+		return harness.Obs{Client: "ada", ID: "x", Seq: -1, Via: "n1", Code: cluster.CodeLeaseLapsed, ViaRunning: true, At: began.Add(time.Duration(ms) * time.Millisecond)}
+	}
+	for _, row := range []struct {
+		name    string
+		between func(l *harness.Ledger)
+		wantOK  bool
+	}{
+		{"DOCUMENT_EXISTS", func(l *harness.Ledger) {
+			l.FeedObs(harness.Obs{Client: "ada", ID: "x", Seq: -1, Via: "n1", Code: cluster.CodeDocumentExists, ViaRunning: true})
+		}, true},
+		{"an applied write", func(l *harness.Ledger) {
+			l.FeedAck(harness.Ack{Client: "ada", ID: "x", Seq: 1, Outcome: machine.OutcomeApplied, Copies: 2, RF: 2, Via: "n1", ServedBy: "n1"})
+		}, true},
+		{"an applied write through another node", func(l *harness.Ledger) {
+			l.FeedAck(harness.Ack{Client: "ada", ID: "x", Seq: 1, Outcome: machine.OutcomeApplied, Copies: 2, RF: 2, Via: "n2", ServedBy: "n2"})
+		}, false},
+		{"an unknown outcome", func(l *harness.Ledger) {
+			l.FeedAck(harness.Ack{Client: "ada", ID: "x", Seq: 1, Outcome: machine.OutcomeUnknown, Copies: 1, RF: 2, Via: "n1", ServedBy: "n1"})
+		}, false},
+	} {
+		l := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket})
+		l.FeedObs(lapsedAt(0))
+		l.FeedObs(lapsedAt(100))
+		row.between(l)
+		l.FeedObs(lapsedAt(200))
+		l.FeedObs(lapsedAt(300))
+		verdict := verdictNamed(t, l.Check(proofCtx(t), c, harness.CheckOptions{Settle: 50 * time.Millisecond, MaxRefusedFor: 250 * time.Millisecond}), harness.InvRefusalsAreNamed)
+		if verdict.OK != row.wantOK {
+			t.Errorf("refusals at 0 and 100 ms, %s, refusals at 200 and 300 ms through n1 with a bound of 250 ms were judged %+v, want OK %v", row.name, verdict, row.wantOK)
+		}
 	}
 }
 

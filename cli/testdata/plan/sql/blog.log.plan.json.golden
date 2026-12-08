@@ -24,6 +24,7 @@
     "note: capture window: 2026-11-23 10:00:02 to 2026-11-23 10:02:18",
     "trace: 8 lines"
   ],
+  "database": "app",
   "scorecard": {
     "rules": [
       {
@@ -88,7 +89,7 @@
     {
       "shape": "read across owners",
       "source": "list posts by author_id sort created_at:desc",
-      "replacement": "db.Post.list({filter: {author_id: ...}})",
+      "replacement": "db.Post.list({filter: {author_id: \"<value>\"}})",
       "cost_class": "scan",
       "needs": "indexes (not available yet)",
       "lines": [
@@ -107,7 +108,7 @@
     {
       "shape": "read across owners",
       "source": "get users by email",
-      "replacement": "db.User.list({filter: {email: ...}})",
+      "replacement": "db.User.list({filter: {email: \"<value>\"}})",
       "cost_class": "scan",
       "needs": "indexes (not available yet)",
       "lines": [
@@ -564,5 +565,13 @@
       ],
       "alternative": false
     }
+  ],
+  "load": [
+    "`hoarddb ingest page_views.jsonl --into app.PageView`",
+    "`hoarddb ingest posts.jsonl --into app.Post`",
+    "comments (comments.jsonl) has no ingest target: it becomes the Comments field of Post, and ingest loads documents into buckets, not elements into a store field. Add its elements from your application, or choose the design that makes it its own bucket and load it into that bucket",
+    "post_tags (post_tags.jsonl) has no ingest target: it becomes the PostTags field of Post, and ingest loads documents into buckets, not elements into a store field. Add its elements from your application, or choose the design that makes it its own bucket and load it into that bucket",
+    "`hoarddb ingest tags.jsonl --into app.Tag`",
+    "`hoarddb ingest users.jsonl --into app.User`"
   ]
 }

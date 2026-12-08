@@ -285,7 +285,7 @@ func (b *ringBuilder) codeVectors(encID []byte) {
 			Detail:  &hc.Detail{Owner: "node-b", MissingSlots: 3}}, "node-b")
 	b.refused("ring keyed: a node that cannot see a majority", "NO_QUORUM (0x16, exit 8) carries the detail {voters, answered}: the node refuses reads and writes rather than answer from a copy that may be behind. The client waits for a majority.",
 		transport.OpRingKeyed, nil, get, wire.RingError{Code: hc.CodeNoQuorum,
-			Message: hc.CodeNoQuorum.Text(hc.CondNoQuorum, map[string]string{"v": "3", "n": "1"}),
+			Message: hc.CodeNoQuorum.Text(hc.CondNoQuorum, map[string]string{"v": "3", "age": "412 ms ago, and the bound is 300 ms"}),
 			Detail:  &hc.Detail{Voters: 3, Answered: 1}}, "majority")
 	b.refused("ring admin: a replication factor the cluster cannot hold", "RF_UNSUPPORTED (0x17, exit 2) carries the detail {rf, voters, data_members}: the database was not created, and the text names the node that must join first.",
 		transport.OpRingAdmin, adminFields, createBucket, wire.RingError{Code: hc.CodeRFUnsupported,
@@ -319,7 +319,7 @@ func (b *ringBuilder) codeVectors(encID []byte) {
 			Message: hc.CodeNotADataNode.Text(hc.CondNotADataNode, map[string]string{"node": "node-w"})}, "witness")
 	b.refused("ring keyed: a read of a bucket being dropped", "BUCKET_DROPPING (0x21, exit 8): a dropping bucket accepts no reads or writes, the detail-free text names the sweep that has to finish, and the name is free when it does.",
 		transport.OpRingList, listFields, list, wire.RingError{Code: hc.CodeBucketDropping,
-			Message: hc.CodeBucketDropping.Text(hc.CondBucketDropping, map[string]string{"bucket": "User", "db": "app", "n": "4096"})}, "being dropped")
+			Message: hc.CodeBucketDropping.Text(hc.CondBucketDropping, map[string]string{"bucket": "User", "db": "app"})}, "being dropped")
 	b.refused("ring keyed: a declaration that cannot be read", "DECL_UNAVAILABLE (0x22, exit 8): the node that holds the declaration did not answer and this node holds no cached copy, so nothing can be checked and nothing was written.",
 		transport.OpRingKeyed, nil, write, wire.RingError{Code: hc.CodeDeclUnavailable,
 			Message: hc.CodeDeclUnavailable.Text(hc.CondDeclUnavailable, map[string]string{"bucket": "User", "db": "app"})}, "declaration")

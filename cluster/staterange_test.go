@@ -222,7 +222,9 @@ func TestTheRangeRefusalOfANewerPeerDoesNotTellItToUpgrade(t *testing.T) {
 	if strings.Contains(text, "Upgrade n2") {
 		t.Fatalf("a newer peer was told to upgrade: %s", text)
 	}
-	for _, want := range []string{"it is newer than this cluster", "A newer build cannot join an older cluster until the cluster is upgraded", "start n2 on 1.2.0"} {
+	// The branch is worded by RU-2 (spec 7.6, note D11): one release at a time, the peer never told
+	// to upgrade or to start on a build the cluster cannot reach in one step.
+	for _, want := range []string{"it is more than one release newer", "a cluster moves one release at a time", "or start n2 on a build whose state_range includes 1"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("%q missing from %s", want, text)
 		}
@@ -338,5 +340,24 @@ func TestABuildThatStillWritesTheV11LevelIsRefused(t *testing.T) {
 	peer := StateRange{Min: 1, Max: StateLevel, Writes: 1}
 	if own.Overlaps(peer) || peer.Overlaps(own) {
 		t.Fatalf("this build %+v and a node %+v that writes level 1 accept each other", own, peer)
+	}
+}
+
+// TestTheSingleVersionSentenceNamesOnlyARangeOfOne (RU-1 T3): "This build runs state version N
+// only" is true of a node that declares one version and false of one that reads two. The refusing
+// node's range decides it, not the build's global Min, so the persona {6, 7, 6} that the rolling
+// tests stand in for the next release never says it, and a {6, 6, 6} node still says today's text.
+func TestTheSingleVersionSentenceNamesOnlyARangeOfOne(t *testing.T) {
+	v11 := StateRange{Min: 1, Max: 1, Writes: 1}
+	for name, peer := range map[string]StateRange{"a v1.1 peer": v11, "a peer that sends no range": {}} {
+		if text := StateRangeRefusal("data", "n2", StateRange{Min: 6, Max: 7, Writes: 6}, peer); strings.Contains(text, "runs state version") {
+			t.Errorf("%s: a node that reads 6 and 7 says it runs one version: %s", name, text)
+		}
+		// Today's sentence, byte for byte: a v1.2 or v1.3 build declares {6, 6, 6} and its text
+		// does not move.
+		const today = " This build runs state version 6 only, so a node on a build that does not run it cannot join: start it on a build whose state_range includes 6 (hoarddb-server -v prints it), or move its data with dump and restore."
+		if text := StateRangeRefusal("data", "n2", StateRange{Min: 6, Max: 6, Writes: 6}, peer); !strings.HasSuffix(text, today) {
+			t.Errorf("%s: the refusal of a {6, 6, 6} node does not end with today's sentence: %s", name, text)
+		}
 	}
 }

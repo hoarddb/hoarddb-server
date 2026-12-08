@@ -12,11 +12,6 @@ import (
 // one-set-per-epoch spec, the opposite case of T1, and the proposer's and
 // acceptor's rules against real acceptors.
 
-// ringNodeAt is a member whose identity is its address.
-func ringNodeAt(addr string) ring.Node {
-	return ring.Node{ID: addr, Addr: addr}
-}
-
 // ringOfAddrs builds the placement ring of a member set given by address.
 func ringOfAddrs(t *testing.T, rf int, addrs []string) *ring.Ring {
 	t.Helper()

@@ -29,9 +29,30 @@ var errReplayingLog = errors.New("the node is replaying its log")
 type replayGate struct {
 	// ready reports that the log is applied and the node is not diverged.
 	ready func() bool
-	next  transport.RequestHandler
+	// leader reports the leader this node knows, empty when it knows none. A restarted member
+	// whose peers are down knows none, and then the refusal says so instead of saying it is
+	// replaying and a retry in a few seconds works. Nil keeps the replay text (the unit tests).
+	leader func() string
+	// voters reports how many voters the committed cluster state lists, 0 when unknown.
+	voters func() int
+	next   transport.RequestHandler
 	// open latches true the first time ready holds, so a served frame costs one atomic load.
 	open atomic.Bool
+}
+
+// noLeaderRefusal is the gate's refusal when the node knows of no leader: without one, its log
+// cannot finish applying, so the replay text's advice to retry in a few seconds would fail the
+// same way forever. voters is the committed state's voter count, 0 when it cannot be read.
+func noLeaderRefusal(voters int) string {
+	quorum := "a majority of the cluster's voters"
+	switch {
+	case voters == 1:
+		quorum = "a majority of the cluster's one voter"
+	case voters > 1:
+		quorum = fmt.Sprintf("a majority of the cluster's %d voters", voters)
+	}
+	return "no leader: this node restarted and knows of no leader, and a leader needs a quorum: " + quorum +
+		", so it cannot finish applying its log and cannot serve. Nothing was changed. Run 'nodes' on a member that is up to see which members are down, and retry when a majority answers."
 }
 
 func (g *replayGate) handle(ctx context.Context, frame *transport.Frame) (*transport.Frame, error) {
@@ -40,9 +61,17 @@ func (g *replayGate) handle(ctx context.Context, frame *transport.Frame) (*trans
 			if replayExempt(frame) {
 				return g.next(ctx, frame)
 			}
-			refusal := &sentencedError{cause: errReplayingLog, message: "replaying its log: this node restarted and is applying the cluster's log before it serves. Nothing was changed; retry in a few seconds."}
+			message := "replaying its log: this node restarted and is applying the cluster's log before it serves. Nothing was changed; retry in a few seconds."
+			if g.leader != nil && g.leader() == "" {
+				voters := 0
+				if g.voters != nil {
+					voters = g.voters()
+				}
+				message = noLeaderRefusal(voters)
+			}
+			refusal := &sentencedError{cause: errReplayingLog, message: message}
 			answer := errorFrame(frame, withOutcome(outcomeNotApplied, refusal))
-			if frame.Opcode == transport.OpAuth {
+			if frame.Opcode == transport.OpAuth || frame.Opcode == transport.OpAuthProof {
 				// No credential was looked at, so the per-IP ledger must not count this as a
 				// failed login: a few AUTHs during one replay would lock the operator out.
 				answer.MarkCredentialUnchecked()
@@ -81,7 +110,7 @@ func (qs *Service) gateDriverHandler(next transport.RequestHandler) transport.Re
 		return next
 	}
 	node := qs.ringNode
-	gate := &replayGate{ready: node.StateLoaded, next: next}
+	gate := &replayGate{ready: node.StateLoaded, leader: node.LeaderID, voters: node.VoterCount, next: next}
 	return gate.handle
 }
 

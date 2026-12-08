@@ -248,20 +248,6 @@ func TestAPopNWhoseSyncFailsAnswersEveryElement(t *testing.T) {
 	}
 }
 
-// TestALostForwardedFieldPopNAdvisesPeekWithItsLimit: the field form of the
-// advice decodes FieldPopRequest's inline address and its limit.
-func TestALostForwardedFieldPopNAdvisesPeekWithItsLimit(t *testing.T) {
-	payload := mustMarshalBSON(t, popFieldRequest("Comments", 5))
-	advice := forwardLostAdvice(transport.OpFieldPop, "app", "Post", payload)
-	if want := `db.Post["p1"].Comments.peek({limit: 5})`; !strings.Contains(advice, want) {
-		t.Fatalf("advice for a lost field pop of five lacks %s: %s", want, advice)
-	}
-	single := forwardLostAdvice(transport.OpFieldPop, "app", "Post", mustMarshalBSON(t, popFieldRequest("Comments", 0)))
-	if want := `db.Post["p1"].Comments.peek()`; !strings.Contains(single, want) {
-		t.Fatalf("advice for a lost single field pop lacks %s: %s", want, single)
-	}
-}
-
 // TestFieldPopTooLargeForOneBatchSpeaksOfPops: a store-field pop whose deletes
 // are over the largest batch the store commits was answered with the batch
 // put's advice, "Send fewer documents per batch ... load the file with the

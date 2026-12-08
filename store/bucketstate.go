@@ -14,7 +14,7 @@ import (
 // ErrApplyOutOfOrder is a live apply at or below its bucket's applied_seq. It
 // means applies left sequence order, and it is an error rather than a skip:
 // a silent skip on the live path would turn every future ordering bug into
-// silent loss (build doc §1, trap 4).
+// silent loss.
 var ErrApplyOutOfOrder = errors.New("apply out of sequence order")
 
 // BucketState is a bucket's one state document, at [s][id][0x05]
@@ -30,7 +30,7 @@ type BucketState struct {
 	Entries      int64  `bson:"entries"`
 	AppliedSeq   uint64 `bson:"applied_seq"`
 	LogicalBytes int64  `bson:"logical_bytes"`
-	// FailedSeqs is spec §4.4 rule 5's record: the sequences at or below
+	// FailedSeqs is spec §4.4's record: the sequences at or below
 	// AppliedSeq whose store apply failed and which replay still owes. It is
 	// sorted, holds no duplicate, and is absent from the document when empty,
 	// so a bucket with no failure pays nothing for it.
@@ -224,7 +224,7 @@ func (st BucketState) CommittedLarge(seq uint64) bool {
 	return false
 }
 
-// Owe records the carried failures (spec §4.4 rule 5) that lie above the
+// Owe records the carried failures (spec §4.4) that lie above the
 // mark being replaced. A carried sequence at or below it is an ambiguous
 // commit that did take effect — its own batch set the mark — and recording it
 // would make replay apply it a second time. Call Owe before Advance.
@@ -317,7 +317,7 @@ func LoadBucketState(snap storage.KVSnapshot, slot uint16, databaseID, id uint64
 
 // Put writes the state document into b, which must be the batch that carries
 // the write's effect: the effect and its applied_seq are never separated by a
-// crash (§4.4 rule 1).
+// crash (§4.4).
 func (st BucketState) Put(b storage.KVBatch, slot uint16, databaseID, id uint64) error {
 	encoded, err := bson.Marshal(st)
 	if err != nil {
@@ -329,9 +329,9 @@ func (st BucketState) Put(b storage.KVBatch, slot uint16, databaseID, id uint64)
 	return nil
 }
 
-// Gate is §4.4 rule 2 plus the build doc's §2.1. Sequence 0 — a node with no
+// Gate is the replay gate (§4.4). Sequence 0 — a node with no
 // WAL — always applies; a sequence above applied_seq applies; at or below it,
-// a replayed entry applies only if it is a recorded failure (rule 5) and is
+// a replayed entry applies only if it is a recorded failure and is
 // otherwise skipped, and a live one is ErrApplyOutOfOrder, recorded or not,
 // naming both sequences. The caller adds the bucket's name.
 func Gate(st BucketState, seq uint64, replay bool) (bool, error) {

@@ -25,7 +25,10 @@ func u63Fresh(t *testing.T) (*Node, string) {
 	if _, err := node.CreateDatabase(ctx, u30iDB); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := node.CreateBucket(ctx, u30iDB, "Box", Field{Name: "Name", Type: "string"},
+	// Name is any, not string: the update and guard tests built on this bucket write numbers into it
+	// to exercise the owner's arithmetic and guards, which the declared-type check (BUG-0280) refuses
+	// in a string field.
+	if _, err := node.CreateBucket(ctx, u30iDB, "Box", Field{Name: "Name", Type: "any"},
 		Field{Name: "Queue", Type: "fifoStore"}, Field{Name: "Stack", Type: "lifoStore"},
 		Field{Name: "Ranked", Type: "heapStore"}, Field{Name: "Table", Type: "hashStore"},
 		Field{Name: "Tree", Type: "btreeStore"}, Field{Name: "Files", Type: "blobStore"}); err != nil {

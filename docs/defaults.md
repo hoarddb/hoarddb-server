@@ -26,7 +26,7 @@ Where the server listens, and how many connections it accepts. The server listen
 | `HOARDDB_TCP_AUTH_MAX_FAILS` | `20` | Failed logins in a row before an address is slowed down and then refused. `0` turns it off. (`tcp.auth_max_fails`) |
 | `HOARDDB_TCP_IDLE_TIMEOUT` | `300` | Seconds of silence before a connection is closed. (`tcp.idle_timeout_seconds`) |
 | `HOARDDB_TCP_FRAME_TIMEOUT` | `30` | Seconds allowed to read one request once it has started. (`tcp.frame_timeout_seconds`) |
-| `HOARDDB_TCP_PIPELINE_FRAMES` | `4` | Requests read ahead on one connection. `1` is strict one-at-a-time. (`tcp.pipeline_frames`) |
+| `HOARDDB_TCP_PIPELINE_FRAMES` | `16` | Requests read ahead on one connection. `1` is strict one-at-a-time. (`tcp.pipeline_frames`) |
 | `HOARDDB_TCP_PIPELINE_BYTES` | `1048576` | Bytes of requests read ahead on one connection (1 MiB). (`tcp.pipeline_bytes`) |
 
 ## Node and root user
@@ -37,7 +37,7 @@ Who the node is, and the user it creates on its first start.
 |----------------------|---------|--------------|
 | `HOARDDB_NODE_ID` | (empty): the host name | The node's name, unique in a cluster. (`server.node_id`) |
 | `HOARDDB_ROOT_USER` | `admin` | The name of the root user created on the first start. |
-| `HOARDDB_ROOT_PASSWORD` | (none) | The root password for the first start. Without it a terminal asks for one, and a start with no terminal refuses. Only its hash is kept. |
+| `HOARDDB_ROOT_PASSWORD` | (none) | The root password for the first start. Without it a terminal asks for one, and a start with no terminal refuses. The password is not kept: only a salted record that cannot log in by itself. |
 | `HOARDDB_ROOT_PASSWORD_FILE` | (none) | A file holding the root password, read instead of the environment variable. |
 | `HOARDDB_REQUIRE_ROOT_PASSWORD` | `false` | When `true`, a first start with no password supplied refuses instead of asking. (`auth.require_root_password`) |
 | `HOARDDB_AUTH_BOOTSTRAP_ROOT` | `true` | Whether the root user variables may create the root user in an empty user store. (`auth.auth_bootstrap_root`) |
@@ -55,19 +55,24 @@ The server creates a self-signed certificate on its first start.
 
 ## Authentication
 
-Password and token settings.
+Password settings. A login is a challenge-response exchange and no login token exists, so the
+five settings that shaped one are removed and **a start that sets any of them is refused**, naming
+the setting and saying to remove it: the configuration-file keys `auth.token_expiry_hours`,
+`auth.token_ttl_seconds`, `auth.token_max_lifetime_hours`, `auth.auth_skew_seconds` and
+`auth.auth_keyring_window_seconds`, and the environment variable of each of the last four (the refusal
+names the variable to unset).
+
+The password work factor is not a setting either. Every password is derived at the one work factor every
+hoardDB client uses (Argon2id, 64 MiB, 3 passes, 4 lanes, a 16-byte salt and a 32-byte key), so the login
+challenge for a name that has no account looks like a real account's. The five keys that used to choose it,
+`auth.argon2_memory`, `auth.argon2_iterations`, `auth.argon2_parallelism`, `auth.argon2_salt_length` and
+`auth.argon2_hash_length`, are removed, and a start that sets any of them is refused in the same way.
 
 | Environment variable | Default | What it sets |
 |----------------------|---------|--------------|
 | `HOARDDB_PASSWORD_MIN_LENGTH` | `12` | The shortest password accepted, in characters. (`auth.password_min_length`) |
-| `HOARDDB_TOKEN_TTL` | `900` | Seconds a login token lasts; using it refreshes it. (`auth.token_ttl_seconds`) |
-| `HOARDDB_TOKEN_MAX_LIFETIME` | `12` | Hours after which a token stops refreshing and the user must log in again. (`auth.token_max_lifetime_hours`) |
-| `HOARDDB_AUTH_SKEW` | `60` | Seconds of clock difference tolerated when checking a token. (`auth.auth_skew_seconds`) |
-| `HOARDDB_AUTH_MAX_DERIVATIONS` | (empty): the number of CPUs | Password hashes computed at once. (`auth.auth_max_derivations`) |
-| `HOARDDB_AUTH_KEYRING_WINDOW` | `1800` | Seconds a previous signing key still validates after a rotation. When unset it is twice the token lifetime, and at least 15 minutes. (`auth.auth_keyring_window_seconds`) |
-| `HOARDDB_AUTH_DEPLOYMENT_ID` | (empty) | A suffix that separates this deployment's token keys from another's. (`auth.auth_deployment_id`) |
-| `HOARDDB_AUTH_CONFIG_MAX_STALENESS` | `300` | No effect on a node this build starts: a cluster member serves logins from the users it last applied, with no time bound. (`auth.auth_config_max_staleness_seconds`) |
-| `HOARDDB_AUTH_MASTER_RETRY` | `5` | Seconds between retries when copying users to a node that is behind. (`auth.auth_master_retry_seconds`) |
+| `HOARDDB_AUTH_MAX_DERIVATIONS` | (empty): the number of CPUs | Password derivations computed at once on this node (an administrative path; a login runs none). (`auth.auth_max_derivations`) |
+| `HOARDDB_AUTH_DEPLOYMENT_ID` | (empty) | A suffix that separates this deployment's password pepper from another's. (`auth.auth_deployment_id`) |
 
 ## Storage
 
@@ -147,7 +152,6 @@ A node is a one-node cluster until you set `HOARDDB_CLUSTER_ENABLED`. [Configura
 | `HOARDDB_CLUSTER_VOTERS` | `3` | Voting members, witnesses included: `3` or `5`. (`cluster.voters`) |
 | `HOARDDB_SEED_NODES` | (none) | The nodes this node knows about, as `node-id@host:port`. A node with none starts a new cluster. (`hash_ring.seed_nodes`) |
 | `HOARDDB_CLUSTER_IDENTITY` | (none) | The identity of the cluster this node may join, `SHA256:<64 hex>`, as a member prints it on its start-up line. With it the node refuses any other cluster from the start; without it, the node is bound to the first cluster that admits it. (`cluster.identity`, flag `--cluster-identity`) |
-| `HOARDDB_SEED_FINGERPRINTS` | (none) | Removed: a start that sets it, or `hash_ring.seed_fingerprints`, is refused. Use `HOARDDB_CLUSTER_IDENTITY` on the new node and `join <node>@<host:port> --key-id <key id>` on a member instead. (`hash_ring.seed_fingerprints`) |
 
 ## Cluster timing and limits
 
@@ -179,10 +183,10 @@ Copying data between nodes is not a promise end to end yet ([Limitations](limita
 | `HOARDDB_REPLICATION_FACTOR` | `1` | Refused above `1` at start, in every mode: without `HOARDDB_CLUSTER_ENABLED=true` it selected the old replicated mode, which is gone, and the ring would ignore it. A database gets its copies from `create database <name> { replication_factor: N }` and has one copy when it names none. (`server.replication_factor`) |
 | `HOARDDB_WRITE_CONCERN` | (empty): `majority` when the factor is above 1, otherwise `one` | How many copies a write waits for: `one`, `majority` or `all`. (`server.write_concern`) |
 | `HOARDDB_AUTO_REBALANCE` | `true` | Start moving data as soon as the membership changes. (`server.auto_rebalance`) |
-| `HOARDDB_WAL_RETENTION_INTERVAL` | `60` | Seconds between passes that prune the write-ahead log. `0` turns it off. (`server.wal_retention_seconds`) |
-| `HOARDDB_REPLICATION_RETAINED_LOG_SECONDS` | `1800` | Seconds of write-ahead log kept for a node that falls behind. (`replication.retained_log_seconds`) |
-| `HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS` | `60` | Seconds between retention checks, from 1 to 3600. (`replication.retention_check_seconds`) |
-| `HOARDDB_REPLICATION_LOG_MAX_BYTES` | `4294967296` (4 GiB) | The most write-ahead log kept. (`replication.log_max_bytes`) |
+| `HOARDDB_WAL_RETENTION_INTERVAL` | `60` | Nothing on a ring node: the earlier stack's log-retention pass, which a ring node never runs. No pass removes the ring node's log segments, so the log grows with writes ([Replication](replication.md#the-log-only-grows)). (`server.wal_retention_seconds`) |
+| `HOARDDB_REPLICATION_RETAINED_LOG_SECONDS` | `1800` | Accepted and bounds nothing: the write-ahead log is not trimmed by age. (`replication.retained_log_seconds`) |
+| `HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS` | `60` | Seconds between the ring node's background reclaim ticks, from 1 to 3600: dedupe entries past `replication.dedupe_window`, retired fields, dropped buckets and expired records. A tick removes no log segment. (`replication.retention_check_seconds`) |
+| `HOARDDB_REPLICATION_LOG_MAX_BYTES` | `4294967296` (4 GiB) | Accepted and bounds nothing: the write-ahead log is not capped, and it grows until the disk does. (`replication.log_max_bytes`) |
 | `HOARDDB_REPLICATION_REPL_WINDOW` | `64` | Records in flight to a copy at once, from 1 to 4096. (`replication.repl_window`) |
 | `HOARDDB_REPLICATION_DEDUPE_WINDOW` | `8192` | Applied records remembered, so a repeated request is not applied twice. (`replication.dedupe_window`) |
 | `HOARDDB_REPLICATION_DEDUPE_BYTES` | `536870912` (512 MiB) | The size limit of those remembered records. (`replication.dedupe_bytes`) |
@@ -190,7 +194,7 @@ Copying data between nodes is not a promise end to end yet ([Limitations](limita
 | `HOARDDB_REPLICATION_HANDOFF_RETRY_MS` | `200` | Milliseconds between retries of a hand-off request. (`replication.handoff_retry_ms`) |
 | `HOARDDB_REPLICATION_WC_TIMEOUT_MS` | `5000` | Milliseconds a write waits for its copies. (`replication.wc_timeout_ms`) |
 | `HOARDDB_REPLICATION_SEED_SLOTS_IN_FLIGHT` | `2` | Slots copied to a new node at once. (`replication.seed_slots_in_flight`) |
-| `HOARDDB_REPLICATION_SEED_BYTES_PER_SECOND` | `67108864` (64 MiB) | The most bytes per second a node takes in while it is seeded, shared by the pulls running at once; `0` is unlimited. A share too small to pay for one chunk within half of `seed_idle_seconds` (below about 17 KiB/s per pull at the defaults) is not held. (`replication.seed_bytes_per_second`) |
+| `HOARDDB_REPLICATION_SEED_BYTES_PER_SECOND` | `67108864` (64 MiB) | The most bytes per second a node takes in while it is seeded, shared by the pulls running at once; `0` is unlimited. When a source has all its seed places taken, it gives the place of a node that has not called for 15 seconds to the next node that asks, and a pull paced below about 70 KiB/s (one 1 MiB chunk per 15 seconds; for example 120 KiB/s shared by two pulls) is that silent between two chunks: it then copies the pair again from the start, so keep each pull's share above that on a cluster where several nodes copy from one source. A share too small to pay for one chunk within half of `seed_idle_seconds` (below about 17 KiB/s per pull at the defaults) is not held. (`replication.seed_bytes_per_second`) |
 | `HOARDDB_REPLICATION_SEED_WINDOW_BYTES` | `8388608` (8 MiB) | Seeding data in flight before an acknowledgement. (`replication.seed_window_bytes`) |
 | `HOARDDB_REPLICATION_SEED_CHUNK_BYTES` | `1048576` (1 MiB) | Bytes in one seeding chunk. (`replication.seed_chunk_bytes`) |
 | `HOARDDB_REPLICATION_SEED_CHUNK_ENTRIES` | `1024` | Entries in one seeding chunk. (`replication.seed_chunk_entries`) |
@@ -207,10 +211,4 @@ These are set only in the YAML file.
 
 | YAML key | Default | What it sets |
 |----------|---------|--------------|
-| `auth.argon2_memory` | `65536` (KiB, so 64 MiB) | Memory the password hash uses. |
-| `auth.argon2_iterations` | `3` | Passes of the password hash. |
-| `auth.argon2_parallelism` | `4` | Threads of the password hash. |
-| `auth.argon2_salt_length` | `16` (bytes) | Length of the random salt. |
-| `auth.argon2_hash_length` | `32` (bytes) | Length of the stored hash. |
-| `auth.token_expiry_hours` | `0` (not set) | Deprecated: use `HOARDDB_TOKEN_MAX_LIFETIME`. |
 | `encryption.key_command` | (none) | The command that prints the key, for the `command` keystore. A list of arguments, not a shell string. |

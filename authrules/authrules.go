@@ -59,6 +59,10 @@ const (
 	Argon2HashLen       = 32
 	MinSaltLen          = 16
 	MaxSaltLen          = 64
+	// CredentialKeyLen is the length of StoredKey and ServerKey (SHA-256's output), and
+	// MaskNonceLen the length of the nonce the masking node draws for each credential.
+	CredentialKeyLen = 32
+	MaskNonceLen     = 16
 )
 
 // roleNames is every valid role, in the order an error lists them.
@@ -183,8 +187,8 @@ func CompareGrants(a, b Grant) int {
 
 // CredentialWindowViolation says what in a credential lies outside the window, or "" when all of
 // it lies inside. memoryKiB, iterations and threads are the Argon2id work factor; saltLen and
-// hashLen are byte lengths.
-func CredentialWindowViolation(memoryKiB, iterations, threads int64, saltLen, hashLen int) string {
+// keyLen are byte lengths; keyLen is the length of StoredKey, which ServerKey must match.
+func CredentialWindowViolation(memoryKiB, iterations, threads int64, saltLen, keyLen int) string {
 	switch {
 	case memoryKiB < MinArgon2MemoryKiB || memoryKiB > MaxArgon2MemoryKiB:
 		return fmt.Sprintf("its memory cost is %d KiB and a cluster accepts %d to %d KiB", memoryKiB, MinArgon2MemoryKiB, MaxArgon2MemoryKiB)
@@ -194,8 +198,8 @@ func CredentialWindowViolation(memoryKiB, iterations, threads int64, saltLen, ha
 		return fmt.Sprintf("its parallelism is %d and a cluster accepts %d to %d", threads, MinArgon2Threads, MaxArgon2Threads)
 	case saltLen < MinSaltLen || saltLen > MaxSaltLen:
 		return fmt.Sprintf("its salt is %d bytes and a cluster accepts %d to %d", saltLen, MinSaltLen, MaxSaltLen)
-	case hashLen != Argon2HashLen:
-		return fmt.Sprintf("its hash is %d bytes and a cluster accepts exactly %d", hashLen, Argon2HashLen)
+	case keyLen != CredentialKeyLen:
+		return fmt.Sprintf("its stored_key is %d bytes and a cluster accepts exactly %d", keyLen, CredentialKeyLen)
 	}
 	return ""
 }

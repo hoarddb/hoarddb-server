@@ -56,8 +56,8 @@ any other cluster.
 
 **Without `--cluster-identity`, whoever reaches the new node's internode port first binds it.** Any process that can connect to that port and presents a self-consistent ledger of its own (one it minted itself) is accepted as the node's cluster, and the node then refuses your real cluster. On any network you do not fully control, start a joining node with `--cluster-identity`.
 
-A node is no longer started with its peers' keys: `hash_ring.seed_fingerprints` and
-`HOARDDB_SEED_FINGERPRINTS` are removed, and a start that sets either is refused.
+A node is no longer started with its peers' keys: the `hash_ring.seed_fingerprints`
+setting is removed, and a start that sets it is refused.
 
 ## 2. Read the new node's key id
 
@@ -123,9 +123,17 @@ read from what the members have reported; the count moves as pairs finish. When 
 the leader activates `node-d` and `nodes` lists it `active`; the old holders then drop their copies of
 the pairs that moved, which `status seeding` shows as `retired` and then gone. If a member that is copying pairs stops, the
 members it copied from keep its place for `replication.seed_resume_hold_seconds` (300 by default) so
-it can resume, and while its places fill them (`replication.incoming_seeds_max`, 4 by default) a
-source answers the new node `SEED_BUSY` and the new node asks again every second: the join waits, it
-does not fail, and `status seeding` on `node-d` shows the reason and the longest wait (the time left of the oldest place's hold, up to 300 s by default; a place frees sooner when its holder finishes or comes back). `nodes` shows whether a member is down. **One join at a time while data moves:** a second `join` while another node is still copying its pairs
+it can resume. A source has `replication.incoming_seeds_max` places (4 by default); when all are taken
+it answers the new node `SEED_BUSY`, the new node asks again every second, and the source gives it the
+place whose holder has been silent the longest once that holder has not called for 15 seconds. So a
+member that stopped while a pair was being sent to it holds a join up for about 15 seconds at a source,
+not for the hold: the join waits, it does not fail, and `status seeding` on `node-d` shows the reason
+and the longest wait. A holder that has been sent the last chunk of a pair keeps its place for the
+hold, because it makes no call while it applies the writes it buffered; if it stopped there, the wait
+is the hold that is left. A member that comes back after its place was given away copies that pair
+again from the start. So does a node that is alive but asks less often than every 15 seconds, when a
+source is full: keep `replication.seed_bytes_per_second` high enough that each pull gets about
+70 KiB/s or more ([defaults](defaults.md)). `nodes` shows whether a member is down. **One join at a time while data moves:** a second `join` while another node is still copying its pairs
 is refused (`cannot join node-e@...: node-d is still seeding, with 120 of its 4096 pairs ready, and one join runs at a
 time while data moves`), and nothing is changed. Follow the first with `status seeding` on it, and run the second
 `join` when it is active. Running the same `join` again for the node already joining is safe. `nodes` lists the members that serve.
@@ -236,7 +244,7 @@ to repair it; stop the node first.
 ## The cluster's password key
 
 A cluster's users are checked against a password key that every data node keeps in
-`auth.cluster.pepper`, in its data directory, beside `auth.token.key`. Until the cluster has users,
+`auth.cluster.pepper`, in its data directory. Until the cluster has users,
 no node holds the key and `status` on every data node says `none yet`.
 
 - The key is created by the data node that creates the cluster's first administrator: the first
@@ -308,7 +316,7 @@ not removed from the membership. Plan the cluster's size before you create data.
 | `cannot join <node>@<addr>: database "<db>" keeps one copy of each document (replication factor 1) ...` | A database with one copy cannot hand its only copy of a slot to a joining node, so every slot that moved would stop answering. Nothing was changed | Raise the database's copies first: `alter database <db> { replication_factor: 2 }` needs 3 voters (witnesses count) and a second data node, and the copies are made in the background. Then run the `join` again. With no second data node, form the cluster with at least 3 nodes and create its databases with `{ replication_factor: 2 }` |
 | `join <node>@<addr> needs --key-id: the key id <node> printed on its start-up line ...` | The statement has no `--key-id`. Nothing was changed | Run `join <node>@<addr> --key-id <key id>` with the `key_id` the new node printed (step 2) |
 | `cannot join <node>@<addr>: the node that answered there holds key <answered>, and the join names --key-id <keyid>` | The key id you typed is not the key the node at that address answered with. Nothing was changed | If `<answered>` is the `key_id` the node printed, run `join <node>@<addr> --key-id <answered>`; if it is not, another node answers at that address |
-| `hash_ring.seed_fingerprints (HOARDDB_SEED_FINGERPRINTS) is set, and a node is no longer started with its peers' keys` (at start) | The old setting is still in the configuration file or the environment | Remove `seed_fingerprints` from the configuration file, unset `HOARDDB_SEED_FINGERPRINTS`, restart the node, then join it as steps 1 to 3 say |
+| `Key "hash_ring.seed_fingerprints" ... is no longer a setting` (at start) | The old setting is still in the configuration file or the environment | Remove `seed_fingerprints` from the configuration file or the environment, restart the node, then join it as steps 1 to 3 say |
 | `refused <member>: it asked node <node> to join cluster SHA256:..., and <node> is bound to cluster SHA256:... by ...` (the node refusing another cluster's join) | The node is bound to the cluster it first joined, or to the identity it was started with, and a member of another cluster tried to join it | Stop the node, move its data directory aside (keep it) and start it again on an empty one |
 | `node <node> was started with --cluster-identity SHA256:..., and ... binds it to cluster SHA256:...` (at start) | `--cluster-identity` (or `HOARDDB_CLUSTER_IDENTITY`, `cluster.identity`) differs from the identity the node is bound to or from its own log | Start it with the identity the message names as its own, or on an empty data directory to join the cluster you meant |
 | `... presented SHA256:..., but member "node-b" is pinned to SHA256:...: another member's key at this address is refused` | A member's key changed, or the address now belongs to another node | [If a member's key changes](#if-a-members-key-changes) |

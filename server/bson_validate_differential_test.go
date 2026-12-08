@@ -168,8 +168,8 @@ type limitSite struct {
 }
 
 // limitSites lists every limit the server's sites check at (build doc step 7b
-// table): the request limits, every row of recordDepthLimit, the restore
-// element rows, the peer answer limit, and the bare bound, so a row changed in
+// table): the request limits, every row of recordDepthLimit a node with no
+// cluster reaches, the restore element rows, and the bare bound, so a row changed in
 // nesting_depth.go changes this table with it. Every row calls the site's own
 // function; a literal row would cover a limit no site checks.
 func limitSites() []limitSite {
@@ -179,11 +179,10 @@ func limitSites() []limitSite {
 		{"requestDepthLimit(OpBlobWrite)", requestDepthLimit(transport.OpBlobWrite)},
 		{"requestDepthLimit(OpBatchPut)", requestDepthLimit(transport.OpBatchPut)},
 		{"requestDepthLimit(OpDeclareStoreFields)", requestDepthLimit(transport.OpDeclareStoreFields)},
-		{"peerAnswerDepthLimit", peerAnswerDepthLimit},
 		{"storeElementRecordDepthLimit(FieldHash)", storeElementRecordDepthLimit(store.FieldHash)},
 		{"storeElementRecordDepthLimit(FieldBlob)", storeElementRecordDepthLimit(store.FieldBlob)},
 	}
-	kinds := map[string]depthRecordKind{"stored": recordStored, "dumped": recordDumped, "claimed": recordClaimed, "dead": recordDead}
+	kinds := map[string]depthRecordKind{"stored": recordStored, "dumped": recordDumped, "dead": recordDead}
 	types := []BucketType{BucketTypeHash, BucketTypeBTree, BucketTypeFIFO, BucketTypeLIFO, BucketTypeHeap, BucketTypeBlob}
 	for kindName, kind := range kinds {
 		for _, storeType := range types {
@@ -457,18 +456,20 @@ func TestValidateMatchesVendorDecodeAtEverySite(t *testing.T) {
 
 // TestDepthSiteTableCoversEveryLimit pins the function-derived rows to exactly
 // the limits the differential runs at: a site that drifts to another limit, or
-// a new fifth limit, turns this red.
+// a new fourth limit, turns this red. The build doc's step 2a table has a
+// fourth row, 103, for an answer from another member of the earlier cluster
+// mode; no node with no cluster checks at it, and it goes with that mode.
 func TestDepthSiteTableCoversEveryLimit(t *testing.T) {
 	groups := limitSiteGroups(limitSites())
-	want := []int{100, 101, 102, 103}
+	want := []int{100, 101, 102}
 	for _, limit := range want {
 		if len(groups[limit]) == 0 {
-			t.Errorf("no site is checked at limit %d; the build doc's step 2a table says 100, 101, 102 and 103", limit)
+			t.Errorf("no site is checked at limit %d; the build doc's step 2a table says 100, 101 and 102", limit)
 		}
 	}
 	for limit, sites := range groups {
 		if !slices.Contains(want, limit) {
-			t.Errorf("sites %v are checked at limit %d, outside the differential's 100 to 103; a site that drifted to another limit, or a new limit, changes the corpus and the build doc's step 2a table with it", sites, limit)
+			t.Errorf("sites %v are checked at limit %d, outside the differential's 100 to 102; a site that drifted to another limit, or a new limit, changes the corpus and the build doc's step 2a table with it", sites, limit)
 		}
 	}
 }

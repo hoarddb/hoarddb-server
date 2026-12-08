@@ -13,8 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hoarddb/hoarddb-bson/bson"
-
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -30,22 +28,6 @@ const (
 
 // errClosed is why a Client that Close was called on refuses calls.
 var errClosed = errors.New("ringclient: the client is closed")
-
-// loginRequest is the AUTH body. It is the client-side twin of the server's LoginRequest,
-// declared here so this package does not import the server.
-type loginRequest struct {
-	Username        string   `bson:"username"`
-	Password        string   `bson:"password"`
-	ProtocolVersion uint32   `bson:"protocol_version"`
-	Capabilities    []string `bson:"capabilities"`
-	Client          string   `bson:"client"`
-}
-
-// loginReply is the part of the AUTH_OK body this package reads.
-type loginReply struct {
-	// PasswordMinLength is the server's HOARDDB_PASSWORD_MIN_LENGTH; zero when it reports none.
-	PasswordMinLength int32 `bson:"password_min_length"`
-}
 
 // authFailure is the body of an AUTH_FAIL frame.
 type authFailure struct {
@@ -74,7 +56,8 @@ type Client struct {
 	headerLock sync.Mutex
 	headers    map[string]BucketInfo
 
-	// passwordMinLength is what the server reported at login; it is set before Dial returns.
+	// passwordMinLength is what the server reported at login, read after its server-final
+	// checked; it is set before Dial returns.
 	passwordMinLength int
 }
 
@@ -98,6 +81,13 @@ func trustPolicy(opts Options) (transport.TrustPolicy, error) {
 // Dial connects to opts.Addr over TLS, logs in and returns the ready client. The context
 // bounds the connect and the login only; it does not outlive the call.
 func Dial(ctx context.Context, opts Options) (*Client, error) {
+	if opts.Login == nil {
+		return nil, errors.New("ringclient: Options has no Login. Make one with ringclient.NewLogin(user, password) and share it between every Dial")
+	}
+	// An ended login fails at once: no connection, no round trip.
+	if err := opts.Login.endedError(); err != nil {
+		return nil, err
+	}
 	trust, err := trustPolicy(opts)
 	if err != nil {
 		return nil, err
@@ -132,47 +122,31 @@ func Dial(ctx context.Context, opts Options) (*Client, error) {
 	return client, nil
 }
 
-// login runs AUTH before the reader goroutine starts, so it reads the reply itself.
+// login runs the login exchange before the reader goroutine starts, so it reads the replies
+// itself.
 func (c *Client) login(ctx context.Context, reader *bufio.Reader) error {
-	body, err := bson.Marshal(loginRequest{Username: c.opts.User, Password: c.opts.Password, Client: clientName})
-	if err != nil {
-		return fmt.Errorf("ringclient: encoding the login: %w", err)
-	}
 	if deadline, ok := ctx.Deadline(); ok {
 		if err := c.conn.SetDeadline(deadline); err != nil {
 			return fmt.Errorf("ringclient: setting the login deadline: %w", err)
 		}
 		defer func() { _ = c.conn.SetDeadline(time.Time{}) }()
 	}
-	if _, err := c.conn.Write(transport.NewFrame(transport.OpAuth, body).Encode()); err != nil {
-		return fmt.Errorf("ringclient: sending the login to %s: %w", c.opts.Addr, err)
+	roundTrip := func(op transport.Opcode, payload []byte) (*transport.Frame, error) {
+		if _, err := c.conn.Write(transport.NewFrame(op, payload).Encode()); err != nil {
+			return nil, fmt.Errorf("sending %s: %w", op, err)
+		}
+		reply, err := transport.DecodeFrame(reader)
+		if err != nil {
+			return nil, fmt.Errorf("reading the answer to %s: %w", op, err)
+		}
+		return reply, nil
 	}
-	reply, err := transport.DecodeFrame(reader)
+	result, err := c.opts.Login.Exchange(ctx, c.opts.Addr, roundTrip)
 	if err != nil {
-		return fmt.Errorf("ringclient: reading the login reply from %s: %w", c.opts.Addr, err)
+		return err
 	}
-	switch reply.Opcode {
-	case transport.OpAuthOK:
-		if len(reply.Payload) == 0 {
-			return nil
-		}
-		var accepted loginReply
-		if err := bson.Unmarshal(reply.Payload, &accepted); err != nil {
-			return fmt.Errorf("ringclient: decoding the login reply from %s: %w. Check that the server is a hoarddb server of this version", c.opts.Addr, err)
-		}
-		c.passwordMinLength = int(accepted.PasswordMinLength)
-		return nil
-	case transport.OpAuthFail:
-		var failure authFailure
-		detail := "wrong user or password"
-		if len(reply.Payload) > 0 && bson.Unmarshal(reply.Payload, &failure) == nil && failure.Message != "" {
-			detail = failure.Message
-		}
-		return fmt.Errorf("ringclient: %s rejected the login of user %q: %s. Check the user name and the password in Options", c.opts.Addr, c.opts.User, detail)
-	case transport.OpError:
-		return fmt.Errorf("ringclient: %s refused the login of user %q: %w", c.opts.Addr, c.opts.User, refusalError(reply.Payload))
-	}
-	return fmt.Errorf("ringclient: %s answered the login with opcode %s", c.opts.Addr, reply.Opcode)
+	c.passwordMinLength = result.PasswordMinLength
+	return nil
 }
 
 // PasswordMinLength is the shortest new password, in characters, the server accepts

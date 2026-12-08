@@ -35,7 +35,7 @@ BUCKET app.User
 ---
 Id:                  <BUCKET-ID.....>
 State:               active
-Declaration version: 4
+Declaration version: 5
 Fields:              (in declaration order)
   Name         string
   Purchases    fifoStore

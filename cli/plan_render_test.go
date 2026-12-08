@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"math/rand"
 	"os"
@@ -49,7 +50,8 @@ func TestPlanBlogExampleMatchesGolden(t *testing.T) {
 // TestPlanNextStepPrintsACommandRingIngestAccepts: a developer pastes the command the
 // plan closes with, so it must pass the argument parser ring ingest itself uses.
 func TestPlanNextStepPrintsACommandRingIngestAccepts(t *testing.T) {
-	text := renderMarkdown(planFor(t, blogWithTrace(t, true), nil))
+	plan := planFor(t, blogWithTrace(t, true), nil)
+	text := renderMarkdown(plan)
 	_, next, found := strings.Cut(text, "## Next\n")
 	if !found {
 		t.Fatalf("the plan has no Next list:\n%s", text)
@@ -69,8 +71,189 @@ func TestPlanNextStepPrintsACommandRingIngestAccepts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%q is not a command ring ingest accepts: %v", command, err)
 	}
-	if !strings.HasPrefix(parsed.into, "app.") {
-		t.Fatalf("%q parsed --into as %q, want a bucket of app", command, parsed.into)
+	if want := plan.Database + "."; !strings.HasPrefix(parsed.into, want) {
+		t.Fatalf("%q parsed --into as %q, want a bucket of %s", command, parsed.into, plan.Database)
+	}
+}
+
+// TestPlanNamesTheDatabaseItPlanned: the closing commands must name the database
+// the model planned, not a hardcoded app, or a --from reader creates a second
+// database and a model file's reader loads into the wrong one.
+func TestPlanNamesTheDatabaseItPlanned(t *testing.T) {
+	plan := planFor(t, loadBlogModel(t), nil)
+	if plan.Database != "blog" {
+		t.Fatalf("plan database %q, want blog from the model's app", plan.Database)
+	}
+	text := renderMarkdown(plan)
+	for _, want := range []string{"`create database blog`", "`use blog`", "--into blog.User`"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the plan does not print %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "create database app") || strings.Contains(text, "--into app.") {
+		t.Fatalf("the plan still names app:\n%s", text)
+	}
+	if encoded := mustJSON(t, plan); !strings.Contains(encoded, `"database": "blog"`) {
+		t.Fatalf("the JSON does not name the database it planned:\n%s", encoded)
+	}
+
+	nameless := loadBlogModel(t)
+	nameless.App = ""
+	if got := planFor(t, nameless, nil).Database; got != "app" {
+		t.Fatalf("a model with no app plans into %q, want app", got)
+	}
+}
+
+// TestPlanRenamesADigitLeadingKindOnce: a kind name that starts with a digit gets
+// one bucket name in the heading, the create statement and the ingest line, and
+// the rename is marked the way a renamed field is, or the load command targets a
+// bucket nothing creates.
+func TestPlanRenamesADigitLeadingKindOnce(t *testing.T) {
+	model := &PlanModel{Version: PlanModelVersion, Source: "hand", Kinds: []ModelKind{{
+		Name:   "2024events",
+		Files:  []string{"2024events.bson"},
+		Fields: []ModelField{{Name: "_id", Type: "string"}, {Name: "name", Type: "string"}},
+	}}}
+	plan := planFor(t, model, nil)
+	if len(plan.Kinds) != 1 || len(plan.HQL) != 1 {
+		t.Fatalf("kinds %d, statements %d; want one of each", len(plan.Kinds), len(plan.HQL))
+	}
+	bucket := plan.Kinds[0].Name
+	if !strings.HasPrefix(bucket, "F") {
+		t.Fatalf("bucket %q is not the safe name of 2024events", bucket)
+	}
+	statement := plan.HQL[0]
+	if want := "create bucket " + bucket + " { name string }"; statement.Text != want {
+		t.Errorf("statement %q, want %q", statement.Text, want)
+	}
+	text := renderMarkdown(plan)
+	if !strings.Contains(text, "### "+bucket+" (from 2024events") {
+		t.Errorf("the heading does not name %s:\n%s", bucket, text)
+	}
+	if !strings.Contains(text, "--into app."+bucket+"`") {
+		t.Errorf("the load line does not target %s:\n%s", bucket, text)
+	}
+	marked := slices.ContainsFunc(statement.Marks, func(mark string) bool {
+		return strings.Contains(mark, `bucket name "2024events" is declared as `+bucket)
+	})
+	if !marked {
+		t.Fatalf("the rename is not marked: %v", statement.Marks)
+	}
+}
+
+// TestPlanJSONCarriesTheLoadCommands: the user page sells --json to an agent, so the
+// plan's ingest commands must be in it; without them the agent cannot do step 3.
+func TestPlanJSONCarriesTheLoadCommands(t *testing.T) {
+	plan := planFor(t, blogWithTrace(t, true), nil)
+	var doc struct {
+		Database string   `json:"database"`
+		Load     []string `json:"load"`
+	}
+	if err := json.Unmarshal([]byte(mustJSON(t, plan)), &doc); err != nil {
+		t.Fatalf("the plan's JSON does not decode: %v", err)
+	}
+	if doc.Database != plan.Database {
+		t.Errorf("JSON database %q, want %q", doc.Database, plan.Database)
+	}
+	if len(doc.Load) == 0 || !slices.Equal(doc.Load, plan.Load) {
+		t.Fatalf("JSON load %q, want the plan's %q", doc.Load, plan.Load)
+	}
+	for _, line := range doc.Load {
+		if strings.HasPrefix(line, "`hoarddb ingest ") && !strings.Contains(line, "--into "+plan.Database+".") {
+			t.Errorf("load line %q does not target %s", line, plan.Database)
+		}
+	}
+}
+
+// planBacktickedSpans returns the text between pairs of backticks on each line of a
+// rendered plan: that is where the plan quotes an HQL read or a command to run.
+func planBacktickedSpans(text string) []string {
+	var spans []string
+	for _, line := range strings.Split(text, "\n") {
+		for rest := line; ; {
+			open := strings.IndexByte(rest, '`')
+			if open < 0 {
+				break
+			}
+			closeAt := strings.IndexByte(rest[open+1:], '`')
+			if closeAt < 0 {
+				break
+			}
+			spans = append(spans, rest[open+1:open+1+closeAt])
+			rest = rest[open+1+closeAt+1:]
+		}
+	}
+	return spans
+}
+
+// planReductionRead turns a reduction's printed read into a statement: the
+// placeholders become names a shell could hold, and the cost note the row prints
+// after two spaces is not part of the read.
+func planReductionRead(printed string) string {
+	start := strings.Index(printed, "db.")
+	if start < 0 {
+		return ""
+	}
+	read := printed[start:]
+	if note := strings.Index(read, "  ("); note >= 0 {
+		read = read[:note]
+	}
+	return strings.NewReplacer("<id>", "ada", "<key>", "grace", "<Bucket>", "User", "<Field>", "Purchases").Replace(read)
+}
+
+// TestPlanPrintedCommandsParse is F5 of the ring check: not only the create
+// statements but every command the plan prints runs in the ring grammar. The Next
+// list, the load lines and the reduction reads are collected from the rendered
+// plan and parsed, and an ingest line is parsed by the argument parser ring ingest
+// itself uses.
+func TestPlanPrintedCommandsParse(t *testing.T) {
+	digit := &PlanModel{Version: PlanModelVersion, Source: "hand", Kinds: []ModelKind{{
+		Name:   "2024events",
+		Files:  []string{"2024events.bson"},
+		Fields: []ModelField{{Name: "_id", Type: "string"}, {Name: "name", Type: "string"}},
+	}}}
+	joined := blogWithTrace(t, true)
+	joined.Trace = append(joined.Trace, TraceLine{Ordinal: 9, Op: "join", Coll: "comments", Join: &TraceJoin{To: "posts", On: "post_id", Kind: "pk"}})
+	plans := map[string]string{
+		"blog":       renderMarkdown(planFor(t, blogWithTrace(t, true), nil)),
+		"digit kind": renderMarkdown(planFor(t, digit, nil)),
+		"join":       renderMarkdown(planFor(t, joined, nil)),
+	}
+	for _, fixture := range sqlLogFixtures {
+		plans["sql "+fixture.name] = fixture.plan(t)
+	}
+	for name, text := range plans {
+		var shell, ingest, reads int
+		for _, span := range planBacktickedSpans(text) {
+			switch {
+			case strings.HasPrefix(span, "hoarddb ingest "):
+				ingest++
+				arguments, _ := strings.CutPrefix(span, "hoarddb ingest ")
+				if _, err := parseRingIngestArgs(splitCommand(arguments), ringIngestEnv{stdout: io.Discard, stderr: io.Discard}); err != nil {
+					t.Errorf("%s: %q is not a command ring ingest accepts: %v", name, span, err)
+				}
+			case strings.HasPrefix(span, "create database "), strings.HasPrefix(span, "use "):
+				shell++
+				if _, err := Parse(span, ""); err != nil {
+					t.Errorf("%s: %q did not parse: %v", name, span, err)
+				}
+			case strings.Contains(span, "db."):
+				read := planReductionRead(span)
+				if read == "" {
+					continue
+				}
+				reads++
+				if _, err := Parse(read, "app"); err != nil {
+					t.Errorf("%s: reduction read %q did not parse: %v", name, read, err)
+				}
+			}
+		}
+		if shell < 2 || ingest == 0 {
+			t.Errorf("%s: found %d database commands and %d ingest commands; the plan prints both", name, shell, ingest)
+		}
+		if name == "blog" && reads == 0 {
+			t.Errorf("blog: no reduction read was found, so nothing checked them")
+		}
 	}
 }
 
@@ -81,7 +264,15 @@ func TestPlanStatementsParse(t *testing.T) {
 	for _, word := range ringTypeWords() {
 		allowed[word] = true
 	}
-	for name, model := range map[string]*PlanModel{"blog": blogWithTrace(t, true), "blog-no-trace": loadBlogModel(t)} {
+	models := map[string]*PlanModel{"blog": blogWithTrace(t, true), "blog-no-trace": loadBlogModel(t)}
+	for _, schema := range []string{"blog.mysql.sql", "crm.postgres.sql", "queue.mysql.sql", "reporting.postgres.sql"} {
+		model, _, err := planModelFromSQL(sqlFixtureDir+schema, planOptions{maxBuckets: defaultMaxBuckets})
+		if err != nil {
+			t.Fatalf("%s: %v", schema, err)
+		}
+		models["sql "+schema] = model
+	}
+	for name, model := range models {
 		for _, statement := range planFor(t, model, nil).HQL {
 			parsed, err := Parse(statement.Text, "app")
 			if err != nil {

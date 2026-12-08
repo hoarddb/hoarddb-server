@@ -16,10 +16,10 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
+	"github.com/hoarddb/hoarddb-go/ring"
 	"github.com/hoarddb/hoarddb-server/config"
-	"github.com/hoarddb/hoarddb-server/ringclient"
 	"github.com/hoarddb/hoarddb-server/server"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
@@ -38,6 +38,10 @@ const dumpClusterPassword = "live-test-password"
 // one machine does.
 type dumpClusterOptions struct {
 	advertise bool
+	// logger, when set, is each member's service logger by node id, which C2's live tests use
+	// to read the client name every connection of a dump logs in with. When nil the service logs
+	// to io.Discard, or to stderr with DUMP_CLUSTER_LOG set.
+	logger func(id string) *slog.Logger
 }
 
 // startDumpCluster starts three data members, node-a, node-b and node-c, joins b and c through
@@ -73,15 +77,16 @@ func startDumpCluster(t *testing.T, options dumpClusterOptions) []*ringJoinNode 
 		cfg.Cluster.Enabled = true
 		if node.id != "node-a" {
 			cfg.HashRing.SeedNodes = []string{"node-a@" + nodes[0].listen}
-			if _, _, err := (server.CredentialKeys{}).InitClusterToken(cfg.Storage.DataDir); err != nil {
-				t.Fatal(err)
-			}
 		}
 		logTo := io.Discard
 		if os.Getenv("DUMP_CLUSTER_LOG") != "" {
 			logTo = os.Stderr
 		}
-		service, err := server.NewService(cfg, slog.New(slog.NewTextHandler(logTo, &slog.HandlerOptions{Level: dumpClusterLogLevel()})).With("node", node.id))
+		logger := slog.New(slog.NewTextHandler(logTo, &slog.HandlerOptions{Level: dumpClusterLogLevel()})).With("node", node.id)
+		if options.logger != nil {
+			logger = options.logger(node.id).With("node", node.id)
+		}
+		service, err := server.NewService(cfg, logger)
 		if err != nil {
 			t.Fatalf("%s: %v", node.id, err)
 		}
@@ -98,9 +103,9 @@ func startDumpCluster(t *testing.T, options dumpClusterOptions) []*ringJoinNode 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	rootA := ringUsersDial(t, nodes[0].driver, "root", dumpClusterPassword, 30*time.Second)
+	rootA := ringDriverDial(t, nodes[0].driver, "root", dumpClusterPassword, 30*time.Second)
 	for _, node := range nodes[1:] {
-		if _, err := rootA.Join(ctx, node.id, node.listen, node.fingerprint, false); err != nil {
+		if _, err := rootA.JoinWithKey(ctx, node.id, node.listen, node.fingerprint, false); err != nil {
 			t.Fatalf("join %s: %v", node.id, err)
 		}
 	}
@@ -112,9 +117,9 @@ func startDumpCluster(t *testing.T, options dumpClusterOptions) []*ringJoinNode 
 // at one epoch, so a database created next is placed on all of them.
 func waitDumpClusterActive(t *testing.T, nodes []*ringJoinNode, want int) {
 	t.Helper()
-	clients := make([]*ringclient.Client, len(nodes))
+	clients := make([]*ring.Client, len(nodes))
 	for index, node := range nodes {
-		clients[index] = ringUsersDial(t, node.driver, "root", dumpClusterPassword, 60*time.Second)
+		clients[index] = ringDriverDial(t, node.driver, "root", dumpClusterPassword, 60*time.Second)
 	}
 	deadline := time.Now().Add(90 * time.Second)
 	for {
@@ -163,13 +168,13 @@ func seedDumpCluster(t *testing.T, nodes []*ringJoinNode) dumpClusterExpect {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	clients := make([]*ringclient.Client, len(nodes))
+	clients := make([]*ring.Client, len(nodes))
 	for index, node := range nodes {
-		clients[index] = ringUsersDial(t, node.driver, "root", dumpClusterPassword, 30*time.Second)
+		clients[index] = ringDriverDial(t, node.driver, "root", dumpClusterPassword, 30*time.Second)
 	}
 	expect := dumpClusterExpect{databases: map[string]bool{}, buckets: map[string]bool{}, entities: map[string]bool{}, elements: map[string]int{}}
 	type queued struct {
-		handle *ringclient.Bucket
+		handle *ring.Bucket
 		id     string
 	}
 	var queues []queued
@@ -182,7 +187,7 @@ func seedDumpCluster(t *testing.T, nodes []*ringJoinNode) dumpClusterExpect {
 			bucket := fmt.Sprintf("B%d", bucketIndex)
 			writer := clients[bucketIndex%len(clients)]
 			if err := retrySeedWrite(func() error {
-				_, err := writer.CreateBucket(ctx, database, bucket, []ringclient.FieldDecl{
+				_, err := writer.CreateBucket(ctx, database, bucket, []ring.FieldDecl{
 					{Name: "Name", Type: "string"}, {Name: "Log", Type: "fifoStore"},
 				})
 				return err
@@ -194,7 +199,7 @@ func seedDumpCluster(t *testing.T, nodes []*ringJoinNode) dumpClusterExpect {
 			for docIndex := range 30 {
 				id := fmt.Sprintf("d%03d", docIndex)
 				if err := retrySeedWrite(func() error {
-					_, err := handle.Upsert(ctx, id, ringclient.Doc{"Name": database + "-" + bucket + "-" + id})
+					_, err := handle.Upsert(ctx, id, ring.Doc{"Name": database + "-" + bucket + "-" + id})
 					return err
 				}); err != nil {
 					t.Fatalf("writing %s.%s %s: %v", database, bucket, id, err)
@@ -230,7 +235,8 @@ func seedDumpCluster(t *testing.T, nodes []*ringJoinNode) dumpClusterExpect {
 
 // retrySeedWrite retries an idempotent seeding step the cluster could not complete yet: right
 // after a join a member can answer NO_QUORUM, DECL_UNAVAILABLE or UNAVAILABLE (a peer link in
-// backoff) for a few seconds. It backs off, because a retry at once meets the same backoff.
+// backoff, or a database row it has not applied yet) for a few seconds. It backs off, because a
+// retry at once meets the same backoff.
 func retrySeedWrite(write func() error) error {
 	deadline := time.Now().Add(2 * time.Minute)
 	wait := 100 * time.Millisecond
@@ -239,9 +245,9 @@ func retrySeedWrite(write func() error) error {
 		if err == nil {
 			return nil
 		}
-		var refusal *ringclient.Error
-		transient := errors.As(err, &refusal) && (refusal.Code == cluster.CodeNoQuorum || refusal.Code == cluster.CodeDeclUnavailable ||
-			refusal.Code == cluster.CodeLeaseLapsed || refusal.Code == cluster.CodeUnavailable)
+		var refusal *ring.Error
+		transient := errors.As(err, &refusal) && (refusal.Code == ringwire.CodeNoQuorum || refusal.Code == ringwire.CodeDeclUnavailable ||
+			refusal.Code == ringwire.CodeLeaseLapsed || refusal.Code == ringwire.CodeUnavailable)
 		if !transient || time.Now().After(deadline) {
 			return err
 		}
@@ -476,7 +482,7 @@ func TestDumpRefusesWhenAMemberIsDown(t *testing.T) {
 // waitMemberDown waits until the member at via reports id down in its topology.
 func waitMemberDown(t *testing.T, via *ringJoinNode, id string) {
 	t.Helper()
-	client := ringUsersDial(t, via.driver, "root", dumpClusterPassword, 30*time.Second)
+	client := ringDriverDial(t, via.driver, "root", dumpClusterPassword, 30*time.Second)
 	deadline := time.Now().Add(2 * time.Minute)
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -547,12 +553,12 @@ func TestDumpAndRestoreOnAClusterWithoutPublishedAddresses(t *testing.T) {
 
 	// One node cannot hold "three" or "two": the restore is refused before it creates "one",
 	// which comes first in the file, so the run leaves nothing behind (review F9).
-	addr, singleClient := newRingTestHost(t)
+	addr, singleClient := newRingDriverHost(t)
 	code, stdout, stderr = restoreOnHost(t, addr, file)
 	if code != ExitRefused || !strings.Contains(stderr, `Database "three" in the dump has 3 copies, and this cluster cannot hold them: it has 1 voter and 1 data member,`) {
 		t.Errorf("restore of databases at two and three copies into one node: exit %d, want %d and the copies refusal\nstdout: %s\nstderr: %s", code, ExitRefused, stdout, stderr)
 	}
-	if listed, err := singleClient.ShowDatabases(context.Background(), ringclient.PageRequest{}); err != nil || len(listed.Databases) != 0 {
+	if listed, err := singleClient.ShowDatabases(context.Background(), ring.PageRequest{}); err != nil || len(listed.Databases) != 0 {
 		t.Errorf("the refused restore left databases behind: %+v, %v", listed.Databases, err)
 	}
 	code, stdout, stderr = restoreOnHost(t, addr, file, "--db", "one")
@@ -574,26 +580,27 @@ func TestDumpAndRestoreOnAClusterWithoutPublishedAddresses(t *testing.T) {
 	requireExactlyOnce(t, "the single node after restore --db one", "entities", wantEntities, singleContents.entities)
 }
 
-// TestRestoreRefusesANonEmptyDatabaseThroughAMemberThatOwnsNoneOfItsBuckets: a database whose
-// one bucket is declared on another member looks empty to a member that lists only its own
-// declarations, and v1.1.0's restore merged into it. It must be refused through every member.
-func TestRestoreRefusesANonEmptyDatabaseThroughAMemberThatOwnsNoneOfItsBuckets(t *testing.T) {
+// TestRestoreRefusesANonEmptyDatabaseThroughEveryMember: a database whose one bucket is declared on
+// another member looked empty to a member that listed only its own declarations, and v1.1.0's
+// restore merged into it (BUG-0765: show buckets now lists every owner's declarations). It must be
+// refused through every member.
+func TestRestoreRefusesANonEmptyDatabaseThroughEveryMember(t *testing.T) {
 	nodes := startDumpCluster(t, dumpClusterOptions{advertise: true})
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	root := ringUsersDial(t, nodes[0].driver, "root", dumpClusterPassword, 30*time.Second)
+	root := ringDriverDial(t, nodes[0].driver, "root", dumpClusterPassword, 30*time.Second)
 	if _, err := root.CreateDatabase(ctx, "solo", 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := root.CreateBucket(ctx, "solo", "Only", []ringclient.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
+	if _, err := root.CreateBucket(ctx, "solo", "Only", []ring.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
 		t.Fatal(err)
 	}
 	// The file comes from a single node that holds "solo" with another bucket, "Other".
-	hostAddr, host := newRingTestHost(t)
+	hostAddr, host := newRingDriverHost(t)
 	if _, err := host.CreateDatabase(ctx, "solo", 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := host.CreateBucket(ctx, "solo", "Other", []ringclient.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
+	if _, err := host.CreateBucket(ctx, "solo", "Other", []ring.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(t.TempDir(), "solo-other.hoarddump")
@@ -601,24 +608,11 @@ func TestRestoreRefusesANonEmptyDatabaseThroughAMemberThatOwnsNoneOfItsBuckets(t
 	if code != ExitOK {
 		t.Fatalf("dump of the single node's solo: exit %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
 	}
-	blind := ""
 	for _, node := range nodes {
-		client := ringUsersDial(t, node.driver, "root", dumpClusterPassword, 30*time.Second)
-		page, err := client.ShowBuckets(ctx, "solo", ringclient.PageRequest{})
-		if err != nil {
-			t.Fatalf("show buckets in solo through %s: %v", node.id, err)
+		code, stdout, stderr := restoreThroughMember(t, node.driver, file)
+		if code != ExitRefused || !strings.Contains(stderr, `already holds 1 bucket (Only)`) {
+			t.Errorf("restore into solo, which holds Only, through %s: exit %d, want %d and the already-holds refusal\nstdout: %s\nstderr: %s", node.id, code, ExitRefused, stdout, stderr)
 		}
-		if len(page.Buckets) == 0 {
-			blind = node.driver
-			break
-		}
-	}
-	if blind == "" {
-		t.Fatal("every member lists solo.Only; the test needs one that does not")
-	}
-	code, stdout, stderr = restoreThroughMember(t, blind, file)
-	if code != ExitRefused || !strings.Contains(stderr, `already holds 1 bucket (Only)`) {
-		t.Errorf("restore into solo, which holds Only, through a member that does not list it: exit %d, want %d and the already-holds refusal\nstdout: %s\nstderr: %s", code, ExitRefused, stdout, stderr)
 	}
 }
 

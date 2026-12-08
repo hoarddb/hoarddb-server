@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/clusterpepper"
@@ -20,7 +21,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The node's credential files: the standalone signing key, the cluster token
+// The node's credential files: the one-voter pepper key, the cluster token
 // and the TLS private key. With encryption at rest on, each is sealed under
 // the node master in the same envelope users.json and the store key use
 // (at-rest-encryption spec §2.3), so a copy of the data directory alone does
@@ -56,12 +57,17 @@ type credentialFile struct {
 	movedAside string
 }
 
-// clusterTokenSource is where an operator finds the token a cluster runs on. A start prints
-// no token and reads no environment variable for it, so the only copy a person can read is the
-// "token" field of cluster.token in another member's data directory, and only where that member
-// does not seal its credential files.
-const clusterTokenSource = "the \"token\" field of cluster.token in another member's " +
-	"data directory (readable there only when that member runs without encryption at rest)"
+// ClusterToken is the contents of a cluster.token an earlier build wrote. No
+// node of this build writes or uses one; the shape is kept so that a leftover
+// file is recognised as a token file when a start seals or refuses it.
+type ClusterToken struct {
+	// Token is the 64-character hex-encoded secret.
+	Token string `json:"token"`
+	// CreatedAt is when the token was generated.
+	CreatedAt time.Time `json:"created_at"`
+	// ExpiresAt is read from older files and ignored.
+	ExpiresAt time.Time `json:"expires_at"`
+}
 
 // clusterTokenMoveAside is the way out of every refusal about cluster.token. This release has no
 // cluster token: members trust each other by pinned keys, a first start writes no cluster.token,
@@ -75,10 +81,10 @@ const clusterTokenMoveAside = "move cluster.token aside (rename it to cluster.to
 var (
 	authKeyCredential = credentialFile{
 		relPath: authKeyFile, purpose: sealed.PurposeAuthKey, identity: "auth-key",
-		restore: "Restore auth.token.key from a backup of this data directory; without it the users and login tokens it signed cannot be used",
+		restore: "Restore auth.token.key from a backup of this data directory; without it the users whose passwords it masks (users.json) cannot be used",
 		checkPlaintext: func(contents []byte) error {
 			if len(contents) != authKeyLen {
-				return fmt.Errorf("it is %d bytes, and a signing key is %d", len(contents), authKeyLen)
+				return fmt.Errorf("it is %d bytes, and a password pepper key is %d", len(contents), authKeyLen)
 			}
 			return nil
 		},
@@ -240,7 +246,7 @@ func OpenCredentialKeys(cfg *config.Config) (CredentialKeys, error) {
 }
 
 // isSealedCredential reports whether contents start with a whole-file sealed
-// envelope. No plaintext credential file can: a signing key is 32 bytes,
+// envelope. No plaintext credential file can: a pepper key is 32 bytes,
 // shorter than the header; a token file starts with '{'; a PEM key with '-';
 // the cluster pepper with its magic, 'H'.
 func isSealedCredential(contents []byte) bool {

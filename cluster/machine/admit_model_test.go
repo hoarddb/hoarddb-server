@@ -185,7 +185,7 @@ func admitDecisionRows() []admitRow {
 		admitEntryRow(admitEntCold, 1, snc),
 		admitEntryRow(admitEntDropping, -1, admitAtEntry(AdmissionResult{Code: cluster.CodeBucketDropping})),
 		admitEntryRow(admitEntBehindEligible, 0, readmit),
-		admitEntryRow(admitEntBehindEligible, 1, snc),
+		admitEntryRow(admitEntBehindEligible, 1, admitAtEntry(AdmissionResult{Code: cluster.CodeSchemaNotCurrent, DatabaseMoved: true})),
 		admitEntryRow(admitEntBehindVersionAhead, 0, readmit),
 		admitEntryRow(admitEntBehindVersionAhead, 1, snc),
 		admitEntryRow(admitEntUnknownState, -1, snc),
@@ -317,6 +317,9 @@ func admitRefFence(a Admission) (name string, refDecision FenceResult) {
 		return "4 cold again", FenceResult{Code: cluster.CodeSchemaNotCurrent}
 	case a.Seen < a.Published && !a.ReAdmitted && a.Decl.BucketID == a.PayloadBucketID && version == a.AdmittedVersion:
 		return "4 re-admit", FenceResult{ReAdmit: true}
+	case a.Seen < a.Published && a.ReAdmitted && a.Decl.BucketID == a.PayloadBucketID && version == a.AdmittedVersion &&
+		version <= a.Published && a.Decl.State == StateActive:
+		return "4 database moved", FenceResult{Code: cluster.CodeSchemaNotCurrent, DatabaseMoved: true}
 	case !conjunction:
 		return "4 not current", FenceResult{Code: cluster.CodeSchemaNotCurrent}
 	case badField:
@@ -331,7 +334,7 @@ func admitRefChecks(a Admission) []admitRefCheck {
 	if a.Present && !a.Missing {
 		_, entryVersion = EffectiveTable(a.Decl, a.Published)
 	}
-	fenceResult := AdmissionResult{Code: fence.Code, ReAdmit: fence.ReAdmit, EffectiveVersion: entryVersion}
+	fenceResult := AdmissionResult{Code: fence.Code, ReAdmit: fence.ReAdmit, DatabaseMoved: fence.DatabaseMoved, EffectiveVersion: entryVersion}
 	lapsed := a.Members > 1 && !a.LeaseValid
 	return []admitRefCheck{
 		{"1 node behind", a.FromNode && a.FrameEpoch < a.Committed, AdmissionResult{Code: cluster.CodeEpochFenced}},
@@ -458,7 +461,7 @@ func admitScrambleAfter(rng *rand.Rand, name string, a Admission) Admission {
 	case "6a precondition", "admitted":
 	default: // a check 4 outcome: the lease, dedupe and precondition inputs are later
 		if name == "4 not found" || name == "4 cold" || name == "4 cold again" || name == "4 dropping" ||
-			name == "4 re-admit" || name == "4 not current" || name == "4 field type" {
+			name == "4 re-admit" || name == "4 database moved" || name == "4 not current" || name == "4 field type" {
 			b.LeaseValid, b.Members = other.LeaseValid, other.Members
 			tail()
 		}
@@ -568,7 +571,7 @@ func TestAdmissionModel(t *testing.T) {
 			t.Errorf("the generator never produced the first failure %q", check.name)
 		}
 	}
-	for _, name := range []string{"4 not found", "4 cold", "4 cold again", "4 dropping", "4 re-admit", "4 not current", "4 field type"} {
+	for _, name := range []string{"4 not found", "4 cold", "4 cold again", "4 dropping", "4 re-admit", "4 database moved", "4 not current", "4 field type"} {
 		if fired[name] == 0 {
 			t.Errorf("the generator never produced the first failure %q", name)
 		}

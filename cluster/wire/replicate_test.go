@@ -157,7 +157,7 @@ func newU32Node(t *testing.T, id string, mutate func(*ReplicatorConfig)) *u32Nod
 		Applier: NewDocumentApplier(badger, nil), Link: node.link, Seeds: node.seeds,
 		Copies:        func(uint16, uint64) []string { return node.copies },
 		Owner:         func(uint16, uint64) (string, bool) { return node.ownerID, node.ownerID != "" },
-		CatchUpSource: func(uint16, uint64) (string, error) { return node.sourceID, nil },
+		CatchUpSource: func(uint16, uint64, PairPositions) (string, error) { return node.sourceID, nil },
 		FloorCursor:   func(uint16, uint64) uint64 { return node.floor.Load() },
 		Ready:         func(uint16, uint64) bool { return node.ready.Load() },
 		OnError:       func(err error) { node.errs <- err },

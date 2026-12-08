@@ -7,7 +7,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The search planner (GAP-14 build doc Step 11, spec §5.2–§5.3). A compound
+// The search planner (spec §5.2–§5.3). A compound
 // index's key is its fields' EncodeKey in declaration order, and every
 // component is self-delimiting, so the encoded values of a prefix of its
 // fields are a byte prefix of every matching entry: a filter covering the

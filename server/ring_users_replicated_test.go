@@ -12,14 +12,12 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
-	"golang.org/x/crypto/argon2"
 
 	"github.com/hoarddb/hoarddb-server/authrules"
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 	"github.com/hoarddb/hoarddb-server/clusterpepper"
 	"github.com/hoarddb/hoarddb-server/config"
-	"github.com/hoarddb/hoarddb-server/ringclient"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -66,8 +64,8 @@ func TestRingUserCommandsChangeTheClusterTable(t *testing.T) {
 	if created.Users.Revision != row.ChangedSeq || row.CreatedSeq != row.ChangedSeq {
 		t.Fatalf("create answered revision %d, the row's changed_seq is %d", created.Users.Revision, row.ChangedSeq)
 	}
-	if !bytes.Equal(row.Hash, mustClusterHash(t, qs, row, "ada-password-1")) {
-		t.Fatal("the stored hash is not the client hash peppered once with the cluster key")
+	if !rowHoldsPassword(t, qs, row, "ada-password-1") {
+		t.Fatal("the stored keys are not the password's keys masked once with the cluster key")
 	}
 	u1Login(t, qs, "ada", "ada-password-1")
 
@@ -84,7 +82,7 @@ func TestRingUserCommandsChangeTheClusterTable(t *testing.T) {
 	}
 	u1Do(t, root, wire.RingAdminRequest{Cmd: wire.AdminAlterUser, User: &wire.RingUserRequest{Name: "ada", Credential: credential}})
 	stale := dialTCPServer(t, qs.tcpListener.Addr().String())
-	if frame, _, _ := stale.authCall(&AuthRequest{Username: "ada", Password: "ada-password-1"}); frame.Opcode == transport.OpAuthOK {
+	if frame := stale.exchangeFrame("ada", "ada-password-1"); frame.Opcode == transport.OpAuthOK {
 		t.Fatal("the old password still logs in after the alter answered")
 	}
 	u1Login(t, qs, "ada", "ada-password-2")
@@ -99,16 +97,20 @@ func TestRingUserCommandsChangeTheClusterTable(t *testing.T) {
 	}
 }
 
-// mustClusterHash is password's client hash under row's salt and work factor, peppered once with
-// the node's cluster key.
-func mustClusterHash(t *testing.T, qs *Service, row cluster.UserRow, password string) []byte {
+// rowHoldsPassword reports whether the node's cluster key unmasks row's stored_key field to the
+// StoredKey password derives under row's salt and work factor.
+func rowHoldsPassword(t *testing.T, qs *Service, row cluster.UserRow, password string) bool {
 	t.Helper()
 	key, _, err := qs.ringNode.PasswordKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	clientHash := argon2.IDKey([]byte(password), row.Salt, uint32(row.Iterations), uint32(row.Memory), uint8(row.Parallelism), uint32(len(row.Hash)))
-	return key.Hash(clientHash)
+	material := clusterUserRecord(row).Credentials
+	matches, err := passwordMatches(key.Mask, material, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return matches
 }
 
 // TestAClientRetryWithTheSameRequestIDIsAnsweredAsSuccess (F18, B12): a change retried under its
@@ -200,7 +202,7 @@ func TestACreateUserFrameWithoutTheFenceIsRefusedByTheBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cred := bson.D{{Key: "algo", Value: credential.Algo}, {Key: "salt", Value: credential.Salt}, {Key: "hash", Value: credential.Hash},
+	cred := bson.D{{Key: "algo", Value: credential.Algo}, {Key: "salt", Value: credential.Salt}, {Key: "stored_key", Value: credential.StoredKey}, {Key: "server_key", Value: credential.ServerKey},
 		{Key: "memory", Value: credential.Memory}, {Key: "iterations", Value: credential.Iterations}, {Key: "parallelism", Value: credential.Parallelism}}
 	body, err := bson.Marshal(bson.D{{Key: "cmd", Value: wire.AdminCreateUser}, {Key: "name", Value: "ada"}, {Key: "roles", Value: bson.A{}}, {Key: "credential", Value: cred}})
 	if err != nil {
@@ -249,7 +251,7 @@ func TestShowUsersAndDescribeUserNeverReturnASaltHashOrPepperKid(t *testing.T) {
 	row, _ := qs.ringNode.Users().User("ada")
 	for _, req := range []wire.RingAdminRequest{{Cmd: wire.AdminShowUsers}, {Cmd: wire.AdminDescribeUser, User: &wire.RingUserRequest{Name: "ada"}}} {
 		frame := u1Frame(t, root, req)
-		for what, secret := range map[string][]byte{"salt": row.Salt, "hash": row.Hash, "pepper_kid": []byte(row.PepperKID)} {
+		for what, secret := range map[string][]byte{"salt": row.Salt, "stored_key": row.StoredKey, "server_key": row.ServerKey, "mask_nonce": row.MaskNonce, "pepper_kid": []byte(row.PepperKID)} {
 			if bytes.Contains(frame.Payload, secret) {
 				t.Errorf("the %s reply carries the account's %s", req.Cmd, what)
 			}
@@ -317,7 +319,7 @@ func (noWait) awaitInstalled(context.Context, int64) error { return nil }
 // as root.
 func scriptedBinding(t *testing.T, propose func(context.Context, byte, []byte) (cluster.Result, error)) (*ringUsersReplicated, *fakeUserNode, context.Context) {
 	t.Helper()
-	pepper, key := testClusterPepper(t)
+	pepper, key := clusterPepperForTest(t)
 	rootRow := tableRow("root", "root-password-1", key, pepper.KID(), 2, 2)
 	rootRow.Roles[0].Role = "root"
 	node := &fakeUserNode{key: key, kid: pepper.KID(), propose: propose,
@@ -382,8 +384,8 @@ func TestAFenceRefusalAfterAnUndecidedAttemptAnswersMayHaveBeenApplied(t *testin
 // seconds, under the client's default request timeout, so a default client reads the server's
 // text rather than its own deadline. Break: set the deadline to 30 s; red.
 func TestTheUserProposalDeadlineIsBelowTheClientDefault(t *testing.T) {
-	if userProposalDeadline >= ringclient.DefaultRequestTimeout {
-		t.Fatalf("the user proposal deadline %v is not below the client's default %v", userProposalDeadline, ringclient.DefaultRequestTimeout)
+	if userProposalDeadline >= driverDefaultRequestTimeout {
+		t.Fatalf("the user proposal deadline %v is not below the client's default %v", userProposalDeadline, driverDefaultRequestTimeout)
 	}
 	binding, node, ctx := scriptedBinding(t, func(ctx context.Context, _ byte, _ []byte) (cluster.Result, error) {
 		return cluster.Result{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: "no Raft leader answered in time"}
@@ -453,13 +455,12 @@ func TestAChangeAnswersOnlyOnceThisNodeInstalledIt(t *testing.T) {
 
 // TestALoginOnASmallNodeNeverRunsAboveTheWindow (F6, spec 4.2): no credential above the window
 // every member accepts reaches the cluster's table, so a login on any member, a small one
-// included, never derives above the window's top; and a node configured above it derives at the
-// top. Break: skip the window check; red (the proposal is sent).
+// included, never derives above the window's top. Break: skip the window check; red (the
+// proposal is sent).
 func TestALoginOnASmallNodeNeverRunsAboveTheWindow(t *testing.T) {
 	binding, node, ctx := scriptedBinding(t, func(context.Context, byte, []byte) (cluster.Result, error) {
 		return cluster.Result{StateSeq: 9}, nil
 	})
-	binding.server.auth.argon2.Memory = 4 * authrulesMaxMemory()
 	credential, err := NewRingCredential("ada-password-1")
 	if err != nil {
 		t.Fatal(err)
@@ -473,9 +474,6 @@ func TestALoginOnASmallNodeNeverRunsAboveTheWindow(t *testing.T) {
 	}
 	if node.proposals != 0 {
 		t.Fatal("a credential above the window was proposed")
-	}
-	if got := clusterWindowParams(binding.server.auth.argon2).Memory; got != authrulesMaxMemory() {
-		t.Fatalf("a node configured above the window derives at %d KiB, want the window's top %d", got, authrulesMaxMemory())
 	}
 }
 

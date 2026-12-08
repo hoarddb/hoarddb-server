@@ -32,8 +32,7 @@ import (
 )
 
 // Sentinel errors for the restore path. Each is wrapped with fmt.Errorf so
-// callers match with errors.Is rather than string comparison (AGENTS.md
-// rule 4).
+// callers match with errors.Is rather than string comparison.
 var (
 	// ErrRestoreFormatVersion means the dump's format_version does not match
 	// what this build produces (dump-restore-spec.md §4, §9.1).
@@ -329,14 +328,6 @@ func (s *Server) planRestoreFactor(req RestoreStartRequest, existing *inMemoryBu
 		}
 	}
 	return plan
-}
-
-// placementFactor is the factor the created bucket is placed at.
-func (plan restoreFactorPlan) placementFactor(inherited int) int {
-	if plan.declare > 0 {
-		return plan.declare
-	}
-	return inherited
 }
 
 // RestoreChunkRequest carries one chunk of BSON bytes for the open bucket.
@@ -649,48 +640,20 @@ func missingFrom(want, have []string) []string {
 
 // routeOrdinaryDDL is routeOrdinaryWrite's twin for the database/bucket
 // lifecycle changes restore makes on a client's behalf — creating the
-// database and bucket a fresh restore target needs, or --drop's delete.
-//
-// On a multi-node cluster these have to go through the exact same DDL
-// replication path a live `create bucket`/`drop bucket` command takes
-// (write_path.go's applyLocal DDL exemption, reached via
-// Cluster.handleClientFrame → Cluster.write → applyAsOwner), or the bucket
-// exists only on whichever node happened to run startRestore. Fix round 1:
-// this is what actually produced TestRestoreReplicatesAcrossCluster's
-// "write concern not satisfied" timeout on the first pass of the Critical
-// fix — the *document* write's replication was correct, but the bucket it
-// was replicating into had never been created on the replica, so
-// applyLocal's bucketStoreOpen check (server/write_path.go) rejected every
-// entry shipped to it, silently, as a non-ack rather than a visible error.
+// database and bucket a fresh restore target needs, or --drop's delete. It
+// takes the fenced door a client's DDL takes.
 func (s *Server) routeOrdinaryDDL(ctx context.Context, op transport.Opcode, payload []byte) (*transport.Frame, error) {
-	frame := &transport.Frame{Opcode: op, Payload: payload}
-	if s.cluster != nil && s.cluster.Enabled() {
-		return s.cluster.handleClientFrame(ctx, frame)
-	}
-	return s.fencedDispatch(ctx, frame)
+	return s.fencedDispatch(ctx, &transport.Frame{Opcode: op, Payload: payload})
 }
 
-// ensureDatabase creates database if it does not already exist, routed
-// through routeOrdinaryDDL so every cluster member learns about it, not
-// just this node. Checking existence first (rather than calling
+// ensureDatabase creates database if it does not already exist, through
+// routeOrdinaryDDL. Checking existence first (rather than calling
 // OpCreateDB unconditionally and inspecting its "already exists" response)
 // avoids parsing a message string to tell a benign no-op from a real
-// failure. This node's view is not the cluster's: a joiner learns a database
-// only with its first copied bucket, so a database it does not know is asked
-// about on the other members first, and one they hold is not created again in
-// a second incarnation.
+// failure.
 func (s *Server) ensureDatabase(ctx context.Context, database string) error {
 	if s.serverDataAccessor().getDB(database) != nil {
 		return nil
-	}
-	if s.cluster.Enabled() {
-		live, _, err := s.generationsOfName(ctx, database, refuseWhenSilent)
-		if err != nil {
-			return fmt.Errorf("asking the members about database %q for restore: %w", database, err)
-		}
-		if len(live) > 0 {
-			return nil
-		}
 	}
 	payload, err := bson.Marshal(CreateDatabaseRequest{Name: database})
 	if err != nil {
@@ -885,9 +848,7 @@ func (s *Server) dryRunRestoreStart(req RestoreStartRequest) (*RestoreStartRespo
 // checkRestoreDeadEntries refuses, before any document is written, a dump whose
 // dead entries this restore cannot write back (claim-ack-spec §7.3). A dump
 // that records dead entries for a bucket that cannot hold them is a corrupt or
-// hostile one. And while a cluster member lacks queue_claim, DEAD_RESTORE is
-// refused by the write gate, which would happen only after every document had
-// been restored; asking here leaves the target as it was.
+// hostile one.
 func (s *Server) checkRestoreDeadEntries(req RestoreStartRequest) error {
 	if req.Dead <= 0 {
 		return nil
@@ -898,18 +859,7 @@ func (s *Server) checkRestoreDeadEntries(req RestoreStartRequest) error {
 		return fmt.Errorf("%w: the dump of %s/%s records %d dead entries, but a %s bucket has none; the dump directory may be corrupt",
 			ErrRestoreFormatVersion, req.Database, req.Bucket, req.Dead, req.StoreType)
 	}
-	if s.cluster == nil || !s.cluster.Enabled() {
-		return nil
-	}
-	member := s.cluster.memberWithout(featureQueueClaim)
-	if member == "" {
-		return nil
-	}
-	return &sentencedError{cause: errMemberLacksFeature, message: fmt.Sprintf(
-		"Bucket %q (database %q): this dump holds %d dead entries, and restoring them needs every cluster member to run a hoardDB that supports %q, "+
-			"and member %q does not. Nothing was restored.\n"+
-			"Upgrade the cluster: stop every node once replication has settled, start the new version on all of them, then restore again.",
-		req.Bucket, req.Database, req.Dead, featureQueueClaim, member)}
+	return nil
 }
 
 // startRestore handles OpRestoreStart: every check in dump-restore-spec.md
@@ -980,19 +930,9 @@ func (s *Server) startRestore(ctx context.Context, req RestoreStartRequest) (*Re
 	}
 
 	username := sessionUsername(ctx)
-	existing, existErr := s.settledCommittedBucket(ctx, req.Database, req.Bucket)
+	existing, existErr := s.resolveCommittedBucket(req.Database, req.Bucket)
 	bucketExists := existErr == nil
 	plan := s.planRestoreFactor(req, existing)
-	// A bucket this owner does not hold may be one it has not copied yet. Both
-	// branches below would then create it, and its holders would drop their
-	// copies for the empty one. Refused with retry before anything is
-	// created; once the copy lands, the restore merges into it or drops it.
-	if !bucketExists && s.cluster.Enabled() {
-		if _, err := s.cluster.refuseCreateBesideCopy(ctx, req.Database, req.Bucket, plan.placementFactor(s.cluster.rf)); err != nil {
-			return nil, err
-		}
-	}
-
 	var created, dropped bool
 	var missingIndexes []string
 
@@ -1092,32 +1032,6 @@ func (s *Server) startRestore(ctx context.Context, req RestoreStartRequest) (*Re
 		FactorKept:        plan.kept,
 		FactorLowered:     plan.lowered,
 	}, nil
-}
-
-// settledCommittedBucket resolves database/bucket for a restore after giving
-// the take-over of a bucket a removed node owned the leave to copy it here and
-// waiting for it, as a create of that name does
-// (Cluster.awaitCopyARemovedNodeMayHold, awaitTakeOver). The
-// create startRestore would send next makes it anyway and is answered "already
-// exists" when the copy lands; asking first lets the restore take the
-// bucket-exists branch (type check, store declarations, missing indexes, --drop)
-// instead of reporting a create. Cost (rule 11): one local catalog lookup per
-// restore; the wait is the create's own and is paid only for a name a removed
-// node owned. No per-bucket state.
-func (s *Server) settledCommittedBucket(ctx context.Context, database, bucket string) (*inMemoryBucket, error) {
-	existing, err := s.resolveCommittedBucket(database, bucket)
-	if err == nil || !s.cluster.Enabled() {
-		return existing, err
-	}
-	if err := s.cluster.awaitCopyARemovedNodeMayHold(ctx, database, bucket); err != nil {
-		return nil, fmt.Errorf("waiting for a copy of %s/%s a removed node may hold: %w", database, bucket, err)
-	}
-	// The create fence waits for the take-over next, before it asks anything;
-	// the copy lands in that wait, so look the bucket up only after it.
-	if err := s.cluster.awaitTakeOver(ctx, placementOf(database, bucket), database, bucket); err != nil {
-		return nil, fmt.Errorf("waiting for the take-over of %s/%s: %w", database, bucket, err)
-	}
-	return s.resolveCommittedBucket(database, bucket)
 }
 
 // bucketRoughCount returns a best-effort entry count for an error message —
@@ -1403,9 +1317,8 @@ func (s *Server) routeOrdinaryFrame(ctx context.Context, op transport.Opcode, pa
 	return resp, frameError(resp)
 }
 
-// routeWrite sends one write down the path a client's takes and returns the
-// answer frame: on a cluster, handleClientFrame (forwarded to the owner,
-// appended, shipped); standalone, fencedDispatch.
+// routeWrite sends one write down the path a client's takes, fencedDispatch,
+// and returns the answer frame.
 func (s *Server) routeWrite(ctx context.Context, op transport.Opcode, payload []byte) (*transport.Frame, error) {
 	frame := &transport.Frame{Opcode: op, Payload: payload}
 	// A restored document is a client's write and is held to this node's limits
@@ -1414,9 +1327,6 @@ func (s *Server) routeWrite(ctx context.Context, op transport.Opcode, payload []
 	// the owner (BUG-0582).
 	if _, err := s.refuseOversizedWrite(frame); err != nil {
 		return errorFrame(frame, err), nil
-	}
-	if s.cluster != nil && s.cluster.Enabled() {
-		return s.cluster.handleClientFrame(ctx, frame)
 	}
 	return s.fencedDispatch(ctx, frame)
 }

@@ -23,6 +23,12 @@ func refetchCode(err error) cluster.Code {
 	case errors.Is(err, ErrBucketDropping):
 		return cluster.CodeBucketDropping
 	}
+	var refusal *cluster.Error
+	if errors.As(err, &refusal) && refusal.Code == cluster.CodeUnavailable {
+		// The declaration's owner could not say the document is absent (BUG-0981): the code a
+		// driver retries, not the DECL_UNAVAILABLE of an owner that did not answer at all.
+		return cluster.CodeUnavailable
+	}
 	return cluster.CodeDeclUnavailable
 }
 
@@ -43,6 +49,11 @@ func (e *codedLookupError) Unwrap() []error { return []error{e.refusal, e.cause}
 // text. Without it the ring wire answers the bare sentinel as UNAVAILABLE, and a driver cannot
 // tell an unreachable declaration from any other failure.
 func codedLookup(failed error) error {
+	if refusal, silent := silentHolderRefusal(failed); silent {
+		// The holder did not answer: its refusal already says what could not be read and where it
+		// is stored, and the caller's own prefix would only bury the member's name (BUG-1042).
+		return &codedLookupError{refusal: refusal, cause: failed}
+	}
 	return &codedLookupError{refusal: &cluster.Error{Code: refetchCode(failed), Message: failed.Error()}, cause: failed}
 }
 
@@ -93,12 +104,29 @@ func (s *CacheSchema) Refetch(ctx context.Context, db, bucketID uint64) error {
 			return fmt.Errorf("bucket id %d is not declared in database %d: %w: %w", bucketID, db, ErrReverseMissing, ErrBucketNotFound)
 		}
 	}
-	entry, err := s.fetcher.Lookup(ctx, db, name, published)
-	if err != nil {
-		return fmt.Errorf("refetching bucket %q: %w", name, err)
+	for range refetchAttempts {
+		entry, err := s.fetcher.Lookup(ctx, db, name, published)
+		if err != nil {
+			return fmt.Errorf("refetching bucket %q: %w", name, err)
+		}
+		if entry.Decl.State == machine.StateDropping {
+			return fmt.Errorf("bucket %q is being dropped: %w", name, ErrBucketDropping)
+		}
+		// The cache keeps a fetch only when the database's schema_version did not move while
+		// it ran, so after a bump of any bucket in the database the entry just read is not in
+		// the cache. Reporting success then would send the caller's one re-admission to an
+		// empty cache, which the fence refuses as SCHEMA_NOT_CURRENT (BUG-0999): read again
+		// at the version now in force.
+		current := s.fetcher.cfg.Published(db)
+		if current == published {
+			return nil
+		}
+		published = current
 	}
-	if entry.Decl.State == machine.StateDropping {
-		return fmt.Errorf("bucket %q is being dropped: %w", name, ErrBucketDropping)
-	}
-	return nil
+	return fmt.Errorf("%w: the schema_version of database %d moved during each of %d reads of the declaration of bucket %q, so none could be kept", ErrDeclUnavailable, db, refetchAttempts, name)
 }
+
+// refetchAttempts bounds the reads one Refetch makes when bumps of the database keep
+// overtaking them. A bump is one alter or drop of a bucket, so more than a few in the time
+// of as many keyed reads is a burst of schema changes, and the caller is told to retry.
+const refetchAttempts = 4

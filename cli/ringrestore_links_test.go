@@ -13,8 +13,8 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // bucketRecordNames returns the names of the bucket records of a dump, in file order: the
@@ -52,39 +52,39 @@ func bucketRecordNames(t *testing.T, path string) []string {
 // they point at in the dump (the ring lists buckets by name): Comment links to Post and to
 // User, Post links to User through a string and through a hashStore, and User links to
 // itself. Every bucket holds documents, so a link that was dropped on restore shows.
-func fillLinkedRing(t *testing.T, client *ringclient.Client, database string) {
+func fillLinkedRing(t *testing.T, client *ring.Client, database string) {
 	t.Helper()
 	ctx := restoreTestContext(t)
 	if _, err := client.CreateDatabase(ctx, database, 1); err != nil {
 		t.Fatal(err)
 	}
-	create := func(name string, fields ...ringclient.FieldDecl) {
+	create := func(name string, fields ...ring.FieldDecl) {
 		t.Helper()
 		if _, err := client.CreateBucket(ctx, database, name, fields); err != nil {
 			t.Fatalf("creating %s.%s: %v", database, name, err)
 		}
 	}
-	create("User", ringclient.FieldDecl{Name: "Name", Type: "string"}, ringclient.FieldDecl{Name: "Boss", Type: "string", Of: "User"})
-	create("Post", ringclient.FieldDecl{Name: "Title", Type: "string"}, ringclient.FieldDecl{Name: "Author", Type: "string", Of: "User"},
-		ringclient.FieldDecl{Name: "Likers", Type: "hashStore", Of: "User"})
-	create("Comment", ringclient.FieldDecl{Name: "Body", Type: "string"}, ringclient.FieldDecl{Name: "On", Type: "string", Of: "Post"},
-		ringclient.FieldDecl{Name: "By", Type: "string", Of: "User"})
+	create("User", ring.FieldDecl{Name: "Name", Type: "string"}, ring.FieldDecl{Name: "Boss", Type: "string", Of: "User"})
+	create("Post", ring.FieldDecl{Name: "Title", Type: "string"}, ring.FieldDecl{Name: "Author", Type: "string", Of: "User"},
+		ring.FieldDecl{Name: "Likers", Type: "hashStore", Of: "User"})
+	create("Comment", ring.FieldDecl{Name: "Body", Type: "string"}, ring.FieldDecl{Name: "On", Type: "string", Of: "Post"},
+		ring.FieldDecl{Name: "By", Type: "string", Of: "User"})
 	for _, name := range []string{"ada", "grace"} {
-		if _, err := client.Bucket(database, "User").Insert(ctx, name, ringclient.Doc{"Name": name, "Boss": "ada"}); err != nil {
+		if _, err := client.Bucket(database, "User").Insert(ctx, name, ring.Doc{"Name": name, "Boss": "ada"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := client.Bucket(database, "Post").Insert(ctx, "p1", ringclient.Doc{"Title": "hello", "Author": "ada"}); err != nil {
+	if _, err := client.Bucket(database, "Post").Insert(ctx, "p1", ring.Doc{"Title": "hello", "Author": "ada"}); err != nil {
 		t.Fatal(err)
 	}
 	written(t)(client.Bucket(database, "Post").Put(ctx, "p1", "Likers", "grace", bson.D{{Key: "Name", Value: "grace"}}))
-	if _, err := client.Bucket(database, "Comment").Insert(ctx, "c1", ringclient.Doc{"Body": "nice", "On": "p1", "By": "grace"}); err != nil {
+	if _, err := client.Bucket(database, "Comment").Insert(ctx, "c1", ring.Doc{"Body": "nice", "On": "p1", "By": "grace"}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // declaredOf returns, field by field, what the ring says a bucket's fields are of.
-func declaredOf(t *testing.T, client *ringclient.Client, database, bucket string) map[string]string {
+func declaredOf(t *testing.T, client *ring.Client, database, bucket string) map[string]string {
 	t.Helper()
 	info, err := client.DescribeBucket(restoreTestContext(t), database, bucket)
 	if err != nil {
@@ -104,8 +104,8 @@ func declaredOf(t *testing.T, client *ringclient.Client, database, bucket string
 // refused by the ring for a link to a bucket that does not exist yet. The second dump must be
 // byte-equal to the first: the links, their order and every document came back.
 func TestRestoreCreatesALinkTargetBeforeTheBucketThatPointsAtIt(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	fillLinkedRing(t, source, "app")
 	first := dumpToFile(t, sourceAddr)
 	if names := bucketRecordNames(t, first); len(names) != 3 || names[0] != "app.Comment" {
@@ -137,16 +137,16 @@ func TestRestoreCreatesALinkTargetBeforeTheBucketThatPointsAtIt(t *testing.T) {
 // TestRestoreCreatesASelfLinkedBucket: a bucket that links to itself needs no ordering, and
 // the ring takes the link at the create.
 func TestRestoreCreatesASelfLinkedBucket(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	ctx := restoreTestContext(t)
 	if _, err := source.CreateDatabase(ctx, "org", 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := source.CreateBucket(ctx, "org", "Person", []ringclient.FieldDecl{{Name: "Boss", Type: "string", Of: "Person"}}); err != nil {
+	if _, err := source.CreateBucket(ctx, "org", "Person", []ring.FieldDecl{{Name: "Boss", Type: "string", Of: "Person"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := source.Bucket("org", "Person").Insert(ctx, "ceo", ringclient.Doc{"Boss": "ceo"}); err != nil {
+	if _, err := source.Bucket("org", "Person").Insert(ctx, "ceo", ring.Doc{"Boss": "ceo"}); err != nil {
 		t.Fatal(err)
 	}
 	if code, _, stderr := restoreOnHost(t, targetAddr, dumpToFile(t, sourceAddr)); code != ExitOK {
@@ -180,7 +180,7 @@ func TestRestoreRefusesBucketsThatLinkInACircleBeforeCreatingAnything(t *testing
 // The ring writes a link inside its own database without the database, so the dump is made
 // by hand to carry the qualified form, which the ring accepts at create time.
 func TestRestoreRenamesLinksToTheRenamedDatabase(t *testing.T) {
-	targetAddr, target := newRingTestHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	records := []any{
 		dumpTestHeader(),
 		&dumpDB{T: dumpKindDB, Name: "app", RF: 1, Storage: "disk"},
@@ -215,7 +215,7 @@ func TestRestoreRefusesALinkToAnAbsentDatabase(t *testing.T) {
 	path := linkDump(t, func(_, post *dumpBucket) {
 		post.Fields = append(post.Fields, dumpField{Name: "Author", Type: "string", Of: "Accounts.Person"})
 	})
-	target := &stubRestoreTarget{describeErr: &ringclient.Error{Code: cluster.CodeNotFound, Message: "no such bucket"}}
+	target := &stubRestoreTarget{describeErr: &ring.Error{Code: ringwire.CodeNotFound, Message: "no such bucket"}}
 	text := restoreRefusalText(t, checkRestoreTargets(context.Background(), &ringRestoreFlags{file: path}, target, path))
 	for _, want := range []string{`Bucket "Post" field "Author"`, `"Accounts.Person"`, "Nothing was written.", "Create it on the target ring first"} {
 		if !strings.Contains(text, want) {
@@ -233,7 +233,7 @@ func TestRestoreOfOneDatabaseRefusesALinkIntoAnUnrestoredDatabaseOfTheDump(t *te
 	records = append(records, &dumpDB{T: dumpKindDB, Name: "zeta", RF: 1},
 		&dumpBucket{T: dumpKindBucket, DB: "zeta", Name: "Place", Fields: []dumpField{{Name: "Name", Type: "string"}}, Aggregates: []dumpAggregate{}, Unsupported: []string{}})
 	path := writeVerifyTestDump(t, records, dumpVerifyTestCounts)
-	target := &stubRestoreTarget{describeErr: &ringclient.Error{Code: cluster.CodeNotFound, Message: "no such bucket"}}
+	target := &stubRestoreTarget{describeErr: &ring.Error{Code: ringwire.CodeNotFound, Message: "no such bucket"}}
 	text := restoreRefusalText(t, checkRestoreTargets(context.Background(), &ringRestoreFlags{file: path, database: "app"}, target, path))
 	if !strings.Contains(text, "--db zeta") || !strings.Contains(text, "Nothing was written.") {
 		t.Errorf("the refusal does not name the restore of the database that holds the target:\n%s", text)
@@ -289,8 +289,8 @@ func TestRestoreAcceptsALinkToALaterDatabaseOfTheSameRun(t *testing.T) {
 // before it reaches their records, because Comment links to them. When it stops in Comment,
 // the report names the two that exist empty, so the operator knows what to drop.
 func TestStoppedRestoreNamesTheBucketsItCreatedAheadForLinks(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	fillLinkedRing(t, source, "app")
 	path := dumpToFile(t, sourceAddr)
 
@@ -305,12 +305,12 @@ func TestStoppedRestoreNamesTheBucketsItCreatedAheadForLinks(t *testing.T) {
 		// create, so the restore's insert of c1 is refused.
 		restoreBeforeBucketCreate = nil
 		ctx := restoreTestContext(t)
-		if _, err := target.CreateBucket(ctx, "app", "Comment", []ringclient.FieldDecl{
+		if _, err := target.CreateBucket(ctx, "app", "Comment", []ring.FieldDecl{
 			{Name: "Body", Type: "string"}, {Name: "On", Type: "string", Of: "Post"}, {Name: "By", Type: "string", Of: "User"}}); err != nil {
 			t.Errorf("creating app.Comment: %v", err)
 			return
 		}
-		if _, err := target.Bucket("app", "Comment").Insert(ctx, "c1", ringclient.Doc{"Body": "written by the application"}); err != nil {
+		if _, err := target.Bucket("app", "Comment").Insert(ctx, "c1", ring.Doc{"Body": "written by the application"}); err != nil {
 			t.Errorf("inserting c1: %v", err)
 		}
 	}
@@ -326,7 +326,7 @@ func TestStoppedRestoreNamesTheBucketsItCreatedAheadForLinks(t *testing.T) {
 // interleavedRing builds the shape no order of whole databases restores: database a holds Y,
 // database b holds X of a.Y, and then a gets Z of b.X. Every create was legal on the ring and no
 // bucket links in a circle, but a links into b and b links into a.
-func interleavedRing(t *testing.T, client *ringclient.Client) {
+func interleavedRing(t *testing.T, client *ring.Client) {
 	t.Helper()
 	ctx := restoreTestContext(t)
 	for _, database := range []string{"a", "b"} {
@@ -338,14 +338,14 @@ func interleavedRing(t *testing.T, client *ringclient.Client) {
 		database, bucket, of string
 	}{{"a", "Y", ""}, {"b", "X", "a.Y"}, {"a", "Z", "b.X"}}
 	for _, step := range steps {
-		fields := []ringclient.FieldDecl{{Name: "Name", Type: "string"}}
+		fields := []ring.FieldDecl{{Name: "Name", Type: "string"}}
 		if step.of != "" {
-			fields = append(fields, ringclient.FieldDecl{Name: "Ref", Type: "string", Of: step.of})
+			fields = append(fields, ring.FieldDecl{Name: "Ref", Type: "string", Of: step.of})
 		}
 		if _, err := client.CreateBucket(ctx, step.database, step.bucket, fields); err != nil {
 			t.Fatalf("creating %s.%s: %v", step.database, step.bucket, err)
 		}
-		if _, err := client.Bucket(step.database, step.bucket).Insert(ctx, "e1", ringclient.Doc{"Name": "xxxx" + step.bucket}); err != nil {
+		if _, err := client.Bucket(step.database, step.bucket).Insert(ctx, "e1", ring.Doc{"Name": "xxxx" + step.bucket}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -355,11 +355,11 @@ func interleavedRing(t *testing.T, client *ringclient.Client) {
 // restores whole, byte-equal on a second dump. One database alone cannot be restored: each
 // refusal says the databases must be restored together, which does work.
 func TestRestoreOfDatabasesThatLinkIntoEachOtherRestoresWhole(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
 	interleavedRing(t, source)
 	first := dumpToFile(t, sourceAddr)
 
-	wholeAddr, whole := newRingTestHost(t)
+	wholeAddr, whole := newRingDriverHost(t)
 	if code, _, stderr := restoreOnHost(t, wholeAddr, first); code != ExitOK {
 		t.Fatalf("restore of the whole dump exited %d:\n%s", code, stderr)
 	}
@@ -379,7 +379,7 @@ func TestRestoreOfDatabasesThatLinkIntoEachOtherRestoresWhole(t *testing.T) {
 	}
 
 	for _, database := range []string{"a", "b"} {
-		aloneAddr, _ := newRingTestHost(t)
+		aloneAddr, _ := newRingDriverHost(t)
 		code, _, stderr := restoreOnHost(t, aloneAddr, first, "--db", database)
 		if code != ExitRefused || !strings.Contains(stderr, "restore them together, without --db") {
 			t.Errorf("--db %s alone exited %d, want a refusal that says to restore them together:\n%s", database, code, stderr)
@@ -390,18 +390,18 @@ func TestRestoreOfDatabasesThatLinkIntoEachOtherRestoresWhole(t *testing.T) {
 // TestRestoreLinkIntoAnEarlierDatabaseOfTheSameRun: z_audit links into m_accounts, which the
 // file holds first, so one run restores both.
 func TestRestoreLinkIntoAnEarlierDatabaseOfTheSameRun(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	ctx := restoreTestContext(t)
 	for _, database := range []string{"m_accounts", "z_audit"} {
 		if _, err := source.CreateDatabase(ctx, database, 1); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := source.CreateBucket(ctx, "m_accounts", "User", []ringclient.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
+	if _, err := source.CreateBucket(ctx, "m_accounts", "User", []ring.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := source.CreateBucket(ctx, "z_audit", "Entry", []ringclient.FieldDecl{{Name: "Who", Type: "string", Of: "m_accounts.User"}}); err != nil {
+	if _, err := source.CreateBucket(ctx, "z_audit", "Entry", []ring.FieldDecl{{Name: "Who", Type: "string", Of: "m_accounts.User"}}); err != nil {
 		t.Fatal(err)
 	}
 	if code, _, stderr := restoreOnHost(t, targetAddr, dumpToFile(t, sourceAddr)); code != ExitOK {
@@ -417,8 +417,8 @@ func TestRestoreLinkIntoAnEarlierDatabaseOfTheSameRun(t *testing.T) {
 // to it in between is refused when the restore reaches it, not merged with. The window is the
 // round trip between the emptiness check and the first insert, not the length of the file.
 func TestRestoreRefusesAnAheadBucketAnApplicationWroteTo(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	fillLinkedRing(t, source, "app")
 	path := dumpToFile(t, sourceAddr)
 
@@ -432,7 +432,7 @@ func TestRestoreRefusesAnAheadBucketAnApplicationWroteTo(t *testing.T) {
 			return
 		}
 		restoreBeforeBucketCreate = nil
-		if _, err := target.Bucket("app", "User").Insert(restoreTestContext(t), "intruder", ringclient.Doc{"Name": "written by the application"}); err != nil {
+		if _, err := target.Bucket("app", "User").Insert(restoreTestContext(t), "intruder", ring.Doc{"Name": "written by the application"}); err != nil {
 			t.Errorf("inserting the intruder: %v", err)
 		}
 	}
@@ -440,7 +440,7 @@ func TestRestoreRefusesAnAheadBucketAnApplicationWroteTo(t *testing.T) {
 	if code != ExitRefused || !strings.Contains(stderr, `bucket "User" in database "app" was created empty for a link and now holds a document`) || !strings.Contains(stderr, "--as app_restored") {
 		t.Fatalf("restore exited %d, want %d with the not-empty refusal and the --as command:\n%s", code, ExitRefused, stderr)
 	}
-	page, err := target.Bucket("app", "User").List(restoreTestContext(t), nil, ringclient.PageRequest{Limit: 10})
+	page, err := target.Bucket("app", "User").List(restoreTestContext(t), nil, ring.PageRequest{Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,16 +454,16 @@ func TestRestoreRefusesAnAheadBucketAnApplicationWroteTo(t *testing.T) {
 // The early create must check that the name is free, as the in-file create does, and refuse
 // instead of adopting it.
 func TestRestoreRefusesALinkTargetAnApplicationCreatedBeforeTheEarlyCreate(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	ctx := restoreTestContext(t)
 	if _, err := source.CreateDatabase(ctx, "app", 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := source.CreateBucket(ctx, "app", "User", []ringclient.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
+	if _, err := source.CreateBucket(ctx, "app", "User", []ring.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
 		t.Fatal(err)
 	}
-	postFields := []ringclient.FieldDecl{{Name: "Author", Type: "string", Of: "User"}}
+	postFields := []ring.FieldDecl{{Name: "Author", Type: "string", Of: "User"}}
 	for _, name := range []string{"Comment", "Post"} {
 		if _, err := source.CreateBucket(ctx, "app", name, postFields); err != nil {
 			t.Fatal(err)
@@ -496,21 +496,21 @@ func TestRestoreRefusesALinkTargetAnApplicationCreatedBeforeTheEarlyCreate(t *te
 // a_restored` plus a plain `--db z`: z would stay declared of the abandoned a.User while its
 // data went to a_restored. It says the databases can only be restored together.
 func TestStoppedRestoreOfLinkedDatabasesDoesNotPrintACommandThatMislinks(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	ctx := restoreTestContext(t)
 	for _, database := range []string{"a", "z"} {
 		if _, err := source.CreateDatabase(ctx, database, 1); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := source.CreateBucket(ctx, "a", "User", []ringclient.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
+	if _, err := source.CreateBucket(ctx, "a", "User", []ring.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := source.CreateBucket(ctx, "z", "Entry", []ringclient.FieldDecl{{Name: "Who", Type: "string", Of: "a.User"}}); err != nil {
+	if _, err := source.CreateBucket(ctx, "z", "Entry", []ring.FieldDecl{{Name: "Who", Type: "string", Of: "a.User"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := source.Bucket("a", "User").Insert(ctx, "ada", ringclient.Doc{"Name": "ada"}); err != nil {
+	if _, err := source.Bucket("a", "User").Insert(ctx, "ada", ring.Doc{"Name": "ada"}); err != nil {
 		t.Fatal(err)
 	}
 	path := dumpToFile(t, sourceAddr)
@@ -523,7 +523,7 @@ func TestStoppedRestoreOfLinkedDatabasesDoesNotPrintACommandThatMislinks(t *test
 			return
 		}
 		restoreBeforeBucketCreate = nil
-		if _, err := target.Bucket("a", "User").Insert(restoreTestContext(t), "intruder", ringclient.Doc{"Name": "x"}); err != nil {
+		if _, err := target.Bucket("a", "User").Insert(restoreTestContext(t), "intruder", ring.Doc{"Name": "x"}); err != nil {
 			t.Errorf("inserting the intruder: %v", err)
 		}
 	}
@@ -567,10 +567,10 @@ func TestAheadBucketBookkeepingIsNotQuadratic(t *testing.T) {
 // wrote in full. For databases that link into each other it must not print `--db a --as
 // a_restored` and `--db b --as b_restored` and then say no command restores one alone.
 func TestStoppedRestoreOfAGroupAfterTheFileChangedPrintsNoRestoreAloneCommand(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
 	interleavedRing(t, source)
 	path := dumpToFile(t, sourceAddr)
-	targetAddr, _ := newRingTestHost(t)
+	targetAddr, _ := newRingDriverHost(t)
 	t.Cleanup(func() { restoreAfterPassTwo = nil })
 	restoreAfterPassTwo = func() {
 		restoreAfterPassTwo = nil
@@ -609,8 +609,8 @@ func TestStoppedRestoreOfAGroupAfterTheFileChangedPrintsNoRestoreAloneCommand(t 
 // database of the group after pass 2 and before the group's database is created. The check
 // right before each create refuses, as it does for a database outside a group.
 func TestRestoreRefusesAGroupDatabaseThatGainedABucketAfterPassTwo(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	interleavedRing(t, source)
 	path := dumpToFile(t, sourceAddr)
 	t.Cleanup(func() { restoreAfterPassTwo = nil })
@@ -621,7 +621,7 @@ func TestRestoreRefusesAGroupDatabaseThatGainedABucketAfterPassTwo(t *testing.T)
 			t.Errorf("creating a: %v", err)
 			return
 		}
-		if _, err := target.CreateBucket(ctx, "a", "Stray", []ringclient.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
+		if _, err := target.CreateBucket(ctx, "a", "Stray", []ring.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
 			t.Errorf("creating a.Stray: %v", err)
 		}
 	}
@@ -635,8 +635,8 @@ func TestRestoreRefusesAGroupDatabaseThatGainedABucketAfterPassTwo(t *testing.T)
 // of another name in a database of the group after the group's databases exist. The file's
 // db record re-reads the database and refuses.
 func TestRestoreRefusesAGroupDatabaseThatGainedABucketWhileTheGroupWasBuilt(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	interleavedRing(t, source)
 	path := dumpToFile(t, sourceAddr)
 	creates := 0
@@ -647,7 +647,7 @@ func TestRestoreRefusesAGroupDatabaseThatGainedABucketWhileTheGroupWasBuilt(t *t
 			return
 		}
 		restoreBeforeBucketCreate = nil
-		if _, err := target.CreateBucket(restoreTestContext(t), "a", "Stray", []ringclient.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
+		if _, err := target.CreateBucket(restoreTestContext(t), "a", "Stray", []ring.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
 			t.Errorf("creating a.Stray: %v", err)
 		}
 	}

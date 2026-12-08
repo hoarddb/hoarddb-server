@@ -21,13 +21,14 @@ type pendingDrop struct {
 	err  error
 }
 
-// startDrop applies a peer's drop of generations of database in the
+// startDrop applies a peer's drop of generations of database, marked as a
+// replayed entry so the generations it names are applied as they are, in the
 // background.
 func startDrop(s *Server, database string, generations []int64) *pendingDrop {
 	drop := &pendingDrop{done: make(chan struct{})}
 	go func() {
 		defer close(drop.done)
-		ctx := withPeerEntry(withClusterApply(context.Background()), true)
+		ctx := withPeerEntry(withReplay(context.Background()), true)
 		drop.resp, drop.err = s.applyGenerationDrop(ctx, database, generations)
 	}()
 	return drop
@@ -130,27 +131,6 @@ func createDatabaseIn(t *testing.T, s *Server, database string) int64 {
 	return live[0]
 }
 
-// dropDuringMaterialise materialises database/bucket in generation while a
-// drop of dropped lands between the materialise's registry lookup and its
-// catalog commit, and returns the materialise's error.
-func dropDuringMaterialise(t *testing.T, s *Server, database, bucket string, generation, dropped int64) error {
-	t.Helper()
-	var drop *pendingDrop
-	hook := func(uint64) error {
-		drop = startDrop(s, database, []int64{dropped})
-		drop.awaitDetach(t, s, database, dropped)
-		return nil
-	}
-	materializeCatalogHook.Store(&hook)
-	err := s.materializeRange(migratedBucket{database: database, name: bucket, storeType: BucketTypeHash, placement: placementWhole, generation: generation}, nil, 0)
-	materializeCatalogHook.Store(nil)
-	if drop == nil {
-		t.Fatal("the materialise never reached its catalog commit")
-	}
-	drop.finish(t)
-	return err
-}
-
 // dropDuringCreate creates database/bucket as a peer's logged create in
 // generation while a drop of dropped lands between the create's registry
 // lookup and its catalog commit, and returns the create's answer.
@@ -174,7 +154,7 @@ func dropDuringCreate(t *testing.T, s *Server, database, bucket string, generati
 	}
 	created := make(chan answer, 1)
 	go func() {
-		ctx := withPeerEntry(withClusterApply(context.Background()), true)
+		ctx := withPeerEntry(withReplay(context.Background()), true)
 		resp, err := s.createBucketLocked(ctx, CreateBucketRequest{Database: database, Name: bucket, Type: BucketTypeHash, DatabaseGeneration: generation})
 		created <- answer{resp, err}
 	}()
@@ -192,23 +172,6 @@ func dropDuringCreate(t *testing.T, s *Server, database, bucket string, generati
 		t.Fatalf("the create: %v", got.err)
 	}
 	return got.resp
-}
-
-func TestADropOfTheLastGenerationMidPullLeavesThePulledCopyServed(t *testing.T) {
-	dataDir := t.TempDir()
-	server := startCatalogServerAt(t, dataDir)
-	const database, bucket = "pulldb", "b"
-	g1 := createDatabaseIn(t, server.core, database)
-	g2 := otherGeneration(g1)
-
-	if err := dropDuringMaterialise(t, server.core, database, bucket, g2, g1); err != nil {
-		t.Fatalf("the pull of %s/%s in a live generation failed: %v", database, bucket, err)
-	}
-	got := viewOf(t, server.core, database, bucket)
-	if !got.catalogued || !got.open || !got.listed || !slices.Equal(got.live, []int64{g2}) {
-		t.Fatalf("after a drop of g1 during the pull of %s/%s in g2: %+v; want it catalogued, served, listed and live in [%d]", database, bucket, got, g2)
-	}
-	assertSameAfterRestart(t, server, dataDir, database, bucket)
 }
 
 func TestADropOfTheLastGenerationMidCreateLeavesTheNewBucketServed(t *testing.T) {
@@ -280,26 +243,6 @@ func TestADropRacingACreateInTheDroppedGenerationStillDropsIt(t *testing.T) {
 	got := viewOf(t, server.core, database, bucket)
 	if got.catalogued || got.open || got.listed || len(got.live) != 0 {
 		t.Fatalf("after a create raced the drop of its own generation, %s/%s: %+v; want nothing left", database, bucket, got)
-	}
-	assertSameAfterRestart(t, server, dataDir, database, bucket)
-}
-
-// Guard: the pull path of the same race.
-func TestADropRacingAPullInTheDroppedGenerationStillDropsIt(t *testing.T) {
-	dataDir := t.TempDir()
-	server := startCatalogServerAt(t, dataDir)
-	const database, bucket = "samegenpulldb", "b"
-	g1 := createDatabaseIn(t, server.core, database)
-
-	if err := dropDuringMaterialise(t, server.core, database, bucket, g1, g1); err == nil {
-		t.Fatalf("a pull of %s/%s in the generation dropped under it succeeded", database, bucket)
-	}
-	if server.core.serverDataAccessor().getDB(database) != nil {
-		t.Fatalf("the drop of %q's only generation left it in the registry because a pull in that generation was racing it", database)
-	}
-	got := viewOf(t, server.core, database, bucket)
-	if got.catalogued || got.open || got.listed || len(got.live) != 0 {
-		t.Fatalf("after a pull raced the drop of its own generation, %s/%s: %+v; want nothing left", database, bucket, got)
 	}
 	assertSameAfterRestart(t, server, dataDir, database, bucket)
 }

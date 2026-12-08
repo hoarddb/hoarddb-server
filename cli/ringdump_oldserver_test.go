@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // TestDumpRefusesAServerThatCannotAnswer: a server that does not know a request the dump
@@ -24,7 +24,7 @@ func TestDumpRefusesAServerThatCannotAnswer(t *testing.T) {
 		for _, call := range []string{"DescribeServers", "ShowDatabases"} {
 			stub := leftOutStub(t)
 			stub.servers = []dumpServer{{ID: "node-a", Version: "1.1.0"}}
-			stub.failures = map[string]error{call: &ringclient.Error{Code: cluster.CodeInvalidArgument, Message: text}}
+			stub.failures = map[string]error{call: &ring.Error{Code: ringwire.CodeInvalidArgument, Message: text}}
 			outPath := filepath.Join(t.TempDir(), "old.hoarddump")
 			code, stdout, stderr := runStubDump(t, stub, "--out", outPath)
 			if code != ExitRefused {

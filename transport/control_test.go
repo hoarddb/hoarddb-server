@@ -3,6 +3,7 @@ package transport
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"math/rand"
@@ -289,6 +290,98 @@ func TestChannelCallEndsWithItsContext(t *testing.T) {
 	defer cancel()
 	if _, err := client.Call(ctx, Message{Env: Envelope{Version: EnvelopeVersion, Kind: KindProbe}, Body: make([]byte, 8)}); err == nil {
 		t.Fatal("a call to a silent peer returned without an error")
+	}
+}
+
+// tlsClientWithDeadPeer returns a finished TLS client connection whose peer has gone without a
+// goodbye, with the reset already read on this side: the state a link is in when a cluster stops
+// one node after another. The goodbye write in Close is then the only thing that can fail.
+func tlsClientWithDeadPeer(t *testing.T) *tls.Conn {
+	t.Helper()
+	serverCfg, _, err := MakeServerTLSConfig(t.TempDir())
+	if err != nil {
+		t.Fatalf("server TLS config: %v", err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer func() { _ = ln.Close() }() // best-effort test cleanup
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		raw, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		secured := tls.Server(raw, serverCfg)
+		if err := secured.Handshake(); err != nil {
+			_ = raw.Close()
+			return
+		}
+		// No closeNotify, and a reset rather than a plain FIN, the way a node that has
+		// stopped leaves its links: the other side's goodbye cannot be delivered.
+		if tcp, ok := raw.(*net.TCPConn); ok {
+			_ = tcp.SetLinger(0)
+		}
+		_ = raw.Close()
+	}()
+	clientCfg, err := MakeClientTLSConfig("", "",
+		TrustPolicy{Insecure: &InsecureTrust{Reason: "transport test: a peer that has gone"}}, ln.Addr().String())
+	if err != nil {
+		t.Fatalf("client TLS config: %v", err)
+	}
+	rawClient, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	client := tls.Client(rawClient, clientCfg)
+	if err := client.Handshake(); err != nil {
+		t.Fatalf("handshake: %v", err)
+	}
+	<-gone
+	// Read until the reset is on this side: only then is the goodbye write sure to fail.
+	_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
+	buffer := make([]byte, 1)
+	for {
+		if _, err := client.Read(buffer); err != nil {
+			break
+		}
+	}
+	_ = client.SetReadDeadline(time.Time{})
+	return client
+}
+
+// TestChannelClientCloseIgnoresAPeerThatAlreadyClosed: a link whose peer has gone fails only its
+// goodbye, so its close succeeded and must not reach the stop log at ERROR (BUG-0846).
+func TestChannelClientCloseIgnoresAPeerThatAlreadyClosed(t *testing.T) {
+	client := NewChannelClient("127.0.0.1:1", ChannelControl, testHello("caller"))
+	client.conn = tlsClientWithDeadPeer(t)
+	if err := client.Close(); err != nil {
+		t.Fatalf("closing a link whose peer has gone: %v; a normal stop logs this at ERROR", err)
+	}
+}
+
+// closeFailingConn fails its Close for a reason that is not a peer that has gone.
+type closeFailingConn struct {
+	net.Conn
+	err error
+}
+
+func (c closeFailingConn) Close() error { return c.err }
+
+// TestChannelClientCloseReportsARealCloseFailure: a close that really failed stays an error, so
+// a store that did not close still reaches the stop log at ERROR.
+func TestChannelClientCloseReportsARealCloseFailure(t *testing.T) {
+	failure := errors.New("close the blob store: input/output error")
+	client := NewChannelClient("127.0.0.1:1", ChannelControl, testHello("caller"))
+	client.conn = closeFailingConn{err: failure}
+	err := client.Close()
+	if err == nil {
+		t.Fatalf("closing a link that failed (%v) returned success: the stop would not say a store stayed open", failure)
+	}
+	if !errors.Is(err, failure) {
+		t.Fatalf("close returned %v, want the failure %v", err, failure)
 	}
 }
 

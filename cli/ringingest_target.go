@@ -8,12 +8,13 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
 )
 
 // ringIngestTarget is the part of the ring that deciding where a file goes needs. It is a
-// small interface over *ringclient.Client so the checks can be tested with a stub and the
+// small interface over *ring.Client so the checks can be tested with a stub and the
 // sender stays free to use the client directly.
 type ringIngestTarget interface {
 	// DatabaseExists reports whether the database exists.
@@ -22,23 +23,23 @@ type ringIngestTarget interface {
 	// appeared since DatabaseExists answered is not an error.
 	CreateDatabase(ctx context.Context, database string) error
 	// DescribeBucket returns the declaration in force, with found false for a missing bucket.
-	DescribeBucket(ctx context.Context, database, bucket string) (info ringclient.BucketInfo, found bool, err error)
+	DescribeBucket(ctx context.Context, database, bucket string) (info ring.BucketInfo, found bool, err error)
 	// CreateBucket declares the bucket.
-	CreateBucket(ctx context.Context, database, bucket string, fields []ringclient.FieldDecl) error
+	CreateBucket(ctx context.Context, database, bucket string, fields []ring.FieldDecl) error
 }
 
 // ringClientTarget is the ringIngestTarget of a live ring.
-type ringClientTarget struct{ client *ringclient.Client }
+type ringClientTarget struct{ client *ring.Client }
 
 // isRingNotFound reports whether err is the ring's NOT_FOUND.
 func isRingNotFound(err error) bool {
-	var refusal *ringclient.Error
-	return errors.As(err, &refusal) && refusal.Code == cluster.CodeNotFound
+	code, isRefusal := ringRefusalCodeOf(err)
+	return isRefusal && code == ringwire.CodeNotFound
 }
 
 // DatabaseExists implements ringIngestTarget.
 func (t ringClientTarget) DatabaseExists(ctx context.Context, database string) (bool, error) {
-	_, err := t.client.DescribeDatabase(ctx, database, ringclient.PageRequest{Limit: 1})
+	_, err := t.client.DescribeDatabase(ctx, database, ring.PageRequest{Limit: 1})
 	switch {
 	case err == nil:
 		return true, nil
@@ -51,8 +52,7 @@ func (t ringClientTarget) DatabaseExists(ctx context.Context, database string) (
 // CreateDatabase implements ringIngestTarget.
 func (t ringClientTarget) CreateDatabase(ctx context.Context, database string) error {
 	_, err := t.client.CreateDatabaseWithStorage(ctx, database, 0, "")
-	var refusal *ringclient.Error
-	if errors.As(err, &refusal) && refusal.Code == cluster.CodeConflict {
+	if code, isRefusal := ringRefusalCodeOf(err); isRefusal && code == ringwire.CodeConflict {
 		return nil
 	}
 	if err != nil {
@@ -62,19 +62,19 @@ func (t ringClientTarget) CreateDatabase(ctx context.Context, database string) e
 }
 
 // DescribeBucket implements ringIngestTarget.
-func (t ringClientTarget) DescribeBucket(ctx context.Context, database, bucket string) (ringclient.BucketInfo, bool, error) {
+func (t ringClientTarget) DescribeBucket(ctx context.Context, database, bucket string) (ring.BucketInfo, bool, error) {
 	info, err := t.client.DescribeBucket(ctx, database, bucket)
 	switch {
 	case err == nil:
 		return info, true, nil
 	case isRingNotFound(err):
-		return ringclient.BucketInfo{}, false, nil
+		return ring.BucketInfo{}, false, nil
 	}
-	return ringclient.BucketInfo{}, false, fmt.Errorf("describing bucket %s.%s: %w", database, bucket, err)
+	return ring.BucketInfo{}, false, fmt.Errorf("describing bucket %s.%s: %w", database, bucket, err)
 }
 
 // CreateBucket implements ringIngestTarget.
-func (t ringClientTarget) CreateBucket(ctx context.Context, database, bucket string, fields []ringclient.FieldDecl) error {
+func (t ringClientTarget) CreateBucket(ctx context.Context, database, bucket string, fields []ring.FieldDecl) error {
 	if _, err := t.client.CreateBucket(ctx, database, bucket, fields); err != nil {
 		return fmt.Errorf("creating bucket %s.%s: %w", database, bucket, err)
 	}
@@ -93,7 +93,7 @@ type ringIngestParams struct {
 // preparedTarget says where the file will go and what the run did or would do to get there.
 type preparedTarget struct {
 	// Declaration is the bucket's fields: the existing ones, or the ones inferred.
-	Declaration []ringclient.FieldDecl
+	Declaration []ring.FieldDecl
 	// Notes are sentences about the declaration, such as a field given the word any.
 	Notes []string
 	// Created* say this run created the database or the bucket; WouldCreate* say a dry run
@@ -105,8 +105,8 @@ type preparedTarget struct {
 	WouldCreateDatabase, WouldCreateBucket bool
 }
 
-// prepareTarget decides where the file goes before any document is written (build plan 4.2
-// step 2). A missing database or bucket is created from the scan unless --no-create; an
+// prepareTarget decides where the file goes before any document is written. A missing
+// database or bucket is created from the scan unless --no-create; an
 // existing bucket keeps its declaration, and a file that does not fit it is refused with the
 // command that fixes it.
 func prepareTarget(ctx context.Context, target ringIngestTarget, params ringIngestParams, scan scanResult) (preparedTarget, error) {
@@ -131,7 +131,7 @@ func prepareTarget(ctx context.Context, target ringIngestTarget, params ringInge
 			prepared.Existing = true
 			for _, field := range info.Fields {
 				if field.Name != "_id_" {
-					prepared.Declaration = append(prepared.Declaration, ringclient.FieldDecl{Name: field.Name, Type: field.Type})
+					prepared.Declaration = append(prepared.Declaration, ring.FieldDecl{Name: field.Name, Type: field.Type})
 				}
 			}
 			return prepared, fitExistingBucket(info, params, scan)
@@ -159,7 +159,7 @@ func ringCreatesDatabase(ctx context.Context, target ringIngestTarget, params ri
 
 // ringCreatesBucket declares the bucket from the scan, or notes that a dry run would.
 func ringCreatesBucket(ctx context.Context, target ringIngestTarget, params ringIngestParams, scan scanResult, prepared *preparedTarget) error {
-	declaration, notes, err := inferDeclaration(scan.Fields, scan.Order)
+	inferred, notes, err := inferDeclaration(scan.Fields, scan.Order)
 	if err != nil {
 		var refusal fileRefusal
 		if errors.As(err, &refusal) {
@@ -167,6 +167,7 @@ func ringCreatesBucket(ctx context.Context, target ringIngestTarget, params ring
 		}
 		return err
 	}
+	declaration := inferred
 	prepared.Declaration, prepared.Notes = declaration, notes
 	if params.DryRun {
 		prepared.WouldCreateBucket = true
@@ -208,7 +209,7 @@ type mismatch struct {
 
 // fitExistingBucket checks the scan against the declaration in force and refuses before
 // anything is written when a field is undeclared or cannot hold what the file has.
-func fitExistingBucket(info ringclient.BucketInfo, params ringIngestParams, scan scanResult) error {
+func fitExistingBucket(info ring.BucketInfo, params ringIngestParams, scan scanResult) error {
 	declared := map[string]string{}
 	for _, field := range info.Fields {
 		if field.Name != "_id_" {
@@ -313,12 +314,7 @@ func alterBucketStatement(params ringIngestParams, adds []string) string {
 }
 
 // withArticle puts "a" or "an" before a type word: "an int", "an array", "a string".
-func withArticle(word string) string {
-	if word != "" && strings.ContainsRune("aeiou", rune(word[0])) {
-		return "an " + word
-	}
-	return "a " + word
-}
+func withArticle(word string) string { return cluster.Articled(word) }
 
 // mismatchText says the first mismatch in full and names the others.
 func mismatchText(mismatches []mismatch, params ringIngestParams) string {

@@ -11,9 +11,6 @@ import (
 // and every struct type here that carries a bson tag (bson-codec-spec 9.1
 // rows 1 and 2, build doc step 6a).
 var treeStructRows = []bsonoracle.TreeStruct{
-	{Name: "capture.go:token", Zero: struct {
-		Token string `bson:"token"`
-	}{}},
 	{Name: "capture.go:lease_id", Zero: struct {
 		LeaseID string `bson:"lease_id"`
 	}{}},

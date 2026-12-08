@@ -1,11 +1,5 @@
 package server
 
-import (
-	"fmt"
-
-	"github.com/hoarddb/hoarddb-bson/bson"
-)
-
 // T-133 (spec §20.16): the proof of §20.6's invariant as a test. T-106's
 // harness — eight writers at one, majority and all, a FIFO bucket and a hash
 // bucket, retention passes every 50 ms over 256-byte log segments, checkpoints
@@ -52,30 +46,4 @@ func mayBeLostAtOne(ack proofAck, removedStopped map[string]bool, heldByRunningN
 		answerer = ack.forwardedTo
 	}
 	return answerer != "" && removedStopped[answerer]
-}
-
-// queueOrder is a FIFO bucket's element ids in one node's own store, in the
-// order the node serves them; nil when the node holds no copy.
-func queueOrder(node *testNode, bucket string) ([]string, error) {
-	if !node.server.core.bucketStoreOpen(testDatabase, bucket) {
-		return nil, nil
-	}
-	held, snap, err := node.server.core.resolveForRead(testDatabase, bucket)
-	if err != nil {
-		return nil, fmt.Errorf("resolving %s on %s: %w", bucket, node.addr, err)
-	}
-	defer snap.Discard()
-	var ids []string
-	walkErr := held.queueStore.Walk(func(entry []byte) error {
-		id, ok := bson.Raw(entry).Lookup("_id_").StringValueOK()
-		if !ok {
-			return fmt.Errorf("an element of %s on %s has no _id_", bucket, node.addr)
-		}
-		ids = append(ids, id)
-		return nil
-	})
-	if walkErr != nil {
-		return nil, fmt.Errorf("walking %s on %s: %w", bucket, node.addr, walkErr)
-	}
-	return ids, nil
 }

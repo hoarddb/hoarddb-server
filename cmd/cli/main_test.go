@@ -14,7 +14,7 @@ import (
 // answer on a machine that has no server at all.
 //
 // cmd/server has the same test for the server binary; this one exists because
-// the CLI's flag path was the only part of GAP-4 with no test of its own, and
+// the CLI's flag path was the only part of the no-side-effect start-up with no test of its own, and
 // because the name in that line is easy to get wrong (the server prints
 // "hoarddb-server", the CLI prints "hoardDB").
 func TestVersionFlagSpellingsAndNoSideEffects(t *testing.T) {

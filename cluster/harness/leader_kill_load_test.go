@@ -1,6 +1,7 @@
 package harness_test
 
 import (
+	"maps"
 	"testing"
 	"time"
 
@@ -18,7 +19,14 @@ func TestThreeVotersLeaderDownFifteenSecondsUnderLoadLosesNoAck(t *testing.T) {
 	h3Gate(t)
 	finds := newH3Findings(t, "leader-down-15s")
 	defer finds.conclude()
-	c := h3Setup(t, harness.P1, harness.Options{JoinerActivation: true})
+	// The leader stays down for 15 s. P1 commits a member dead 3 s after it was committed down,
+	// and a dead member is refused its lease for good: it returns by replace-node on an empty
+	// directory, never by a restart on its own. The join rig this row copies runs with the
+	// product's dead_ms of ten minutes, so the row keeps P1's other timings and a dead_ms the
+	// outage stays well under (BUG-0995: at P1's own dead_ms the restart could never pass).
+	profile := maps.Clone(harness.P1)
+	profile["dead_ms"] = 120000
+	c := h3Setup(t, profile, harness.Options{JoinerActivation: true})
 	leader := c.AwaitLeader(10 * time.Second)
 	entry := ""
 	for _, id := range c.IDs() {
@@ -34,6 +42,9 @@ func TestThreeVotersLeaderDownFifteenSecondsUnderLoadLosesNoAck(t *testing.T) {
 	l.Fault("kill the leader " + leader)
 	c.Kill(leader)
 	time.Sleep(15 * time.Second)
+	if h3MemberIs(c, entry, leader, cluster.MemberDead, 100*time.Millisecond) {
+		t.Fatalf("%s was committed dead while it was down: the row restarts it on its own directory, which a dead member cannot return on; raise the profile's dead_ms above the outage", leader)
+	}
 	l.Fault("restart " + leader)
 	c.Restart(leader)
 	if !h3MemberIs(c, entry, leader, cluster.MemberActive, 30*time.Second) {

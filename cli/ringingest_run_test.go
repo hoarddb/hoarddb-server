@@ -14,11 +14,11 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // ringIngestLogin is the connection flags of the test host: its address and the root login
-// newRingTestHost seeded.
+// newRingDriverHost seeded.
 func ringIngestLogin(addr string) []string {
 	return []string{"-address", addr, "-user", "root", "-password=live-test-password", "-insecure"}
 }
@@ -58,14 +58,14 @@ func writeTextFile(t *testing.T, name, content string) string {
 }
 
 // listIDs returns the ids in app.users, sorted.
-func listIDs(t *testing.T, client *ringclient.Client, bucket string) []string {
+func listIDs(t *testing.T, client *ring.Client, bucket string) []string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	var ids []string
 	var cursor []byte
 	for {
-		page, err := client.Bucket("app", bucket).List(ctx, nil, ringclient.PageRequest{Limit: 500, Cursor: cursor})
+		page, err := client.Bucket("app", bucket).List(ctx, nil, ring.PageRequest{Limit: 500, Cursor: cursor})
 		if err != nil {
 			t.Fatalf("list app.%s: %v", bucket, err)
 		}
@@ -82,7 +82,7 @@ func listIDs(t *testing.T, client *ringclient.Client, bucket string) []string {
 }
 
 func TestIngestMongodumpBsonIntoRingBucketRendersObjectIDsAsHex(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	var documents []bson.D
 	var wantIDs []string
 	for i := 0; i < 3; i++ {
@@ -129,7 +129,7 @@ func TestIngestMongodumpBsonIntoRingBucketRendersObjectIDsAsHex(t *testing.T) {
 }
 
 func TestIngestRerunIsIdempotentOnTheRing(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	path := writeBSONFile(t, "users.bson",
 		bson.D{{Key: "_id", Value: "a"}, {Key: "n", Value: int32(1)}},
 		bson.D{{Key: "_id", Value: "b"}, {Key: "n", Value: int32(2)}},
@@ -148,7 +148,7 @@ func TestIngestRerunIsIdempotentOnTheRing(t *testing.T) {
 // TestIngestTenThousandDocumentsTwice is the acceptance of slice I1a: a file of 10,000
 // documents loads in one run and a second run changes nothing.
 func TestIngestTenThousandDocumentsTwice(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	documents := make([]bson.D, 10000)
 	for i := range documents {
 		documents[i] = bson.D{{Key: "_id", Value: primitive.NewObjectID()}, {Key: "name", Value: fmt.Sprintf("user%d", i)}, {Key: "n", Value: int64(i)}}
@@ -170,7 +170,7 @@ func TestIngestTenThousandDocumentsTwice(t *testing.T) {
 }
 
 func TestIngestInfersDeclarationAndDryRunCreatesNothing(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	path := writeBSONFile(t, "users.bson",
 		bson.D{{Key: "_id", Value: "a"}, {Key: "name", Value: "Ann"}, {Key: "age", Value: int32(3)}, {Key: "score", Value: 1.5}},
 		bson.D{{Key: "_id", Value: "b"}, {Key: "name", Value: "Bo"}, {Key: "age", Value: 4.5}},
@@ -186,13 +186,13 @@ func TestIngestInfersDeclarationAndDryRunCreatesNothing(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if _, err := client.DescribeDatabase(ctx, "app", ringclient.PageRequest{Limit: 1}); err == nil {
+	if _, err := client.DescribeDatabase(ctx, "app", ring.PageRequest{Limit: 1}); err == nil {
 		t.Errorf("a dry run created database app")
 	}
 }
 
 func TestIngestOnErrorSkipWritesTheRejectsFile(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	content := "{\"_id\":\"a\",\"n\":1}\nthis is not json\n{\"n\":3}\n{\"_id\":\"d\",\"n\":4}\n"
 	path := writeTextFile(t, "users.jsonl", content)
 	rejects := filepath.Join(t.TempDir(), "users.rejects.jsonl")
@@ -209,7 +209,7 @@ func TestIngestOnErrorSkipWritesTheRejectsFile(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if _, err := client.DescribeDatabase(ctx, "app", ringclient.PageRequest{Limit: 1}); err == nil {
+	if _, err := client.DescribeDatabase(ctx, "app", ring.PageRequest{Limit: 1}); err == nil {
 		t.Fatalf("the stopped run created database app")
 	}
 
@@ -286,7 +286,7 @@ func TestThreePartIntoSaysTheStoreFieldFormIsNotAvailable(t *testing.T) {
 }
 
 func TestIngestExitCodes(t *testing.T) {
-	addr, _ := newRingTestHost(t)
+	addr, _ := newRingDriverHost(t)
 	good := writeBSONFile(t, "users.bson", bson.D{{Key: "_id", Value: "a"}, {Key: "n", Value: int32(1)}})
 	skippy := writeTextFile(t, "skippy.jsonl", "{\"_id\":\"a\"}\nnot json\n")
 
@@ -317,7 +317,7 @@ func TestIngestExitCodes(t *testing.T) {
 // TestIngestMixedIDTypesInOneFileKeepEveryDocument: an integer, the string "1", a double and a
 // date are four documents, none overwriting another.
 func TestIngestMixedIDTypesInOneFileKeepEveryDocument(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	path := writeBSONFile(t, "mixed.bson",
 		bson.D{{Key: "_id", Value: int32(1)}, {Key: "k", Value: "int"}},
 		bson.D{{Key: "_id", Value: "1"}, {Key: "k", Value: "string"}},
@@ -354,7 +354,7 @@ func TestIngestWithAMissingFileNamesIt(t *testing.T) {
 // TestIngestFileThatNeedsFieldsBeyondTheRingStopsBeforeCreating: a field name the ring cannot
 // declare refuses the whole file before the database or bucket exists.
 func TestIngestFileThatNeedsFieldsBeyondTheRingStopsBeforeCreating(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	path := writeBSONFile(t, "odd.bson", bson.D{{Key: "_id", Value: "a"}, {Key: "", Value: "x"}})
 	code, _, stderr := ingestOnHost(t, addr, path, "--into", "app.odd")
 	if code != ExitRefused || !strings.Contains(stderr, "cannot be declared on the ring") || !strings.Contains(stderr, "Nothing was written") {
@@ -362,7 +362,7 @@ func TestIngestFileThatNeedsFieldsBeyondTheRingStopsBeforeCreating(t *testing.T)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if _, err := client.DescribeDatabase(ctx, "app", ringclient.PageRequest{Limit: 1}); err == nil {
+	if _, err := client.DescribeDatabase(ctx, "app", ring.PageRequest{Limit: 1}); err == nil {
 		t.Errorf("a refused file created database app")
 	}
 }
@@ -370,7 +370,7 @@ func TestIngestFileThatNeedsFieldsBeyondTheRingStopsBeforeCreating(t *testing.T)
 // TestIngestDuplicateIDsAreReportedAsAWarning: two documents with one _id load as one, and the
 // run says so by position.
 func TestIngestDuplicateIDsAreReportedAsAWarning(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	path := writeBSONFile(t, "dups.bson",
 		bson.D{{Key: "_id", Value: "a"}, {Key: "n", Value: int32(1)}},
 		bson.D{{Key: "_id", Value: "a"}, {Key: "n", Value: int32(2)}},
@@ -390,13 +390,13 @@ func TestIngestDuplicateIDsAreReportedAsAWarning(t *testing.T) {
 // TestIngestExistingBucketKeepsItsDeclaration: a bucket the developer declared is loaded as
 // declared, and a field it does not declare is refused with the alter that adds it.
 func TestIngestExistingBucketKeepsItsDeclaration(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if _, err := client.CreateDatabase(ctx, "app", 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.CreateBucket(ctx, "app", "users", []ringclient.FieldDecl{{Name: "name", Type: "string"}}); err != nil {
+	if _, err := client.CreateBucket(ctx, "app", "users", []ring.FieldDecl{{Name: "name", Type: "string"}}); err != nil {
 		t.Fatal(err)
 	}
 	fits := writeBSONFile(t, "fits.bson", bson.D{{Key: "_id", Value: "a"}, {Key: "name", Value: "Ann"}})
@@ -419,7 +419,7 @@ func TestIngestExistingBucketKeepsItsDeclaration(t *testing.T) {
 func TestIngestOfATruncatedFileRefusesWholeEvenWithSkip(t *testing.T) {
 	content := append(bsonFileOf(t, bson.D{{Key: "_id", Value: "a"}}), 0xff, 0xff, 0xff, 0x7f, 0x01)
 	path := writeTextFile(t, "cut.bson", string(content))
-	addr, _ := newRingTestHost(t)
+	addr, _ := newRingDriverHost(t)
 	code, _, stderr := ingestOnHost(t, addr, path, "--into", "app.cut", "--on-error", "skip")
 	if code != ExitUsage {
 		t.Fatalf("exit %d, want %d:\n%s", code, ExitUsage, stderr)
@@ -437,7 +437,7 @@ func TestIngestOfATruncatedFileRefusesWholeEvenWithSkip(t *testing.T) {
 // TestIngestOfAnEmptyFileSaysNoBucketWasCreated: nothing to load creates nothing, and the
 // report says so, in text and in --json.
 func TestIngestOfAnEmptyFileSaysNoBucketWasCreated(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	path := writeTextFile(t, "empty.bson", "")
 	code, stdout, stderr := ingestOnHost(t, addr, path, "--into", "app.empty", "--json")
 	if code != ExitOK {

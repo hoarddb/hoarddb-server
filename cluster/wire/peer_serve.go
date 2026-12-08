@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"time"
@@ -93,6 +94,8 @@ func (n *Node) serveData(ctx context.Context, from transport.Handshake, req tran
 		return n.serveForwardRead(ctx, env, req.Body)
 	case KindSlotCount:
 		return n.serveSlotCount(ctx, env, req.Body)
+	case KindSlotList:
+		return n.serveSlotList(ctx, env, req.Body)
 	}
 	return nil, fmt.Errorf("%w: the data channel of this node does not serve kind 0x%02x", transport.ErrInvalidKind, env.Kind)
 }
@@ -142,10 +145,10 @@ func (n *Node) serveCatchUp(ctx context.Context, from transport.Handshake, env t
 		})}
 	}
 	// ctx is the channel server's, which ends when the node stops and not when the caller does
-	// (transport.ChannelServer.answer). No caller waits longer than linkCallTimeout for this
-	// answer, so a read still running then is for nobody: on a long log it used to run to the
-	// end, and a joiner that gave up every 250 ms kept its sources busy with it (BUG-0980).
-	readCtx, cancel := context.WithTimeout(ctx, linkCallTimeout)
+	// (transport.ChannelServer.answer), so the read is bounded by the longest its caller waits: a
+	// read still running then is for nobody, and on a long log it used to run to the end while a
+	// joiner that gave up every 250 ms kept its sources busy with it (BUG-0980).
+	readCtx, cancel := context.WithTimeout(ctx, n.catchUpReadBound(req))
 	defer cancel()
 	chunk, err := n.answerCatchUp(readCtx, req)
 	if err != nil {
@@ -157,6 +160,28 @@ func (n *Node) serveCatchUp(ctx context.Context, from transport.Handshake, env t
 		return nil, err
 	}
 	return n.reply(0x04, env, raw), nil
+}
+
+// catchUpReadBound is how long this node reads its log for req. The owner serving one of its
+// copies reads for catchUpServeTimeout, which the copy waits for (BUG-0993). Every other request
+// keeps linkCallTimeout: the handoff's, which the old owner serves to the new one inside a 250 ms
+// budget, and a seed's closing round, so neither leaves a long read behind for nobody.
+//
+// A copy serving another copy's catch-up (the source is the copy with the highest position, not
+// always the owner) keeps linkCallTimeout too, by decision (BUG-1008). CATCHUP_REQ carries nothing
+// that tells such a request from the handoff's catch-up of a new owner that is already a committed
+// copy, which this node serves before the commit under the 250 ms budget; a 10 s read for that
+// requester would run for nobody, and telling them apart needs a field on the wire. A slow
+// copy-to-copy serve fails with an error frame, which the queue counts as the source answering
+// (it is not gated), and the pair retries at its own backoff; the owner serves the long read.
+func (n *Node) catchUpReadBound(req CatchUpRequest) time.Duration {
+	if owner, ok := n.ownerOf(req.Slot, req.DB); !ok || owner != n.cfg.NodeID {
+		return linkCallTimeout
+	}
+	if n.cl.seed != nil && n.cl.seed.Holds(req.Slot, req.DB, req.Node) {
+		return linkCallTimeout
+	}
+	return catchUpServeTimeout
 }
 
 // answerCatchUp serves the requester of a live seed pin as the pin's closing round and every
@@ -276,8 +301,8 @@ func (n *Node) awaitSenderState(ctx context.Context, env transport.Envelope) (be
 // carries the database's id, not its name (the name is in the row this node has not applied), so the
 // text names the id. A ring client sees this text alone: ringRefusalOf keeps the first
 // *cluster.Error's message and drops the "creating bucket ... in database ..." wrapper the forwarding
-// node adds, so the words must stand without names (the createRun wrapping of BUG-0763's proposed
-// fix 3 is still open). The advice is to run the statement again, the only thing a create bucket
+// node adds, so the words must stand without names; a create answers this text with the names
+// itself (createb.go:createRun.namedRefusal, BUG-0763 proposed fix 3). The advice is to run the statement again, the only thing a create bucket
 // user can do. "Nothing was written" is claimed for this frame only: a create bucket writes its
 // reverse index first, so the statement may have partly run, and running it again finishes it.
 func (n *Node) notAppliedYet(env transport.Envelope, what string) *cluster.Error {
@@ -382,6 +407,16 @@ func (n *Node) serveStoredRead(env transport.Envelope, req ReadRequest) (*transp
 	if err != nil {
 		return nil, err
 	}
+	if !found {
+		// A bare miss from a pair that is not proven current says nothing about the bucket: the
+		// asking node would turn it into PERMISSION_DENIED or NOT_FOUND (BUG-0981). A document
+		// that is here is served whatever the fence says (a deferred pair's replay reads
+		// declarations this way), so only a miss is refused.
+		if refusal := n.missRefusal(env.Slot, env.DBID); refusal != nil {
+			n.warnMissRefused(env.Slot, env.DBID, refusal)
+			return n.reply(transport.KindForwardReadReply, env, EncodeForwardRefusal(refusal)), nil
+		}
+	}
 	stored := make(map[uint16][]byte, len(doc.fields))
 	for _, field := range doc.fields {
 		stored[field.id] = field.stored
@@ -391,6 +426,50 @@ func (n *Node) serveStoredRead(env transport.Envelope, req ReadRequest) (*transp
 		return nil, err
 	}
 	return n.reply(transport.KindForwardReadReply, env, raw), nil
+}
+
+// warnMissRefused logs the refusal a caller finally receives, once: a DDL read that waits on the
+// hold and then succeeds must leave no warning (BUG-1062), so missRefusal itself does not log.
+func (n *Node) warnMissRefused(slot uint16, db uint64, refusal *cluster.Error) {
+	database, _ := n.topology.DatabaseName(db)
+	slog.Warn("a declaration read found no document and this node cannot say it does not exist: answered UNAVAILABLE",
+		"owner_node", n.cfg.NodeID, "slot", slot, "database", database, "refusal", refusal.Message)
+}
+
+// missRefusal is the UNAVAILABLE a declaration-slot owner answers instead of "no such document"
+// while its pair is not proven current, nil when a miss from this node is final. It does not log:
+// the caller that hands the refusal on does (warnMissRefused).
+func (n *Node) missRefusal(slot uint16, db uint64) *cluster.Error {
+	if n.reader == nil {
+		return nil
+	}
+	if row, ok := n.topology.Database(db); ok {
+		if owner, held := n.topology.Table().Owner(slot, row.RF); held && owner.ID == n.cfg.NodeID {
+			n.own.Acquire(slot, db)
+		}
+	}
+	cause := n.reader.cfg.Gate.MissCause(slot, db)
+	if cause == "" {
+		return nil
+	}
+	database, _ := n.topology.DatabaseName(db)
+	return &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+		"%s cannot yet say whether a bucket document exists in slot %d of database %q: %s. Nothing was done. Retry in a few seconds; a retry with the same request id is safe, and 'nodes' shows whether every member is active",
+		n.cfg.NodeID, slot, database, cause)}
+}
+
+// awaitMissHold parks a DDL statement's declaration read on the hold of its own pair, bounded by
+// the budget a parked write has (the caller's deadline, or defaultHeldWriteBudget), and reports
+// whether the hold ended before then. A read that was not released, or whose hold the Handoff does
+// not own, gets false and keeps the UNAVAILABLE of missRefusal (BUG-1062).
+func (n *Node) awaitMissHold(ctx context.Context, slot uint16, db uint64) bool {
+	if n.handoff == nil {
+		return false
+	}
+	release, err := n.handoff.Hold(ctx, HeldRequest{Slot: slot, DB: db, Read: true, Deadline: defaultHeldWriteBudget})
+	// A release to another node means this node stopped owning the slot: its own store's miss
+	// proves nothing about a bucket the new owner may hold, so the refusal stands.
+	return err == nil && release.Local
 }
 
 // mayCatchUp is the CATCHUP_REQ role check: id must be a copy of the pair at the committed

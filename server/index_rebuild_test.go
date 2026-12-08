@@ -15,7 +15,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// The upgrade rebuild (GAP-14 build doc Step 4): an index declared before this
+// The upgrade rebuild: an index declared before this
 // build is rebuilt from the documents at attach under this build's rules, and
 // search refuses it while it is building.
 

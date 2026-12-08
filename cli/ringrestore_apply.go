@@ -10,8 +10,8 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // restoreGroupEntities is the most entities one group of inserts holds: the operations of
@@ -33,15 +33,17 @@ type restoreRefusedError struct {
 }
 
 func (e *restoreRefusedError) Error() string {
-	var refusal *ringclient.Error
-	if errors.As(e.cause, &refusal) {
+	if refusal, isRefusal := ringRefusalOf(e.cause); isRefusal {
 		text := fmt.Sprintf("%s was refused: %s: %s", e.op.describe(), refusal.Code, terminalSafeText(refusal.Message))
-		if e.resent && e.op.kind == restoreInsert && refusal.Code == cluster.CodeDocumentExists {
+		if e.resent && e.op.kind == restoreInsert && refusal.Code == ringwire.CodeDocumentExists {
 			text += " This frame was sent more than once after a lost reply, so the document may have been created by this restore's own first send and not by another writer: read it before you decide."
+		}
+		if ringCatchUpRefusal(e.cause) {
+			text += " " + writeCatchUpFix()
 		}
 		return text
 	}
-	return fmt.Sprintf("%s was refused: %s", e.op.describe(), terminalSafeText(strings.TrimPrefix(e.cause.Error(), "ringclient: ")))
+	return fmt.Sprintf("%s was refused: %s", e.op.describe(), terminalSafeText(strings.TrimPrefix(e.cause.Error(), "ring: ")))
 }
 
 func (e *restoreRefusedError) Unwrap() error { return e.cause }
@@ -373,12 +375,12 @@ func (a *restoreApplier) applyDoc(record *dumpDoc) error {
 // restoreDocFields copies a doc record's scalar members into the Doc an insert carries. The
 // values are copied because the reader's buffer is reused by the next read and a group is
 // held across reads.
-func restoreDocFields(record *dumpDoc) (ringclient.Doc, error) {
+func restoreDocFields(record *dumpDoc) (ring.Doc, error) {
 	members, err := record.F.Elements()
 	if err != nil {
 		return nil, err
 	}
-	fields := make(ringclient.Doc, len(members))
+	fields := make(ring.Doc, len(members))
 	for _, member := range members {
 		value := member.Value()
 		fields[member.Key()] = bson.RawValue{Type: value.Type, Value: bytes.Clone(value.Value)}
@@ -507,17 +509,102 @@ func (a *restoreApplier) noteOrphans(entities []*restoreEntity, answers []ringDo
 	}
 }
 
-// sendStoreOps sends store operations in frames of at most restoreMaxFrameOperations and, past
-// the first operation, restoreFrameByteCap bytes, one frame at a time: a frame is answered
-// before the next is sent, so the order of one queue's pushes is the order of the file.
-func (a *restoreApplier) sendStoreOps(ops []restoreOp) error {
-	for len(ops) > 0 {
-		count, frameBytes := 0, 0
-		for count < len(ops) && count < restoreMaxFrameOperations && (count == 0 || frameBytes+ops[count].size <= restoreFrameByteCap) {
-			frameBytes += ops[count].size
-			count++
+// restoreFrameLookahead is how many operations the frame cutter looks at to fill one frame. It
+// bounds the work per frame, so a long queue costs a window per frame and not its whole length.
+const restoreFrameLookahead = 4 * restoreMaxFrameOperations
+
+// restoreOrderKeyOf is what an operation must keep its order within, as a comparable value so
+// the cutter builds no string per operation.
+type restoreOrderKeyOf struct {
+	kind                        restoreOpKind
+	database, bucket, id, field string
+	putKey                      string
+}
+
+// restoreOrderKey names what an operation must keep its order within: its store for a push, and
+// its key for a put (two puts of distinct keys commute). Only store operations reach the cutter:
+// flushGroup sends the inserts first, in a frame of their own.
+func restoreOrderKey(op restoreOp) restoreOrderKeyOf {
+	key := restoreOrderKeyOf{kind: op.kind, database: op.database, bucket: op.bucket, id: op.id, field: op.field}
+	if op.kind == restorePut {
+		key.putKey = op.key
+	}
+	return key
+}
+
+// storeFrameCutter cuts store operations into frames, in order. A frame holds at most one
+// operation per order key (see restoreOrderKey), so a refusal in front of an applied operation of
+// the same store cannot happen and any transient answer is resent whole. An operation whose store
+// already has one in the frame, or one deferred before it, waits for a later frame, so each
+// store's operations still go out in file order; operations of other stores fill the frame. A
+// frame also stops at restoreMaxFrameOperations and, past the first operation, at
+// restoreFrameByteCap bytes. It reuses the backing array of the operations it is given.
+type storeFrameCutter struct {
+	ops []restoreOp
+	// remaining counts the operations still to cut per order key, so the scan can stop once the
+	// frame holds one of every key left: nothing further in the window could join it.
+	remaining map[restoreOrderKeyOf]int
+	// scanned counts the operations looked at over all frames, so a test can bound the work.
+	scanned int
+}
+
+// newStoreFrameCutter returns a cutter over ops.
+func newStoreFrameCutter(ops []restoreOp) *storeFrameCutter {
+	cutter := &storeFrameCutter{ops: ops, remaining: make(map[restoreOrderKeyOf]int)}
+	for _, op := range ops {
+		cutter.remaining[restoreOrderKey(op)]++
+	}
+	return cutter
+}
+
+// next takes the next frame and drops it from the cutter.
+func (c *storeFrameCutter) next() []restoreOp {
+	ops := c.ops
+	window := min(len(ops), restoreFrameLookahead)
+	inFrame := make(map[restoreOrderKeyOf]bool)
+	var frameBytes int
+	taken := make([]restoreOp, 0, min(window, restoreMaxFrameOperations))
+	var deferred []restoreOp
+	// missing counts the keys still to cut that the frame does not hold yet.
+	missing := len(c.remaining)
+	scanned := 0
+	for ; scanned < window && len(taken) < restoreMaxFrameOperations; scanned++ {
+		op := ops[scanned]
+		key := restoreOrderKey(op)
+		if inFrame[key] {
+			deferred = append(deferred, op)
+			continue
 		}
-		frame := ops[:count]
+		if len(taken) > 0 && frameBytes+op.size > restoreFrameByteCap {
+			break
+		}
+		inFrame[key] = true
+		missing--
+		if c.remaining[key]--; c.remaining[key] == 0 {
+			delete(c.remaining, key)
+		}
+		frameBytes += op.size
+		taken = append(taken, op)
+		if missing == 0 {
+			scanned++
+			break
+		}
+	}
+	c.scanned += scanned
+	// A deferred operation stays ahead of the unscanned ones; the unscanned ones follow it.
+	start := scanned - len(deferred)
+	copy(ops[start:scanned], deferred)
+	c.ops = ops[start:]
+	return taken
+}
+
+// sendStoreOps sends store operations in frames cut by a storeFrameCutter, one frame at a time: a
+// frame is answered before the next is sent, so the order of one queue's pushes is the order of
+// the file.
+func (a *restoreApplier) sendStoreOps(ops []restoreOp) error {
+	cutter := newStoreFrameCutter(ops)
+	for len(cutter.ops) > 0 {
+		frame := cutter.next()
 		answers, err := a.sender.send(a.run.ctx, frame)
 		if err != nil {
 			a.torn = true
@@ -531,7 +618,6 @@ func (a *restoreApplier) sendStoreOps(ops []restoreOp) error {
 		}
 		a.tally.elements += int64(len(frame))
 		a.tally.bucketElements += int64(len(frame))
-		ops = ops[count:]
 	}
 	return nil
 }

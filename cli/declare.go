@@ -15,8 +15,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The declaration grammar of create and alter bucket bodies (nested buckets,
-// GAP-22; spec §10.4, S-9), and the per-document field-store address form
+// The declaration grammar of create and alter bucket bodies (nested buckets;
+// spec §10.4, S-9), and the per-document field-store address form
 // (S-6): db.Post["p1"].Comments.push({...}).
 
 // bucketDeclaration is a create or alter body, read entry by entry.

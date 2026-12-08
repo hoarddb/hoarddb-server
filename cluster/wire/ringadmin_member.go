@@ -283,7 +283,7 @@ type MembershipOutcome struct {
 //     default, not a switch), once that setting exists;
 //   - be idempotent by content: a join retried after a lost reply returns the same committed
 //     epoch, state_seq and result, not ALREADY_EXISTS, because the interface carries no request id;
-//   - refuse join while the cluster holds any database (owner ruling, 2026-11-01), with the text
+//   - refuse join while the cluster holds any database, with the text
 //     that names the fix;
 //   - treat ctx as commit-or-not: a cancelled ctx leaves no half-applied entry, and the outcome
 //     is read after the commit;

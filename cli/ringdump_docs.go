@@ -2,15 +2,14 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-bson/x/bsonx/bsoncore"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // ringDumpListPageSize is how many documents one List page asks for. A page is one
@@ -24,7 +23,7 @@ const ringDumpListPageSize = 100
 // afterwards, so a run holds one page, one declaration and one document at a time
 // whatever the ring contains; with --parallel N it holds the N entity buffers of one page
 // as well (section 3.3).
-func (r *ringDumpRun) dumpDocuments(database, bucket string, declaration ringclient.BucketInfo) error {
+func (r *ringDumpRun) dumpDocuments(database, bucket string, declaration ring.BucketInfo) error {
 	// What the bucket's stores cannot carry is a fact about the bucket, not about one
 	// entity, so it is said once here, as the entity pass starts after the bucket record
 	// (section 3.1).
@@ -35,12 +34,12 @@ func (r *ringDumpRun) dumpDocuments(database, bucket string, declaration ringcli
 	pageWhat := fmt.Sprintf("the documents of %s.%s", database, bucket)
 	var cursor []byte
 	for {
-		var page ringclient.EntryPage
+		var page ring.EntryPage
 		// The closure captures the request, so a retried page is asked for with the same
 		// cursor: a refusal read nothing, and the cursor is (slot, encoded id) order, which
 		// does not depend on the owner (section 3.5).
 		call := func() error {
-			answered, err := r.source.ListDocuments(r.ctx, database, bucket, ringclient.PageRequest{
+			answered, err := r.source.ListDocuments(r.ctx, database, bucket, ring.PageRequest{
 				Limit:  ringDumpListPageSize,
 				Cursor: cursor,
 				Fields: projected,
@@ -96,7 +95,7 @@ type dumpEntityRecord struct {
 	id       string
 	body     bson.Raw
 	// declaration is the bucket's fields, whose store fields are read in declared order.
-	declaration ringclient.BucketInfo
+	declaration ring.BucketInfo
 	// storeFields is the store field names a List body can still carry as its marker
 	// member, derived from declaration once per bucket.
 	storeFields []string
@@ -137,7 +136,7 @@ func (r *ringDumpRun) readEntity(entity dumpEntityRecord) error {
 // calls appendStoreSummaries only when the projection is nil), and the dump removes every
 // declared store field's member by name: the fallback section 3.2 item 4 names.
 // TestDumpOfADocumentWithStoreFieldsHoldsNoMarkerStrings pins the live host's answer.
-func ringDumpDeclarationFields(declaration ringclient.BucketInfo) (projected, storeFields []string) {
+func ringDumpDeclarationFields(declaration ring.BucketInfo) (projected, storeFields []string) {
 	projected = make([]string, 0, len(declaration.Fields))
 	storeFields = make([]string, 0, len(declaration.Fields))
 	for _, field := range declaration.Fields {
@@ -180,8 +179,8 @@ const ringDumpByKeyBatchBytes = 16 << 20
 
 // isResultTooLarge reports whether the ring refused a read because its answer cannot fit.
 func isResultTooLarge(err error) bool {
-	var refusal *ringclient.Error
-	return errors.As(err, &refusal) && refusal.Code == cluster.CodeResultTooLarge
+	code, isRefusal := ringRefusalCodeOf(err)
+	return isRefusal && code == ringwire.CodeResultTooLarge
 }
 
 // dumpPageByKey is a document page whose list was refused as too large (spec 4.2): the same
@@ -191,10 +190,10 @@ func isResultTooLarge(err error) bool {
 // the cursor of the projected page, so the caller continues with full pages. The re-list goes
 // through the same source as the first, so on a cluster it keeps the member index of the
 // fan-out cursor and reads the same member's share.
-func (r *ringDumpRun) dumpPageByKey(database, bucket string, declaration ringclient.BucketInfo, storeFields []string, cursor []byte) (more bool, next []byte, err error) {
-	var ids ringclient.EntryPage
+func (r *ringDumpRun) dumpPageByKey(database, bucket string, declaration ring.BucketInfo, storeFields []string, cursor []byte) (more bool, next []byte, err error) {
+	var ids ring.EntryPage
 	call := func() error {
-		answered, err := r.source.ListDocuments(r.ctx, database, bucket, ringclient.PageRequest{
+		answered, err := r.source.ListDocuments(r.ctx, database, bucket, ring.PageRequest{
 			Limit:  ringDumpListPageSize,
 			Cursor: cursor,
 			Fields: []string{dumpBucketIDField},
@@ -211,7 +210,7 @@ func (r *ringDumpRun) dumpPageByKey(database, bucket string, declaration ringcli
 		}
 		return false, nil, fmt.Errorf("listing the document ids of %s.%s: %w", database, bucket, err)
 	}
-	var batch []ringclient.Entry
+	var batch []ring.Entry
 	batchBytes := 0
 	flush := func() error {
 		if len(batch) == 0 {
@@ -239,9 +238,8 @@ func (r *ringDumpRun) dumpPageByKey(database, bucket string, declaration ringcli
 			// The refusal of a get does not carry the document's size (the server refuses before it
 			// reads the body), so the line quotes the server's own words, which name a size when
 			// the server knows one.
-			var refusal *ringclient.Error
 			said := ""
-			if errors.As(err, &refusal) {
+			if refusal, isRefusal := ringRefusalOf(err); isRefusal {
 				said = " The server said: " + terminalSafeText(refusal.Message) + "."
 			}
 			return false, nil, &RingError{Exit: ExitRefused, Err: err, Message: fmt.Sprintf(
@@ -256,7 +254,7 @@ func (r *ringDumpRun) dumpPageByKey(database, bucket string, declaration ringcli
 				return false, nil, err
 			}
 		}
-		batch = append(batch, ringclient.Entry{ID: entry.ID, Body: body})
+		batch = append(batch, ring.Entry{ID: entry.ID, Body: body})
 		batchBytes += len(body)
 	}
 	if err := flush(); err != nil {

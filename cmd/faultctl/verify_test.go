@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func mustLoad(t *testing.T, name string) []attempt {
@@ -28,7 +29,7 @@ func verdictNamed(t *testing.T, verdicts []verdict, name string) verdict {
 }
 
 func TestVerifyPassesTheGoldenRun(t *testing.T) {
-	verdicts := verify(mustLoad(t, "acks_ok.csv"), mustLoad(t, "obs_ok.csv"), verifyOptions{RF: 1, MaxRefused: 50})
+	verdicts := verify(mustLoad(t, "acks_ok.csv"), mustLoad(t, "obs_ok.csv"), verifyOptions{RF: 1, MaxRefusedFor: 2 * time.Second})
 	if len(verdicts) != 5 {
 		t.Fatalf("want one verdict per invariant I1..I5, got %+v", verdicts)
 	}
@@ -41,7 +42,7 @@ func TestVerifyPassesTheGoldenRun(t *testing.T) {
 
 // Break: make the I1 loop skip ids whose last conclusive read is NOT_FOUND.
 func TestVerifyFlagsAMissingAckedWrite(t *testing.T) {
-	verdicts := verify(mustLoad(t, "acks_ok.csv"), mustLoad(t, "obs_missing.csv"), verifyOptions{RF: 1, MaxRefused: 50})
+	verdicts := verify(mustLoad(t, "acks_ok.csv"), mustLoad(t, "obs_missing.csv"), verifyOptions{RF: 1, MaxRefusedFor: 2 * time.Second})
 	found := verdictNamed(t, verdicts, "no-acked-write-lost")
 	if found.OK || !strings.Contains(found.Detail, "a-2") {
 		t.Fatalf("a-2 is acked and gone; want a failing no-acked-write-lost naming it, got %+v", found)
@@ -51,7 +52,7 @@ func TestVerifyFlagsAMissingAckedWrite(t *testing.T) {
 // Break: print the declared set but still fail the verdict, or drop it from Excused.
 func TestVerifyExcusesTheDeclaredLossSetAndPrintsIt(t *testing.T) {
 	lost := map[string]string{"a-2": "minority side of a partition"}
-	verdicts := verify(mustLoad(t, "acks_ok.csv"), mustLoad(t, "obs_missing.csv"), verifyOptions{RF: 1, MaxRefused: 50, Lost: lost})
+	verdicts := verify(mustLoad(t, "acks_ok.csv"), mustLoad(t, "obs_missing.csv"), verifyOptions{RF: 1, MaxRefusedFor: 2 * time.Second, Lost: lost})
 	found := verdictNamed(t, verdicts, "no-acked-write-lost")
 	if !found.OK {
 		t.Fatalf("a-2 is declared lost; want OK, got %+v", found)
@@ -64,7 +65,7 @@ func TestVerifyExcusesTheDeclaredLossSetAndPrintsIt(t *testing.T) {
 
 // Break: compare with > instead of treating NOT_FOUND after a served read as a regression.
 func TestVerifyFlagsAStaleReadPerClient(t *testing.T) {
-	verdicts := verify(mustLoad(t, "acks_ok.csv"), mustLoad(t, "obs_stale.csv"), verifyOptions{RF: 1, MaxRefused: 50})
+	verdicts := verify(mustLoad(t, "acks_ok.csv"), mustLoad(t, "obs_stale.csv"), verifyOptions{RF: 1, MaxRefusedFor: 2 * time.Second})
 	found := verdictNamed(t, verdicts, "reads-monotone-per-client")
 	if found.OK || !strings.Contains(found.Detail, "a-1") {
 		t.Fatalf("a-1 was served and then not found; want a failing reads-monotone-per-client naming it, got %+v", found)
@@ -73,12 +74,12 @@ func TestVerifyFlagsAStaleReadPerClient(t *testing.T) {
 
 // Break: accept any non-empty err_code as named.
 func TestVerifyFlagsAnUnnamedRefusal(t *testing.T) {
-	verdicts := verify(mustLoad(t, "acks_unnamed.csv"), mustLoad(t, "obs_ok.csv"), verifyOptions{RF: 1, MaxRefused: 50})
+	verdicts := verify(mustLoad(t, "acks_unnamed.csv"), mustLoad(t, "obs_ok.csv"), verifyOptions{RF: 1, MaxRefusedFor: 2 * time.Second})
 	found := verdictNamed(t, verdicts, "refusals-are-named")
 	if found.OK || !strings.Contains(found.Detail, "TIMEOUT") {
 		t.Fatalf("a bare deadline from a live node is a violation, got %+v", found)
 	}
-	down := verifyOptions{RF: 1, MaxRefused: 50, Down: []window{{From: 3500, To: 4500}}}
+	down := verifyOptions{RF: 1, MaxRefusedFor: 2 * time.Second, Down: []window{{From: 3500, To: 4500}}}
 	if excused := verdictNamed(t, verify(mustLoad(t, "acks_unnamed.csv"), mustLoad(t, "obs_ok.csv"), down), "refusals-are-named"); !excused.OK {
 		t.Fatalf("the same deadline inside a declared down window is expected, got %+v", excused)
 	}
@@ -87,7 +88,7 @@ func TestVerifyFlagsAnUnnamedRefusal(t *testing.T) {
 func TestVerifyFlagsAVocabularyBreach(t *testing.T) {
 	acks := mustLoad(t, "acks_ok.csv")
 	acks[0].Copies = 0
-	if found := verdictNamed(t, verify(acks, mustLoad(t, "obs_ok.csv"), verifyOptions{RF: 1, MaxRefused: 50}), "ack-vocabulary-sound"); found.OK {
+	if found := verdictNamed(t, verify(acks, mustLoad(t, "obs_ok.csv"), verifyOptions{RF: 1, MaxRefusedFor: 2 * time.Second}), "ack-vocabulary-sound"); found.OK {
 		t.Fatalf("applied with zero copies must fail, got %+v", found)
 	}
 }
@@ -97,7 +98,7 @@ func TestVerifyFlagsTwoOwnersAckingOneIDAtOneEpoch(t *testing.T) {
 	twin := acks[0]
 	twin.ServedBy = "n2"
 	acks = append(acks, twin)
-	if found := verdictNamed(t, verify(acks, mustLoad(t, "obs_ok.csv"), verifyOptions{RF: 1, MaxRefused: 50}), "one-tail-per-pair"); found.OK {
+	if found := verdictNamed(t, verify(acks, mustLoad(t, "obs_ok.csv"), verifyOptions{RF: 1, MaxRefusedFor: 2 * time.Second}), "one-tail-per-pair"); found.OK {
 		t.Fatalf("two owners acking a-0 at epoch 1 must fail, got %+v", found)
 	}
 }
@@ -150,7 +151,7 @@ func TestVerifyRefusesARunWithNothingAcked(t *testing.T) {
 func TestVerifyFlagsAReadBelowTheAckedSeq(t *testing.T) {
 	obs := mustLoad(t, "obs_ok.csv")
 	obs[2].Seq = 0 // a-2 was acked at seq 2 and is read back as seq 0
-	found := verdictNamed(t, verify(mustLoad(t, "acks_ok.csv"), obs, verifyOptions{RF: 1, MaxRefused: 50}), "no-acked-write-lost")
+	found := verdictNamed(t, verify(mustLoad(t, "acks_ok.csv"), obs, verifyOptions{RF: 1, MaxRefusedFor: 2 * time.Second}), "no-acked-write-lost")
 	if found.OK || !strings.Contains(found.Detail, "a-2") || !strings.Contains(found.Detail, "below") {
 		t.Fatalf("a-2 read back at seq 0 after an ack of seq 2 is a lost write; want a failure naming it, got %+v", found)
 	}
@@ -161,7 +162,7 @@ func TestVerifyChecksEveryRecordedAckNotOnlyApplied(t *testing.T) {
 	for _, outcome := range []string{"applied_degraded", "unknown"} {
 		acks := mustLoad(t, "acks_ok.csv")
 		acks[2].Outcome = outcome
-		found := verdictNamed(t, verify(acks, mustLoad(t, "obs_missing.csv"), verifyOptions{RF: 3, MaxRefused: 50}), "no-acked-write-lost")
+		found := verdictNamed(t, verify(acks, mustLoad(t, "obs_missing.csv"), verifyOptions{RF: 3, MaxRefusedFor: 2 * time.Second}), "no-acked-write-lost")
 		if found.OK || !strings.Contains(found.Detail, "a-2") {
 			t.Errorf("a %s ack that is not readable is a lost write like H1's ledger says; got %+v", outcome, found)
 		}
@@ -170,7 +171,7 @@ func TestVerifyChecksEveryRecordedAckNotOnlyApplied(t *testing.T) {
 
 // Break: change "read back as not found" to the "never read back" wording for a seq of -1.
 func TestVerifyNamesAnIdReadBackAsNotFound(t *testing.T) {
-	found := verdictNamed(t, verify(mustLoad(t, "acks_ok.csv"), mustLoad(t, "obs_missing.csv"), verifyOptions{RF: 1, MaxRefused: 50}), "no-acked-write-lost")
+	found := verdictNamed(t, verify(mustLoad(t, "acks_ok.csv"), mustLoad(t, "obs_missing.csv"), verifyOptions{RF: 1, MaxRefusedFor: 2 * time.Second}), "no-acked-write-lost")
 	if !strings.Contains(found.Detail, "a-2 (read back as not found)") {
 		t.Fatalf("a-2 was read and not found; want that said, got %q", found.Detail)
 	}
@@ -178,7 +179,7 @@ func TestVerifyNamesAnIdReadBackAsNotFound(t *testing.T) {
 
 // Break: drop the code test in checkRefusalsAreNamed so any code inside a down window is excused.
 func TestVerifyExcusesOnlyTimeoutAndConnInsideADownWindow(t *testing.T) {
-	down := verifyOptions{RF: 1, MaxRefused: 50, Down: []window{{From: 3500, To: 4500}}}
+	down := verifyOptions{RF: 1, MaxRefusedFor: 2 * time.Second, Down: []window{{From: 3500, To: 4500}}}
 	for code, wantOK := range map[string]bool{"TIMEOUT": true, "CONN": true, "INTERNAL": false} {
 		acks := mustLoad(t, "acks_unnamed.csv")
 		acks[3].ErrCode = code
@@ -191,7 +192,7 @@ func TestVerifyExcusesOnlyTimeoutAndConnInsideADownWindow(t *testing.T) {
 
 func vocabulary(t *testing.T, rows ...attempt) verdict {
 	t.Helper()
-	return verdictNamed(t, verify(rows, mustLoad(t, "obs_ok.csv"), verifyOptions{RF: 3, MaxRefused: 50}), "ack-vocabulary-sound")
+	return verdictNamed(t, verify(rows, mustLoad(t, "obs_ok.csv"), verifyOptions{RF: 3, MaxRefusedFor: 2 * time.Second}), "ack-vocabulary-sound")
 }
 
 // Break: key the unknown and applied sets by id alone, as before.
@@ -221,34 +222,67 @@ func TestVerifyFlagsARowThatIsNeitherAckedNorRefused(t *testing.T) {
 	}
 }
 
-func refusals(client string, count int) []attempt {
+// refusals is count refusals of client in a row, every one every milliseconds after the last.
+func refusals(client string, count int, every time.Duration) []attempt {
 	rows := make([]attempt, count)
 	for index := range rows {
-		rows[index] = attempt{Client: client, ID: client + "-x", Seq: int64(index), Via: "192.0.2.1:7433", AtNs: int64(10000 + index), ErrCode: "LEASE_LAPSED"}
+		rows[index] = attempt{Client: client, ID: client + "-x", Seq: int64(index), Via: "192.0.2.1:7433", AtNs: 10000 + int64(index)*int64(every), ErrCode: "LEASE_LAPSED"}
 	}
 	return rows
 }
 
-func refusedVerdict(t *testing.T, rows []attempt, maxRefused int) verdict {
+func refusedVerdict(t *testing.T, rows []attempt, maxRefusedFor time.Duration) verdict {
 	t.Helper()
-	return verdictNamed(t, verify(append(mustLoad(t, "acks_ok.csv"), rows...), mustLoad(t, "obs_ok.csv"), verifyOptions{RF: 1, MaxRefused: maxRefused}), "refusals-are-named")
+	return verdictNamed(t, verify(append(mustLoad(t, "acks_ok.csv"), rows...), mustLoad(t, "obs_ok.csv"), verifyOptions{RF: 1, MaxRefusedFor: maxRefusedFor}), "refusals-are-named")
 }
 
-// Break: compare with `>= opts.MaxRefused` (3 in a row fails) or `> opts.MaxRefused+1` (4 in a row passes).
-func TestVerifyFlagsMoreThanMaxRefusedInARow(t *testing.T) {
-	if found := refusedVerdict(t, refusals("c", 3), 3); !found.OK {
-		t.Fatalf("exactly --max-refused refusals in a row is allowed, got %+v", found)
+// The bound is a time, not a count: 500 refusals inside it pass, three spread past it fail.
+// Break: compare with `>=` (a row that lasts exactly the bound fails), or count rows again.
+func TestVerifyFlagsARowOfRefusalsLongerThanTheBound(t *testing.T) {
+	if found := refusedVerdict(t, refusals("c", 500, 4*time.Millisecond), 2*time.Second); !found.OK {
+		t.Fatalf("500 refusals in a row inside --max-refused-ms are allowed, got %+v", found)
 	}
-	if found := refusedVerdict(t, refusals("c", 4), 3); found.OK || !strings.Contains(found.Detail, "client c was refused more than 3 times in a row") {
-		t.Fatalf("one more than --max-refused in a row must fail naming the client, got %+v", found)
+	if found := refusedVerdict(t, refusals("c", 3, time.Second), 2*time.Second); !found.OK {
+		t.Fatalf("a row of refusals that lasts exactly --max-refused-ms is allowed, got %+v", found)
+	}
+	if found := refusedVerdict(t, refusals("c", 3, 1100*time.Millisecond), 2*time.Second); found.OK || !strings.Contains(found.Detail, "client c was refused every request in a row for longer than 2s") {
+		t.Fatalf("a row of refusals that lasts 2.2 s must fail naming the client, got %+v", found)
 	}
 }
 
-// --max-refused 0 means no bound (a deliberately full disk refuses forever).
-// Break: drop the `opts.MaxRefused > 0 &&` guard.
+// DOCUMENT_EXISTS is the owner serving, so it ends a row of refusals as an acknowledgement does.
+// Break: let DOCUMENT_EXISTS extend the row like any other code.
+func TestVerifyDocumentExistsEndsARowOfRefusals(t *testing.T) {
+	rows := refusals("c", 3, 1100*time.Millisecond)
+	rows[1].ErrCode = "DOCUMENT_EXISTS"
+	if found := refusedVerdict(t, rows, 2*time.Second); !found.OK {
+		t.Fatalf("a refusal, DOCUMENT_EXISTS 1.1 s later and a refusal 1.1 s after that are two rows, neither over 2 s, got %+v", found)
+	}
+}
+
+// Refusals inside a --disk-failed window are the fault working: they
+// start no row. The same refusals outside the window still fail.
+// Break: drop the isDiskFailed check from checkRefusalsAreNamed.
+func TestVerifyRefusalsWhileTheDiskIsFailedAreNotBounded(t *testing.T) {
+	rows := refusals("c", 7, time.Second) // 10 µs to 6 s after the epoch's 10 µs
+	failed := []window{{From: rows[0].AtNs, To: rows[len(rows)-1].AtNs}}
+	judged := func(windows []window) verdict {
+		return verdictNamed(t, verify(append(mustLoad(t, "acks_ok.csv"), rows...), mustLoad(t, "obs_ok.csv"), verifyOptions{RF: 1, MaxRefusedFor: 2 * time.Second, DiskFailed: windows}), "refusals-are-named")
+	}
+	if found := judged(failed); !found.OK {
+		t.Fatalf("6 s of refusals inside a --disk-failed window must pass, got %+v", found)
+	}
+	elsewhere := []window{{From: rows[len(rows)-1].AtNs + 1, To: rows[len(rows)-1].AtNs + int64(time.Second)}}
+	if found := judged(elsewhere); found.OK {
+		t.Fatalf("6 s of refusals outside the --disk-failed window must fail, got %+v", found)
+	}
+}
+
+// --max-refused-ms 0 means no bound (a deliberately full disk refuses forever).
+// Break: drop the `opts.MaxRefusedFor > 0 &&` guard.
 func TestVerifyMaxRefusedZeroMeansUnbounded(t *testing.T) {
-	if found := refusedVerdict(t, refusals("c", 500), 0); !found.OK {
-		t.Fatalf("--max-refused 0 is unbounded; 500 named refusals in a row must pass, got %+v", found)
+	if found := refusedVerdict(t, refusals("c", 500, time.Second), 0); !found.OK {
+		t.Fatalf("--max-refused-ms 0 is unbounded; 500 seconds of named refusals in a row must pass, got %+v", found)
 	}
 }
 
@@ -259,18 +293,18 @@ func TestVerifyReadsAreMonotonePerClientNotPerID(t *testing.T) {
 		{Client: "b", ID: "a-0", Seq: 1, Via: "192.0.2.1:7433", AtNs: 6000}, // another client's older view is not a regression
 		{Client: "a", ID: "a-0", Seq: 2, Via: "192.0.2.1:7433", AtNs: 7000},
 	}
-	if found := verdictNamed(t, verify(mustLoad(t, "acks_ok.csv"), obs, verifyOptions{RF: 1, MaxRefused: 50}), "reads-monotone-per-client"); !found.OK {
+	if found := verdictNamed(t, verify(mustLoad(t, "acks_ok.csv"), obs, verifyOptions{RF: 1, MaxRefusedFor: 2 * time.Second}), "reads-monotone-per-client"); !found.OK {
 		t.Fatalf("two clients reading one id at different seqs is not a per-client regression, got %+v", found)
 	}
 	obs[2].Seq = 0
-	if found := verdictNamed(t, verify(mustLoad(t, "acks_ok.csv"), obs, verifyOptions{RF: 1, MaxRefused: 50}), "reads-monotone-per-client"); found.OK {
+	if found := verdictNamed(t, verify(mustLoad(t, "acks_ok.csv"), obs, verifyOptions{RF: 1, MaxRefusedFor: 2 * time.Second}), "reads-monotone-per-client"); found.OK {
 		t.Fatalf("client a going 2 -> 0 on a-0 must still fail, got %+v", found)
 	}
 }
 
 // Break: return OK from checkNoAckedWriteLost when obs is empty.
 func TestVerifyFlagsAcksWithAHeaderOnlyReadFile(t *testing.T) {
-	found := verdictNamed(t, verify(mustLoad(t, "acks_ok.csv"), nil, verifyOptions{RF: 1, MaxRefused: 50}), "no-acked-write-lost")
+	found := verdictNamed(t, verify(mustLoad(t, "acks_ok.csv"), nil, verifyOptions{RF: 1, MaxRefusedFor: 2 * time.Second}), "no-acked-write-lost")
 	if found.OK || !strings.Contains(found.Detail, "never read back") {
 		t.Fatalf("acked writes and no reads at all are not clean, got %+v", found)
 	}

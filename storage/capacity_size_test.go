@@ -8,7 +8,7 @@ import (
 	badger "github.com/dgraph-io/badger/v4"
 )
 
-// TestBadgerKVSizeRefusesWhenMetricsDisabled (node-capacity build doc BT-6)
+// TestBadgerKVSizeRefusesWhenMetricsDisabled
 // proves Size refuses the two cases where Badger's DB.Size returns 0, 0 with
 // no error, and that the node store's own options take neither.
 func TestBadgerKVSizeRefusesWhenMetricsDisabled(t *testing.T) {
@@ -74,7 +74,7 @@ func TestBadgerKVSizeRefusesWhenMetricsDisabled(t *testing.T) {
 	})
 }
 
-// TestWALSegmentBytesReportsReadDirFailure (node-capacity build doc BT-5)
+// TestWALSegmentBytesReportsReadDirFailure
 // proves SegmentBytes sums segment sizes and reports an unreadable directory
 // as an error, where listSegments would have returned nothing and read as 0.
 func TestWALSegmentBytesReportsReadDirFailure(t *testing.T) {

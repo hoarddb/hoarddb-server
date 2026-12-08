@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // ringRestoreUsage is the help text of the verb. The not-point-in-time statement and the
@@ -64,7 +64,7 @@ type ringRestoreFlags struct {
 }
 
 // restoreUsageError is a flag, an argument or a file problem the restore refused before it
-// contacted the server: exit 1, and the text names the fix (AGENTS.md rule 3).
+// contacted the server: exit 1, and the text names the fix.
 type restoreUsageError struct{ Message string }
 
 func (e *restoreUsageError) Error() string { return terminalSafeText(e.Message) }
@@ -99,7 +99,7 @@ func parseRingRestoreArgs(args []string, env ringRestoreEnv) (*ringRestoreFlags,
 		if errors.Is(err, flag.ErrHelp) {
 			_, _ = io.WriteString(env.stdout, ringRestoreUsage())
 			flagSet.SetOutput(env.stdout)
-			flagSet.PrintDefaults()
+			printFlagDefaults(flagSet)
 			return nil, flag.ErrHelp
 		}
 		return parsed, &restoreUsageError{Message: fmt.Sprintf("%s. Run 'hoarddb restore --help' for the flags and examples.", firstLine(usage.String(), err))}
@@ -180,7 +180,7 @@ func runRingRestore(ctx context.Context, args []string, env ringRestoreEnv) int 
 		return refuseRingRestore(env, flags, err)
 	}
 
-	client, _, options, redial, exit := dialRingForMembers(ctx, env.stderr, flags.flagSet, flags.connection)
+	client, _, options, exit := dialDriverForMembers(ctx, env.stderr, flags.flagSet, flags.connection)
 	if client == nil {
 		return exit
 	}
@@ -192,7 +192,7 @@ func runRingRestore(ctx context.Context, args []string, env ringRestoreEnv) int 
 		flags:        flags,
 		verification: verification,
 		client:       client,
-		redial:       redial,
+		creates:      client,
 		sourceInfo:   sourceInfo,
 		started:      time.Now(),
 	}
@@ -262,8 +262,10 @@ type ringRestoreRun struct {
 	stdout       io.Writer
 	flags        *ringRestoreFlags
 	verification dumpVerification
-	client       *ringclient.Client
-	redial       ringRedial
+	client       *ring.Client
+	// creates answers the two creates and their read-backs; nil means the client. A test
+	// replaces it, so the applier's own create path is driven without a node.
+	creates restoreCreateSource
 	// target answers the pass-2 reads; nil means the client, and a test replaces it.
 	target restoreTargetSource
 	// members is the cluster's member set, nil when a test drives the run without one: the
@@ -298,7 +300,7 @@ func (r *ringRestoreRun) execute() int {
 	_, _ = fmt.Fprintf(r.stderr, "Restoring %s from %s: databases %s, buckets %s, entities %s, elements %s\n",
 		r.scopeText(), r.flags.file, formatCount(r.verification.Databases), formatCount(r.verification.Buckets),
 		formatCount(r.verification.Entities), formatCount(r.verification.Elements))
-	sender := newRestoreSender(r.client, r.redial)
+	sender := newRestoreSender(r.client)
 	defer sender.close()
 	applier := newRestoreApplier(r, sender)
 	if err := applier.apply(); err != nil {
@@ -363,7 +365,7 @@ func (r *ringRestoreRun) refuse(err error) int {
 // failure's class. An interrupt is exit 4 whatever call it landed in.
 func (r *ringRestoreRun) fail(err error, applier *restoreApplier) int {
 	exit := restoreExit(r.ctx, err)
-	reason := "restore stopped: " + terminalSafeText(strings.TrimPrefix(err.Error(), "ringclient: "))
+	reason := "restore stopped: " + terminalSafeText(strings.TrimPrefix(err.Error(), "ring: "))
 	if exit == ExitInterrupted {
 		reason = "restore interrupted"
 	}

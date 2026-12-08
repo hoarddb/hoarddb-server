@@ -215,7 +215,7 @@ by starting the old build on the new data.
 - **The CLI says no credentials** — it was given no user and password. Pass
   `-user admin -password` (a bare `-password` asks for it), or set
   `HOARDDB_ROOT_USER` and `HOARDDB_ROOT_PASSWORD`. The server does not keep the
-  root password anywhere the CLI could read it: only its hash is stored.
+  root password anywhere the CLI could read it: only a salted record that cannot log in by itself is stored.
 - **A container or a node with `HOARDDB_REQUIRE_ROOT_PASSWORD=true` will not
   start, naming `HOARDDB_ROOT_PASSWORD`** — set it (or
   `HOARDDB_ROOT_PASSWORD_FILE`) for the first start:

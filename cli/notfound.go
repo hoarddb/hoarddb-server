@@ -13,7 +13,7 @@ import "strings"
 // because TestFoundFalseClassification drives a real server into every literal:
 // if the server renames one, that test fails here rather than silently turning
 // misses into errors. The real fix is a reason field on those responses, which
-// is a wire change and outside GAP-24.
+// is a wire change, not a client-side fix.
 
 // foundKind is the verdict on a Found:false reply.
 type foundKind int

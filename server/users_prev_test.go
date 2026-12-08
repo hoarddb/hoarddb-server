@@ -259,8 +259,8 @@ func TestStartupSweepsPlaintextPrevBesideSealedUsers(t *testing.T) {
 		t.Fatalf("crash state not built: .prev read err %v, sealed %v", err, isEncryptedUsersFile(prev))
 	}
 
-	am := newTokenManager(t, nil, nil)
-	if _, _, err := am.LoadUsers(path, nm, nil); err != nil {
+	am := newKeyedAuthManager(t, nil)
+	if _, err := am.LoadUsers(path, nm); err != nil {
 		t.Fatalf("LoadUsers: %v", err)
 	}
 	if _, err := os.Stat(path + ".prev"); !errors.Is(err, fs.ErrNotExist) {
@@ -299,8 +299,8 @@ func TestStartupKeepsPrevThatIsNotAPlaintextLeak(t *testing.T) {
 			if _, err := os.Stat(path + ".prev"); err != nil {
 				t.Fatalf("setup left no .prev: %v", err)
 			}
-			am := newTokenManager(t, nil, nil)
-			if _, _, err := am.LoadUsers(path, tc.nm, nil); err != nil {
+			am := newKeyedAuthManager(t, nil)
+			if _, err := am.LoadUsers(path, tc.nm); err != nil {
 				t.Fatalf("LoadUsers: %v", err)
 			}
 			if _, err := os.Stat(path + ".prev"); err != nil {

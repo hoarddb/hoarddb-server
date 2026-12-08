@@ -85,8 +85,6 @@ flag provided but not defined: -bogus
 Usage of hoarddb dump:
   -address string
     	hoardDB server address (TCP driver port). Without it the CLI dials the tcp.listen address of the loaded configuration (env HOARDDB_TCP_LISTEN; 127.0.0.1:7433 when nothing is configured), and this default only if that is empty (default "localhost:7433")
-  -auth-token string
-    	AUTH resumption token (env: HOARDDB_AUTH_TOKEN)
   -bucket string
     	bucket (alias for the second positional argument)
   -config string

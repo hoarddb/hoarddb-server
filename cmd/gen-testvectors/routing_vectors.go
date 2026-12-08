@@ -365,7 +365,7 @@ func routingPlanRows(placements []routingPlacement) ([]routingPlanRow, error) {
 		routingKeys(routingSelect(placements, app, -1, ownerIs("node-c")), false)); err != nil {
 		return nil, err
 	}
-	// The same at RF 1, where there is no second name and the key goes to the dialled node (D10).
+	// The same at RF 1, where there is no second name and the key goes to the dialled node.
 	if err := add("the owner is not usable at RF 1", 1, []string{"node-a", "node-b"}, true,
 		routingKeys(routingSelect(placements, logs, -1, ownerIs("node-c")), false)); err != nil {
 		return nil, err

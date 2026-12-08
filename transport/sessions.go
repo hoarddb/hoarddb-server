@@ -88,20 +88,32 @@ func (r *SessionRegistry) Remove(sess *Session) {
 // then closes them: a close blocks on the client's socket, and holding a lock
 // across it would stall every other caller behind one slow peer. The server
 // calls it for a committed drop, disable or password change, and on every
-// member applying one, never for grant/revoke (spec 8.8).
+// member applying one, never for grant/revoke (spec 8.8). A session that asked
+// for the change is left out: it is waiting for its reply and the connection
+// closes it after that reply (Session.EndAfterReply, BUG-1007).
 func (r *SessionRegistry) CloseSessionsFor(username string) int {
 	if r == nil {
 		return 0
 	}
 	r.mu.Lock()
 	conns := r.byUser[username]
-	delete(r.byUser, username)
+	ending := make([]net.Conn, 0, len(conns))
+	for sess, conn := range conns {
+		if sess.EndsAfterReply() {
+			continue
+		}
+		ending = append(ending, conn)
+		delete(conns, sess)
+	}
+	if len(conns) == 0 {
+		delete(r.byUser, username)
+	}
 	r.mu.Unlock()
 
-	for _, conn := range conns {
+	for _, conn := range ending {
 		// Best effort: a connection already closing is not an error, and the
 		// count is what the caller asserts.
 		_ = conn.Close()
 	}
-	return len(conns)
+	return len(ending)
 }

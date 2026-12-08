@@ -26,15 +26,7 @@ func (s *Server) handleBatch(ctx context.Context, frame *transport.Frame) (*tran
 	if err != nil {
 		return s.refuseBatch(frame, err), nil
 	}
-	var answers []batchAnswer
-	if s.cluster != nil && (s.cluster.Enabled() || s.cluster.removed()) {
-		answers, err = s.cluster.coordinateBatch(ctx, frame, batch)
-		if err != nil {
-			return s.refuseBatch(frame, err), nil
-		}
-	} else {
-		answers = s.runStandaloneBatch(ctx, frame, batch)
-	}
+	answers := s.runStandaloneBatch(ctx, frame, batch)
 	recordBatchOutcome(batch.items, answers)
 	return encodeBatchReply(frame, answers), nil
 }

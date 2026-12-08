@@ -11,7 +11,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The retry of NO_QUORUM and LEASE_LAPSED (owner ruling 2026-11-16). Both refusals are brief
+// The retry of NO_QUORUM and LEASE_LAPSED (an owner decision of 2026-11-16: callers should ride out a brief election). Both refusals are brief
 // and node-wide: a lease round that ran late, an election (BUG-0808, BUG-0899). The rule is the
 // public Go driver's (ring_retry.go: ringRetryRule, resendsSpent, backoffDelay): a read, and a
 // write that repeats to the same effect, is sent again under the same request id until the
@@ -79,7 +79,10 @@ func batchRepeatKind(ops []cluster.Op) repeatKind {
 	return repeatUntilDeadline
 }
 
-// passesByItself reports whether err is a refusal that a later send may not get.
+// passesByItself reports whether err is a refusal that a later send may not get. DECL_UNAVAILABLE is
+// not here: the Go driver retries it, and the ring commands that need it resend it themselves
+// (cli/ringrestore_create.go:resendsCreate), so this client's rule stays the two codes it was written
+// for.
 func passesByItself(err error) bool {
 	var refusal *Error
 	return errors.As(err, &refusal) && (refusal.Code == cluster.CodeNoQuorum || refusal.Code == cluster.CodeLeaseLapsed)

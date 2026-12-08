@@ -132,7 +132,7 @@ func TestScanFileReportsTwoDocumentsWithTheSameRenderedID(t *testing.T) {
 	}
 }
 
-// TestScanFileRefusesAFieldNameTheRingCannotDeclare: the three cases of build plan 4.3, before
+// TestScanFileRefusesAFieldNameTheRingCannotDeclare: the three refused cases, before
 // anything is written. Every other name a file can carry (a dollar, a dot, __v) is accepted.
 func TestScanFileRefusesAFieldNameTheRingCannotDeclare(t *testing.T) {
 	tests := []struct {

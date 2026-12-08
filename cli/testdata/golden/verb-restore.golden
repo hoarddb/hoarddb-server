@@ -102,8 +102,6 @@ Usage of hoarddb restore:
     	hoardDB server address (TCP driver port). Without it the CLI dials the tcp.listen address of the loaded configuration (env HOARDDB_TCP_LISTEN; 127.0.0.1:7433 when nothing is configured), and this default only if that is empty (default "localhost:7433")
   -allow-incomplete
     	restore from a manifest marked incomplete
-  -auth-token string
-    	AUTH resumption token (env: HOARDDB_AUTH_TOKEN)
   -config string
     	path to YAML configuration file
   -dir string

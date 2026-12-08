@@ -22,7 +22,7 @@ type attempt struct {
 	PosSeq   uint64
 	Outcome  string // applied, applied_degraded or unknown; empty for a refusal and for every read
 	Copies   int
-	ServedBy string // the owner that ordered the write, when the client can learn it; else empty
+	ServedBy string // the owner that ordered the write, when the client can learn it; else empty, or `dialled:<addr>` for a client that can only name the node it dialled (cmd/joinload)
 	Via      string // the address the request was sent to
 	AtNs     int64  // wall clock at completion, Unix nanoseconds
 	ErrCode  string // empty when the node answered

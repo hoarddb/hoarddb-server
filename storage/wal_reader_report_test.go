@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-// The cost report is not a pass/fail test. It measures what the build doc asks
-// a builder to report (replication-stream-build.md 6.5 and SA-1.3) and prints
-// it; run it on a real disk, because fsync is the cost being measured:
+// The cost report is not a pass/fail test. It measures the stream's cost as
+// replication-stream-build.md 6.5 and SA-1.3 describe it, and prints it; run
+// it on a real disk, because fsync is the cost being measured:
 //
 //	go test -run TestWALReadBatchCostReport -wal-report -wal-report-dir=/path/on/the/disk ./storage/ -v
 var (

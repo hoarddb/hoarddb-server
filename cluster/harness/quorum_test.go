@@ -406,13 +406,16 @@ func TestANodeRestartingMidHandoffDoesNotServeBeforeItsTarget(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	// The refusal is the hold's, not a node that is merely not serving yet.
-	for _, want := range []string{"restarted", "Retry in a few seconds"} {
+	for _, want := range []string{"restarted", "Retry"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("the read held by the restart said %q, want it to contain %q", err, want)
 		}
 	}
-	// A write to a held pair is refused at once with the cause, not the internal flags.
-	_, err = c.Node(newOwner).Insert(proofCtx(t), proofDB, proofBucket, docOf(fresh, "held"))
+	// A write to a held pair parks in the hold (BUG-0988); one whose deadline passes first is
+	// refused with the cause, not the internal flags.
+	short, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	_, err = c.Node(newOwner).Insert(short, proofDB, proofBucket, docOf(fresh, "held"))
+	cancel()
 	if err == nil {
 		t.Fatalf("the restarted new owner %s ordered a write %s after boot, before the %s lease bound", newOwner, time.Since(booted), bound)
 	}

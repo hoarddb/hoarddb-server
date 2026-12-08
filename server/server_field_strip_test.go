@@ -4,8 +4,6 @@ import (
 	"testing"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
-
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // clientSpellingsOfServerFields are keys the strip must remove. The dotted
@@ -56,31 +54,5 @@ func TestStampPayloadRemovesEveryClientSpellingOfAServerField(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestStampDropRemovesEveryClientSpellingOfPreviousFactor(t *testing.T) {
-	cluster := &Cluster{rf: 1, bucketFactors: map[placementKey]int32{}}
-	for _, spelling := range clientSpellingsOfServerFields["previous_factor"] {
-		t.Run(spelling, func(t *testing.T) {
-			payload := mustMarshal(t, bson.D{{Key: "database", Value: "app"}, {Key: "name", Value: "users"}, {Key: spelling, Value: int32(9)}})
-			stamped, _, err := cluster.stampDrop(ReplEntry{Op: int32(transport.OpDeleteBucket), Bucket: "users", Payload: payload}, placementOf("app", "users"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			count := 0
-			for _, key := range payloadKeys(t, stamped.Payload) {
-				if key == spelling {
-					count++
-				}
-			}
-			want := 0
-			if spelling == "previous_factor" {
-				want = 1
-			}
-			if count != want {
-				t.Fatalf("stamped drop carries %q %d times, want %d: keys %v", spelling, count, want, payloadKeys(t, stamped.Payload))
-			}
-		})
 	}
 }

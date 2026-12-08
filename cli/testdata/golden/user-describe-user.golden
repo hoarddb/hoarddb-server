@@ -2,7 +2,7 @@
 user:  bob
 status: enabled
 roles:  [reader@app]
-epoch:  0
+login_generation: 0
 created: <TIMESTAMP>
 password changed: <TIMESTAMP>
 > user describe nobody

@@ -165,6 +165,11 @@ type identityAsk struct {
 	vouched bool
 	// admit sets the admit bit, which ends the BUG-0870 guard's hold on the node.
 	admit bool
+	// joining judges the answer's range with the join rule (cluster.JoinAdmits): the node asked is a
+	// joiner, or the new node of a replace-node, and must contain the cluster version. Every other
+	// ask is of a registered member and judges no range, only reports it: a finalize readiness check
+	// counts a member by the range it reports, and a held member must still answer (RU-2 note D5).
+	joining bool
 	// unverified dials under no key: the node is not a member yet, or it answers for a member
 	// that is down or dead and may be another machine with another key. Its key is then read
 	// from the connection and committed by the caller.
@@ -219,8 +224,8 @@ func (n *Node) askIdentity(ctx context.Context, id, addr string, ask identityAsk
 	}
 	// The range is judged before the cross-checks: a node on another build that could not sync
 	// its state also looks like a node with a cluster of its own, and the range is the cause.
-	if !n.stateRange().Overlaps(answer.Range) {
-		return NodeIdentity{}, joinStateRangeRefused(id, addr, answer.Build, answer.Range, n.stateRange())
+	if ask.joining && !cluster.JoinAdmits(n.raft.ClusterVersion(), answer.Range) {
+		return NodeIdentity{}, joinStateRangeRefused(id, addr, answer.Build, answer.Range, n.raft.ClusterVersion())
 	}
 	identity, err := verifyIdentityAs(answer, binary.BigEndian.Uint64(nonce[:]), id, addr, state.ClusterID, ask.registered || ask.vouched)
 	// The key is the one the connection authenticated with, never one the reply states: the TLS

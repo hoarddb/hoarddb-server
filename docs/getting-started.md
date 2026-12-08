@@ -54,8 +54,8 @@ Without it, an unattended first start refuses, writes nothing and names these tw
 ways forward. It never makes a password up: one it chose would have to be printed
 somewhere a log keeps it.
 
-The root password is never written to disk: the server keeps only its hash, in
-`data/users.json`. A copy or backup of the data directory therefore does not
+The root password is never written to disk: the server keeps only a salted
+record that cannot log in by itself, in `data/users.json`. A copy or backup of the data directory therefore does not
 carry it.
 
 The server's log has the line that says it is ready:
@@ -87,7 +87,7 @@ Useful environment variables (all optional; the full list is in
 | `HOARDDB_TCP_LISTEN` | `127.0.0.1:7433` | Client listen address. Loopback means this machine only; set `0.0.0.0:7433` to accept clients from other machines |
 | `HOARDDB_DATA_DIR` | `./data` | Where store files, keys and users live |
 | `HOARDDB_ROOT_USER` | `admin` | Root user the server creates on first start |
-| `HOARDDB_ROOT_PASSWORD` | asked on a terminal | Root password for the first start; if unset, asked for on a terminal, and a first start with no terminal refuses. Only its hash is stored |
+| `HOARDDB_ROOT_PASSWORD` | asked on a terminal | Root password for the first start; if unset, asked for on a terminal, and a first start with no terminal refuses. Only a salted record that cannot log in by itself is stored |
 | `HOARDDB_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 
 ## Connect the CLI
@@ -392,7 +392,7 @@ the server with Ctrl-C and start it again from the same directory:
 ```
 
 A restart keeps the root credential too: the server's users are stored, as
-password hashes, in `users.json` beside the data. A restart never asks for the
+salted records that cannot log in by themselves, in `users.json` beside the data. A restart never asks for the
 root password again.
 
 ## A second node

@@ -39,6 +39,20 @@ var legacyDataOpcodes = map[transport.Opcode]bool{
 	transport.OpDeclareStoreFields: true, transport.OpBucketInfo: true,
 }
 
+// ErrOldClusterOpcode is the answer to the eleven opcodes of the earlier cluster mode: the
+// eight its members sent one another and the three its operator sent. This build has no such
+// mode, so every node answers each of them with this one refusal, whatever the frame carries.
+var ErrOldClusterOpcode = errors.New("this opcode belongs to the earlier cluster mode, which this build does not have. " +
+	"Nothing was read or changed. A node of this build is a ring node: run 'join <node>@<host:port>' on a cluster member to add a node, " +
+	"'leave <node>' to remove one, and 'status' to see the cluster")
+
+// oldClusterOpcodes are the opcodes NewHandler answers with ErrOldClusterOpcode.
+var oldClusterOpcodes = map[transport.Opcode]bool{
+	transport.OpGossip: true, transport.OpReplPush: true, transport.OpClusterPropose: true, transport.OpMembershipChange: true,
+	transport.OpMigrateStart: true, transport.OpMigrateData: true, transport.OpMigrateDone: true, transport.OpVersionedGet: true,
+	transport.OpClusterAdd: true, transport.OpClusterRemove: true, transport.OpMigrate: true,
+}
+
 // refuseLegacyData answers a legacy data opcode with ErrLegacyOpcodeOnRingNode and hands every
 // other frame to next. It sits behind the ring handler, so a ring opcode never reaches it.
 func refuseLegacyData(next transport.RequestHandler) transport.RequestHandler {

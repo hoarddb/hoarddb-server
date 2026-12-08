@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hoarddb/hoarddb-server/sealed"
 )
@@ -18,14 +17,13 @@ func configsEqual(a, b *usersConfig) bool {
 	return reflect.DeepEqual(a, b)
 }
 
-// testSigningKeyring builds a keyring from raw key material, one entry per
+// testPepperKeyring builds a keyring from raw key material, one entry per
 // key in order, so the last key is the current one. It goes through add so
 // the lock-free current mirror Save reads is maintained.
-func testSigningKeyring(keys ...[]byte) *Keyring {
+func testPepperKeyring(keys ...[]byte) *Keyring {
 	kr := &Keyring{}
-	now := time.Now()
 	for _, keyBytes := range keys {
-		kr.add(newSigningKey(keyBytes), now)
+		kr.add(newPepperKey(keyBytes))
 	}
 	return kr
 }
@@ -46,7 +44,7 @@ func TestEncryptDecryptRoundTrip(t *testing.T) {
 	for i := range keyBytes {
 		keyBytes[i] = byte(i)
 	}
-	kid := newSigningKey(keyBytes).ID
+	kid := newPepperKey(keyBytes).ID
 	plaintext := []byte(`{"format_version":1,"users":[]}`)
 
 	sealed, err := encryptConfig(plaintext, keyBytes, kid)
@@ -63,7 +61,7 @@ func TestEncryptDecryptRoundTrip(t *testing.T) {
 		t.Fatalf("header kid = %q, want %q", got, kid)
 	}
 
-	opened, err := decryptConfig(sealed, testSigningKeyring(keyBytes))
+	opened, err := decryptConfig(sealed, testPepperKeyring(keyBytes))
 	if err != nil {
 		t.Fatalf("decryptConfig: %v", err)
 	}
@@ -77,7 +75,7 @@ func TestTamperDetection(t *testing.T) {
 	for i := range keyBytes {
 		keyBytes[i] = byte(i)
 	}
-	kid := newSigningKey(keyBytes).ID
+	kid := newPepperKey(keyBytes).ID
 	sealed, err := encryptConfig([]byte(`{"format_version":1}`), keyBytes, kid)
 	if err != nil {
 		t.Fatalf("encryptConfig: %v", err)
@@ -87,7 +85,7 @@ func TestTamperDetection(t *testing.T) {
 	// the header: a header edit would be caught by the format checks. GCM's
 	// built-in integrity, not a checksum, must refuse it.
 	sealed[len(sealed)-1] ^= 0x01
-	if _, err := decryptConfig(sealed, testSigningKeyring(keyBytes)); err == nil {
+	if _, err := decryptConfig(sealed, testPepperKeyring(keyBytes)); err == nil {
 		t.Fatal("decryptConfig accepted tampered ciphertext")
 	}
 }
@@ -125,8 +123,8 @@ func TestWrongKidFails(t *testing.T) {
 		keyA[i] = byte(i)
 		keyB[i] = byte(i + 128)
 	}
-	kidA := newSigningKey(keyA).ID
-	kidB := newSigningKey(keyB).ID
+	kidA := newPepperKey(keyA).ID
+	kidB := newPepperKey(keyB).ID
 
 	sealed, err := encryptConfig([]byte(`{"format_version":1}`), keyA, kidA)
 	if err != nil {
@@ -137,7 +135,7 @@ func TestWrongKidFails(t *testing.T) {
 	// must refuse by naming the missing kid rather than trying every key.
 	copy(sealed[6:14], []byte(kidB))
 
-	_, err = decryptConfig(sealed, testSigningKeyring(keyA))
+	_, err = decryptConfig(sealed, testPepperKeyring(keyA))
 	if err == nil {
 		t.Fatal("decryptConfig decrypted under a kid the header never claimed")
 	}
@@ -158,11 +156,11 @@ func TestKeyRotationReEncrypts(t *testing.T) {
 		keyA[i] = byte(i)
 		keyB[i] = byte(i + 64)
 	}
-	kidA := newSigningKey(keyA).ID
-	kidB := newSigningKey(keyB).ID
+	kidA := newPepperKey(keyA).ID
+	kidB := newPepperKey(keyB).ID
 
 	cfg := validUsersConfig()
-	if err := cfg.Save(path, usersSealing{Keyring: testSigningKeyring(keyA), NodeMaster: nil, Mode: "off"}); err != nil {
+	if err := cfg.Save(path, usersSealing{Keyring: testPepperKeyring(keyA), NodeMaster: nil, Mode: "off"}); err != nil {
 		t.Fatalf("first Save: %v", err)
 	}
 	data, err := os.ReadFile(path)
@@ -174,7 +172,7 @@ func TestKeyRotationReEncrypts(t *testing.T) {
 	}
 
 	// Rotate: the keyring now holds both keys, key B current.
-	rotated := testSigningKeyring(keyA, keyB)
+	rotated := testPepperKeyring(keyA, keyB)
 	if err := cfg.Save(path, usersSealing{Keyring: rotated, NodeMaster: nil, Mode: "off"}); err != nil {
 		t.Fatalf("second Save: %v", err)
 	}
@@ -265,7 +263,7 @@ func TestResetPasswordOnEncryptedFile(t *testing.T) {
 	if !bytes.HasPrefix(data, usersFileMagic) {
 		t.Fatal("ResetPassword wrote a plaintext users.json; it must stay encrypted")
 	}
-	keyring, err := BuildKeyring(dir, "", "", time.Hour, discardLogger())
+	keyring, err := BuildKeyring(dir, discardLogger())
 	if err != nil {
 		t.Fatalf("BuildKeyring: %v", err)
 	}
@@ -279,7 +277,7 @@ func TestResetPasswordOnEncryptedFile(t *testing.T) {
 
 	// The new password authenticates against the reloaded record.
 	reloaded := newPersistentManager(t, dir)
-	if _, _, err := reloaded.LoadUsers(UsersFilePath(dir), nil, nil); err != nil {
+	if _, err := reloaded.LoadUsers(UsersFilePath(dir), nil); err != nil {
 		t.Fatalf("LoadUsers: %v", err)
 	}
 	if ok, err := reloaded.VerifyUser("root", "a-brand-new-password"); err != nil || !ok {
@@ -336,7 +334,7 @@ func TestUsersSealedUnderNodeMaster(t *testing.T) {
 
 	// Try loading with an auth keyring (the legacy path) should fail
 	// because the file is sealed under the node master, not the auth key
-	authKeyring := testSigningKeyring(keyBytes)
+	authKeyring := testPepperKeyring(keyBytes)
 	_, err = LoadUsersConfig(path, authKeyring, nil)
 	if err == nil {
 		t.Fatal("LoadUsersConfig with auth keyring alone should fail for a node-master-sealed file")
@@ -344,7 +342,9 @@ func TestUsersSealedUnderNodeMaster(t *testing.T) {
 }
 
 // TestLegacyEncryptConfigFixtureStillOpens asserts that a fixture produced
-// by calling today's encryptConfig opens — not a hand-written one.
+// by calling today's encryptConfig opens — not a hand-written one. The sealed
+// document is at today's users.json format, since a format-1 document is
+// refused once opened, whatever sealed it.
 func TestLegacyEncryptConfigFixtureStillOpens(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, UsersFileName)
@@ -353,8 +353,8 @@ func TestLegacyEncryptConfigFixtureStillOpens(t *testing.T) {
 	for i := range keyBytes {
 		keyBytes[i] = byte(i)
 	}
-	kid := newSigningKey(keyBytes).ID
-	plaintext := []byte(`{"format_version":1,"term":41,"version":12,"master":"node-a","users":[]}`)
+	kid := newPepperKey(keyBytes).ID
+	plaintext := []byte(`{"format_version":2,"term":41,"version":12,"master":"node-a","users":[]}`)
 
 	// Create the fixture by calling today's encryptConfig (the legacy writer)
 	sealed, err := encryptConfig(plaintext, keyBytes, kid)
@@ -368,14 +368,14 @@ func TestLegacyEncryptConfigFixtureStillOpens(t *testing.T) {
 	}
 
 	// Load it back with the keyring containing the legacy key
-	keyring := testSigningKeyring(keyBytes)
+	keyring := testPepperKeyring(keyBytes)
 	loaded, err := LoadUsersConfig(path, keyring, nil)
 	if err != nil {
 		t.Fatalf("LoadUsersConfig: %v", err)
 	}
 
 	// Verify that we got the plaintext back
-	if loaded.FormatVersion != 1 || loaded.Term != 41 || loaded.Version != 12 || loaded.Master != "node-a" {
+	if loaded.FormatVersion != usersFormatVersion || loaded.Term != 41 || loaded.Version != 12 || loaded.Master != "node-a" {
 		t.Fatalf("loaded config wrong: %+v", loaded)
 	}
 }

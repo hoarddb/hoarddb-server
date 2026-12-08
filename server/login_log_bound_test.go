@@ -18,7 +18,7 @@ import (
 // to the server log and the audit log does not grow with the identifiers the
 // client sent. Each attempt below carries about 29 KiB of them.
 func TestLoginAttemptLogsAreBounded(t *testing.T) {
-	am := newTokenManager(t, nil, nil)
+	am := newKeyedAuthManager(t, nil)
 	seedUser(t, am, "alice")
 	var serverLog bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&serverLog, nil))

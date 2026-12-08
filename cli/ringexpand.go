@@ -8,7 +8,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // This file is fetch-through in the CLI: the expand, where and local options of list and get,
@@ -18,13 +18,13 @@ import (
 // ringExpandReader is what a bucket offers beyond RingBucket for fetch-through. The live
 // client has both; a test double that does not is refused with the fix.
 type ringExpandReader interface {
-	GetExpanded(ctx context.Context, id string, fields []string, expand []ringclient.ExpandRequest, local bool) (document, expanded bson.Raw, err error)
-	StoreListExpanded(ctx context.Context, id, field string, limit int, after []byte, expand *ringclient.ExpandRequest, local bool) (ringclient.ElementPage, error)
+	GetExpanded(ctx context.Context, id string, fields []string, expand []ring.ExpandRequest, local bool) (document, expanded bson.Raw, err error)
+	StoreListExpanded(ctx context.Context, id, field string, limit int, after []byte, expand *ring.ExpandRequest, local bool) (ring.ElementPage, error)
 }
 
 // ringExpandOptions are the parsed expand, where and local members of a statement.
 type ringExpandOptions struct {
-	expand []ringclient.ExpandRequest
+	expand []ring.ExpandRequest
 	local  bool
 }
 
@@ -40,8 +40,8 @@ func ringExpandTarget(text string) (database, bucket string) {
 
 // ringExpandOne reads one expansion's value: true (the declared reference), a bucket name, or
 // {bucket: "<Bucket>", fields: [...]}. usage is what a refusal tells the developer to run.
-func ringExpandOne(field string, spelled Value, usage string) (ringclient.ExpandRequest, error) {
-	request := ringclient.ExpandRequest{Field: field}
+func ringExpandOne(field string, spelled Value, usage string) (ring.ExpandRequest, error) {
+	request := ring.ExpandRequest{Field: field}
 	switch spelled.Kind {
 	case ValueBool:
 		if !spelled.Bool {
@@ -74,11 +74,11 @@ func ringExpandOne(field string, spelled Value, usage string) (ringclient.Expand
 }
 
 // ringExpandFields reads expand of a bucket list or a get: {<Field>: true | "<Bucket>" | {...}, ...}.
-func ringExpandFields(spelled Value, usage string) ([]ringclient.ExpandRequest, error) {
+func ringExpandFields(spelled Value, usage string) ([]ring.ExpandRequest, error) {
 	if spelled.Kind != ValueDoc || len(spelled.Entries) == 0 {
 		return nil, ringRefusal("PARSE_ERROR", "expand names the fields to read, each with true, a bucket name or {bucket, fields}. Run '%s'", usage)
 	}
-	var requests []ringclient.ExpandRequest
+	var requests []ring.ExpandRequest
 	for _, entry := range spelled.Entries {
 		request, err := ringExpandOne(entry.Key, entry.Value, usage)
 		if err != nil {
@@ -90,7 +90,7 @@ func ringExpandFields(spelled Value, usage string) ([]ringclient.ExpandRequest, 
 }
 
 // ringWhere attaches a where document to the one expansion it filters.
-func ringWhere(requests []ringclient.ExpandRequest, where *Value, usage string) error {
+func ringWhere(requests []ring.ExpandRequest, where *Value, usage string) error {
 	if where == nil {
 		return nil
 	}
@@ -151,7 +151,7 @@ func ringServedLine(served string) []string {
 }
 
 // ringExpandText writes expansions back the way the statement spelled them, for a "more:" line.
-func ringExpandText(requests []ringclient.ExpandRequest) string {
+func ringExpandText(requests []ring.ExpandRequest) string {
 	parts := make([]string, len(requests))
 	for i, request := range requests {
 		parts[i] = request.Field + ": " + ringExpandOneText(request)
@@ -161,7 +161,7 @@ func ringExpandText(requests []ringclient.ExpandRequest) string {
 
 // ringExpandOneText is the value of one expansion: true, a bucket name, or the object form when
 // the statement named fields. A where is not written back: it is a BSON document here.
-func ringExpandOneText(request ringclient.ExpandRequest) string {
+func ringExpandOneText(request ring.ExpandRequest) string {
 	bucket := request.Bucket
 	if request.Database != "" {
 		bucket = request.Database + "." + request.Bucket

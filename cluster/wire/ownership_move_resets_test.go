@@ -10,7 +10,7 @@ import (
 )
 
 // R1: refused survives the move, so a reset copy's applied ack below acked is taken as the
-// reset (rule 1) and the copy is not counted at its stale position.
+// reset and the copy is not counted at its stale position.
 func TestOwnershipMoveR1_RefusedCopyIsNotOvercountedAfterOwnershipCameBack(t *testing.T) {
 	owner := newU32Node(t, "owner", nil)
 	owner.copies = []string{"copy"}

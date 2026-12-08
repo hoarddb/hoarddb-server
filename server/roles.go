@@ -95,10 +95,3 @@ func errRetiredRolesInFile(path string, retired error) error {
 		"This drops every other account; recreate them with the role names this release uses",
 		path, retired, path)
 }
-
-// errRetiredRolesInPush is the refusal of a pushed config. The names come from
-// a node on a different build, so nothing on this node needs editing.
-func errRetiredRolesInPush(retired error) error {
-	return fmt.Errorf("refusing pushed auth config: %w. "+
-		"The node that pushed it runs a different build: stop every node of the cluster and start them all on the same release", retired)
-}

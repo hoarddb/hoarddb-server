@@ -36,7 +36,7 @@ func main() {
 	flag.Parse()
 
 	// The version flag prints and exits before any side effect: no data
-	// directory, no TLS, no listener (GAP-4; a --help that
+	// directory, no TLS, no listener (a --help that
 	// binds a port is the same trap).
 	if *versionFlag {
 		printVersion("hoarddb-server")
@@ -151,7 +151,7 @@ func runService(srv ringService, register func(chan<- os.Signal), logger *slog.L
 // the node's newest snapshot was written by a build this one cannot read, or its data directory is
 // at a cluster version this build cannot run (the same "wrong build, do not restart" meaning as a
 // divergence found in the log), or its CLUSTER_VERSION marker is not a line this build writes (a
-// restart cannot fix the file), or its ring directory was written in another ring format (every
+// restart cannot fix the file), or its ring directory was written in another ring format, or is behind the format its cluster version needs (every
 // directory of an earlier build, which a restart cannot change either), or its ring store's sync
 // marker was written by another build (the same case, one file down), 1 otherwise.
 func startFailureExitCode(err error) int {
@@ -159,9 +159,11 @@ func startFailureExitCode(err error) int {
 	var unrunnable *cluster.ClusterVersionError
 	var unreadable *cluster.ClusterVersionMarkerError
 	var otherFormat *wire.RingFormatRefusal
+	var behindFormat *wire.RingFormatBehindRefusal
+	var v12Format *wire.RingFormatV12Refusal
 	var otherMarker *storage.VouchedMarkerFormatError
 	if errors.As(err, &foreign) || errors.As(err, &unrunnable) || errors.As(err, &unreadable) || errors.As(err, &otherFormat) ||
-		errors.As(err, &otherMarker) {
+		errors.As(err, &behindFormat) || errors.As(err, &v12Format) || errors.As(err, &otherMarker) {
 		return cluster.DivergedExitCode
 	}
 	return 1
@@ -198,11 +200,6 @@ func rootPasswordSetting() string {
 // banners an operator must see (the root credentials, the
 // encryption key-loss warning) go to operatorOut, which main sets to stderr.
 func prepare(cfg *config.Config, logger *slog.Logger, operatorOut io.Writer, terminal firstStartTerminal) (*server.Service, error) {
-	// Before anything is written: the old replicated mode is no longer supported.
-	if err := cfg.RefuseOldReplicatedMode(); err != nil {
-		return nil, err
-	}
-
 	// First, before anything is written beside data this server cannot read.
 	if err := server.RefuseLegacyLayout(cfg); err != nil {
 		return nil, err
@@ -303,7 +300,7 @@ func prepare(cfg *config.Config, logger *slog.Logger, operatorOut io.Writer, ter
 
 // runResetPassword performs the offline password reset: prove the server is
 // stopped, prompt twice with no echo, apply the reset, and print exactly what
-// was written so the operator can check it (spec 7.1 rule 3).
+// was written so the operator can check it (spec 7.1).
 func runResetPassword(cfg *config.Config, username string, force bool, logger *slog.Logger) error {
 	// Before the prompt and before anything is read or written (ring user store spec 6.7).
 	if err := server.RefuseResetPasswordInCluster(cfg); err != nil {

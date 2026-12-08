@@ -39,7 +39,7 @@ const (
 // engine (Carry).
 //
 // A verb added to this engine later must call ReclaimVerbHook in the same
-// change (build doc §1 trap 5).
+// change.
 type QueueStore struct {
 	owed       *OwedApplies
 	kv         storage.KV
@@ -135,8 +135,8 @@ func (q *QueueStore) PushBatch(info ApplyInfo, entries [][]byte) error {
 	return nil
 }
 
-// pushEntries writes each entry at next. The cursors merge forward (spec §4.4
-// rule 3) rather than being assigned, so no apply can move them backwards.
+// pushEntries writes each entry at next. The cursors merge forward (spec §4.4)
+// rather than being assigned, so no apply can move them backwards.
 func (q *QueueStore) pushEntries(st *BucketState, batch storage.KVBatch, entries [][]byte) error {
 	for _, entry := range entries {
 		position := st.Next

@@ -174,7 +174,7 @@ func TestSlotCountIsServedOnThePeerDataChannel(t *testing.T) {
 // it answers nothing): the count through another node must refuse and name that node, not return
 // the documents of the nodes that did answer. The refusal says the node did not answer in time and
 // that a large bucket can take longer, and does not tell the operator to replace a node that is
-// merely slow (F1 of the review of BUG-0849).
+// merely slow (a finding filed against BUG-0849).
 func TestCountNeverAnswersAShortNumberWhenAnOwnerIsSilent(t *testing.T) {
 	const docs = 30
 	world := newCountWorld(t, 2, docs)

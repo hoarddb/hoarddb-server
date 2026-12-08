@@ -10,12 +10,12 @@ import (
 
 // snapshotWantHeader is the 28 bytes of membership Formats 3 for the minimal
 // state at epoch 1, state_seq 1: magic, version 1, flags 1, two zeros, the two
-// counters and the 537-byte body length (516 with joined_state_seq, plus 21 for cluster_version).
+// counters and the 668-byte body length (516 with joined_state_seq, plus 21 for cluster_version, 72 for the empty user fields and 59 for the stop bound history).
 var snapshotWantHeader = []byte{
 	0x48, 0x44, 0x43, 0x53, 0x01, 0x01, 0x00, 0x00,
 	0, 0, 0, 0, 0, 0, 0, 1,
 	0, 0, 0, 0, 0, 0, 0, 1,
-	0x00, 0x00, 0x02, 0x61,
+	0x00, 0x00, 0x02, 0x9c,
 }
 
 func TestSnapshotFileLayout(t *testing.T) {
@@ -23,23 +23,23 @@ func TestSnapshotFileLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(raw) != 641 {
-		t.Fatalf("snapshot is %d bytes, membership Formats 3 says 548 with joined_state_seq, cluster_version adds 21 and the four empty user fields 72", len(raw))
+	if len(raw) != 700 {
+		t.Fatalf("snapshot is %d bytes, membership Formats 3 says 548 with joined_state_seq, cluster_version adds 21 and the four empty user fields 72 and the stop bound history 59", len(raw))
 	}
 	if !bytes.Equal(raw[:28], snapshotWantHeader) {
 		t.Fatalf("header\n got %x\nwant %x", raw[:28], snapshotWantHeader)
 	}
 	body := stateMustEncode(t, stateMinimal())
-	if !bytes.Equal(raw[28:637], body) {
+	if !bytes.Equal(raw[28:696], body) {
 		t.Fatal("the body is not the ClusterState document of formats section 2, byte for byte")
 	}
 	castagnoli := crc32.MakeTable(crc32.Castagnoli)
 	// The checksum covers [0, 28+n): the header and the body, not itself.
 	// A checksum over the body alone would leave the counters unprotected.
-	if got, want := binary.BigEndian.Uint32(raw[637:]), crc32.Checksum(raw[:637], castagnoli); got != want {
-		t.Fatalf("CRC-32C is %08x, want %08x over bytes [0, 637)", got, want)
+	if got, want := binary.BigEndian.Uint32(raw[696:]), crc32.Checksum(raw[:696], castagnoli); got != want {
+		t.Fatalf("CRC-32C is %08x, want %08x over bytes [0, 696)", got, want)
 	}
-	if binary.BigEndian.Uint32(raw[637:]) == crc32.Checksum(raw[28:637], castagnoli) {
+	if binary.BigEndian.Uint32(raw[696:]) == crc32.Checksum(raw[28:696], castagnoli) {
 		t.Fatal("the CRC covers the body only: the header counters are unprotected")
 	}
 }

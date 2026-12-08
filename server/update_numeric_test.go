@@ -1,11 +1,8 @@
 package server
 
 import (
-	"bytes"
-	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"math"
 	"reflect"
 	"strings"
@@ -300,47 +297,5 @@ func TestARefusedUpdateReachesTheClientAsInvalidArgument(t *testing.T) {
 	}
 	if got := codeFor(err); got != transport.ErrInvalidArgument {
 		t.Errorf("code = %v, want INVALID_ARGUMENT", got)
-	}
-}
-
-// A log holding a refused update replays to the same document the live apply
-// left: the refusal is a function of the stored document and the operators, so
-// replay reaches the owner's answer, and the valid update after it still lands.
-func TestReplayRefusesTheSameUpdateTheLiveApplyRefused(t *testing.T) {
-	var logged bytes.Buffer
-	s := newReplayTestServer(t, t.TempDir(),
-		slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	defer closeReplayTestServer(t, s)
-	w := s.wal
-	appendEntry := func(op transport.Opcode, bucket, key string, request any) {
-		t.Helper()
-		if _, err := w.Append(bucket, byte(op), []byte(key), mustMarshalBSON(t, request)); err != nil {
-			t.Fatalf("logging %s: %v", op, err)
-		}
-	}
-	appendEntry(transport.OpCreateDB, "", "", CreateDatabaseRequest{Name: "app"})
-	appendEntry(transport.OpCreateBucket, "P", "", CreateBucketRequest{Database: "app", Name: "P", Type: BucketTypeHash})
-	appendEntry(transport.OpPut, "P", "a", InsertRequest{Database: "app", Bucket: "P", Key: "a",
-		Data: map[string]interface{}{"Name": "Ada", "Visits": int32(1)}})
-	appendEntry(transport.OpUpdate, "P", "a", UpdateRequest{Database: "app", Bucket: "P", Key: "a",
-		Set: map[string]interface{}{"Tag": "lost"}, Inc: map[string]int64{"Name": 1}})
-	appendEntry(transport.OpUpdate, "P", "a", UpdateRequest{Database: "app", Bucket: "P", Key: "a",
-		Inc: map[string]int64{"Visits": 1}})
-
-	if err := s.replayWAL(context.Background()); err != nil {
-		t.Fatalf("replaying the log failed: %v", err)
-	}
-	if summary := logged.String(); !strings.Contains(summary, "skipped=1") || !strings.Contains(summary, "applied=4") {
-		t.Errorf("replay should apply the four valid entries and refuse the one update, got: %s", summary)
-	}
-	stored := storedDocument(t, s, "P", "a")
-	if stored["Name"] != "Ada" {
-		t.Errorf("replay applied a refused update: Name = %v", stored["Name"])
-	}
-	if _, present := stored["Tag"]; present {
-		t.Error("replay wrote part of a refused update")
-	}
-	if stored["Visits"] != int64(2) {
-		t.Errorf("replay lost the valid update after the refused one: Visits = %v (%T)", stored["Visits"], stored["Visits"])
 	}
 }

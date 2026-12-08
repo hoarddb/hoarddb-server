@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,7 +24,7 @@ func TestLegacyOpcodeRefusalNamesTheRingAndAllowsTheHandshake(t *testing.T) {
 		}
 	}
 	allowed := []transport.Opcode{
-		transport.OpAuth, transport.OpPing, transport.OpRingList, transport.OpRingCount, transport.OpRingKeyed,
+		transport.OpAuth, transport.OpAuthProof, transport.OpPing, transport.OpRingList, transport.OpRingCount, transport.OpRingKeyed,
 		transport.OpRingBatch, transport.OpRingGetMany, transport.OpRingAdmin, transport.OpRingTopology, transport.OpClusterProbe,
 	}
 	for _, op := range allowed {
@@ -49,6 +50,10 @@ func TestNoCaptureCaseSendsALegacyOpcode(t *testing.T) {
 	}
 }
 
+// handshakeOpcodes are the requests a single node is captured answering: the login exchange's
+// two frames and PING.
+var handshakeOpcodes = []transport.Opcode{transport.OpAuth, transport.OpAuthProof, transport.OpPing}
+
 // TestCommittedVectorsHoldNoLegacyRow: the committed corpus has no row whose
 // request is a legacy opcode, and the only rows captured from a server are
 // the handshake's (AUTH and PING).
@@ -63,8 +68,8 @@ func TestCommittedVectorsHoldNoLegacyRow(t *testing.T) {
 				t.Errorf("vector %q: %v", v.Name, err)
 			}
 		}
-		if v.Topology == "single" && (v.Request == nil || (v.Request.Opcode != uint8(transport.OpAuth) && v.Request.Opcode != uint8(transport.OpPing))) {
-			t.Errorf("vector %q is a single-engine capture that is not the AUTH or PING handshake", v.Name)
+		if v.Topology == "single" && (v.Request == nil || !slices.Contains(handshakeOpcodes, transport.Opcode(v.Request.Opcode))) {
+			t.Errorf("vector %q is a single-engine capture that is not the AUTH, AUTH_PROOF or PING handshake", v.Name)
 		}
 	}
 }
@@ -73,8 +78,8 @@ func TestCommittedVectorsHoldNoLegacyRow(t *testing.T) {
 // so the list cannot excuse a row that is still published.
 func TestRetiredRowsAreGone(t *testing.T) {
 	retired := retiredRows(t)
-	if len(retired) != 254 {
-		t.Fatalf("the retired list holds %d names, want the 254 retired on 2026-11-28", len(retired))
+	if len(retired) != 258 {
+		t.Fatalf("the retired list holds %d names, want the 254 retired on 2026-11-28 plus the 4 dropped on 2026-12-03", len(retired))
 	}
 	for name := range committedRowsByName(t) {
 		if retired[name] {

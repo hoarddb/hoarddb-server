@@ -36,13 +36,13 @@ type Server struct {
 	// ringMembershipFacts, when set, is the ring cluster member's membership facts for health
 	// (admission spec 4.10), read from the cluster state the node has applied.
 	ringMembershipFacts atomic.Pointer[func() string]
-	// refusalsWarned says a bucket's refusal record grew past
-	// failedSeqsWarnAt, once (recordRefusal).
-	refusalsWarned atomic.Bool
-	config         *config.Config
-	logger         *slog.Logger
-	keystore       *Keystore   // the key derivation engine; nil when keystore=off
-	nodeMaster     *NodeMaster // the 32-byte root key for node-level encryption; nil when keystore=off
+	// loginUsersCurrent, when set, is how a cluster member confirms its user table is current
+	// before it answers a client-first (auth_users_current.go); nil on a one-voter node.
+	loginUsersCurrent atomic.Pointer[usersCurrentGate]
+	config            *config.Config
+	logger            *slog.Logger
+	keystore          *Keystore   // the key derivation engine; nil when keystore=off
+	nodeMaster        *NodeMaster // the 32-byte root key for node-level encryption; nil when keystore=off
 	// credentials reads and writes the credential files in the data directory
 	// (cluster.token, auth.token.key, keys/server.key, auth.cluster.pepper), sealed under the node
 	// master when the node seals them.
@@ -55,28 +55,11 @@ type Server struct {
 	// there is no keystore. NewService runs before an audit log exists, so
 	// Start writes the key.unwrap entry with this time.
 	keyUnwrapAt time.Time
-	// wal durably records replicated mutations before they are applied, so a
-	// node can replay them after a restart. Nil in single-node mode, where
-	// mutations go straight to storage.
-	wal *storage.WAL
-	// walMode is how storage.wal_preallocate resolved at this start; the zero
-	// value on a node with no log.
-	walMode walModeResolution
-	// walMetrics is the log's registry, nil on a node with no log.
-	walMetrics *prometheus.Registry
 	// seedMetrics is the seeding counters' registry, nil on a node with no entry-ring node.
 	seedMetrics *prometheus.Registry
 	// documentCacheMetrics is the document read cache's registry, nil when the node has no cache.
 	documentCacheMetrics *prometheus.Registry
-	// newLogMarkScans counts the walks of every bucket's applied mark that an
-	// open finding the log new made (passMarksUnderANewLog); a test reads it.
-	newLogMarkScans atomic.Int64
-	// cluster holds ring placement and replication. Nil in single-node mode,
-	// where every request is served locally.
-	cluster *Cluster
 	// catalogLoaded is set once LoadCatalog has attached the buckets on disk.
-	// The cluster's start-time sweep walks the catalog and must not run over
-	// an empty one (Cluster.resumeSettling).
 	catalogLoaded atomic.Bool
 	// queryGateOnce builds gate, the node's query slots, on first use
 	// (admission.go:Server.queryGate).
@@ -86,18 +69,15 @@ type Server struct {
 	// first use (batch_run.go:Server.batchSlots).
 	batchSlotsOnce sync.Once
 	batchSlotsCh   chan struct{}
-	// replayOnce guards WAL replay so it happens exactly once per process.
-	replayOnce   sync.Once
-	replayErr    error
-	ctx          context.Context
-	cancel       context.CancelFunc
-	listener     net.Listener
-	fingerprint  string
-	auth         *AuthManager
-	audit        *AuditLogger
-	startTime    time.Time
-	knownNodes   map[string]*NodeInfo
-	knownNodesMu sync.RWMutex
+	ctx            context.Context
+	cancel         context.CancelFunc
+	listener       net.Listener
+	fingerprint    string
+	auth           *AuthManager
+	audit          *AuditLogger
+	startTime      time.Time
+	knownNodes     map[string]*NodeInfo
+	knownNodesMu   sync.RWMutex
 
 	// dataStore holds in-memory bucket data for CRUD operations.
 	dataStore *serverData
@@ -164,7 +144,7 @@ type Server struct {
 
 	// orphanWarned holds "database/bucket" for each bucket whose orphaned
 	// index entry this start has already logged, so the Warn is once per
-	// bucket per start, not once per search (GAP-14 build doc Step 12).
+	// bucket per start, not once per search.
 	orphanWarned sync.Map
 
 	// ttl is the registry of buckets declaring a TTL index, which the one
@@ -235,7 +215,7 @@ type Server struct {
 	authReqMu   sync.Mutex
 	authReqSeen map[string]time.Time
 
-	// denials batches repeated authorization refusals (spec 4 rule 5).
+	// denials batches repeated authorization refusals.
 	denials denialTracker
 
 	// userSessionCloser, when set, closes a user's live sessions on this node.
@@ -352,12 +332,6 @@ func (s *Server) Start() error {
 func (s *Server) Stop() error {
 	s.logger.Info("shutting down server")
 
-	// Stop replication first so in-flight batches are flushed before the
-	// storage engines close underneath them.
-	if s.cluster != nil {
-		s.cluster.Stop()
-	}
-
 	// Cancel context to signal all goroutines, and wait for the reclaimer,
 	// the capacity sampler, the TTL sweeper and any dump walk: they use the store, which
 	// closes below. The cancel comes first because a dump walk blocked on a
@@ -374,13 +348,6 @@ func (s *Server) Stop() error {
 		s.logger.Info("audit logger stopped")
 	}
 
-	// Close the WAL next: replication is stopped and storage is closed, so
-	// nothing can append to it from here on.
-	if s.wal != nil {
-		if err := s.wal.Close(); err != nil {
-			s.logger.Error("failed to close WAL", "error", err)
-		}
-	}
 	// The node store goes last: everything above may still have used it.
 	if s.kv != nil {
 		if err := s.kv.Close(); err != nil {
@@ -415,7 +382,7 @@ func (s *Server) Run() error {
 	return s.Stop()
 }
 
-// Auth returns the AuthManager for external use (e.g., CLI token generation).
+// Auth returns the AuthManager for external use (e.g., the offline password reset).
 func (s *Server) Auth() *AuthManager {
 	return s.auth
 }
@@ -424,15 +391,4 @@ func (s *Server) Auth() *AuthManager {
 // Returns nil if audit logging is disabled.
 func (s *Server) Audit() *AuditLogger {
 	return s.audit
-}
-
-// Cluster returns the cluster state, or nil when this node is running
-// standalone (replication factor 1 or no peers configured).
-func (s *Server) Cluster() *Cluster {
-	return s.cluster
-}
-
-// WAL returns the write-ahead log, or nil when replication is disabled.
-func (s *Server) WAL() *storage.WAL {
-	return s.wal
 }

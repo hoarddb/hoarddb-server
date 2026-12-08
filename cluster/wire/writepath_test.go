@@ -145,6 +145,8 @@ type fakeSchema struct {
 	staleAfter bool // a refetch leaves seen where it was
 	name       string
 	beforeView func(n int, s *fakeSchema)
+	// refetchErr, when set, is what every Refetch answers: the declaration could not be read.
+	refetchErr error
 }
 
 func (f *fakeSchema) View(db, bucketID uint64) SchemaView {
@@ -161,6 +163,9 @@ func (f *fakeSchema) Refetch(context.Context, uint64, uint64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.refetches++
+	if f.refetchErr != nil {
+		return f.refetchErr
+	}
 	if !f.staleAfter {
 		f.seen = f.published
 	}
@@ -408,7 +413,7 @@ func (pairRecorder) RecordApplied(batch storage.KVBatch, rec AppliedRecord) erro
 }
 
 type fixture struct {
-	t      *testing.T
+	t      testing.TB
 	wal    *failLog
 	kv     *failKV
 	pairs  *cluster.PairSet
@@ -433,7 +438,7 @@ func testMembers(ids ...string) []cluster.Member {
 
 // newFixture is a one-member cluster (RF 1, no lease) over a real WAL and a real
 // Badger; tests that need a bigger cluster call withCluster.
-func newFixture(t *testing.T) *fixture {
+func newFixture(t testing.TB) *fixture {
 	t.Helper()
 	wal, err := storage.OpenWAL(t.TempDir(), nil)
 	if err != nil {
@@ -913,9 +918,9 @@ func TestTheOneReAdmissionTakesNoPosition(t *testing.T) {
 		req.Op.SchemaVersionSeen = testSeen - 1
 		fx.schema.published = testSeen
 		fx.schema.seen = testSeen - 1
-		adm, res := fx.w.admitAndReEnterOnce(context.Background(), req)
-		if !res.Admitted() || !adm.ReAdmitted || adm.Seen != testSeen {
-			t.Fatalf("admission = %+v, result %+v, want admitted after the one re-admission at seen %d", adm, res, testSeen)
+		adm, res, readmits, _ := fx.w.admitAndReEnter(context.Background(), req)
+		if !res.Admitted() || readmits != 1 || adm.Seen != testSeen {
+			t.Fatalf("admission = %+v, result %+v after %d re-admissions, want admitted after one at seen %d", adm, res, readmits, testSeen)
 		}
 		if got := fx.schema.refetchCount(); got != 1 {
 			t.Fatalf("%d refetches, want 1", got)
@@ -968,7 +973,7 @@ func TestTheOneReAdmissionTakesNoPosition(t *testing.T) {
 			t.Fatalf("appendedSeq = %d, want 2", pair.AppendedSeq)
 		}
 	})
-	t.Run("a second miss is the refusal", func(t *testing.T) {
+	t.Run("the miss after the last re-admission is the refusal", func(t *testing.T) {
 		fx := newFixture(t)
 		fx.schema.staleAfter = true
 		fx.schema.seen = testSeen - 1
@@ -976,10 +981,10 @@ func TestTheOneReAdmissionTakesNoPosition(t *testing.T) {
 		req.Op.SchemaVersionSeen = testSeen - 1
 		_, err := fx.w.Write(context.Background(), req)
 		if err == nil || codeOf(t, err) != cluster.CodeSchemaNotCurrent {
-			t.Fatalf("err = %v, want SCHEMA_NOT_CURRENT after the one re-admission", err)
+			t.Fatalf("err = %v, want SCHEMA_NOT_CURRENT after the last re-admission", err)
 		}
-		if fx.schema.refetchCount() != 1 || len(fx.logged()) != 0 {
-			t.Fatalf("%d refetches and %d log entries, want 1 and 0", fx.schema.refetchCount(), len(fx.logged()))
+		if fx.schema.refetchCount() != machine.MaxReAdmissions || len(fx.logged()) != 0 {
+			t.Fatalf("%d refetches and %d log entries, want %d and 0", fx.schema.refetchCount(), len(fx.logged()), machine.MaxReAdmissions)
 		}
 	})
 }
@@ -1393,8 +1398,11 @@ func TestOwnerFenceSchemaRefusalNamesTheBucketAndVersions(t *testing.T) {
 		world := newU36World(t)
 		world.fx.topo.dbRow.Name, world.fx.schema.name = "app", "users"
 		world.fx.mustWrite(world.slot, "p1")
-		world.fx.schema.published, world.fx.schema.decl.Version = 9, 8
-		world.fx.schema.staleAfter = true
+		// The entry is tagged with a schema_version this node has not published yet, which no
+		// re-admission cures: a read whose only miss is the database's version moving is
+		// re-admitted and, past the bound, gets the other text (BUG-0999).
+		world.fx.schema.decl.Version = 8
+		world.fx.schema.published, world.fx.schema.seen = 9, 10
 		_, err := world.get("p1")
 		assertNamed(t, err)
 	})
@@ -1435,6 +1443,50 @@ func TestAWaitThatRunsTheWholeWCTimeoutIsReported(t *testing.T) {
 	}
 	if got := fx.repl.notedCount(); got != 1 {
 		t.Fatalf("the writer reported %d timeouts, want 1", got)
+	}
+}
+
+// TestAWaitTheNodesStopEndsIsAnsweredUnknownAndBlamesNoCopy: a node that begins to stop no longer
+// hears its copies, so a write that is waiting for one, or begins to wait after it, is answered
+// unknown at once and nothing is reported against the copy (BUG-1003). A level that was met
+// stays applied.
+// [BREAK: conclude does not end the wait at StopWaiting, or answers it applied_degraded].
+func TestAWaitTheNodesStopEndsIsAnsweredUnknownAndBlamesNoCopy(t *testing.T) {
+	cases := []struct {
+		name        string
+		stopAfter   time.Duration
+		acks        int
+		wantOutcome machine.Outcome
+		wantCopies  uint8
+	}{
+		{"the stop comes while the write waits", 20 * time.Millisecond, 0, machine.OutcomeUnknown, 1},
+		{"the stop came before the write waited", 0, 0, machine.OutcomeUnknown, 1},
+		{"the copy had acknowledged before the stop", 0, 1, machine.OutcomeApplied, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fx, slot := breakerFixture(t)
+			fx.wcTimeout = 10 * time.Second
+			fx.rebuildWriter(fx.pairs)
+			fx.repl.blockAwait, fx.repl.acks = true, tc.acks
+			if tc.stopAfter == 0 {
+				fx.w.StopWaiting()
+			} else {
+				timer := time.AfterFunc(tc.stopAfter, fx.w.StopWaiting)
+				defer timer.Stop()
+			}
+			began := time.Now()
+			answer := fx.mustWrite(slot, "p1")
+			if took := time.Since(began); took > 5*time.Second {
+				t.Errorf("the write was answered after %s: the stop did not end its wait of 10s", took.Round(time.Millisecond))
+			}
+			if answer.Outcome != tc.wantOutcome || answer.CopiesConfirmed != tc.wantCopies {
+				t.Errorf("answer = %v with %d confirmed, want %v with %d", answer.Outcome, answer.CopiesConfirmed, tc.wantOutcome, tc.wantCopies)
+			}
+			if got := fx.repl.notedCount(); got != 0 {
+				t.Errorf("a wait the node's own stop ended was reported %d times as a timeout, want 0", got)
+			}
+		})
 	}
 }
 

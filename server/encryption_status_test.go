@@ -12,7 +12,7 @@ import (
 )
 
 // TestRequireModeRefusesToStartWhenTheStoreIsNotSealed: encryption.mode
-// require means never serve unsealed (BUG-0612, owner ruling 2026-10-18). A
+// require means never serve unsealed (BUG-0612). A
 // start over a store whose value log has key id 0 fails, the error names the
 // damaged file and the way out, and the store is released so the next start
 // can take it.

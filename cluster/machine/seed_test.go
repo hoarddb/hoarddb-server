@@ -285,7 +285,7 @@ func seedRowCases() []seedRowCase {
 	unchanged("gap/RetireDeleted/absent", SeedRecord{}, RetireDeleted{}, SeedOutcome{})
 
 	// A cut in an earlier epoch than the committed one: a quiet pair's last
-	// position (conv §10 rule 5). A later epoch is the source being ahead.
+	// position. A later epoch is the source being ahead.
 	early := []func(*SeedRecord){seedWithCutAt(seedPos(4, 5)), seedWithApplied(seedPos(4, 5))}
 	add("RegisterAccepted/cut-in-an-earlier-epoch", seedRec(SeedSeeding, PhaseReset), RegisterAccepted{Cut: seedPos(4, 5)},
 		seedRec(SeedSeeding, PhaseSnapshot, early...), SeedOutcome{Phase: PhaseSnapshot})
@@ -678,7 +678,7 @@ func TestReadyRerunsTheSweepsOnce(t *testing.T) {
 
 // TestAQuietPairWithAnEarlierEpochCutSeeds: the pair's last record is (e-1,5)
 // and the committed epoch is e, so the source's cut is the last position that
-// exists, (e-1,5), not (e,0) (conv §10 rule 5). The seed must complete, with
+// exists, (e-1,5), not (e,0). The seed must complete, with
 // and without a first write of epoch e arriving above the cut.
 func TestAQuietPairWithAnEarlierEpochCutSeeds(t *testing.T) {
 	cfg := seedCfg

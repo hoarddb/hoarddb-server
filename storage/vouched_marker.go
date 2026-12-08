@@ -101,8 +101,8 @@ func (e *VouchedMarkerDamagedError) Error() string {
 
 // VouchedMarkerFormatError refuses to open a ring store whose sync marker is whole and of a
 // format this release does not read. Nothing was changed. No other build was released, so the
-// text names the format it found and the one it reads and no build (owner ruling 2026-11-21);
-// the start exits 70 as for a ring directory of another format (review R-5), and the advice
+// text names the format it found and the one it reads and no build; the start exits 70 as for a
+// ring directory of another format (review R-5), and the advice
 // for the node is the ring node's to add.
 type VouchedMarkerFormatError struct {
 	Path   string // the marker file

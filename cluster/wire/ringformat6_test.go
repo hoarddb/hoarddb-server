@@ -36,7 +36,7 @@ func TestFormat5DirectoryIsRefused(t *testing.T) {
 	mustWrite(t, filepath.Join(markedByNext, "wal", "000001.seg"), "a log of a build of next")
 	mustWrite(t, filepath.Join(markedByNext, ringFormatFile), "hoarddb ring format 6\n")
 
-	previous := strconv.Itoa(ringFormat - 1)
+	previous := strconv.Itoa(ringFormat - 2)
 	markedByPrevious := filepath.Join(t.TempDir(), "ring")
 	mustMkdir(t, filepath.Join(markedByPrevious, "badger"))
 	mustMkdir(t, filepath.Join(markedByPrevious, "wal"))

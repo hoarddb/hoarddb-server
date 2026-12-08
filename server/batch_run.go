@@ -64,19 +64,6 @@ func withLocalStep(ctx context.Context, step *localStep) context.Context {
 	return context.WithValue(ctx, localStepCtxKey{}, step)
 }
 
-// noteLocalStep is the one addition §5.4 permits to Cluster.applyOwned: right
-// after applyInTurn returns it signals a batch item's chain that the entry is
-// appended, ordered and applied, with whether the apply was a success. It
-// moves no step, waits on nothing and shares nothing across items. Without a
-// note in the context (every lone write) it does nothing.
-func noteLocalStep(ctx context.Context, resp ReplResponse, applyErr error) {
-	step, ok := ctx.Value(localStepCtxKey{}).(*localStep)
-	if !ok {
-		return
-	}
-	step.end(applyErr == nil && replySucceeded(transport.Opcode(resp.Opcode), resp.Payload))
-}
-
 // replySucceeded reports whether a verb's reply says success: not an ERROR,
 // and, for a reply that carries success, success true.
 func replySucceeded(op transport.Opcode, payload []byte) bool {

@@ -43,7 +43,7 @@ The log covers 2026-11-23 11:00:01 to 2026-11-23 11:06:07: a report that runs mo
 
 - read across owners (trace line 3)
   - source: `get queues by name`
-  - hoardDB: `db.Queue.list({filter: {name: ...}})`
+  - hoardDB: `db.Queue.list({filter: {name: "<value>"}})`
   - cost: scan  needs indexes (not available yet)
 
 ## 4. Kinds and suggestions

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 const sqlFixtureDir = "testdata/plan/sql/"
@@ -185,9 +185,9 @@ func (s neverCalledSource) DataMembers(context.Context) (int, error) {
 	return 0, nil
 }
 
-func (s neverCalledSource) ShowBuckets(context.Context, string, ringclient.PageRequest) (ringclient.BucketPage, error) {
+func (s neverCalledSource) ShowBuckets(context.Context, string, ring.PageRequest) (ring.BucketPage, error) {
 	s.t.Fatal("a schema run called the ring")
-	return ringclient.BucketPage{}, nil
+	return ring.BucketPage{}, nil
 }
 
 func (s neverCalledSource) CountDocuments(context.Context, string, string) (int64, error) {
@@ -195,9 +195,9 @@ func (s neverCalledSource) CountDocuments(context.Context, string, string) (int6
 	return 0, nil
 }
 
-func (s neverCalledSource) DescribeBucket(context.Context, string, string) (ringclient.BucketInfo, error) {
+func (s neverCalledSource) DescribeBucket(context.Context, string, string) (ring.BucketInfo, error) {
 	s.t.Fatal("a schema run called the ring")
-	return ringclient.BucketInfo{}, nil
+	return ring.BucketInfo{}, nil
 }
 
 // TestPlanSQLSavedModelReplansIdentically: --save-model writes the model, and
@@ -288,7 +288,7 @@ func TestPlanSQLPrintedExportsAndLoadLinesRunVerbatim(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("plan: exit %d\n%s", code, stderr)
 	}
-	address, client := newRingTestHost(t)
+	address, client := newRingDriverHost(t)
 	session := NewRingSession(NewRingAPI(client))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

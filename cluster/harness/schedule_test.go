@@ -225,8 +225,9 @@ func scheduleStepsToRun(t *testing.T) int {
 	return max(steps, 2)
 }
 
-// TestRandomSchedule runs seeded fault schedules against a fresh three-voter, RF 2 cluster at
-// timing profile P1 with two clients, and fails on any verdict the ledger does not call OK.
+// TestRandomSchedule runs seeded wide fault schedules (the seed draws three nodes at RF 2 or RF 1,
+// or a lone member, and the compound restart and DDL steps) at timing profile P1 with two
+// clients, and fails on any verdict the ledger and the audit do not call OK.
 // A violation is a finding: the log holds the schedule (paste it into the bug) and the
 // computed loss set. Replay a seed with HOARDDB_HARNESS_SEED=<n>, or walk HOARDDB_HARNESS_SEEDS=<n>
 // fresh seeds (default 1). TestAShortScheduleOfFixedSeedsLeavesTheLedgerClean runs seeds 1 and 2
@@ -240,7 +241,7 @@ func TestRandomSchedule(t *testing.T) {
 	t.Logf("seeds %v, %d steps each", seeds, steps)
 	for _, seed := range seeds {
 		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
-			runSeededSchedule(t, seed, steps)
+			runSeededSchedule(t, harness.NewWideSchedule(seed, 2, steps, harness.P1))
 		})
 	}
 }
@@ -251,25 +252,37 @@ func TestRandomSchedule(t *testing.T) {
 func TestAShortScheduleOfFixedSeedsLeavesTheLedgerClean(t *testing.T) {
 	for _, seed := range []int64{1, 2} {
 		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
-			runSeededSchedule(t, seed, 8)
+			runSeededSchedule(t, harness.NewSchedule(seed, 3, 2, 8, harness.P1))
 		})
 	}
+}
+
+// scheduleClusterOptions is the cluster every seeded schedule runs on. JoinerActivation is on
+// because a server's member that was committed down asks the leader to activate it once its pairs
+// are ready; without it nothing returns a restarted member to active until the runner's own wait,
+// and a restart-ddl step's alter could never be acknowledged in its window (BUG-1023).
+func scheduleClusterOptions() harness.Options {
+	return harness.Options{Timings: harness.P1, JoinerActivation: true}
 }
 
 // runSeededSchedule builds one fault schedule for seed, runs it against a fresh cluster and
 // fails on any verdict the ledger does not call OK. It is the body of each TestRandomSchedule
 // subtest and of the fixed-seed test.
-func runSeededSchedule(t *testing.T, seed int64, steps int) {
+func runSeededSchedule(t *testing.T, schedule harness.Schedule) {
 	began := time.Now()
-	c := ledgerSetup(t, 2, harness.Options{Timings: harness.P1})
+	seed := schedule.Seed
+	c := ledgerSetupN(t, schedule.N, schedule.ReplicationFactor(), scheduleClusterOptions())
 	l := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket, ProbeID: "c1-0"})
-	schedule := harness.NewSchedule(seed, 3, 2, steps, harness.P1)
 	verdicts := schedule.Run(t, c, l)
-	if running := c.Running(); len(running) != 3 {
+	if running := c.Running(); len(running) != schedule.N {
 		t.Errorf("seed %d: after settling, only %v are running: the runner must leave the cluster whole before the ledger judges it", seed, running)
 	}
-	if len(verdicts) != 6 {
-		t.Fatalf("seed %d: the ledger returned %d verdicts, want 6", seed, len(verdicts))
+	wantVerdicts := 7
+	if schedule.Wide {
+		wantVerdicts = 8
+	}
+	if len(verdicts) != wantVerdicts {
+		t.Fatalf("seed %d: the ledger and the audit returned %d verdicts, want %d", seed, len(verdicts), wantVerdicts)
 	}
 	for _, v := range verdicts {
 		if !v.OK {
@@ -306,5 +319,77 @@ func TestASeedReplaysFromTheLog(t *testing.T) {
 
 	if _, err := harness.ScheduleFromLog("nothing useful"); err == nil {
 		t.Fatalf("a log without a schedule header was accepted")
+	}
+}
+
+func isCompound(kind harness.StepKind) bool {
+	return kind == harness.StepRestartAll || kind == harness.StepRollingRestart || kind == harness.StepRestartDDL
+}
+
+// TestTheWideScheduleDrawsEveryLayoutAndCompoundStep: over a thousand seeds the wide schedule
+// draws all three layouts and all three compound steps, a compound step is drawn only on a calm
+// cluster (nothing killed, stalled, cut off or disk-faulted), a rolling restart names every
+// member once, a lone ring never draws a step it cannot apply, and the old mix never draws a
+// compound step at all.
+func TestTheWideScheduleDrawsEveryLayoutAndCompoundStep(t *testing.T) {
+	layouts := map[string]int{}
+	kinds := map[harness.StepKind]int{}
+	for seed := int64(1); seed <= 1000; seed++ {
+		s := harness.NewWideSchedule(seed, 2, 14, harness.P1)
+		layouts[fmt.Sprintf("n%d-rf%d", s.N, s.ReplicationFactor())]++
+		if again := harness.NewWideSchedule(seed, 2, 14, harness.P1); again.String() != s.String() || again.Header() != s.Header() {
+			t.Fatalf("seed %d built two wide schedules", seed)
+		}
+		if legacy := harness.NewSchedule(seed, 3, 2, 14, harness.P1); slices.ContainsFunc(legacy.Steps, func(st harness.Step) bool { return isCompound(st.Kind) }) {
+			t.Fatalf("seed %d: the old mix drew a compound step:\n%s", seed, legacy)
+		}
+		var diskUntil time.Duration
+		walk(s, func(i int, st harness.Step, w *walkState) {
+			kinds[st.Kind]++
+			switch st.Kind {
+			case harness.StepFailDisk, harness.StepSlowDisk:
+				diskUntil = st.At + s.Hold()
+			}
+			if s.N == 1 && (st.Kind == harness.StepRollingRestart || st.Kind == harness.StepKill || st.Kind == harness.StepPartition) {
+				t.Fatalf("seed %d: a lone ring drew %s\n%s", seed, st, s)
+			}
+			if !isCompound(st.Kind) {
+				return
+			}
+			if len(w.killed)+len(w.stalled)+len(w.cutOff) > 0 || w.open > 0 || diskUntil > st.At {
+				t.Fatalf("seed %d step %d (%s) is drawn while the cluster is not calm\n%s", seed, i+1, st, s)
+			}
+			if st.Kind == harness.StepRollingRestart {
+				sorted := slices.Sorted(slices.Values(st.Nodes))
+				if !slices.Equal(sorted, []string{"n1", "n2", "n3"}) {
+					t.Fatalf("seed %d step %d (%s) does not name each member once", seed, i+1, st)
+				}
+			}
+		})
+	}
+	for _, layout := range []string{"n3-rf2", "n3-rf1", "n1-rf1"} {
+		if layouts[layout] < 100 {
+			t.Fatalf("1000 seeds drew layout %s only %d times: %v", layout, layouts[layout], layouts)
+		}
+	}
+	for _, kind := range []harness.StepKind{harness.StepRestartAll, harness.StepRollingRestart, harness.StepRestartDDL} {
+		if kinds[kind] < 200 {
+			t.Fatalf("1000 wide schedules drew step kind %d only %d times: %v", kind, kinds[kind], kinds)
+		}
+	}
+}
+
+// TestAWideSeedReplaysFromTheLog: the header of a wide schedule rebuilds it, layout included.
+func TestAWideSeedReplaysFromTheLog(t *testing.T) {
+	for _, seed := range []int64{3, 7, 11, 19, 23, 31} {
+		original := harness.NewWideSchedule(seed, 2, 14, harness.P1)
+		logged := original.Header() + "\n" + original.String()
+		rebuilt, err := harness.ScheduleFromLog("    schedule_test.go:1: " + logged)
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		if got := rebuilt.Header() + "\n" + rebuilt.String(); got != logged || rebuilt.N != original.N || rebuilt.RF != original.RF {
+			t.Fatalf("seed %d: the schedule rebuilt from the log differs:\n%s\nwant\n%s", seed, got, logged)
+		}
 	}
 }

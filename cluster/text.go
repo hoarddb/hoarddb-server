@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strings"
 )
 
 // Condition names one text of one code. A code that serves two facts has two
@@ -85,6 +86,21 @@ const (
 	CondBucketIndexLost
 	CondBucketIndexLostRead
 	CondStaleSeedReport
+	CondSchemaKeptMoving
+	// CondLeaseLapsedRead is LEASE_LAPSED refused on a read: the node stopped serving, and
+	// nothing was returned (BUG-0787).
+	CondLeaseLapsedRead
+	// CondNotOwnerRead is NOT_OWNER refused on a read: the read loses nothing, and the
+	// developer is told where to send it, not what was written (BUG-0789).
+	CondNotOwnerRead
+	// CondSchemaNotCurrentRead is SCHEMA_NOT_CURRENT refused on a forwarded read whose field
+	// the owner's declaration does not hold: the sender's declaration was old, and sending the
+	// read again is the fix (BUG-0789).
+	CondSchemaNotCurrentRead
+	// CondDeclHolderSilent is DECL_UNAVAILABLE when the one member that holds the bucket document
+	// did not answer the read: it names that member and the slot, so the developer knows which
+	// node to look at (BUG-1042). CondDeclUnavailable stays for a path that knows no holder.
+	CondDeclHolderSilent
 )
 
 // Kind says what a text's fix is, so the grammar check knows what to hold it
@@ -194,6 +210,8 @@ var refusalTexts = map[Code]map[Condition]conditionText{
 	},
 	CodeNotOwner: {
 		CondNotOwner: {KindNone, `node <node> is not the owner of "<id>" in <db>.<bucket> at epoch <e>: <owner> owns slot <slot>. Nothing was written. Send it to <owner>, or to any node and let it forward`},
+		// The same refusal on a read, which wrote nothing either (BUG-0789).
+		CondNotOwnerRead: {KindNone, `node <node> is not the owner of "<id>" in <db>.<bucket> at epoch <e>: <owner> owns slot <slot>. Nothing was returned. Send it to <owner>, or to any node and let it forward`},
 	},
 	CodeStaleEpoch: {
 		CondStaleEpoch: {KindCLI, `slot <slot> of <db> is owned by <owner> at epoch <e> and this request carried epoch <e_seen>, so the two sides disagree and nothing was applied (a table older than the node, and a node that learned a higher epoch from a frame, both land here). Refresh with 'show placement for <id> in <db>.<bucket>' and retry`},
@@ -202,7 +220,7 @@ var refusalTexts = map[Code]map[Condition]conditionText{
 		CondOwnerDown: {KindCLI, `<op> <db>.<bucket>: <owner> owns <n> of the 8192 slots this call must read and did not answer, so a partial result would look complete. Nothing was returned. Run 'nodes' to see <owner>; retry in a few seconds, or start its replacement with 'replace-node <owner> --with <owner>@<addr>'`},
 	},
 	CodeNoQuorum: {
-		CondNoQuorum: {KindCLI, `this node cannot see a majority of the cluster's <v> voters (<n> answered), so it refuses reads and writes: what it holds may be missing acknowledged writes. Run 'nodes' to see which voters are down, and retry when a majority answers`},
+		CondNoQuorum: {KindCLI, `this node cannot see a majority of the cluster's <v> voters (its last confirmed majority round was <age>), so it refuses reads and writes: what it holds may be missing acknowledged writes. Run 'nodes' to see which voters are down, and retry when a majority answers`},
 	},
 	CodeRFUnsupported: {
 		CondRFUnsupported: {KindCLI, `replication factor <rf> needs at least 3 voters, at least <rf> of them holding data; this cluster has <v> voters and <d> data members. Run 'nodes' to see the members, add a data node with 'join <node>@<addr>', or set 'alter database <db> { replication_factor: <n> }'`},
@@ -218,6 +236,9 @@ var refusalTexts = map[Code]map[Condition]conditionText{
 	},
 	CodeLeaseLapsed: {
 		CondLeaseLapsed: {KindCLI, `node <node> stopped serving reads and writes <lapsed_ms> ms ago because it could not renew its lease (step_down_ms <step_down_ms>). Nothing was written. Run 'nodes': the cluster elects an owner for the slot, then retry; 'show placement for <id> in <db>.<bucket>' names it`},
+		// The same refusal on a read: the figures are the same, and a read wrote nothing
+		// (BUG-0787).
+		CondLeaseLapsedRead: {KindCLI, `node <node> stopped serving reads and writes <lapsed_ms> ms ago because it could not renew its lease (step_down_ms <step_down_ms>). Nothing was returned. Run 'nodes': the cluster elects an owner for the slot, then retry; 'show placement for <id> in <db>.<bucket>' names it`},
 	},
 	CodeEpochFenced: {
 		CondEpochFenced: {KindInternal, `refused <kind> from <node> at epoch <e>: this node is at epoch <e_seen>`},
@@ -251,15 +272,26 @@ var refusalTexts = map[Code]map[Condition]conditionText{
 		// dropped the entry, or the bucket was dropped meanwhile): it still carries both versions
 		// and says what to do, and names no id because an id is not something a developer typed.
 		CondSchemaNotCurrentUnnamed: {KindNone, `a bucket this operation addressed is not writable: its declaration is at schema version <d> and the database's schema_version is <s>, so a field may have been added, retired or removed since it was read and this operation would use the wrong ones. Nothing was written. This node cannot name the bucket now, which usually means it was dropped; list your database's buckets with show buckets, check the one you wrote to with describe bucket, and send the operation again`},
+		// A forwarded read whose field the owner's declaration does not hold: the sender's copy of
+		// the declaration is older than the owner's, so the read was not answered and sending it
+		// again once the owner's copy is fetched answers it (BUG-0789).
+		CondSchemaNotCurrentRead: {KindCLI, `<db>.<bucket> changed while this read was on its way: the copy of the declaration this node holds does not declare the field the read names, because the copy the sender has is older. Nothing was returned. Send the read again: this node refreshes its copy of the declaration by itself, and the retry is answered; 'describe bucket <bucket> in <db>' shows the fields in force`},
+		// The owner re-admitted the request MaxReAdmissions times and each time another alter or
+		// drop in the database had moved schema_version again, while the request's own bucket
+		// never changed. A retry is the fix, so the text says so and blames no table.
+		CondSchemaKeptMoving: {KindCLI, `<db>.<bucket> was not served: other buckets of database "<db>" were altered or dropped while this request waited, <n> times in a row, and this node re-read the declaration of <bucket> each time (the database's schema_version is now <s>). Nothing was changed, and <bucket> itself did not change, so it is safe to send the same request again. Run 'describe bucket <bucket> in <db>' to see its fields`},
 		// The ring handler's own refusal of a write built on a declaration the bucket has since left
 		// behind: the client learns the bucket again and sends the write once more.
 		CondClientDeclarationStale: {KindCLI, `<db>.<bucket> changed after this client read it: the client holds declaration version <d> and the table in force is version <s>, so a field may have been added or retired and this write might use the wrong ones. Nothing was written. Read the bucket again and send the write once more, which the hoardDB drivers do by themselves: 'describe bucket <bucket> in <db>' shows the fields in force`},
 	},
 	CodeBucketDropping: {
-		CondBucketDropping: {KindCLI, `bucket "<bucket>" in database "<db>" is being dropped (<n> of 8192 slots swept), and a dropping bucket accepts no reads or writes. Run 'show buckets in <db>' to watch it leave the list; the name is free when the sweep finishes and the declaration is deleted`},
+		CondBucketDropping: {KindCLI, `bucket "<bucket>" in database "<db>" is being dropped: its slots are being swept, and a dropping bucket accepts no reads or writes. Run 'show buckets in <db>' to watch it leave the list; the name is free when the sweep finishes and the declaration is deleted`},
 	},
 	CodeDeclUnavailable: {
 		CondDeclUnavailable: {KindCLI, `cannot read the declaration of bucket "<bucket>" in database "<db>": the node that stores it did not answer in time (it may be busy, or down), and this node holds no cached declaration for that name. Nothing was written. Run 'nodes': if every member is active, run 'status' on each node: Serving: ok means the read was only slow, so send the write again; a member that is not active is the one to bring back`},
+		// It blames nobody: the holder may be busy, or its answers lost on the way (BUG-0770), and a
+		// copy of the slot is not read instead because it cannot be proved current (BUG-1042).
+		CondDeclHolderSilent: {KindCLI, `cannot read <what> in database "<db>": it is stored on <holder>, in _buckets slot <slot>, and <holder> did not answer the read this node sent it in time (<cause>): it may be busy, or its answers may not be reaching this node. This node holds no cached copy. Nothing was written. Run 'nodes': if <holder> is active, run 'status' on <holder>: Serving: ok means the read was only slow or lost on the way, so send the request again; if <holder> is not active, it is the one to bring back`},
 	},
 	CodeBucketExists: {
 		CondBucketExists: {KindCLI, `bucket "<bucket>" already exists in database "<db>" with id <id16>, state <state>. Run 'show buckets in <db>' to see it, or 'describe bucket <bucket> in <db>' to see its fields and the version it was created with; if the field table differs, this retry is old — re-read the declaration before trying again`},
@@ -293,6 +325,17 @@ var refusalTexts = map[Code]map[Condition]conditionText{
 }
 
 var placeholder = regexp.MustCompile(`<[A-Za-z][A-Za-z0-9_]*>`)
+
+// Articled puts "a" or "an" before a type name: "an embedded document",
+// "an int64", "a string". It is the one rule for every refusal text that names
+// a BSON type, so no message prints "a embedded document" (BUG-1017). "u" takes
+// "a" because it is pronounced "you": a uuid.
+func Articled(name string) string {
+	if strings.ContainsRune("aeio", rune(name[0])) {
+		return "an " + name
+	}
+	return "a " + name
+}
 
 // Template returns the text of a condition with its placeholders still in
 // place. ok is false when the code has no such condition.

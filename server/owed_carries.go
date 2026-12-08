@@ -61,18 +61,6 @@ func (c *owedCarries) settle(id uint64, owed *store.OwedApplies) {
 	c.owing.Store(int64(len(c.byID)))
 }
 
-// owes reports whether bucket id owed an apply after its last one. It reads
-// the table alone, so it needs no engine and no bucket lock.
-func (c *owedCarries) owes(id uint64) bool {
-	if c.owing.Load() == 0 {
-		return false
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	_, owed := c.byID[id]
-	return owed
-}
-
 // forgetBucketID drops the carry of the dropped bucket id: its state document
 // goes with its range, so nothing will record what it owed. By id, so a bucket
 // of the same name created since keeps its own. O(1).

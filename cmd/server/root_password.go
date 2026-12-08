@@ -74,8 +74,18 @@ type rootChoice struct {
 func chooseRootPassword(cfg *config.Config, rootUser string, terminal firstStartTerminal) (rootChoice, error) {
 	dataDir := cfg.Storage.DataDir
 	if cfg.Server.RootPassword != "" {
-		if placeholderRootPassword(cfg.Server.RootPassword) {
-			return rootChoice{}, placeholderSettingRefusal(rootPasswordSetting(), cfg.Storage.DataDir, cfg.Auth.PasswordMinLength)
+		// BUG-1010: refuse a placeholder only when this start would use it. A
+		// restart, a joiner, a witness and auth_bootstrap_root off ignore the
+		// setting, and BootstrapUsersFrom already says so.
+		used, err := rootSettingIsUsed(cfg, dataDir)
+		if err != nil {
+			return rootChoice{}, err
+		}
+		if used && placeholderRootPassword(cfg.Server.RootPassword) {
+			if path := os.Getenv("HOARDDB_ROOT_PASSWORD_FILE"); path != "" {
+				return rootChoice{}, placeholderSecretFileRefusal(path, cfg.Storage.DataDir, cfg.Auth.PasswordMinLength)
+			}
+			return rootChoice{}, placeholderSettingRefusal("HOARDDB_ROOT_PASSWORD", cfg.Storage.DataDir, cfg.Auth.PasswordMinLength)
 		}
 		// BUG-0889: measure it here, before the keystore and the store write,
 		// so a refusal leaves the data directory as it found it. Only a start
@@ -143,8 +153,7 @@ func placeholderRootPassword(password string) bool {
 }
 
 // placeholderSettingRefusal refuses a placeholder supplied through
-// HOARDDB_ROOT_PASSWORD or HOARDDB_ROOT_PASSWORD_FILE, before anything is
-// written, and gives the command that replaces it with a password the operator
+// HOARDDB_ROOT_PASSWORD, before anything is written, and gives the command that replaces it with a password the operator
 // chooses. The placeholder is 12 characters, so the minimum-length check
 // cannot tell it from a password (BUG-0888).
 func placeholderSettingRefusal(setting, dataDir string, minLength int) error {
@@ -152,6 +161,16 @@ func placeholderSettingRefusal(setting, dataDir string, minLength int) error {
 	return fmt.Errorf("the root password from %s is a placeholder, not a password: the whole value is wrapped in angle brackets, the shape the docs use as an example, so it cannot be the root credential. "+
 		"Choose a real password (%s) and start again: %s='<your password, %s>' hoarddb-server. Nothing was written to %s",
 		setting, length, setting, length, dataDir)
+}
+
+// placeholderSecretFileRefusal refuses a placeholder read from the file that
+// HOARDDB_ROOT_PASSWORD_FILE names. That setting takes a path, so the fix is
+// the file's content, not a value for the variable (BUG-0888).
+func placeholderSecretFileRefusal(secretPath, dataDir string, minLength int) error {
+	length := passwordLengthPhrase(minLength)
+	return fmt.Errorf("the root password in %s (named by HOARDDB_ROOT_PASSWORD_FILE) is a placeholder, not a password: the whole value is wrapped in angle brackets, the shape the docs use as an example, so it cannot be the root credential. "+
+		"Write a real password (%s) into that file and start again, or unset HOARDDB_ROOT_PASSWORD_FILE and run: HOARDDB_ROOT_PASSWORD='<your password, %s>' hoarddb-server. Nothing was written to %s",
+		secretPath, length, length, dataDir)
 }
 
 // placeholderFileRefusal refuses a placeholder in the root.password an older
@@ -169,6 +188,25 @@ func passwordLengthPhrase(minLength int) string {
 		return "no minimum length"
 	}
 	return fmt.Sprintf("at least %d characters", minLength)
+}
+
+// rootSettingIsUsed reports whether this start takes the root user from the
+// setting: a single node that seeds users.json, or the data node that starts a
+// new cluster, which rootPasswordWillSeed leaves out because a cluster member
+// keeps no users.json. Used for what must be refused outright (a placeholder),
+// where the short-length check waits for armClusterRoot (BUG-1010).
+func rootSettingIsUsed(cfg *config.Config, dataDir string) (bool, error) {
+	if !cfg.Cluster.Enabled {
+		return rootPasswordWillSeed(cfg, dataDir), nil
+	}
+	if !cfg.Auth.AuthBootstrapRoot {
+		return false, nil
+	}
+	allowed, err := server.ClusterRootPromptAllowed(cfg)
+	if err != nil {
+		return false, fmt.Errorf("decide whether this cluster start uses the root password setting: %w", err)
+	}
+	return allowed, nil
 }
 
 // rootPasswordWillSeed reports whether this start is the one that writes the

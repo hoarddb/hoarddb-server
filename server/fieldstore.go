@@ -15,7 +15,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The field-store verbs (nested buckets, GAP-22; spec §4.3, §10.2). A field
+// The field-store verbs (nested buckets; spec §4.3, §10.2). A field
 // write is an ordinary write to its parent bucket: it takes the bucket's
 // mutex, runs inside the bucket's Apply with the bucket's failed-apply carry,
 // and is placed, replicated, fenced and replayed as the bucket's writes are.

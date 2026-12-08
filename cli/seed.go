@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 	"github.com/hoarddb/hoarddb-server/seed"
 	"github.com/hoarddb/hoarddb-server/seed/model"
 )
@@ -102,7 +102,7 @@ func parseSeedArgs(args []string, env seedEnv) (*seedFlags, error) {
 			if errors.Is(err, flag.ErrHelp) {
 				_, _ = io.WriteString(env.stdout, seedUsageText)
 				fs.SetOutput(env.stdout)
-				fs.PrintDefaults()
+				printFlagDefaults(fs)
 				return nil, flag.ErrHelp
 			}
 			return nil, &ingestUsageError{Message: fmt.Sprintf("%s. Run 'hoarddb seed --help' for the flags and examples.", firstLine(usage.String(), err))}
@@ -221,7 +221,7 @@ func runSeed(ctx context.Context, args []string, env seedEnv) int {
 	if err != nil {
 		return refuseSeed(env, flags, err)
 	}
-	client, _, exit := dialRingForVerb(ctx, env.stderr, flags.flagSet, flags.connection)
+	client, exit := dialDriverForVerb(ctx, env.stderr, flags.flagSet, flags.connection)
 	if client == nil {
 		if flags.jsonOut {
 			failure, _ := json.Marshal(seedFailure{Error: fmt.Sprintf("could not open a session on the ring (exit %d); the message is on stderr", exit), Exit: exit})
@@ -234,8 +234,8 @@ func runSeed(ctx context.Context, args []string, env seedEnv) int {
 }
 
 // load seeds each layout into its database.
-func (f *seedFlags) load(ctx context.Context, client *ringclient.Client, layouts []model.Layout, env seedEnv) int {
-	seeder := seed.New([]*ringclient.Client{client}, seed.Options{Workers: seedWorkers})
+func (f *seedFlags) load(ctx context.Context, client *ring.Client, layouts []model.Layout, env seedEnv) int {
+	seeder := seed.New([]*ring.Client{client}, seed.Options{Workers: seedWorkers})
 	generators := make([]*model.Generator, len(layouts))
 	var collisions []seedCollision
 	for i, layout := range layouts {

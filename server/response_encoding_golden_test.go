@@ -29,7 +29,7 @@ func responseGoldenCases(t testing.TB) map[string]any {
 	t.Helper()
 	doc := goldenDocument(t)
 	at := time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
-	user := UserInfo{Username: "ada", Roles: []UserRole{{Role: "readWrite", DB: "app"}}, Enabled: true, Epoch: 3, CreatedAt: at, PasswordChangedAt: at}
+	user := UserInfo{Username: "ada", Roles: []UserRole{{Role: "readWrite", DB: "app"}}, Enabled: true, LoginGeneration: 3, CreatedAt: at, PasswordChangedAt: at}
 	return map[string]any{
 		"InsertResponse/ok":           InsertResponse{ID: "k1", Success: true, Seq: 9},
 		"InsertResponse/fail":         InsertResponse{Message: "disk full"},
@@ -38,7 +38,7 @@ func responseGoldenCases(t testing.TB) map[string]any {
 		"PushResponse/ok":             PushResponse{ID: "p1", Success: true, Seq: 4},
 		"PopResponse/found":           PopResponse{Found: true, Items: []bson.Raw{doc}},
 		"PeekResponse/found":          PeekResponse{Found: true, Items: []bson.Raw{doc}},
-		"AuthResponse/ok":             AuthResponse{Success: true, Token: "tok", TokenExpiresAt: 100, TokenDeadline: 200, ProtocolVersion: 1, ServerVersion: "v", Capabilities: []string{"pipelining"}},
+		"AuthResponse/ok":             AuthResponse{Success: true, ServerFinal: "v=c2lnbmF0dXJl", ProtocolVersion: 1, ServerVersion: "v", Capabilities: []string{"pipelining"}},
 		"AuthFailResponse/reason":     AuthFailResponse{Reason: 2, Message: "no"},
 		"HealthResponse/ok":           HealthResponse{NodeID: "n1", Uptime: "1s", Version: "v", BucketCount: 2, Healthy: true},
 		"HealthResponse/capacity":     HealthResponse{NodeID: "n1", Healthy: true, Capacity: &HealthCapacity{SampledAt: 5, Rows: []CapacityRow{{Resource: "fds", Threshold: 0.8, State: "ok"}}}},
@@ -76,7 +76,6 @@ func responseGoldenCases(t testing.TB) map[string]any {
 		"DumpStartResponse/ok":        DumpStartResponse{Success: true, Message: "m"},
 		"DumpChunkResponse/ok":        DumpChunkResponse{Success: true, Data: []byte("xyz"), EOF: true, Documents: 1, Section: "stores"},
 		"DumpDoneResponse/ok":         DumpDoneResponse{Success: true, Bytes: 9, Documents: 2, Digest: "sha256:ab", Elements: 1, StoresDigest: "sha256:cd"},
-		"AuthConfigPushResponse/ack":  AuthConfigPushResponse{Ack: true, Term: 1, Version: 2},
 		"ErrorResponse/code":          ErrorResponse{Code: 5, Message: "m", MaxResultBytes: 10, RetainedBytes: 11},
 		"exists/true":                 map[string]bool{"exists": true},
 		"exists/false":                map[string]bool{"exists": false},
@@ -100,7 +99,10 @@ func responseGoldenCases(t testing.TB) map[string]any {
 // here false) between message and index_used, so its length prefix rose by 11.
 // A fifth, pop({limit: N}): PopResponse/found answers an items array where it
 // answered a data document, the same bytes as PeekResponse/found
-// (the pop-n-spec record §4.1).
+// (the pop-n-spec record §4.1). A sixth, the login exchange: AuthResponse/ok lost
+// token (15 bytes), token_expires_at (26) and token_deadline (24) and gained
+// the trailing string server_final (33 bytes for "v=c2lnbmF0dXJl"), so its
+// length prefix fell from 204 to 172.
 const goldenPath = "testdata/response_encoding_golden.json"
 
 // TestResponseEncodingUnchangedFromBUG0120Base pins the wire bytes of every

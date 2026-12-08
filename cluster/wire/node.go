@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
@@ -55,7 +56,7 @@ type NodeConfig struct {
 	// or bucket and must not block.
 	DrainObserved func(waited time.Duration)
 	// StoreManyObserved, when set, is called once per push many or put many this node applies as
-	// owner, with the verb and its element count; the server counts them (GAP-47 §11). A deduped
+	// owner, with the verb and its element count; the server counts them. A deduped
 	// retry and a refusal are not counted. It names no document or bucket and must not block.
 	StoreManyObserved func(verb byte, elements int)
 	// ReplWindow is replication.repl_window: the frames a copy may hold unacknowledged
@@ -165,24 +166,26 @@ type Node struct {
 	expandStats ExpandStats
 	cfg         NodeConfig
 	raft        *cluster.Raft
-	kv          *storage.BadgerKV
-	docCache    *docCache // nil when DocumentCacheMB is 0; the observer of kv when set
-	wal         *storage.WAL
-	pairs       *cluster.PairSet
-	bumps       *cluster.BumpApplier
-	topology    *ClusterTopology
-	handoff     *Handoff
-	fetcher     *Fetcher
-	schema      *CacheSchema
-	writer      *Writer
-	reader      *Reader
-	scanner     *SlotScanner
-	creator     *CreateBucket
-	alterer     *AlterBucket
-	dropper     *DropBucket
-	coord       *Coordinator
-	own         *PairOwnership
-	progress    joinerProgressCache // pairs-ready counts per state_seq (membership_facts.go)
+	// format is the ring FORMAT the directory holds, raised by the Raft's RaiseFormat (RU-1 M4).
+	format   *formatState
+	kv       *storage.BadgerKV
+	docCache *docCache // nil when DocumentCacheMB is 0; the observer of kv when set
+	wal      *storage.WAL
+	pairs    *cluster.PairSet
+	bumps    *cluster.BumpApplier
+	topology *ClusterTopology
+	handoff  *Handoff
+	fetcher  *Fetcher
+	schema   *CacheSchema
+	writer   *Writer
+	reader   *Reader
+	scanner  *SlotScanner
+	creator  *CreateBucket
+	alterer  *AlterBucket
+	dropper  *DropBucket
+	coord    *Coordinator
+	own      *PairOwnership
+	progress joinerProgressCache // pairs-ready counts per state_seq (membership_facts.go)
 	// restarted is true when a previous process of this node had joined a cluster (BUG-0743).
 	restarted bool
 	tail      *TailScanner
@@ -235,7 +238,9 @@ type Node struct {
 	stopCtx   context.Context
 	stopReads context.CancelFunc
 	closeOnce sync.Once
-	closeErr  error
+	// abrupt is set by CloseAbruptly: this stop hands no leadership over.
+	abrupt   atomic.Bool
+	closeErr error
 
 	// floor is the log-floor tracker the advancers register first writes in and the store's
 	// syncs sample (store-vouched-cut-spec.md §3.6). Built in open before wire.
@@ -274,10 +279,17 @@ func OpenNode(ctx context.Context, cfg NodeConfig) (*Node, error) {
 	if cfg.RetentionCheck <= 0 {
 		cfg.RetentionCheck = defaultRetentionCheck
 	}
-	// The marker is read before anything touches the directory: an older format is refused
-	// with nothing read, changed or deleted, and a fresh directory gets the marker as its
+	// A declared level with no ring format is a build or test error, named before the directory is
+	// touched (RU-1 2.2), so no apply can meet it later.
+	formats, err := newRingFormatRule(declaredRange(cfg.Cluster), ringFormatsOf(cfg.Cluster))
+	if err != nil {
+		return nil, fmt.Errorf("refusing to open the ring directory %s: %w", cfg.Dir, err)
+	}
+	// The marker is read before anything touches the directory: a format this node does not read
+	// is refused with nothing read, changed or deleted, and a fresh directory gets the marker as its
 	// first durable write (storage-format spec §5.1).
-	if err := ensureRingFormat(cfg.Dir); err != nil {
+	formatAt, err := ensureRingFormat(cfg.Dir, formats)
+	if err != nil {
 		var refusal *RingFormatRefusal
 		if errors.As(err, &refusal) {
 			refusal.Member = cfg.Cluster != nil
@@ -301,7 +313,7 @@ func OpenNode(ctx context.Context, cfg NodeConfig) (*Node, error) {
 		return nil, fmt.Errorf("refusing the data directory: %w", err)
 	}
 	stopCtx, stopReads := context.WithCancel(context.Background())
-	node := &Node{stopCtx: stopCtx, stopReads: stopReads, cfg: cfg, pairs: &cluster.PairSet{}, bumps: &cluster.BumpApplier{}, bucketIDs: newBucketIDCache(bucketIDCacheSize), retire: NewRetireSweep(), reclaim: newReclaimBudget(reclaimBudgetConfig{KeysPerSecond: cfg.ReclaimKeysPerSecond})}
+	node := &Node{stopCtx: stopCtx, stopReads: stopReads, cfg: cfg, format: &formatState{at: formatAt, rows: formats.rows}, pairs: &cluster.PairSet{}, bumps: &cluster.BumpApplier{}, bucketIDs: newBucketIDCache(bucketIDCacheSize), retire: NewRetireSweep(), reclaim: newReclaimBudget(reclaimBudgetConfig{KeysPerSecond: cfg.ReclaimKeysPerSecond})}
 	incarnation, err := nextIncarnation(cfg)
 	if err != nil {
 		return nil, err
@@ -438,6 +450,7 @@ func (n *Node) open(ctx context.Context) error {
 	if err := n.kv.Sync(); err != nil {
 		return fmt.Errorf("syncing the node store after the boot replay: %w", err)
 	}
+	n.logRetentionAtBoot()
 	// The sweep starts last: the pairs are loaded and replayed, so a note replayed from the
 	// Raft log finds them and the dedupe sweep judges entries against a loaded ordinal, and
 	// it runs on its own context so a short-lived ctx cannot stop it. The retention ticker
@@ -488,7 +501,7 @@ func (n *Node) openLog() error {
 // log, from the log-borne ones. A single node is never seeded and nothing truncates its log, so it
 // rebuilds the store by the boot replay when its Raft state is there and its log begins at sequence
 // 1, and is refused when it does not, or when its log is missing or empty while its Raft holds a
-// database (owner ruling 2026-11-19). It runs only when the store is
+// database. It runs only when the store is
 // empty: O(1) per start.
 func (n *Node) refuseEmptyStoreAfterEarlierLife() error {
 	raftState, err := cluster.RaftStateOnDisk(n.cfg.Dir)
@@ -716,7 +729,8 @@ func (n *Node) openRaft() error {
 	raftConfig := cluster.RaftConfig{
 		NodeID: n.cfg.NodeID, Dir: n.cfg.Dir, Incarnation: n.incarnation, Bootstrap: true, Member: n.cfg.Cluster != nil, NodeKey: nodeKey, Anchor: n.cfg.Anchor,
 		HeartbeatTimeout: 200 * time.Millisecond, ElectionTimeout: 200 * time.Millisecond, LeaderLease: 100 * time.Millisecond,
-		Schema: schemaPublisher{bumps: n.bumps, pairs: n.pairs, retire: n.retire},
+		Schema:      schemaPublisher{bumps: n.bumps, pairs: n.pairs, retire: n.retire},
+		RaiseFormat: func(version uint8) error { return raiseRingFormat(n.cfg.Dir, n.format, version) },
 	}
 	var listener net.Listener
 	if n.cl != nil {
@@ -795,10 +809,14 @@ func (n *Node) wire() error {
 		return err
 	}
 	n.writes = peers.writes
-	n.handoff = NewHandoff(HandoffConfig{
+	handoffCfg := HandoffConfig{
 		Self: n.cfg.NodeID, Pairs: n.pairs, Link: peers.link, CatchUp: peers.catchUp, Drain: peers.drain, Clock: bootclock.New(), Restarted: n.restarted, Opened: n.tailOpened,
-		Deferred: n.pairDeferred,
-	})
+		Deferred: n.pairDeferred, Ready: n.handoffReady(),
+	}
+	if n.cl != nil {
+		handoffCfg.Wake = n.cl.signal
+	}
+	n.handoff = NewHandoff(handoffCfg)
 	topology := WithHandoffTarget(n.topology, n.handoff)
 	n.fetcher = NewFetcher(FetcherConfig{
 		Topology: topology, Reader: peers.decls,
@@ -825,7 +843,7 @@ func (n *Node) wire() error {
 		Forward: peers.reads, Self: n.cfg.NodeID, NearestMaxElements: n.cfg.NearestMaxElements,
 		StaleReads: n.topology.StaleReads, CorruptKeyAdvice: n.ringAdvice(), DocCache: n.docCache,
 	})
-	n.scanner = NewSlotScanner(SlotScannerConfig{KV: n.kv, Topology: topology, Schema: schema, Gate: gate, CorruptKeyAdvice: n.ringAdvice()})
+	n.scanner = NewSlotScanner(SlotScannerConfig{KV: n.kv, Topology: topology, Schema: schema, Gate: gate, CorruptKeyAdvice: n.ringAdvice(), CatchUp: n.catchUpToLeader})
 	n.own = NewRestartedPairOwnership(n.pairs, PairOwnershipConfig{Restarted: n.restarted, Hold: n.holdRestarted, Settled: n.handoffSettled})
 	n.tail = NewTailScanner(n.wal, n.writer, func(slot uint16, db uint64) cluster.Position {
 		return n.pairs.Snapshot(slot, db).AppliedPos
@@ -928,7 +946,8 @@ func (n *Node) handoffApplied(committed uint64) bool {
 }
 
 // nodeSender is the Sender every write of the node goes through: it makes the pair
-// orderable, writes, and recovers the pair when the apply failed after the append.
+// orderable, writes, parks a write that meets a barrier or restart hold until the hold ends, and
+// recovers the pair when the apply failed after the append.
 type nodeSender struct{ node *Node }
 
 // Write implements Sender.
@@ -939,6 +958,64 @@ func (s nodeSender) Write(ctx context.Context, req WriteRequest) (WriteAnswer, e
 	if size := opPayloadBytes(req.Op); size > maxDocumentBytes {
 		return WriteAnswer{}, writeTooLarge(size)
 	}
+	// A write the owner refused as a race with a membership change is sent again whole, holds
+	// included, so the owner is chosen again from the table as it is by then (BUG-1028).
+	return resendRacedForward(ctx, func() (WriteAnswer, error) { return s.writeAndWaitForHolds(ctx, req) })
+}
+
+// writeAndWaitForHolds is one pass of Write after the size bound: the write here, and the wait in
+// any hold it meets. A refusal of the owner that may be a race comes out marked (racedForward).
+func (s nodeSender) writeAndWaitForHolds(ctx context.Context, req WriteRequest) (WriteAnswer, error) {
+	n := s.node
+	answer, err := s.writeHere(ctx, req)
+	if err != nil || !answer.Held || n.handoff == nil {
+		return answer, err
+	}
+	// A write that meets an open hold waits in it (BUG-0988): answered Held, a create bucket's
+	// fresh pair or a client's first touch after a restart was refused although the hold ends by
+	// itself. One budget covers every wait of this call: the caller's deadline, or
+	// defaultHeldWriteBudget when it set none.
+	deadline := time.Now().Add(defaultHeldWriteBudget)
+	if req.Deadline > 0 {
+		deadline = time.Now().Add(req.Deadline)
+	}
+	if ctxDeadline, bounded := ctx.Deadline(); bounded && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+	for answer.Held {
+		release, parked, err := n.handoff.HoldWrite(ctx, HeldRequest{
+			Slot: req.Slot, DB: req.DBID, RequestID: req.RequestID, Deadline: max(time.Until(deadline), time.Nanosecond),
+		})
+		if err != nil {
+			return WriteAnswer{}, fmt.Errorf("holding the write to slot %d of database %d: %w", req.Slot, req.DBID, err)
+		}
+		if !parked {
+			// No hold the Handoff could end is open (a replay, a lagging epoch, or the parked-write
+			// bound): the Held answer and its cause stand, and the caller refuses with them.
+			return answer, nil
+		}
+		if req.Deadline > 0 {
+			req.Deadline = max(time.Until(deadline), time.Nanosecond)
+		}
+		if !release.Local {
+			// The request id is unchanged, so the owner dedupes a resend of this write.
+			if n.writes == nil {
+				return answer, nil
+			}
+			return n.forwardWrite(ctx, req)
+		}
+		// Re-entered from the top: the gates decide again, so the write is ordered only once the
+		// barrier's flags are clear, and a dedupe entry a resend left answers it instead.
+		if answer, err = s.writeHere(ctx, req); err != nil {
+			return answer, err
+		}
+	}
+	return answer, nil
+}
+
+// writeHere is one pass of a write through this node's write path: Held when the pair is held,
+// with its cause.
+func (s nodeSender) writeHere(ctx context.Context, req WriteRequest) (WriteAnswer, error) {
 	n := s.node
 	n.own.Acquire(req.Slot, req.DBID)
 	answer, err := n.writer.Write(ctx, req)
@@ -1007,7 +1084,7 @@ func (n *Node) recoverPair(ctx context.Context, slot uint16, db uint64) error {
 		if err != nil {
 			return err
 		}
-		if err := n.tail.Scan(ctx, from); err != nil {
+		if err := n.tail.ScanRecovering(ctx, from, pairKey{slot, db}); err != nil {
 			return err
 		}
 		// A scan that returned cleanly can leave the owed record unapplied. The practical case is a pair
@@ -1351,6 +1428,13 @@ func (n *Node) CreateBucketWithAggregates(ctx context.Context, db, name string, 
 // CreateBucketDeclared is CreateBucket for a bucket that may declare expiry (spec), 'of'
 // references (on its fields) and maintained aggregates together.
 func (n *Node) CreateBucketDeclared(ctx context.Context, db, name string, spec ExpireSpec, fields []Field, aggregates []AggregateDecl) (uint64, error) {
+	// Before the database is read and before anything is written: a statement whose clauses need a
+	// version this cluster has published but not reached is refused with
+	// the feature sentence, not with NOT_FOUND. The version is the published one, which is at or behind
+	// the applied one, so the gate refuses a moment longer and never admits early (RU-2's marker lag).
+	if err := requireCreateBucketFeatures(n.raft.ClusterVersion()); err != nil {
+		return 0, err
+	}
 	dbID, err := n.database(ctx, db)
 	if err != nil {
 		return 0, err
@@ -1426,6 +1510,13 @@ func (b bucketRef) slot(encID []byte) uint16 {
 // then the BSON value. A field the declaration does not have, or one that is a store, is
 // FIELD_TYPE and nothing is written.
 func (b bucketRef) documentOp(doc bson.D) (string, []cluster.FieldOp, error) {
+	return b.documentFieldOps(doc, true)
+}
+
+// documentFieldOps is documentOp, with the declared type of each value checked only when
+// checkTypes is set: an update's inc, mul, push and add to set carry operands that are not the
+// field's value.
+func (b bucketRef) documentFieldOps(doc bson.D, checkTypes bool) (string, []cluster.FieldOp, error) {
 	var id string
 	fields := make([]cluster.FieldOp, 0, len(doc))
 	for _, element := range doc {
@@ -1448,7 +1539,13 @@ func (b bucketRef) documentOp(doc bson.D) (string, []cluster.FieldOp, error) {
 		if err != nil {
 			return "", nil, fmt.Errorf("encoding field %q of a document in %s.%s: %w", element.Key, b.db, b.name, err)
 		}
-		fields = append(fields, cluster.FieldOp{FieldID: entry.ID, Value: append([]byte{byte(kind)}, raw...)})
+		typed := append([]byte{byte(kind)}, raw...)
+		if checkTypes {
+			if err := b.scalarRefusal(entry, typed, false); err != nil {
+				return "", nil, err
+			}
+		}
+		fields = append(fields, cluster.FieldOp{FieldID: entry.ID, Value: typed})
 	}
 	slices.SortFunc(fields, func(a, c cluster.FieldOp) int { return int(a.FieldID) - int(c.FieldID) })
 	return id, fields, nil
@@ -1994,6 +2091,9 @@ func (n *Node) List(ctx context.Context, db, bucket string, filter bson.D, limit
 func (n *Node) Close() error {
 	n.closeOnce.Do(func() {
 		var errs []error
+		if !n.abrupt.Load() {
+			n.handLeadershipOver()
+		}
 		n.stopReads()
 		if n.bootReplayStop != nil {
 			n.bootReplayStop()
@@ -2023,6 +2123,35 @@ func (n *Node) Close() error {
 		storage.ClearDirectoryAdvice(filepath.Join(n.cfg.Dir, "wal"))
 	})
 	return n.closeErr
+}
+
+// CloseAbruptly is Close without the leader handover: to the other voters it is a leader lost
+// without notice, which they answer with an election by timeout, as after a crash. The cluster
+// harness kills nodes with it, so its failure tests keep testing a lost leader; a server stops
+// with Close.
+func (n *Node) CloseAbruptly() error {
+	n.abrupt.Store(true)
+	return n.Close()
+}
+
+// handLeadershipOver is the first step of a clean stop: a node that leads the cluster names its
+// successor while it still serves, so the nodes that stay keep a leader to renew their leases
+// with (BUG-0998, leader-handover-on-stop note). A stop never fails or waits on it beyond the
+// handover's own bound; when nobody takes over, the others elect by timeout as before.
+func (n *Node) handLeadershipOver() {
+	if n.raft == nil || n.cl == nil {
+		return
+	}
+	began := time.Now()
+	successor, err := n.raft.HandOver()
+	switch {
+	case err != nil:
+		slog.Warn("this node led the cluster and could not hand leadership over before stopping; the other nodes elect a leader after their election timeout, and refuse reads and writes until then. Run 'nodes' on another node to see the new leader",
+			"node", n.cfg.NodeID, "took", time.Since(began).Round(time.Millisecond), "error", err)
+	case successor != "":
+		slog.Info("this node led the cluster and handed leadership to "+successor+" before stopping",
+			"node", n.cfg.NodeID, "successor", successor, "took", time.Since(began).Round(time.Millisecond))
+	}
 }
 
 // BumpSchema commits BUMP_SCHEMA{db_id, from, to}. It returns once this node's FSM has applied

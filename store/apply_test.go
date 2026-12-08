@@ -67,7 +67,7 @@ func stateOf(t *testing.T, kv storage.KV) BucketState {
 	return st
 }
 
-// TestApplyCarriesAStoreFailureAndNotARefusal is spec §4.4 rule 5's "what
+// TestApplyCarriesAStoreFailureAndNotARefusal is spec §4.4's "what
 // counts as a failure": the store failing is carried, the operation's own
 // refusal is consumed, and nothing is carried where recording is off.
 func TestApplyCarriesAStoreFailureAndNotARefusal(t *testing.T) {
@@ -132,7 +132,7 @@ func TestApplyFoldsTheCarryIntoTheNextWritesBatch(t *testing.T) {
 	}
 }
 
-// TestApplyDropsARecordedSequenceBelowTheLogFloor is rule 5's prune (d): a
+// TestApplyDropsARecordedSequenceBelowTheLogFloor is the drop at the log floor: a
 // recorded sequence the log no longer holds cannot be replayed, and the next
 // batch that writes the state document removes it.
 func TestApplyDropsARecordedSequenceBelowTheLogFloor(t *testing.T) {
@@ -158,7 +158,7 @@ func TestApplyDropsARecordedSequenceBelowTheLogFloor(t *testing.T) {
 }
 
 // TestApplyConsumesALiveRefusal checks at the store that a refusal is the
-// operation's answer (spec §4.4 rule 5), so the live apply that gave it moves
+// operation's answer (spec §4.4), so the live apply that gave it moves
 // the mark past it, and replay of the same entry is skipped rather than given
 // a second chance to answer differently. A batch too large for the store is
 // the refusal that answered differently: live it carries a version key per
@@ -220,7 +220,7 @@ func TestApplyConsumesARefusalAtTheCommitDurably(t *testing.T) {
 
 // TestApplyDoesNotConsumeAStoreFailure guards the other
 // side: a store failure is not an answer. The live apply leaves the mark
-// below it and replay retries it (spec §4.4 rule 5).
+// below it and replay retries it (spec §4.4).
 func TestApplyDoesNotConsumeAStoreFailure(t *testing.T) {
 	kv := &commitFailingKV{KV: kvfault.New()}
 	var owed OwedApplies

@@ -14,11 +14,11 @@ With no configuration, `hoarddb-server`:
 - creates the root user the first time it starts: it asks for the password on a
   terminal, and with no terminal it refuses until you set `HOARDDB_ROOT_USER` and
   `HOARDDB_ROOT_PASSWORD`. It never makes a password up or prints one.
-  Only the password's hash is kept, in `<data dir>/users.json`; the password is
-  never written to disk, so a copy or backup of the data directory does not
-  carry it;
+  Only a salted record derived from the password is kept, in `<data dir>/users.json`;
+  the password is never written to disk, so a copy or backup of the data directory
+  does not carry it, and nothing in that record can log in by itself;
 - creates its own private keys with mode 0600, in the data directory;
-- stores passwords only as hashes, and leaves the audit log, the metrics
+- stores no password and no value that can log in, and leaves the audit log, the metrics
   endpoint and the profiling endpoint **off**.
 
 It does **not** encrypt the data on disk until you ask it to, and it listens on
@@ -123,8 +123,28 @@ configure; the fingerprint is the identity.
 Every connection logs in once, and what the connection may do is decided by the
 roles the user held at that moment.
 
-- **Passwords are hashed with Argon2id**, with a server-side secret added, and
-  the plain text is never stored.
+- **A login is a challenge-response exchange**, so the password never crosses
+  the wire and the server stores nothing that can log in. The driver (or the CLI)
+  turns the password into a key with Argon2id once per process, then wipes the
+  password from its own memory and keeps only the key. Each connection proves that
+  it holds that key by answering a fresh challenge, and the server proves back that
+  it holds the account's stored record, so a client also knows it has reached a node
+  that holds the account. The server keeps, per user, a salt and two derived values
+  masked under a server-side secret; neither is a password and neither can be
+  presented as a login, so a copy of the user store logs nobody in. What the exchange
+  does not do: it does not tell a client that the TLS peer is the node holding the
+  account, so pin the server's fingerprint ([Trusting a server from the
+  CLI](#trusting-a-server-from-the-cli)).
+- **A login is answered from current users.** Before a node answers a login it
+  catches up with the cluster's leader on users, so an account created or given a new
+  password a moment ago works at once on every node. A node that cannot reach a
+  majority of the cluster refuses the login (as it refuses reads and writes), saying
+  so; log in on a node that can. Each connection logs in once: a second login on an
+  authenticated connection is refused, so open a new connection to change user.
+- **A password change or a re-created account needs a fresh start of the program
+  that holds the old password.** A driver that has already derived its key reports
+  `the password for user "<name>" changed; reconnect with the new password`; make
+  a new client with the new password. The CLI does this by itself on its next run.
 - **A new password must be at least 12 characters** (`HOARDDB_PASSWORD_MIN_LENGTH`,
   1 to 1024). `create user` and `alter user <name> password` refuse a shorter one
   and change nothing:
@@ -157,8 +177,12 @@ roles the user held at that moment.
   row from one address, each further attempt is delayed, doubling from one second up to
   thirty. At `HOARDDB_TCP_AUTH_MAX_FAILS` failures in a row (default 20) the
   address is refused outright for sixty seconds, before any password is checked.
-  A successful password login clears the count, and so does fifteen minutes
-  without a failure. A login whose password is still being checked counts toward
+  A successful login does not clear the count: failures are forgotten only
+  fifteen minutes after the most recent one, so guesses cannot be hidden between
+  logins to an account of your own. An IPv6 address is counted together with
+  every other address in its /64, since one host commonly holds a whole /64; an
+  IPv4 address is counted alone. The count is per node: in a cluster of N nodes
+  an address may make up to N times that many failed logins before every node refuses it. A login whose password is still being checked counts toward
   the limit until it settles, so many guesses sent at once cannot all be checked
   before the first ones fail: at most `HOARDDB_TCP_AUTH_MAX_FAILS` logins from one
   address are checked at once, and the rest wait up to five seconds for a place
@@ -207,7 +231,7 @@ Stop the server and run:
 hoarddb-server -reset-password admin
 ```
 
-It asks for the new password twice, without echo, and writes only its hash. The
+It asks for the new password twice, without echo, and writes only a salted record that cannot log in by itself. The
 new password has to meet the minimum length above.
 
 On a node with encryption at rest, run it with the same encryption settings as
@@ -230,12 +254,17 @@ The next user change records the node itself and the refusal does not come back.
 
 ### A node's own keys
 
-Each node signs the login tokens it issues with its own key
-(`<data dir>/auth.token.key`), so a login token is good on the node that issued
-it and on no other; whoever holds that file can forge a login on that node. When
-you decommission a node, delete its data directory: it holds the signing key,
-the TLS key and the node's copy of the users (`users.json` on a node without a
-cluster, the `ring` directory on a cluster member).
+A node without a cluster masks the values it stores for each user under a
+password key it keeps beside the users (`<data dir>/auth.token.key`; the file
+keeps its name). A cluster member uses the cluster's password key instead
+(`auth.cluster.pepper`, see
+[The cluster's password key](cluster-add-a-node.md#the-clusters-password-key)).
+Without that key a copy of the user store yields neither value, so keep the file with
+the node's backups, and know that with encryption at rest off it sits in the same
+data directory, so a copy of the whole directory carries it. A proof is good for the one
+connection it was made for, so a recorded login cannot be replayed. When you decommission a node, delete its data directory: it holds the
+password key, the TLS key and the node's copy of the users (`users.json` on a node
+without a cluster, the `ring` directory on a cluster member).
 
 ## What a query can cost
 
@@ -409,10 +438,10 @@ does not work, keep `ring/` and report it.
 
 With encryption on, the node also seals the credential files it keeps in its data
 directory under the node master: `users.json`, a
-standalone node's signing key (`auth.token.key`), the TLS private key
+standalone node's password key (`auth.token.key`), the TLS private key
 (`keys/server.key`) and, on a data node of a cluster, the cluster's password key
-(`auth.cluster.pepper`). A copy of the data directory alone cannot sign a login, join
-the cluster or impersonate the node. A node that finds these files in plaintext seals
+(`auth.cluster.pepper`). A copy of the data directory alone cannot unmask the stored
+users, join the cluster or impersonate the node. A node that finds these files in plaintext seals
 them in place on its next start, keeping the same keys and certificate
 fingerprint. A wrong password key the node kept aside as
 `auth.cluster.pepper.wrong-<kid>` stays as it was when it was moved: sealed if
@@ -426,7 +455,7 @@ from `on` to `off`, keep `encryption.keystore` set: these files stay sealed.
 - **Other nodes.** Each node seals only what it stores, and only when it runs with
   encryption on (above).
 - **The cluster's metadata in `ring/raft`**: database names, member ids and addresses,
-  the cluster id, settings, user names, roles and password hashes. No document value,
+  the cluster id, settings, user names, roles and the masked password records. No document value,
   store-field key or bucket name.
 - **Server logs** (stderr, journald). **They may contain document ids, bucket names
   and store-field keys**: some error messages quote them. In an entity-centric store an
@@ -539,13 +568,11 @@ A short list, so that you do not assume otherwise:
 
 - **A connection's roles are set when it logs in.** A role change reaches an open
   connection only at its next login; a drop, a disable or a new password ends it.
-- **A cluster member cut off from the others** cannot learn of a drop, a disable
-  or a new password made elsewhere. It keeps accepting that user's logins and
-  tokens from the users it last applied, with no time bound (it ignores
-  `auth_config_max_staleness_seconds`), and a connection already open on it lasts
-  until it rejoins and applies the change.
-- **There is no way to revoke one login token** without affecting that user's
-  others. Revocation is per user.
+- **A cluster member cut off from the majority** refuses every login, so it
+  cannot be made to accept a password the cluster has changed. A connection
+  already open on it lasts until it rejoins and applies the change.
+- **Revocation is per user.** A password change, a disable or a drop ends all of
+  that user's connections; there is no way to end one connection's login alone.
 - **A cluster has no offline password reset.** `hoarddb-server -reset-password`
   refuses on a node with `cluster.enabled`, so keep at least two administrators.
   If no administrator can log in, the cluster's users cannot be recovered: the
@@ -560,10 +587,12 @@ A short list, so that you do not assume otherwise:
 - **A witness serves no logins.** It holds no password key and refuses every
   login and statement; connect to a data node.
 - **Anyone who holds a node's key files** can act as it: the TLS private key
-  (`keys/server.key`) lets its holder connect as that member, and the signing key
-  (`auth.token.key`) lets its holder forge a login on that node.
+  (`keys/server.key`) lets its holder connect as that member. The password key
+  (`auth.token.key` on a node without a cluster, `auth.cluster.pepper` on a member)
+  lets its holder, together with a copy of the users, check password guesses offline
+  at one Argon2id per guess, so choose long passwords.
 - **Anyone who can read the data directory** can read a plaintext node's data
-  and its credentials: the signing key and the TLS private
+  and its credentials: the password key and the TLS private
   key are plaintext files there. The only file sealed on a node without
   encryption at rest is `users.json`, and its key sits in the same directory.
   If a copy of such a directory is lost, rotate the root password and give the

@@ -341,33 +341,6 @@ func TestAPopNWhoseSyncFailsAnswersEveryEntry(t *testing.T) {
 	}
 }
 
-// TestALostForwardedPopNAdvisesPeekWithItsLimit: a forwarded pop of five that
-// is lost tells the caller to peek five, not one.
-func TestALostForwardedPopNAdvisesPeekWithItsLimit(t *testing.T) {
-	payload := mustMarshalBSON(t, PopRequest{Database: "app", Bucket: "jobs", Limit: 5})
-	advice := forwardLostAdvice(transport.OpFIFOPop, "app", "jobs", payload)
-	if !strings.Contains(advice, "db.jobs.peek({limit: 5})") {
-		t.Fatalf("advice for a lost pop of five: %s", advice)
-	}
-	single := forwardLostAdvice(transport.OpFIFOPop, "app", "jobs", mustMarshalBSON(t, PopRequest{Database: "app", Bucket: "jobs"}))
-	if !strings.Contains(single, "db.jobs.peek()") {
-		t.Fatalf("advice for a lost single pop: %s", single)
-	}
-}
-
-// TestPoppedShortMessagePluralises: the shortfall message keeps its text for
-// one entry and counts the entries above one.
-func TestPoppedShortMessagePluralises(t *testing.T) {
-	one := poppedShortMessage(1, 2, 3, ErrWriteConcernTimeout)
-	if !strings.Contains(one, "The entry is in this answer and nowhere else") {
-		t.Errorf("single message changed: %s", one)
-	}
-	many := poppedShortMessage(3, 2, 3, ErrWriteConcernTimeout)
-	if !strings.Contains(many, "The 3 entries are in this answer and nowhere else") {
-		t.Errorf("plural message: %s", many)
-	}
-}
-
 // TestPopStaysAWriteOpcode: no pop opcode is read-only or a peek, and every
 // one replicates.
 func TestPopStaysAWriteOpcode(t *testing.T) {

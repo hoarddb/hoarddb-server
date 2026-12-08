@@ -9,7 +9,7 @@ import (
 )
 
 // adminNodeReplyFields is every wire name a describe_node answer can carry, nested ones as paths: the
-// members of the reply in the server's order, with the three that the cut-over release's driver learns
+// members of the reply in the server's order, with the three that the driver learns as it moves to ring mode
 // (key_id, cluster_identity, password_key). The older row keeps the shorter literal it was frozen with.
 var adminNodeReplyFields = []string{"cmd", "node_id", "version", "uptime_ms", "member_state", "members", "voters", "epoch", "leader",
 	"default_rf", "serving", "state_range", "refused_peers[]", "key_id", "cluster_identity", "cluster_version", "password_key",
@@ -20,10 +20,10 @@ var adminNodeReplyFields = []string{"cmd", "node_id", "version", "uptime_ms", "m
 var adminDatabaseReplyFields = []string{"cmd", "name", "database_id", "rf", "storage", "memory_bytes", "memory_cap_bytes", "copies_ready",
 	"copies_total", "buckets[].name", "buckets[].bucket_id", "buckets[].state", "more", "cursor"}
 
-// cutoverVectors are the rows the Go driver's gaps of the CLI cut-over need on top of the ones already
-// here: describe_node with the keys a cluster member reports (A3, including the shape the released v1.1.1
-// writes), describe_database of a database still copying (A2: the progress pair, which a cluster node writes on every describe) and a create_user of a name that exists
-// (A1: the one ring refusal code no earlier row answers with). They come last, so no earlier request
+// cutoverVectors are the rows the Go driver needs for the move to ring mode, on top of the ones already
+// here: describe_node with the keys a cluster member reports (including the shape the released v1.1.1
+// writes), describe_database of a database still copying (the progress pair, which a cluster node writes on every describe) and a create_user of a name that exists
+// (the one ring refusal code no earlier row answers with). They come last, so no earlier request
 // id moves.
 func (b *ringBuilder) cutoverVectors() {
 	fields := ringFieldTable["admin"]

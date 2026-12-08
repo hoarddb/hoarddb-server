@@ -336,8 +336,8 @@ func numberedEntries(t testing.TB, from, to int) [][]byte {
 }
 
 // The tests below port the behavioural assertions of the retired segment
-// store's tests that still have a subject (build doc Step 12 item 3):
-// ordering, peek and peek(N), the walk, deletes by id, enumeration, the
+// store's tests that still have a subject: ordering, peek and peek(N), the
+// walk, deletes by id, enumeration, the
 // oversize refusal, and surviving a reopen.
 
 // TestQueuePopOrder: fifo pops in push order, lifo in reverse, including
@@ -802,8 +802,8 @@ func TestQueueSurvivesReopen(t *testing.T) {
 	}
 }
 
-// The PopN tests below are pop-n's store contract (pop-n spec §11, build doc
-// steps 1-3). Each property is one table over the engines: a popNSubject puts
+// The PopN tests below are pop-n's store contract (pop-n spec §11). Each
+// property is one table over the engines: a popNSubject puts
 // a queue, a heap and a store field behind the same verbs.
 
 // popNState is the part of a store's state a pop moves: the cursors, the

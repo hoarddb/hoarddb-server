@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"time"
 	"unicode/utf8"
 
-	"github.com/hoarddb/hoarddb-server/authrules"
+	"github.com/hoarddb/hoarddb-server/authscram"
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 	"github.com/hoarddb/hoarddb-server/clusterpepper"
@@ -49,28 +50,50 @@ const (
 )
 
 // clusterRoot is the first administrator a cluster member was given at start: its name, the
-// setting the password came from, the credential derived from it, and the request id every
-// attempt carries, so the cluster remembers the bootstrap as this node's. The password itself is
-// not kept.
+// setting the password came from, the salt, work factor and two keys derived from it, and the
+// request id every attempt carries, so the cluster remembers the bootstrap as this node's. The
+// password, SaltedPassword and ClientKey are not kept; the keys are masked under the cluster key
+// only when a round proposes, because the pepper exists only then.
 type clusterRoot struct {
-	username   string
-	setting    string
-	credential *wire.RingUserCredential
-	request    [cluster.UserRequestIDLen]byte
+	username string
+	setting  string
+	salt     []byte
+	params   Argon2Params
+	keys     authscram.Keys
+	request  [cluster.UserRequestIDLen]byte
 }
 
-// newClusterRoot derives the credential of password as a client would, inside the window every
-// member accepts (a node configured above it derives at its top, spec 4.2 B20).
-func newClusterRoot(username, password, setting string, params Argon2Params) (*clusterRoot, error) {
-	credential, err := ringCredential(password, clusterWindowParams(params))
-	if err != nil {
-		return nil, fmt.Errorf("derive the cluster's first administrator %q: %w", username, err)
+// newClusterRoot derives the credential of password under a derivation slot, at the clients' work
+// factor, inside the window every member accepts.
+func (am *AuthManager) newClusterRoot(username, password, setting string) (*clusterRoot, error) {
+	what := fmt.Sprintf("derive the cluster's first administrator %q", username)
+	if err := am.takeDerivation(what); err != nil {
+		return nil, err
 	}
-	root := &clusterRoot{username: username, setting: setting, credential: credential}
+	params := defaultArgon2Params()
+	salt, keys, err := deriveServerSide(password, params)
+	am.releaseDerivation()
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	clear(keys.ClientKey[:])
+	root := &clusterRoot{username: username, setting: setting, salt: salt, params: params, keys: keys}
 	if _, err := rand.Read(root.request[:]); err != nil {
-		return nil, fmt.Errorf("derive the cluster's first administrator %q: draw a request id: %w", username, err)
+		return nil, fmt.Errorf("%s: draw a request id: %w", what, err)
 	}
 	return root, nil
+}
+
+// credential is the root's credential as USER_BOOTSTRAP carries it: its keys masked under key with
+// a nonce drawn for this proposal.
+func (r *clusterRoot) credential(key clusterpepper.Key, kid string) (cluster.UserCredential, error) {
+	masked, err := maskKeys(key.Mask, r.salt, r.keys)
+	if err != nil {
+		return cluster.UserCredential{}, fmt.Errorf("mask the cluster's first administrator %q: %w", r.username, err)
+	}
+	return cluster.UserCredential{Salt: slices.Clone(r.salt), MaskNonce: slices.Clone(masked.maskNonce[:]),
+		StoredKey: slices.Clone(masked.storedKey[:]), ServerKey: slices.Clone(masked.serverKey[:]),
+		Memory: int64(r.params.Memory), Iterations: int64(r.params.Iterations), Parallelism: int32(r.params.Parallelism), PepperKID: kid}, nil
 }
 
 // rootTaskNode is the cluster as the root task sees it: the ring node.
@@ -141,9 +164,12 @@ func (t *rootTask) round(ctx context.Context) bool {
 		t.note(err.Error())
 		return false
 	}
-	body := cluster.UserBootstrapBody{Request: t.root.request, Name: t.root.username, CreatedMs: time.Now().UnixMilli(), Credential: cluster.UserCredential{
-		Salt: t.root.credential.Salt, Hash: pepper.Key(clusterID).Hash(t.root.credential.Hash), Memory: t.root.credential.Memory,
-		Iterations: t.root.credential.Iterations, Parallelism: t.root.credential.Parallelism, PepperKID: pepper.KID()}}.Encode()
+	credential, err := t.root.credential(pepper.Key(clusterID), pepper.KID())
+	if err != nil {
+		t.note(err.Error())
+		return false
+	}
+	body := cluster.UserBootstrapBody{Request: t.root.request, Name: t.root.username, CreatedMs: time.Now().UnixMilli(), Credential: credential}.Encode()
 	proposal, cancel := context.WithTimeout(ctx, t.budget)
 	defer cancel()
 	result, err := t.node.ProposeUserCommand(proposal, cluster.CommandUserBootstrap, body)
@@ -246,15 +272,9 @@ func (qs *Service) armClusterRoot(username, password string, allowSeed bool, set
 	if err := checkUsername(username); err != nil {
 		return fmt.Errorf("the cluster's first administrator: %w", err)
 	}
-	root, err := newClusterRoot(username, password, setting, qs.core.auth.argon2)
+	root, err := qs.core.auth.newClusterRoot(username, password, setting)
 	if err != nil {
 		return err
-	}
-	if configured, used := qs.core.auth.argon2.withDefaults(), clusterWindowParams(qs.core.auth.argon2); configured.Memory != used.Memory ||
-		configured.Iterations != used.Iterations || configured.Parallelism != used.Parallelism {
-		// B20: every member must be able to check it, so it is derived inside the cluster's window.
-		qs.logger.Info("the cluster's first administrator's password hash is derived inside the work factor every cluster member accepts, not at auth.argon2_*",
-			"memory_kib", used.Memory, "iterations", used.Iterations, "parallelism", used.Parallelism)
 	}
 	qs.clusterRoot = root
 	if qs.ringNode != nil {
@@ -287,15 +307,4 @@ func (qs *Service) stopRootTask() {
 	qs.stopRoot()
 	<-qs.rootDone
 	qs.stopRoot, qs.rootDone = nil, nil
-}
-
-// clusterWindowParams is params moved into the credential window every cluster member accepts
-// (ring user store spec 4.2, F6): a node configured above it derives at the window's top.
-func clusterWindowParams(params Argon2Params) Argon2Params {
-	params = params.withDefaults()
-	params.Memory = min(max(params.Memory, authrules.MinArgon2MemoryKiB), authrules.MaxArgon2MemoryKiB)
-	params.Iterations = min(max(params.Iterations, authrules.MinArgon2Iterations), authrules.MaxArgon2Iterations)
-	params.Parallelism = min(max(params.Parallelism, authrules.MinArgon2Threads), authrules.MaxArgon2Threads)
-	params.SaltLen, params.HashLen = authrules.MinSaltLen, authrules.Argon2HashLen
-	return params
 }

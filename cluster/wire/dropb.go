@@ -5,8 +5,8 @@ import (
 	entropy "crypto/rand"
 	"errors"
 	"fmt"
+	jitter "math/rand/v2"
 	"strconv"
-	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
@@ -57,16 +57,19 @@ type DropBucketConfig struct {
 //  1. read the declaration; none is NOT_FOUND;
 //  2. write the dropping marker (declaration field 4, version s+1) and upsert the reverse-index
 //     document as dropping, both at majority-or-better;
-//  3. commit ONE BUMP_SCHEMA s -> s+1, only when the marker's version is above the published
-//     one, so a retry of a drop whose bump landed fences nothing again;
+//  3. commit ONE BUMP_SCHEMA that carries the drop's note, once per run. The bump of another
+//     bucket can publish the marker, but only this one tells the other nodes to sweep the
+//     bucket (BUG-1051), so a run commits its own even when the marker is already published,
+//     and a retry of a drop that is still dropping commits one more;
 //  4. sweep every held slot (a 'b' record each), recording the slot in the swept bitmap;
 //  5. delete the declaration, then the reverse-index document.
 //
 // Every step is a state check followed by a write, so a run that dies anywhere is finished by
 // running it again, and the deletes are the last thing it does.
 //
-// Cost (rule 11), per drop and never per other bucket: two small ring writes, one Raft commit,
-// one pair-lock pass per node, O(documents and store elements of the bucket) of background
+// Cost, per drop and never per other bucket: two small ring writes, one Raft commit (one per
+// run, so one more for each retry of an interrupted drop), one pair-lock pass per node per
+// commit, O(documents and store elements of the bucket) of background
 // deletes on each node that holds them, one 'b' record per held pair while they run, one
 // bitmap write per 64 swept slots. No goroutine, file descriptor or memory is added per
 // bucket, and no other bucket is read, locked or slowed: a sweep step holds one pair's lock for
@@ -127,19 +130,16 @@ func (d *DropBucket) Run(ctx context.Context, dbID uint64, name string) error {
 		return err
 	}
 	run := &dropRun{DropBucket: d, ctx: ctx, dbID: dbID, dbName: dbName, name: name}
-	for attempt := 0; attempt < maxDropAttempts; attempt++ {
-		done, err := run.attempt()
-		if err != nil {
-			return err
-		}
-		if done {
-			return nil
-		}
-		time.Sleep(publicationWait)
+	done, tries, err := run.drive()
+	if err != nil {
+		return err
+	}
+	if done {
+		return nil
 	}
 	return &cluster.Error{Code: cluster.CodeSchemaNotCurrent, Message: fmt.Sprintf(
 		"dropping bucket %q in database %q kept meeting another change to the database's schema and gave up after %d tries. Nothing is lost: the bucket is either still whole or already leaving. Run 'drop bucket %s in %s' again to finish it",
-		name, dbName, maxDropAttempts, name, dbName)}
+		name, dbName, tries, name, dbName)}
 }
 
 // Start begins the drop of bucket name of database dbID and returns once the bucket is dropping
@@ -163,19 +163,16 @@ func (d *DropBucket) StartExpecting(ctx context.Context, dbID uint64, name strin
 		return 0, err
 	}
 	run := &dropRun{DropBucket: d, ctx: ctx, dbID: dbID, dbName: dbName, name: name, async: true, expect: expect}
-	for attempt := 0; attempt < maxDropAttempts; attempt++ {
-		done, err := run.attempt()
-		if err != nil {
-			return 0, err
-		}
-		if done {
-			return run.pinned, nil
-		}
-		time.Sleep(publicationWait)
+	done, tries, err := run.drive()
+	if err != nil {
+		return 0, err
+	}
+	if done {
+		return run.pinned, nil
 	}
 	return 0, &cluster.Error{Code: cluster.CodeSchemaNotCurrent, Message: fmt.Sprintf(
 		"dropping bucket %q in database %q kept meeting another change to the database's schema and gave up after %d tries. Nothing is lost: run 'drop bucket %s in %s' again to finish it",
-		name, dbName, maxDropAttempts, name, dbName)}
+		name, dbName, tries, name, dbName)}
 }
 
 // finishSwept frees the name and the id of a bucket whose pairs are all swept: the declaration
@@ -207,11 +204,6 @@ func (d *DropBucket) SweepSlot(ctx context.Context, slot uint16, dbID, bucketID 
 	return nil
 }
 
-// needsBump reports whether the drop's bump is still to be committed: the marker was written
-// at a version the database has not published. A marker at or below the published version has
-// been made visible already, by this drop's earlier run or by any other bump after it.
-func (d *DropBucket) needsBump(declVersion, published int64) bool { return declVersion > published }
-
 // step reports a finished step to the crash seam.
 func (d *DropBucket) step(name string) error {
 	if d.crashAfter == nil {
@@ -237,11 +229,45 @@ type dropRun struct {
 	finished bool
 	// movedAway is set when the final deletes found the declaration was no longer this bucket's.
 	movedAway bool
+	// bumped is set once a bump of this run, carrying the drop's note, has committed.
+	bumped bool
+	// lostBump is set when the attempt under way ended because its bump lost to another change.
+	lostBump bool
 	// async ends the run at the bump and leaves the sweep to the node's loop.
 	async bool
 	// reclaim lets the deletes go on past a declaration that is already gone, to free the
 	// reverse document of a bucket the caller knows was being dropped.
 	reclaim bool
+}
+
+// drive runs attempts until the drop is done, fails, or gives up, and reports how many it made.
+// An attempt that found the world moved uses up one of maxDropAttempts and waits the alter's
+// growing jittered delay. An attempt that only lost its bump to another change uses up none of
+// them: the database made progress, and with every drop committing a bump of its own a dozen
+// drops of one database would otherwise run out of attempts in step with each other
+// (BUG-1051). It waits the shortest jittered delay and is bounded by maxSchemaBumpsLost.
+func (r *dropRun) drive() (done bool, tries int, err error) {
+	seed := jitter.Uint64()
+	rng := jitter.New(jitter.NewPCG(seed, seed))
+	restarts, lost := 0, 0
+	for restarts < maxDropAttempts && lost < maxSchemaBumpsLost {
+		r.lostBump = false
+		done, err := r.attempt()
+		if err != nil || done {
+			return done, restarts + lost + 1, err
+		}
+		wait := alterBackoff(0, rng)
+		if r.lostBump {
+			lost++
+		} else {
+			restarts++
+			wait = alterBackoff(restarts-1, rng)
+		}
+		if err := sleepTimer(r.ctx, wait); err != nil {
+			return false, restarts + lost, err
+		}
+	}
+	return false, restarts + lost, nil
 }
 
 // attempt is the drop once. done false means something moved and the caller reads again.
@@ -446,23 +472,32 @@ func (r *dropRun) reverseDropping(bucketID uint64) error {
 	return nil
 }
 
-// bump commits the one BUMP_SCHEMA when the marker is not yet published, and reports moved when
-// another change took the version first (the caller reads again, and the marker may by then
-// be published by that other bump).
+// bump commits the run's one BUMP_SCHEMA, and reports moved when another change took the
+// version first (the caller reads again and bumps again).
+//
+// It does not ask whether the marker is already published. A published marker says some bump
+// passed its version: this drop's in an earlier run, or another bucket's, and the declaration
+// cannot tell which. Only this drop's bump carries the note that makes every other node write
+// its 'b' records, so a run that has not committed one commits it (BUG-1051). A note that
+// repeats one already applied rewrites records that exist, or writes records over a range
+// already empty, which the sweep works off and deletes; it never names a live bucket, because
+// this run read the declaration dropping and a dropping bucket does not become active again.
+// Cost: one Raft commit per run of a drop, nothing per bucket.
 func (r *dropRun) bump(decl machine.Declaration) (moved bool, err error) {
-	published := r.cfg.Published(r.dbID)
-	if !r.needsBump(decl.Version, published) {
+	if r.bumped {
 		return false, nil
 	}
+	published := r.cfg.Published(r.dbID)
 	note := cluster.BumpNote{BucketID: decl.BucketID, Drop: true}
 	err = r.cfg.Bumper.BumpSchema(r.ctx, r.dbID, published, published+1, note)
-	var refusal *cluster.Error
-	if errors.As(err, &refusal) && (refusal.Code == cluster.CodeStateMoved || refusal.Code == cluster.CodeSchemaNotCurrent) {
+	if bumpTaken(err) {
+		r.lostBump = true
 		return true, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("committing the schema bump of the drop of bucket %q: %w", r.name, err)
 	}
+	r.bumped = true
 	return false, nil
 }
 
@@ -641,7 +676,7 @@ func (r *dropRun) write(slot uint16, what string, op cluster.Op, rewrite func() 
 	}
 	switch {
 	case answer.Held || answer.Forward:
-		return refuse(cluster.CodeUnavailable, "%s of the drop of bucket %q in database %q was not ordered here because %s. Nothing was deleted. Run 'drop bucket %s in %s' again in a few seconds: it is safe to repeat",
+		return refuse(cluster.CodeUnavailable, "%s of the drop of bucket %q in database %q was not ordered here because %s. Nothing was deleted. Run 'drop bucket %s in %s' again once that has ended: it is safe to repeat, and 'nodes' shows whether a copy the pair waits for is down",
 			what, r.name, r.dbName, answer.notOrderedBecause(), r.name, r.dbName)
 	case answer.ApplyFailure != nil:
 		return errors.Join(refuse(cluster.CodeUnavailable, "%s of the drop of bucket %q in database %q is durable at %s but applying it failed on this node, so it was not confirmed. Run 'drop bucket %s in %s' again once the pair has recovered: it is safe to repeat",

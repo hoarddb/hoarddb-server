@@ -6,8 +6,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"github.com/hoarddb/hoarddb-server/server"
 )
 
 // quotedCommand matches a command a server message tells the operator to
@@ -21,23 +19,6 @@ var placeholder = regexp.MustCompile(`<[^>]+>|%[sqdv]`)
 
 func concreteCommand(quoted string) string {
 	return placeholder.ReplaceAllString(quoted, "app")
-}
-
-// TestJoinFenceMessageNamesParsableCommands checks that the join-fence message names only parsable commands.
-// ErrJoinSyncIncomplete told the operator to run 'cluster status' and
-// 'bucket list', and neither parses. Every command it names must parse.
-func TestJoinFenceMessageNamesParsableCommands(t *testing.T) {
-	message := server.ErrJoinSyncIncomplete.Error()
-	matches := quotedCommand.FindAllStringSubmatch(message, -1)
-	if len(matches) == 0 {
-		t.Fatalf("ErrJoinSyncIncomplete names no command for the operator to run: %s", message)
-	}
-	for _, match := range matches {
-		command := concreteCommand(match[1])
-		if _, err := ParseCommand(command); err != nil {
-			t.Errorf("ErrJoinSyncIncomplete tells the operator to run %q, which the CLI rejects: %v", match[1], err)
-		}
-	}
 }
 
 // TestServerMessagesNameParsableCommands sweeps the server's source for the

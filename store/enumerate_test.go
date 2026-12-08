@@ -340,7 +340,7 @@ func (r recordingSnapshot) NewIterator(opts storage.IterOptions) storage.KVItera
 	return r.KVSnapshot.NewIterator(opts)
 }
 
-// TestIterateDocumentsReadsNoDeliveryKeyWhenNothingIsPending (rule 11): with no
+// TestIterateDocumentsReadsNoDeliveryKeyWhenNothingIsPending: with no
 // claimed entry the walk opens no iterator on the 'e' range; with one it opens
 // exactly one.
 func TestIterateDocumentsReadsNoDeliveryKeyWhenNothingIsPending(t *testing.T) {
@@ -443,7 +443,7 @@ func TestIterateDumpListsDeadEntriesInKeyOrder(t *testing.T) {
 	}
 }
 
-// TestIterateDumpReadsNoDeadKeyWhenNothingIsDead (rule 11, §7.4): a bucket with
+// TestIterateDumpReadsNoDeadKeyWhenNothingIsDead (§7.4): a bucket with
 // no dead entry opens no iterator on the 'x' range; one with a dead entry opens
 // one.
 func TestIterateDumpReadsNoDeadKeyWhenNothingIsDead(t *testing.T) {

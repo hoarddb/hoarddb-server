@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
@@ -91,32 +91,32 @@ func dumpDoneLineAt(stderr string) int {
 	return -1
 }
 
-// TestDumpReadsEachEntityOnceAndNeverRechecks pins the read-once rule of section 3.2 item
-// 7 (D14): each List page is asked for once, each store chain of each entity is walked
+// TestDumpReadsEachEntityOnceAndNeverRechecks pins the read-once rule: each List page is
+// asked for once, each store chain of each entity is walked
 // once, and nothing is asked again about an entity that was already written. The second
 // half pins the source interface itself: adding a QueueState, GetFields, Get, StoreCount
 // or CountDocuments call to a dump must fail here, because a recheck must be a decision
 // and not a helper someone reaches for.
 func TestDumpReadsEachEntityOnceAndNeverRechecks(t *testing.T) {
-	queuePages := func() []ringclient.ElementPage {
-		return dumpStubElementPages(ringclient.ElementPage{Elements: []bson.Raw{
+	queuePages := func() []ring.ElementPage {
+		return dumpStubElementPages(ring.ElementPage{Elements: []bson.Raw{
 			dumpTestElement(t, "m1"), dumpTestElement(t, "m2"),
 		}}, 1)
 	}
-	friendPages := func() []ringclient.ElementPage {
-		return []ringclient.ElementPage{{
+	friendPages := func() []ring.ElementPage {
+		return []ring.ElementPage{{
 			Elements: []bson.Raw{dumpTestElement(t, "ada")},
 			Keys:     []string{"ada"},
 		}}
 	}
 	stub := &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 1),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "User", State: "active"}}, 1),
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 1),
+		bucketPages: map[string][]ring.BucketPage{
+			"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "User", State: "active"}}, 1),
 		},
-		descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		declarations: map[string]ringclient.BucketInfo{
-			"app/User": {Database: "app", Name: "User", State: "active", Fields: []ringclient.FieldInfo{
+		descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		declarations: map[string]ring.BucketInfo{
+			"app/User": {Database: "app", Name: "User", State: "active", Fields: []ring.FieldInfo{
 				{Name: dumpBucketIDField, Type: "string"},
 				{Name: "Name", Type: "string"},
 				{Name: "Queue", Type: "fifoStore"},
@@ -127,13 +127,13 @@ func TestDumpReadsEachEntityOnceAndNeverRechecks(t *testing.T) {
 		// Two List pages of one entity each, and two StoreList pages per queue chain: the
 		// counts below are only equal to the scripted pages when every page is asked for
 		// exactly once.
-		documentPages: map[string][]ringclient.EntryPage{
-			"app/User": dumpStubDocumentPages([]ringclient.Entry{
+		documentPages: map[string][]ring.EntryPage{
+			"app/User": dumpStubDocumentPages([]ring.Entry{
 				{ID: "u1", Body: dumpTestBody(t, "u1", "one")},
 				{ID: "u2", Body: dumpTestBody(t, "u2", "two")},
 			}, 1),
 		},
-		elementPages: map[string][]ringclient.ElementPage{
+		elementPages: map[string][]ring.ElementPage{
 			"app/User/u1/Queue":   queuePages(),
 			"app/User/u1/Friends": friendPages(),
 			"app/User/u2/Queue":   queuePages(),
@@ -192,8 +192,7 @@ func TestDumpReadsEachEntityOnceAndNeverRechecks(t *testing.T) {
 			verification.Entities, verification.Elements)
 	}
 
-	// The method set of ringDumpSource is exactly the plan's list of calls a dump makes
-	// (the ring cli parity build spec, "Architecture decided by the coordinator"). A
+	// The method set of ringDumpSource is exactly the list of calls a dump makes. A
 	// method added here is a call a dump may make, so a recheck cannot arrive without
 	// changing this list on purpose.
 	// DescribeServers is the source record's one describe_node per member, once per run
@@ -218,22 +217,22 @@ func TestDumpReadsEachEntityOnceAndNeverRechecks(t *testing.T) {
 func TestDumpUnderWritesExitsZero(t *testing.T) {
 	const entityID = "entity-under-write"
 	stub := &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 1),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "Jobs", State: "active"}}, 1),
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 1),
+		bucketPages: map[string][]ring.BucketPage{
+			"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "Jobs", State: "active"}}, 1),
 		},
-		descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		declarations: map[string]ringclient.BucketInfo{
-			"app/Jobs": {Database: "app", Name: "Jobs", State: "active", Fields: []ringclient.FieldInfo{
+		descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		declarations: map[string]ring.BucketInfo{
+			"app/Jobs": {Database: "app", Name: "Jobs", State: "active", Fields: []ring.FieldInfo{
 				{Name: dumpBucketIDField, Type: "string"},
 				{Name: "Name", Type: "string"},
 				{Name: "Queue", Type: "fifoStore"},
 			}},
 		},
-		documentPages: map[string][]ringclient.EntryPage{
-			"app/Jobs": {{Entries: []ringclient.Entry{{ID: entityID, Body: dumpTestBody(t, entityID, "before")}}}},
+		documentPages: map[string][]ring.EntryPage{
+			"app/Jobs": {{Entries: []ring.Entry{{ID: entityID, Body: dumpTestBody(t, entityID, "before")}}}},
 		},
-		elementPages: map[string][]ringclient.ElementPage{
+		elementPages: map[string][]ring.ElementPage{
 			"app/Jobs/" + entityID + "/Queue": {{Elements: []bson.Raw{dumpTestElement(t, "m1")}}},
 		},
 	}
@@ -291,23 +290,23 @@ func TestDumpUnderWritesExitsZero(t *testing.T) {
 // dead-lettered messages are not in the file, and --json carries the same sentence
 // (section 3.1 "What the tool prints", rev 7).
 func TestDumpSaysQueueMessagesAreNotIncludedWhenItHoldsAQueueField(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if _, err := client.CreateDatabase(ctx, "app", 1); err != nil {
 		t.Fatalf("creating database app on the test host: %v", err)
 	}
-	if _, err := client.CreateBucket(ctx, "app", "Jobs", []ringclient.FieldDecl{
+	if _, err := client.CreateBucket(ctx, "app", "Jobs", []ring.FieldDecl{
 		{Name: "Name", Type: "string"},
 		{Name: "Photos", Type: "lifoStore"},
 	}); err != nil {
 		t.Fatalf("creating app.Jobs on the test host: %v", err)
 	}
 	jobs := client.Bucket("app", "Jobs")
-	if _, err := jobs.Insert(ctx, "job-7", ringclient.Doc{"Name": "seven"}); err != nil {
+	if _, err := jobs.Insert(ctx, "job-7", ring.Doc{"Name": "seven"}); err != nil {
 		t.Fatalf("inserting job-7 into app.Jobs: %v", err)
 	}
-	if _, err := jobs.Push(ctx, "job-7", "Photos", ringclient.Doc{"Title": "beach"}); err != nil {
+	if _, err := jobs.Push(ctx, "job-7", "Photos", ring.Doc{"Title": "beach"}); err != nil {
 		t.Fatalf("pushing into job-7's Photos: %v", err)
 	}
 	outPath := filepath.Join(t.TempDir(), "queue.hoarddump")
@@ -344,23 +343,23 @@ func TestDumpSaysQueueMessagesAreNotIncludedWhenItHoldsAQueueField(t *testing.T)
 // queue sentence (section 3.1, rev 7).
 func TestDumpOfABucketWithoutQueuesDoesNotPrintTheQueueLine(t *testing.T) {
 	stub := &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 1),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "Post", State: "active"}}, 1),
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 1),
+		bucketPages: map[string][]ring.BucketPage{
+			"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "Post", State: "active"}}, 1),
 		},
-		descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		declarations: map[string]ringclient.BucketInfo{
-			"app/Post": {Database: "app", Name: "Post", State: "active", Fields: []ringclient.FieldInfo{
+		descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		declarations: map[string]ring.BucketInfo{
+			"app/Post": {Database: "app", Name: "Post", State: "active", Fields: []ring.FieldInfo{
 				{Name: dumpBucketIDField, Type: "string"},
 				{Name: "Title", Type: "string"},
 				{Name: "Tags", Type: "hashStore"},
 				{Name: "Scores", Type: "btreeStore"},
 			}},
 		},
-		documentPages: map[string][]ringclient.EntryPage{
-			"app/Post": {{Entries: []ringclient.Entry{{ID: "p1", Body: dumpTestBody(t, "p1", "hello")}}}},
+		documentPages: map[string][]ring.EntryPage{
+			"app/Post": {{Entries: []ring.Entry{{ID: "p1", Body: dumpTestBody(t, "p1", "hello")}}}},
 		},
-		elementPages: map[string][]ringclient.ElementPage{
+		elementPages: map[string][]ring.ElementPage{
 			"app/Post/p1/Tags": {{
 				Elements: []bson.Raw{dumpTestElement(t, "go")},
 				Keys:     []string{"go"},
@@ -394,23 +393,23 @@ func TestDumpOfABucketWithoutQueuesDoesNotPrintTheQueueLine(t *testing.T) {
 // does not count it and does not change its exit: it wrote a whole file, so it exits 0
 // (section 3.1, "A complete file is not a complete copy of every queue").
 func TestDumpNeverExitsThree(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if _, err := client.CreateDatabase(ctx, "app", 1); err != nil {
 		t.Fatalf("creating database app on the test host: %v", err)
 	}
-	if _, err := client.CreateBucket(ctx, "app", "Jobs", []ringclient.FieldDecl{
+	if _, err := client.CreateBucket(ctx, "app", "Jobs", []ring.FieldDecl{
 		{Name: "Name", Type: "string"},
 		{Name: "Queue", Type: "fifoStore"},
 	}); err != nil {
 		t.Fatalf("creating app.Jobs on the test host: %v", err)
 	}
 	jobs := client.Bucket("app", "Jobs")
-	if _, err := jobs.Insert(ctx, "job-7", ringclient.Doc{"Name": "seven"}); err != nil {
+	if _, err := jobs.Insert(ctx, "job-7", ring.Doc{"Name": "seven"}); err != nil {
 		t.Fatalf("inserting job-7 into app.Jobs: %v", err)
 	}
-	if _, err := jobs.Push(ctx, "job-7", "Queue", ringclient.Doc{"Message": "poison"}); err != nil {
+	if _, err := jobs.Push(ctx, "job-7", "Queue", ring.Doc{"Message": "poison"}); err != nil {
 		t.Fatalf("pushing the message into job-7's Queue: %v", err)
 	}
 	// Each return counts as a delivery, and the fifth takes the message to the dead letters
@@ -469,25 +468,25 @@ func TestDumpNeverExitsThree(t *testing.T) {
 // with the sentence the sections 3.1 and 3.5 give for an interrupt.
 func TestDumpInterruptRemovesThePartialFile(t *testing.T) {
 	stub := &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 1),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "Jobs", State: "active"}}, 1),
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 1),
+		bucketPages: map[string][]ring.BucketPage{
+			"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "Jobs", State: "active"}}, 1),
 		},
-		descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		declarations: map[string]ringclient.BucketInfo{
-			"app/Jobs": {Database: "app", Name: "Jobs", State: "active", Fields: []ringclient.FieldInfo{
+		descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		declarations: map[string]ring.BucketInfo{
+			"app/Jobs": {Database: "app", Name: "Jobs", State: "active", Fields: []ring.FieldInfo{
 				{Name: dumpBucketIDField, Type: "string"},
 				{Name: "Name", Type: "string"},
 				{Name: "Queue", Type: "fifoStore"},
 			}},
 		},
-		documentPages: map[string][]ringclient.EntryPage{
-			"app/Jobs": {{Entries: []ringclient.Entry{{ID: "job-1", Body: dumpTestBody(t, "job-1", "one")}}}},
+		documentPages: map[string][]ring.EntryPage{
+			"app/Jobs": {{Entries: []ring.Entry{{ID: "job-1", Body: dumpTestBody(t, "job-1", "one")}}}},
 		},
 		// Two pages of the chain, so the cancellation lands after the first page was read
 		// and before the chain ended.
-		elementPages: map[string][]ringclient.ElementPage{
-			"app/Jobs/job-1/Queue": dumpStubElementPages(ringclient.ElementPage{Elements: []bson.Raw{
+		elementPages: map[string][]ring.ElementPage{
+			"app/Jobs/job-1/Queue": dumpStubElementPages(ring.ElementPage{Elements: []bson.Raw{
 				dumpTestElement(t, "m1"), dumpTestElement(t, "m2"),
 			}}, 1),
 		},
@@ -538,9 +537,9 @@ func TestDumpFailureLeavesNoFinalFile(t *testing.T) {
 	}{
 		{
 			reason: "a refusal from the ring",
-			failure: &ringclient.Error{Code: cluster.CodePermissionDenied,
+			failure: &ring.Error{Code: ringwire.CodePermissionDenied,
 				Message: `field "Queue" of "app"."Jobs" is not one this user may read`},
-			wantExit:    cluster.CodePermissionDenied.Exit(),
+			wantExit:    ringwire.CodePermissionDenied.Exit(),
 			wantReason:  `field "Queue" of "app"."Jobs" is not one this user may read`,
 			wantClosing: dumpRefusedClosing,
 		},
@@ -562,20 +561,20 @@ func TestDumpFailureLeavesNoFinalFile(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.reason, func(t *testing.T) {
 			stub := &dumpStub{
-				databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 1),
-				bucketPages: map[string][]ringclient.BucketPage{
-					"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "Jobs", State: "active"}}, 1),
+				databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 1),
+				bucketPages: map[string][]ring.BucketPage{
+					"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "Jobs", State: "active"}}, 1),
 				},
-				descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-				declarations: map[string]ringclient.BucketInfo{
-					"app/Jobs": {Database: "app", Name: "Jobs", State: "active", Fields: []ringclient.FieldInfo{
+				descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+				declarations: map[string]ring.BucketInfo{
+					"app/Jobs": {Database: "app", Name: "Jobs", State: "active", Fields: []ring.FieldInfo{
 						{Name: dumpBucketIDField, Type: "string"},
 						{Name: "Name", Type: "string"},
 						{Name: "Queue", Type: "fifoStore"},
 					}},
 				},
-				documentPages: map[string][]ringclient.EntryPage{
-					"app/Jobs": {{Entries: []ringclient.Entry{{ID: "job-1", Body: dumpTestBody(t, "job-1", "one")}}}},
+				documentPages: map[string][]ring.EntryPage{
+					"app/Jobs": {{Entries: []ring.Entry{{ID: "job-1", Body: dumpTestBody(t, "job-1", "one")}}}},
 				},
 				failures: map[string]error{"StoreList app/Jobs/job-1/Queue": test.failure},
 			}
@@ -615,25 +614,25 @@ func TestDumpFailureLeavesNoFinalFile(t *testing.T) {
 func TestDumpJSONObjectIsOneObject(t *testing.T) {
 	newStub := func() *dumpStub {
 		return &dumpStub{
-			databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 1),
-			bucketPages: map[string][]ringclient.BucketPage{
-				"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "Post", State: "active"}}, 1),
+			databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 1),
+			bucketPages: map[string][]ring.BucketPage{
+				"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "Post", State: "active"}}, 1),
 			},
-			descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-			declarations: map[string]ringclient.BucketInfo{
-				"app/Post": {Database: "app", Name: "Post", State: "active", Fields: []ringclient.FieldInfo{
+			descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+			declarations: map[string]ring.BucketInfo{
+				"app/Post": {Database: "app", Name: "Post", State: "active", Fields: []ring.FieldInfo{
 					{Name: dumpBucketIDField, Type: "string"},
 					{Name: "Title", Type: "string"},
 					{Name: "Tags", Type: "hashStore"},
 				}},
 			},
-			documentPages: map[string][]ringclient.EntryPage{
-				"app/Post": {{Entries: []ringclient.Entry{
+			documentPages: map[string][]ring.EntryPage{
+				"app/Post": {{Entries: []ring.Entry{
 					{ID: "p1", Body: dumpTestBody(t, "p1", "hello")},
 					{ID: "p2", Body: dumpTestBody(t, "p2", "world")},
 				}}},
 			},
-			elementPages: map[string][]ringclient.ElementPage{
+			elementPages: map[string][]ring.ElementPage{
 				"app/Post/p1/Tags": {{
 					Elements: []bson.Raw{dumpTestElement(t, "go"), dumpTestElement(t, "db")},
 					Keys:     []string{"go", "db"},
@@ -683,12 +682,12 @@ func TestDumpJSONObjectIsOneObject(t *testing.T) {
 
 	t.Run("a failed run still prints one object", func(t *testing.T) {
 		failing := newStub()
-		failing.failures = map[string]error{"ListDocuments app/Post": &ringclient.Error{
-			Code: cluster.CodePermissionDenied, Message: `the user may not read "app"."Post"`}}
+		failing.failures = map[string]error{"ListDocuments app/Post": &ring.Error{
+			Code: ringwire.CodePermissionDenied, Message: `the user may not read "app"."Post"`}}
 		failedPath := filepath.Join(t.TempDir(), "failed.hoarddump")
 
 		code, stdout, stderr := runStubDump(t, failing, "--db", "app", "--out", failedPath, "--json")
-		wantExit := cluster.CodePermissionDenied.Exit()
+		wantExit := ringwire.CodePermissionDenied.Exit()
 		if code != wantExit {
 			t.Fatalf("a failed --json run: exit %d, want %d\nstdout: %s\nstderr: %s", code, wantExit, stdout, stderr)
 		}
@@ -733,7 +732,7 @@ func TestDumpHelpNamesTheRestoreCommands(t *testing.T) {
 // usage error that names the directory and the two fixes, and prints no .partial path.
 func TestDumpToAMissingDirectoryNamesTheFix(t *testing.T) {
 	stub := &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 1),
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 1),
 	}
 	missing := filepath.Join(t.TempDir(), "no-such-dir")
 	out := filepath.Join(missing, "app.hoarddump")
@@ -757,31 +756,31 @@ func TestDumpToAMissingDirectoryNamesTheFix(t *testing.T) {
 // elements, the expired one is absent, and the summary counts two. The test does not depend
 // on the sweep having run or not: an element the sweep already removed is absent the same way.
 func TestDumpOfAnExpiredButUnsweptElement(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if _, err := client.CreateDatabase(ctx, "app", 1); err != nil {
 		t.Fatalf("creating database app on the test host: %v", err)
 	}
-	if _, err := client.CreateBucket(ctx, "app", "Device", []ringclient.FieldDecl{
+	if _, err := client.CreateBucket(ctx, "app", "Device", []ring.FieldDecl{
 		{Name: "Name", Type: "string"},
 		{Name: "Log", Type: "fifoStore", ExpirePath: "ts"},
 	}); err != nil {
 		t.Fatalf("creating app.Device with an expiring Log on the test host: %v", err)
 	}
 	devices := client.Bucket("app", "Device")
-	if _, err := devices.Insert(ctx, "dev-1", ringclient.Doc{"Name": "one"}); err != nil {
+	if _, err := devices.Insert(ctx, "dev-1", ring.Doc{"Name": "one"}); err != nil {
 		t.Fatalf("inserting dev-1 into app.Device: %v", err)
 	}
 	for _, reading := range []struct {
 		label   string
 		expires time.Time
 	}{
-		{"first", ringclient.ExpiresIn(time.Hour)},
+		{"first", ring.ExpiresIn(time.Hour)},
 		{"expired", time.Now().Add(-time.Minute)},
-		{"third", ringclient.ExpiresIn(time.Hour)},
+		{"third", ring.ExpiresIn(time.Hour)},
 	} {
-		if _, err := devices.Push(ctx, "dev-1", "Log", ringclient.Doc{"label": reading.label, "ts": reading.expires}); err != nil {
+		if _, err := devices.Push(ctx, "dev-1", "Log", ring.Doc{"label": reading.label, "ts": reading.expires}); err != nil {
 			t.Fatalf("pushing the %s reading into dev-1's Log: %v", reading.label, err)
 		}
 	}

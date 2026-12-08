@@ -129,7 +129,7 @@ func snapshotDifferenceText(subject, phrase string) string {
 // ownSnapshotText is text 2 for the node's own newest snapshot, refused at start. It names what was
 // found and the step for this node's kind: a member replaces the node, and a single node keeps the
 // directory, because there is no member to run 'replace-node' on and no other node holds its data.
-// Neither names a build: no other build was released (owner ruling 2026-11-21), and at start the
+// Neither names a build: no other build was released, and at start the
 // node cannot tell a snapshot a leader installed from one this build cannot read.
 func ownSnapshotText(subject, phrase, ringDir string, member bool) string {
 	header := snapshotDifferenceCause(subject, phrase) + ". "

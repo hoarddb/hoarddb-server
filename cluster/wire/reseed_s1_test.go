@@ -426,7 +426,7 @@ func TestACatchUpAnsweredBelowTheHorizonOverThePeerChannelResetsThePair(t *testi
 // divergent tail in applyLocked. It names today's behaviour and has no break.
 func TestNoCatchUpSourceMarksCurrentUntilTheNextFrame(t *testing.T) {
 	copyNode := newU32Node(t, "copy", func(cfg *ReplicatorConfig) {
-		cfg.CatchUpSource = func(uint16, uint64) (string, error) { return "", ErrNoCatchUpSource }
+		cfg.CatchUpSource = func(uint16, uint64, PairPositions) (string, error) { return "", ErrNoCatchUpSource }
 	})
 	copyNode.committed.Store(8)
 	for seq := uint64(1); seq <= 4; seq++ {

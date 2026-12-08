@@ -909,7 +909,7 @@ func TestPeerDeadlineIsPerRequest(t *testing.T) {
 	}
 }
 
-// TestReplacedControlSocketRejoinsTheControlLane is the build doc's: with the
+// TestReplacedControlSocketRejoinsTheControlLane: with the
 // request lane saturated, the control socket fails; once its replacement is
 // dialed, a control-lane PING completes while every request-lane request is
 // still held. A replacement that lands anywhere but the control lane leaves
@@ -969,7 +969,7 @@ func TestReplacedControlSocketRejoinsTheControlLane(t *testing.T) {
 	}
 }
 
-// TestFailedPoolReadersExitWhenPendingDrains is the build doc's: a pool that
+// TestFailedPoolReadersExitWhenPendingDrains: a pool that
 // leaves service with a request still pending on a live socket lets that
 // request finish, then closes the socket and ends its reader, without anyone
 // calling Close. peer.installClient replaces a failed pool without closing it

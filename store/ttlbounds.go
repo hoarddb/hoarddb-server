@@ -7,7 +7,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 )
 
-// The TTL scan bounds (GAP-14 spec §6.2.1, build doc Step 15). A TTL index's
+// The TTL scan bounds (spec §6.2.1). A TTL index's
 // entries hold whatever its field holds: dates, numbers, and — once a missing
 // field indexes as null (Step 3) — nulls, booleans, strings and binaries. A
 // document expires only by a date or a number of Unix seconds; everything else

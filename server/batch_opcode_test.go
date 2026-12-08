@@ -32,9 +32,6 @@ func TestBatchOpcodeIsAClientRequest(t *testing.T) {
 	if !slices.Contains(serverCapabilities(), featureBatch) {
 		t.Fatalf("serverCapabilities() = %v; a driver learns BATCH by the %q capability", serverCapabilities(), featureBatch)
 	}
-	if !slices.Contains(clusterFeatures(), featureBatch) {
-		t.Fatalf("clusterFeatures() = %v; a coordinator sends a member one sub-batch only when it advertises %q", clusterFeatures(), featureBatch)
-	}
 	if got, want := requestDepthLimit(transport.OpBatch), maxDocumentDepth+4; got != want {
 		t.Fatalf("requestDepthLimit(BATCH) = %d, want %d (envelope, items, item, then the item payload's own +1)", got, want)
 	}

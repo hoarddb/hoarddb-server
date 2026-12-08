@@ -262,7 +262,6 @@ one thing an interruption costs is the time the file takes to read again.
 | `--json` | print one JSON result object on standard output |
 | `--address <host:port>` | the server to dial, default `localhost:7433` |
 | `--user <name>`, `--password <text>` | the login |
-| `--auth-token <token>` | resume a session with a token instead of a password |
 | `--config <file>` | a YAML configuration file to read the default endpoint from |
 | `--fingerprint SHA256:<hex>` | pin the server's certificate; the server prints it when it starts |
 | `--insecure` | skip certificate verification, for a node you started yourself |

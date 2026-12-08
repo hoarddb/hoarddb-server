@@ -8,13 +8,13 @@ import (
 	"github.com/hoarddb/hoarddb-server/ids"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/ring"
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/store"
 )
@@ -36,54 +36,6 @@ func noBucketErr(database, bucket string) string {
 	return fmt.Sprintf(
 		"bucket %q not found in database %q. Run 'show buckets in %s' to list what exists, or 'create bucket %s in %s { type: hash }' to create it",
 		bucket, database, database, bucket, database)
-}
-
-// notHolderErr builds the "this node is not a holder" message for a bucket the
-// ring places elsewhere. It exists because noBucketErr is a wrong answer that
-// looks like a right one here: a client that asked a non-holder for a full
-// bucket is told the bucket does not exist, and an empty result set from a
-// misrouted read is indistinguishable from a correct one.
-//
-// The owner's address is labelled as the cluster address, not offered as a
-// dial string: ring.Node.Addr is Server.Listen (4433), while a driver client
-// connects to that node's TCP.Listen (7433), which this node has no way to
-// know. Naming the node and pointing at 'nodes' is the honest hint. 'nodes'
-// and 'create bucket <name> in <db>' are both real verbs
-// (cli/parser.go:Parse) -- the CLI has no 'ring' verb to send anyone to.
-func notHolderErr(database, bucket string, owner ring.Node) string {
-	bucket = displayBucket(bucket)
-	return fmt.Sprintf(
-		"bucket %q in database %q is held by node %s (cluster address %s) and its replicas; this node does not hold it, "+
-			"so it cannot answer for it. Connect to that node and retry — run 'nodes' to see every member and its address. "+
-			"If the bucket is absent there too it was never created: 'create bucket %s in %s { type: hash }'",
-		bucket, database, owner.ID, owner.Addr, bucket, database)
-}
-
-// bucketHeldElsewhere reports the ring owner of a bucket that is missing
-// locally and that this node is not a designated holder of. Placement is a
-// hash of the bucket's (database, bucket) placement key, so the answer costs
-// no network hop and is available for a bucket this node has never seen.
-//
-// The gate is Hosts, not "owner is someone else": under a replication factor
-// above 1 this node can be a replica without being the owner, and a replica
-// with no local copy is the join fence's condition
-// (cluster_join.go:ErrJoinSyncIncomplete), not a misrouted read. Telling that
-// operator to connect to another node would send them away from the node that
-// is supposed to have the data.
-func (s *Server) bucketHeldElsewhere(database, bucket string) (ring.Node, bool) {
-	key := placementOf(database, bucket)
-	if !s.cluster.Enabled() || s.cluster.Hosts(key) {
-		return ring.Node{}, false
-	}
-	owner, err := s.cluster.Owner(key)
-	if err != nil {
-		// An empty ring has no placement to report. The plain "not found"
-		// message is still correct, and more useful than a ring diagnostic.
-		s.logger.Debug("ring owner lookup for a bucket missing locally failed",
-			"bucket", bucket, "error", err)
-		return ring.Node{}, false
-	}
-	return owner, true
 }
 
 // wrongTypeErr explains that an operation needs a different bucket type. The
@@ -122,24 +74,24 @@ func requireNames(database, bucket string) error {
 	return nil
 }
 
-// missingBucketErr is the error for a name this node does not resolve: the
-// node that holds it when the ring puts it elsewhere, not found otherwise.
+// missingBucketErr is the error for a name this node does not resolve. A ring
+// client is routed by the ring's own door, so a name this node does not hold is
+// not found here; naming the node that does hold it was the old replicated
+// mode's answer and went with it (slice 6a).
 func (s *Server) missingBucketErr(database, bucket string) error {
-	if owner, heldElsewhere := s.bucketHeldElsewhere(database, bucket); heldElsewhere {
-		return &sentencedError{message: notHolderErr(database, bucket, owner), cause: ErrNotHolder}
-	}
 	return bucketNotFoundErr(database, bucket)
 }
 
 // ListDatabases returns every database on this node with the number of
 // buckets it holds in each.
 func (s *Server) ListDatabases(_ ListDatabasesRequest) (*ListDatabasesResponse, error) {
-	return s.listDatabases(false)
+	return s.listDatabases(), nil
 }
 
-// listDatabases is ListDatabases, counting with ownedCounts on a cluster member
-// only the buckets this node is the ring owner of (memberListDatabasesRequest).
-func (s *Server) listDatabases(ownedCounts bool) (*ListDatabasesResponse, error) {
+// listDatabases is ListDatabases' body. It counts what this node holds; a
+// cluster member narrowing its part of a merged listing was the old replicated
+// mode's request (memberListDatabasesRequest) and went with it.
+func (s *Server) listDatabases() *ListDatabasesResponse {
 	data := s.serverDataAccessor()
 
 	data.mu.RLock()
@@ -155,10 +107,7 @@ func (s *Server) listDatabases(ownedCounts bool) (*ListDatabasesResponse, error)
 	for _, name := range names {
 		count := 0
 		if db := data.getDB(name); db != nil {
-			var err error
-			if count, err = s.bucketCountOf(name, db, ownedCounts); err != nil {
-				return nil, err
-			}
+			count = s.bucketCountOf(db)
 		}
 		resp.Databases = append(resp.Databases, DatabaseInfo{
 			Name:        name,
@@ -168,38 +117,16 @@ func (s *Server) listDatabases(ownedCounts bool) (*ListDatabasesResponse, error)
 	if len(resp.Databases) == 0 {
 		resp.Message = NoDatabasesMessage
 	}
-	return resp, nil
+	return resp
 }
 
 // bucketCountOf is the number of buckets of database db that ListDatabases
-// reports: all it holds, or with owned on a cluster member, those whose ring
-// owner it is. The owned count walks the database's names, O(buckets held);
-// the summed owned counts of every member are the cluster's count with no
-// bucket counted twice, which the held counts are not at a factor above 1.
-func (s *Server) bucketCountOf(name string, db *inMemoryDB, owned bool) (int, error) {
-	if !owned || !s.cluster.Enabled() {
-		db.mu.RLock()
-		defer db.mu.RUnlock()
-		return db.table.clientCount(), nil
-	}
-	count := 0
-	var ownerErr error
-	db.table.scan(func(step []string) {
-		for _, bucket := range step {
-			if hasPartSeparator(bucket) {
-				continue
-			}
-			owner, err := s.cluster.Owner(placementOf(name, bucket))
-			if err != nil {
-				ownerErr = fmt.Errorf("placing bucket %q of database %q to count it: %w", bucket, name, err)
-				return
-			}
-			if owner.ID == s.cluster.self.ID {
-				count++
-			}
-		}
-	})
-	return count, ownerErr
+// reports: what this node holds. Counting only the buckets whose ring owner it
+// is was a cluster member's answer to the old replicated mode and went with it.
+func (s *Server) bucketCountOf(db *inMemoryDB) int {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+	return db.table.clientCount()
 }
 
 // ListBuckets returns every bucket in a database with its type and entry count.
@@ -290,7 +217,7 @@ func (s *Server) bucketInfoOf(database, name string, view *inMemoryBucket, count
 
 		ReplicationFactor: effective,
 		Inherited:         declaredFactor == 0,
-		Outside:           s.cluster != nil && s.cluster.placementMarksOf(placementOf(database, name)).Outside != 0,
+		Outside:           false,
 
 		InSync:        owners.inSync,
 		State:         owners.state,
@@ -1396,18 +1323,6 @@ func (s *Server) DeleteBucketCtx(ctx context.Context, req DeleteBucketRequest) (
 	// acknowledged no-op that still records the drop. The owner's own live
 	// apply keeps its answers: it stamped the incarnation from its own copy.
 	dropped, isDropEntry := dropEntryFrom(ctx)
-	// A pull of the name in flight on this node must not bring it back once
-	// the drop returns. The drop runs inside the exclusive hold its caller
-	// took, so a materialise is either finished or has yet to re-check. A drop
-	// that is no entry — a release, G-6 (d), a client's drop on a node with no
-	// cluster — removes whatever copy is here, so it cancels by name now. A
-	// drop entry cancels below, and only when it deletes this node's copy of
-	// its incarnation: a pull here, or a snapshot served from here, may be of
-	// a newer incarnation, and a pull of the dropped one is refused at its
-	// materialise by the record this drop writes (trap 11).
-	if s.cluster != nil && !isDropEntry {
-		s.cluster.dropClearsPulls(req.Database, req.Name)
-	}
 	mayBeANoOp := isDropEntry && (isReplay(ctx) || !lineageFrom(ctx).originated)
 	db := s.serverDataAccessor().getDB(req.Database)
 	if db == nil {
@@ -1458,16 +1373,6 @@ func (s *Server) DeleteBucketCtx(ctx context.Context, req DeleteBucketRequest) (
 		}
 		recorded = &dropped
 	}
-	if !isDropEntry && record.ID != 0 && loneDrop(ctx) {
-		held, err := s.heldIncarnation(req.Database, uint16(record.Slot), uint64(record.ID))
-		if err != nil {
-			return &DeleteBucketResponse{Success: false, Message: failureMessage(fmt.Sprintf("bucket %q was not dropped: reading its incarnation failed", req.Name), err)}, nil
-		}
-		recorded = &droppedIncarnation{incarnation: held, epoch: s.cluster.Epoch()}
-	}
-	if s.cluster != nil && isDropEntry {
-		s.cluster.dropClearsPulls(req.Database, req.Name)
-	}
 	var window *windowHold
 	if record.ID != 0 {
 		// The reclaimer can read the record from the commit on, and must not
@@ -1484,9 +1389,6 @@ func (s *Server) DeleteBucketCtx(ctx context.Context, req DeleteBucketRequest) (
 			}, nil
 		}
 		window.recordCommitted()
-		if s.cluster != nil {
-			s.cluster.forgetAwaitingBucket(placementOf(req.Database, req.Name))
-		}
 		if hook := dropPhaseHook.Load(); hook != nil {
 			(*hook)(dropCommitted, req.Database, req.Name)
 		}
@@ -1524,9 +1426,6 @@ func (s *Server) DeleteBucketCtx(ctx context.Context, req DeleteBucketRequest) (
 	}
 
 	s.handToReclaimer(req.Database, req.Name, uint64(record.ID))
-	if recorded != nil && s.cluster != nil {
-		s.cluster.forgetPendingName(req.Database, req.Name, uint64(record.ID))
-	}
 	return &DeleteBucketResponse{
 		Success: true,
 		Message: fmt.Sprintf("bucket %q dropped from %q. Its space is reclaimed in the background; watch hoarddb_reclaim_pending_records to follow it.", req.Name, req.Database),
@@ -1588,7 +1487,6 @@ func (s *Server) handToReclaimer(database, bucket string, id uint64) {
 	s.recentDrops.record(database, bucket)
 	s.owed.dropBucketID(id)
 	s.ttl.forget(database, bucket)
-	s.unregisterBucketFactor(database, bucket)
 	s.wakeReclaimer()
 }
 
@@ -1634,4 +1532,41 @@ func (s *Server) dropOfNoCopy(req DeleteBucketRequest, dropped droppedIncarnatio
 	}
 	return &DeleteBucketResponse{Success: true, Message: fmt.Sprintf(
 		"bucket %q in %q: this node holds no copy of incarnation %d, so nothing was deleted here; the drop is recorded", req.Name, req.Database, dropped.incarnation)}, nil
+}
+
+// recentDropLog is the join fence's short memory of buckets this node has
+// dropped: a fixed-size ring of the most recent drops, so a write
+// racing or following one still gets a message naming the drop even once its
+// reclaim record has already been swept for an empty or already-drained
+// bucket. It is a UX aid, not the record of truth — the reclaim record and
+// the WAL are — and it costs a fixed, small amount of memory regardless of
+// how many buckets this node has ever dropped: it
+// never grows with the bucket count, and it holds no per-bucket state beyond
+// the ring's fixed capacity.
+type recentDropLog struct {
+	mu      sync.Mutex
+	entries [recentDropLogCapacity]recentDropEntry
+	next    int
+	filled  bool
+}
+
+// recentDropLogCapacity bounds recentDropLog's memory: it is a ring, not a
+// growing set, so a burst of drops (a maintenance sweep of many small
+// buckets, the small-bucket target this database is built for) ages out the
+// oldest entries rather than growing without limit.
+const recentDropLogCapacity = 256
+
+type recentDropEntry struct {
+	database, bucket string
+}
+
+// record notes that database/bucket was just dropped on this node.
+func (l *recentDropLog) record(database, bucket string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.entries[l.next] = recentDropEntry{database: database, bucket: bucket}
+	l.next = (l.next + 1) % recentDropLogCapacity
+	if l.next == 0 {
+		l.filled = true
+	}
 }

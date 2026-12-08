@@ -33,7 +33,7 @@ import (
 // Gate: every dump frame is one routed read and takes the router gate shared
 // once, holding no fence; part frames take no gate.
 //
-// Cost (rule 11): one session (a few hundred bytes and one goroutine that
+// Cost: one session (a few hundred bytes and one goroutine that
 // watches the client's connection) per collection being dumped, released at
 // DUMP_DONE, on a refused frame or when the client's connection ends.
 // Nothing per template or part otherwise.

@@ -88,6 +88,10 @@ type Options struct {
 	// HoldPromotionRetry stops the leader's retry of a joiner's promotion, so only the promotion the
 	// activation makes is seen.
 	HoldPromotionRetry bool
+	// AfterJoinerAdded runs on the leader after it added a joining node to the Raft configuration and
+	// before it proposes the node's REGISTER_MEMBER, with the node's id. A test uses it to commit a
+	// cluster version move inside that window.
+	AfterJoinerAdded func(id string)
 	// HoldSeedReports stops every node's seed reporter from sending SEEDED and RETIRE, so
 	// state_seq moves only when the test moves it. A test that builds a command on an exact
 	// state_seq, or counts the steps state_seq took, sets it; a test about the reporter
@@ -179,6 +183,8 @@ type member struct {
 	killed bool
 	// slowStep is how long each supervisor step of the node waits before its control calls.
 	slowStep atomic.Int64
+	// slowStepOutlastsStop makes that wait ignore the node's stop (HoldStop).
+	slowStepOutlastsStop atomic.Bool
 }
 
 // NewCluster opens n nodes named n1..nN as one cluster of n voters: n1 bootstraps, the
@@ -528,14 +534,85 @@ func (c *Cluster) seedingProgress() [2]int {
 // the quorum bound (three heartbeats), and a loaded VM can make a round that late.
 func (c *Cluster) AwaitLeases(timeout time.Duration) {
 	c.tb.Helper()
-	c.Await("every running node to hold a valid lease and a fresh quorum round", timeout, func() bool {
+	c.awaitLeasesAmong(nil, timeout, func() {})
+}
+
+// AwaitLeasesOn is AwaitLeases over only the given nodes. A test that has cut a node off names
+// the nodes it still expects to serve: a node the test has partitioned away cannot reach the
+// leader and so cannot hold a valid lease, and AwaitLeases would wait on it until it gave up.
+// An id that is not running is skipped, as AwaitLeases skips it.
+func (c *Cluster) AwaitLeasesOn(ids []string, timeout time.Duration) {
+	c.tb.Helper()
+	c.awaitLeasesAmong(ids, timeout, func() {})
+}
+
+// awaitLeasesWhile is AwaitLeases that calls waiting between two looks (see awaitWhile). When
+// it gives up it names the nodes that were still without a lease or a fresh round, and the
+// leader: which node it is says whether a fault in force explains it.
+func (c *Cluster) awaitLeasesWhile(timeout time.Duration, waiting func()) {
+	c.tb.Helper()
+	c.awaitLeasesAmong(nil, timeout, waiting)
+}
+
+// awaitLeasesAmong is the wait behind AwaitLeases, AwaitLeasesOn and awaitLeasesWhile: every
+// running node when only is nil, otherwise those of the given ids that are running.
+func (c *Cluster) awaitLeasesAmong(only []string, timeout time.Duration, waiting func()) {
+	c.tb.Helper()
+	what := "every running node"
+	if only != nil {
+		what = fmt.Sprintf("the running nodes of %s", strings.Join(only, ", "))
+	}
+	var missing []string
+	c.awaitWhile(func() string {
+		return fmt.Sprintf("%s to hold a valid lease and a fresh quorum round (still without: %s; leader: %s; members: %s)",
+			what, strings.Join(missing, ", "), strings.Join(c.leaders(), ", "), c.memberStates())
+	}, timeout, func() bool {
+		missing = missing[:0]
 		for _, id := range c.Running() {
-			if node := c.Node(id); !node.LeaseValid() || node.QuorumLost() {
-				return false
+			if only != nil && !slices.Contains(only, id) {
+				continue
+			}
+			node := c.Node(id)
+			switch {
+			case !node.LeaseValid():
+				missing = append(missing, id+" (no valid lease)")
+			case node.QuorumLost():
+				missing = append(missing, id+" (no fresh quorum round)")
 			}
 		}
-		return true
-	})
+		return len(missing) == 0
+	}, waiting)
+}
+
+// memberStates is every member's committed state as the first leader sees it (the first running
+// node when there is no leader): a member committed dead is refused its lease for good, and the
+// words of a wait that gave up should say so.
+func (c *Cluster) memberStates() string {
+	running := c.Running()
+	if len(running) == 0 {
+		return "no node is running"
+	}
+	from := running[0]
+	if leaders := c.leaders(); len(leaders) > 0 {
+		from = leaders[0]
+	}
+	var words []string
+	for _, member := range c.Node(from).State().Members {
+		words = append(words, member.ID+"="+member.State.String())
+	}
+	return strings.Join(words, " ")
+}
+
+// leaders lists the running nodes that say they are the Raft leader: one on a settled cluster,
+// none during an election.
+func (c *Cluster) leaders() []string {
+	var out []string
+	for _, id := range c.Running() {
+		if c.Node(id).IsLeader() {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // IsTransientRefusal reports whether err is a refusal that passes by itself: LEASE_LAPSED
@@ -558,6 +635,8 @@ func (c *Cluster) open(id string, listener net.Listener, join bool) {
 func (c *Cluster) openErr(id string, listener net.Listener, join bool) error {
 	c.tb.Helper()
 	m := c.members[id]
+	// A node that is being opened is alive again: its own dials during the open must go out.
+	c.faults.setDead(id, false)
 	if listener == nil {
 		var err error
 		for range 50 {
@@ -577,6 +656,7 @@ func (c *Cluster) openErr(id string, listener net.Listener, join bool) error {
 			MembershipLocked: slices.Contains(c.opts.LockMembership, id), HoldActivation: !c.opts.JoinerActivation, HoldSeedReports: c.opts.HoldSeedReports,
 			UngatedDeferredPairsTestOnly: c.opts.NoDeferredGate,
 			StateRange:                   c.stateRangeOf(id),
+			RingFormats:                  standInRingFormats(c.stateRangeOf(id)),
 			Listener:                     m.trust.Listener(listener), TLS: func(_, addr string) (*tls.Config, error) { return m.trust.ClientConfig(addr) }, TLSAny: m.trust.ClientConfigAny, BindTrust: m.trust.BindCommitted, Dial: c.faults.dialer(id, m.trust), Join: join,
 			WCTimeout: c.opts.WCTimeout, RaftTimeout: c.raftTimeout(), RaftLogger: c.raftLogger(),
 			WrapLog:  func(log wire.Log) wire.Log { return faultyLog{Log: log, fault: m.disk} },
@@ -648,6 +728,27 @@ func (c *Cluster) stateRangeOf(id string) *cluster.StateRange {
 		return &r
 	}
 	return nil
+}
+
+// standInRingFormats gives every level of a stand-in's declared range that the build's table
+// lacks a ring format, one above the build's per level, so a node that stands in for a later build
+// can open (RU-1 2.2); nil when the build knows every declared level.
+func standInRingFormats(r *cluster.StateRange) map[uint8]int {
+	if r == nil || *r == (cluster.StateRange{}) {
+		return nil
+	}
+	own, _ := wire.RingFormatOfLevel(cluster.StateLevel)
+	var rows map[uint8]int
+	for level := int(r.Min); level <= int(r.Max); level++ {
+		if _, ok := wire.RingFormatOfLevel(uint8(level)); ok {
+			continue
+		}
+		if rows == nil {
+			rows = map[uint8]int{}
+		}
+		rows[uint8(level)] = own + level - int(cluster.StateLevel)
+	}
+	return rows
 }
 
 func (c *Cluster) clientAddrOf(id, dataAddr string) string {
@@ -734,7 +835,9 @@ func (c *Cluster) close() {
 	}
 	c.mu.Unlock()
 	for _, n := range nodes {
-		if err := n.Close(); err != nil {
+		// Abruptly: a test that ends is not a restart, and a handover per leader would only
+		// make every multi-node test's end slower.
+		if err := n.CloseAbruptly(); err != nil {
 			c.tb.Logf("harness: closing a node: %v", err)
 		}
 	}
@@ -800,13 +903,43 @@ func (c *Cluster) Running() []string {
 // Await polls cond every 10 ms until it holds, failing the test with what was awaited.
 func (c *Cluster) Await(what string, timeout time.Duration, cond func() bool) {
 	c.tb.Helper()
+	c.awaitWhile(func() string { return what }, timeout, cond, func() {})
+}
+
+// awaitWhile is Await that calls waiting between two looks at cond, and asks what for its words
+// only when it gives up, so they can say what was still missing. The fault schedule's runner
+// waits with it: a timed fault whose hold runs out during the wait is lifted by waiting, where
+// a plain Await would keep the fault on for as long as it waits (BUG-0995).
+func (c *Cluster) awaitWhile(what func() string, timeout time.Duration, cond func() bool, waiting func()) {
+	c.tb.Helper()
 	deadline := time.Now().Add(timeout)
 	for !cond() {
 		if time.Now().After(deadline) {
-			c.tb.Fatalf("harness: gave up after %s waiting for %s; background errors: %v", timeout, what, c.BackgroundErrors())
+			c.tb.Fatalf("harness: gave up after %s waiting for %s; background errors: %v", timeout, what(), c.BackgroundErrors())
 		}
+		waiting()
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// AwaitSeedPassesCurrent waits until every running data member's seeding driver has finished a
+// pass over the state it holds. A node that is stopped inside a pass is not stopped where a real
+// stop leaves it: it has no record of the pairs the pass had not reached, so on its return it pulls
+// each one as a down member (BUG-1011), which takes tens of seconds and is not what a test about
+// a stop or a kill is judging. A witness runs no pass and is not waited for.
+func (c *Cluster) AwaitSeedPassesCurrent(timeout time.Duration) {
+	c.tb.Helper()
+	c.Await("every running member's seeding pass to cover its committed state", timeout, func() bool {
+		for _, id := range c.Running() {
+			node := c.Node(id)
+			for _, member := range node.State().Members {
+				if member.ID == id && !member.Witness && node.SeedPassedSeq() < uint64(node.State().StateSeq) {
+					return false
+				}
+			}
+		}
+		return true
+	})
 }
 
 // AwaitLeader waits for a leader among the running nodes and returns its id.
@@ -828,8 +961,14 @@ func (c *Cluster) AwaitLeader(timeout time.Duration) string {
 // AwaitConverged waits until every running node has applied the same state_seq and epoch.
 func (c *Cluster) AwaitConverged(timeout time.Duration) cluster.ClusterState {
 	c.tb.Helper()
+	return c.awaitConvergedWhile(timeout, func() {})
+}
+
+// awaitConvergedWhile is AwaitConverged that calls waiting between two looks (see awaitWhile).
+func (c *Cluster) awaitConvergedWhile(timeout time.Duration, waiting func()) cluster.ClusterState {
+	c.tb.Helper()
 	var agreed cluster.ClusterState
-	c.Await("every running node to apply the same epoch and state_seq", timeout, func() bool {
+	c.awaitWhile(func() string { return "every running node to apply the same epoch and state_seq" }, timeout, func() bool {
 		var first *cluster.ClusterState
 		for _, id := range c.Running() {
 			state := c.Node(id).State()
@@ -848,7 +987,7 @@ func (c *Cluster) AwaitConverged(timeout time.Duration) cluster.ClusterState {
 			agreed = *first
 		}
 		return first != nil
-	})
+	}, waiting)
 	return agreed
 }
 
@@ -939,6 +1078,15 @@ func (c *Cluster) CatchUpRequests(id, source string) int64 {
 // the network and the node's quorum rounds stay as fast as ever (BUG-0808).
 func (c *Cluster) SlowSupervisor(id string, d time.Duration) { c.members[id].slowStep.Store(int64(d)) }
 
+// HoldStop is SlowSupervisor with a wait the node's stop does not end: a stop of node id that
+// finds a supervisor step waiting takes up to d longer, with the node's background work already
+// ended and its connections still open. It stands in for a control call that is slow to return
+// while a server shuts down.
+func (c *Cluster) HoldStop(id string, d time.Duration) {
+	c.members[id].slowStepOutlastsStop.Store(d > 0)
+	c.members[id].slowStep.Store(int64(d))
+}
+
 // SetVoters changes cluster.voters for the nodes opened from now on, as an operator does by editing the
 // setting and restarting each node in turn.
 func (c *Cluster) SetVoters(voters int) {
@@ -963,6 +1111,9 @@ func (c *Cluster) FailRegistrations(count int) { c.registrationFailures.Store(in
 // failRegistration is the nodes' BeforeJoinerRegistration: it fails while FailRegistrations has
 // failures left.
 func (c *Cluster) failRegistration(id string) error {
+	if hook := c.opts.AfterJoinerAdded; hook != nil {
+		hook(id)
+	}
 	for {
 		left := c.registrationFailures.Load()
 		if left <= 0 {
@@ -1004,8 +1155,12 @@ func (m *member) waitSlowStep(ctx context.Context) {
 	}
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
+	stopped := ctx.Done()
+	if m.slowStepOutlastsStop.Load() {
+		stopped = nil
+	}
 	select {
-	case <-ctx.Done():
+	case <-stopped:
 	case <-timer.C:
 	}
 }
@@ -1014,8 +1169,33 @@ func (m *member) waitSlowStep(ctx context.Context) {
 func (c *Cluster) SlowDisk(id string, d time.Duration) { c.members[id].disk.slowNanos.Store(int64(d)) }
 
 // Kill stops a node and keeps its directory and address. It is a clean stop of the
-// process's work, not a crash of the disk; peers see their connections to it die.
+// process's work, not a crash of the disk; peers see their connections to it die. A leader
+// that is killed hands nothing over (wire.Node.CloseAbruptly): to the other voters it is a
+// leader lost without notice, which is what the failure tests are about. Stop is the stop
+// an operator's restart makes.
+//
+// It stands for a process that died, so from the moment it is called the node is dead to
+// everyone outside it (BUG-1000). Its connections are cut first, in both directions: Node.Close
+// takes a second or more on a loaded host, and until it returned the half-closed node kept
+// sending and receiving. And a call already inside the node, made through the in-process API
+// the tests use, may still return an answer while or after the node closes; the ledger does
+// not take one (answeredAlive), because no client of a dead process receives it.
 func (c *Cluster) Kill(id string) {
+	c.tb.Helper()
+	c.stop(id, (*wire.Node).CloseAbruptly, true)
+}
+
+// Stop stops a node the way a server stops on SIGTERM (wire.Node.Close): a leader hands
+// leadership to another voter first, so its connections stay up until Close returns: the
+// handover needs them. Otherwise it is Kill.
+func (c *Cluster) Stop(id string) {
+	c.tb.Helper()
+	c.stop(id, (*wire.Node).Close, false)
+}
+
+// stop closes node id with closeNode. A died process (died) is dead to its peers before the
+// close begins; a stop that hands over is cut off only once the close has returned.
+func (c *Cluster) stop(id string, closeNode func(*wire.Node) error, died bool) {
 	c.tb.Helper()
 	c.mu.Lock()
 	m := c.members[id]
@@ -1026,23 +1206,44 @@ func (c *Cluster) Kill(id string) {
 	}
 	m.killed = true
 	c.mu.Unlock()
-	if err := node.Close(); err != nil {
+	involves := func(conn *faultConn) bool { return conn.to == id || conn.from == id }
+	if died {
+		c.faults.setDead(id, true)
+		c.faults.sever(involves)
+	}
+	if err := closeNode(node); err != nil {
 		// A TLS close-notify on a connection the kill already tore down is not a failure.
 		if !strings.Contains(err.Error(), "closeNotify") {
-			c.tb.Fatalf("harness: killing %s: %v", id, err)
+			c.tb.Fatalf("harness: stopping %s: %v", id, err)
 		}
 	}
-	c.faults.sever(func(conn *faultConn) bool { return conn.to == id || conn.from == id })
+	c.faults.setDead(id, true)
+	c.faults.sever(involves)
+}
+
+// answeredAlive reports whether an answer that node gave for id can have reached a client: the
+// node is the one running under that id now. A node Kill has begun to stop, or one that was
+// killed and replaced by a restart while the call was inside it, is a dead process, and what
+// its in-process call returns afterwards was never sent to anyone.
+func (c *Cluster) answeredAlive(id string, node *wire.Node) bool {
+	running, up := c.nodeIfRunning(id)
+	return up && running == node
 }
 
 // Restart reopens a killed node on its own directory and address.
 func (c *Cluster) Restart(id string) {
 	c.tb.Helper()
+	c.restartWhile(id, func() {})
+}
+
+// restartWhile is Restart that calls waiting between two looks at the cluster (see awaitWhile).
+func (c *Cluster) restartWhile(id string, waiting func()) {
+	c.tb.Helper()
 	c.reopen(id)
 	// The reopened node has applied nothing until its leader reaches it: wait for it to hold
 	// the cluster's state and a lease, as a client would before sending it a write.
-	c.AwaitConverged(30 * time.Second)
-	c.AwaitLeases(30 * time.Second)
+	c.awaitConvergedWhile(30*time.Second, waiting)
+	c.awaitLeasesWhile(30*time.Second, waiting)
 }
 
 // reopen reopens a killed node without waiting for it to catch up: a test about a node the

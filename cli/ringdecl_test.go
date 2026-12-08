@@ -9,7 +9,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // statsOfValues folds real BSON values into one field's counters the way pass 1 does: each
@@ -30,7 +30,7 @@ func statsOfValues(t *testing.T, values ...any) *planFieldStats {
 	return stats
 }
 
-func declare(t *testing.T, stats ...*planFieldStats) []ringclient.FieldDecl {
+func declare(t *testing.T, stats ...*planFieldStats) []ring.FieldDecl {
 	t.Helper()
 	byName := map[string]*planFieldStats{}
 	var order []string
@@ -46,7 +46,7 @@ func declare(t *testing.T, stats ...*planFieldStats) []ringclient.FieldDecl {
 	return fields
 }
 
-// TestInferDeclarationMapsEveryTypeRow: one subtest per row of the table in build plan 4.3,
+// TestInferDeclarationMapsEveryTypeRow: one subtest per row of the type table,
 // each driven by real BSON values.
 func TestInferDeclarationMapsEveryTypeRow(t *testing.T) {
 	objectID := primitive.NewObjectID()

@@ -1,5 +1,7 @@
 # The 254 rows of the single-engine protocol retired from driver-vectors/v1.json on 2026-11-28, one name per line.
 # A ring node refuses those opcodes, so the generator can no longer capture them. They are the only published rows allowed to be gone.
+# Four rows were dropped on 2026-12-03: no ring node produces those shapes at all, so they are not captures
+# the ring refuses. Count: 258.
 a blob over the blob limit
 a document over the document limit
 a mistyped document on a typed bucket
@@ -34,6 +36,7 @@ batch item whose opcode is not an int32
 batch item with no payload
 batch of all seven verbs
 batch over 1,000 items
+batch over the store's atomic bound
 batch read past the reply budget
 batch update answered without its document
 batch update of a missing key
@@ -109,6 +112,7 @@ create database with a name over 255 bytes
 dead list of a bucket with none
 declare store fields on an existing bucket
 delete
+delete answered skipped
 delete of a key that does not exist
 delete on a blob bucket
 delete on a blob bucket of a key that does not exist
@@ -227,6 +231,7 @@ search on a blob bucket is refused
 search on a btree bucket answers a full scan
 search with exactly limit matches is complete
 search without an index is a full scan
+unavailable with an unknown write outcome
 update of a key that does not exist
 update on a fifo bucket is refused
 update with a bad operand
@@ -254,3 +259,4 @@ upsert on a fifo bucket is refused
 upsert on a heap bucket is refused
 upsert on a lifo bucket is refused
 write after a roles-only alter narrowed the refresh
+write concern not met in time

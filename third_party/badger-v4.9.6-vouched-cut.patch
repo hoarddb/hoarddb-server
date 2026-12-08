@@ -3098,10 +3098,10 @@ index 0000000..7dd1d27
 +}
 diff --git a/vouched_cut_test.go b/vouched_cut_test.go
 new file mode 100644
-index 0000000..ea2746b
+index 0000000..c06f5d4
 --- /dev/null
 +++ b/vouched_cut_test.go
-@@ -0,0 +1,388 @@
+@@ -0,0 +1,412 @@
 +/*
 + * SPDX-FileCopyrightText: © 2017-2025 Istari Digital, Inc.
 + * SPDX-License-Identifier: Apache-2.0
@@ -3138,13 +3138,35 @@ index 0000000..ea2746b
 +// for copyDirImage's reason: a table is created and synced before the MANIFEST
 +// names it, so every table the copied MANIFEST names is already on disk when
 +// the directory is listed.
++//
++// A running store removes a memtable log when its flush finishes, so a log listed a moment
++// ago can be gone when its turn comes. An image without it, taken with a MANIFEST copied
++// before the flush, would lack the log and the table both: not a state a crash leaves. The
++// copy is then repeated from the MANIFEST, which by then names the flushed table.
 +func imageAt(t *testing.T, dir string) storeImage {
 +	t.Helper()
-+	image := storeImage{}
-+	read := func(name string) {
++	const attempts = 100
++	for range attempts {
++		if image, ok := imageOnce(t, dir); ok {
++			return image
++		}
++	}
++	require.FailNow(t, "SCENARIO NOT REACHED", "a file of %s vanished during every one of %d copies", dir, attempts)
++	return nil
++}
++
++// imageOnce is one pass of imageAt; ok is false when a listed file was gone when it was read.
++func imageOnce(t *testing.T, dir string) (image storeImage, ok bool) {
++	t.Helper()
++	image = storeImage{}
++	read := func(name string) bool {
 +		content, err := os.ReadFile(filepath.Join(dir, name))
++		if errors.Is(err, os.ErrNotExist) && name != ManifestFilename {
++			return false
++		}
 +		require.NoError(t, err, "copying %s into an image", name)
 +		image[name] = content
++		return true
 +	}
 +	read(ManifestFilename)
 +	entries, err := os.ReadDir(dir)
@@ -3153,9 +3175,11 @@ index 0000000..ea2746b
 +		if !entry.Type().IsRegular() || entry.Name() == ManifestFilename || entry.Name() == lockFile {
 +			continue
 +		}
-+		read(entry.Name())
++		if !read(entry.Name()) {
++			return nil, false
++		}
 +	}
-+	return image
++	return image, true
 +}
 +
 +// only returns the files of the image whose names keep accepts.

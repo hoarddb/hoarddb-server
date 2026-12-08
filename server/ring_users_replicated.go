@@ -203,19 +203,31 @@ func (r *ringUsersReplicated) settleRemembered(ctx context.Context, request [16]
 	}
 }
 
-// peppered checks a client credential against the window every member accepts and this node's
-// clamp, and peppers its hash once with the cluster key (spec 4.2, 5.1, F6).
-func (r *ringUsersReplicated) peppered(statement string, c *wire.RingUserCredential, key clusterpepper.Key, kid string) (cluster.UserCredential, error) {
-	if outside := authrules.CredentialWindowViolation(c.Memory, c.Iterations, int64(c.Parallelism), len(c.Salt), len(c.Hash)); outside != "" {
+// masked checks a client credential against the window every member accepts and this node's
+// clamp, and masks its two keys once with the cluster key under a nonce this node draws, which the
+// command carries so every member applies the same row.
+func (r *ringUsersReplicated) masked(statement string, c *wire.RingUserCredential, key clusterpepper.Key, kid string) (cluster.UserCredential, error) {
+	if outside := authrules.CredentialWindowViolation(c.Memory, c.Iterations, int64(c.Parallelism), len(c.Salt), len(c.StoredKey)); outside != "" {
 		return cluster.UserCredential{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
 			"%s was refused: the credential is outside what every member of a cluster accepts: %s. Derive it again with ringclient or a current driver", statement, outside)}
 	}
-	if err := validateCredentialClamp(ringCredentialMaterial(c), r.server.auth.argon2); err != nil {
+	material := ringCredentialMaterial(c)
+	if err := validateCredentialMaterial(material); err != nil {
 		return cluster.UserCredential{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
 			"%s was refused: %v. Derive it again with ringclient or a current driver", statement, err)}
 	}
-	return cluster.UserCredential{Salt: slices.Clone(c.Salt), Hash: key.Hash(c.Hash), Memory: c.Memory, Iterations: c.Iterations,
-		Parallelism: c.Parallelism, PepperKID: kid}, nil
+	salt, keys, err := clientKeys(material)
+	if err != nil {
+		return cluster.UserCredential{}, fmt.Errorf("%s: %w", statement, err)
+	}
+	defer clearKeys(&keys)
+	masked, err := maskKeys(key.Mask, salt, keys)
+	if err != nil {
+		return cluster.UserCredential{}, fmt.Errorf("%s: %w", statement, err)
+	}
+	return cluster.UserCredential{Salt: slices.Clone(c.Salt), MaskNonce: slices.Clone(masked.maskNonce[:]),
+		StoredKey: slices.Clone(masked.storedKey[:]), ServerKey: slices.Clone(masked.serverKey[:]),
+		Memory: c.Memory, Iterations: c.Iterations, Parallelism: c.Parallelism, PepperKID: kid}, nil
 }
 
 // target is the row a change names as this node has applied it, and the fence the command carries:
@@ -262,7 +274,7 @@ func (r *ringUsersReplicated) CreateUser(ctx context.Context, request [16]byte, 
 			if err := actor.grantor.checkCeiling(statement, user.Name, nil, given); err != nil {
 				return nil, ringUserRefusal(err)
 			}
-			cred, err := r.peppered(statement, user.Credential, key, kid)
+			cred, err := r.masked(statement, user.Credential, key, kid)
 			if err != nil {
 				return nil, err
 			}
@@ -286,7 +298,12 @@ func (r *ringUsersReplicated) AlterUser(ctx context.Context, request [16]byte, u
 	if user.Credential != nil {
 		changed = append(changed, "credentials")
 	}
-	return r.apply(ctx, userChange{request: request, kind: cluster.CommandUserAlter, statement: statement, name: user.Name,
+	endsSessions := user.Credential != nil || (user.Enabled != nil && !*user.Enabled)
+	var own *transport.Session
+	if endsSessions {
+		own = ownSessionEndsAfterReply(ctx, user.Name)
+	}
+	outcome, err := r.apply(ctx, userChange{request: request, kind: cluster.CommandUserAlter, statement: statement, name: user.Name,
 		event: EventUserAlter, audit: "changed: " + strings.Join(changed, ","), line: fmt.Sprintf("user %s altered (%s)", clipQuoted(user.Name), strings.Join(changed, ", ")),
 		body: func(view cluster.UserView, actor userActor, key clusterpepper.Key, kid string) ([]byte, error) {
 			row, _, fence := r.target(ctx, view, user.Name, user.ExpectSeq)
@@ -301,7 +318,7 @@ func (r *ringUsersReplicated) AlterUser(ctx context.Context, request [16]byte, u
 				return nil, ringUserRefusal(err)
 			}
 			if user.Credential != nil {
-				cred, err := r.peppered(statement, user.Credential, key, kid)
+				cred, err := r.masked(statement, user.Credential, key, kid)
 				if err != nil {
 					return nil, err
 				}
@@ -309,12 +326,18 @@ func (r *ringUsersReplicated) AlterUser(ctx context.Context, request [16]byte, u
 			}
 			return body.Encode(), nil
 		}})
+	if err != nil {
+		undoEndAfterReply(own)
+		return wire.UserOutcome{}, err
+	}
+	return outcome, nil
 }
 
 // DropUser proposes USER_DROP. A name the cluster does not hold is refused NOT_FOUND by the leader.
 func (r *ringUsersReplicated) DropUser(ctx context.Context, request [16]byte, user wire.RingUserRequest) (wire.UserOutcome, error) {
 	statement := "drop user " + clipQuoted(user.Name)
-	return r.apply(ctx, userChange{request: request, kind: cluster.CommandUserDrop, statement: statement, name: user.Name,
+	own := ownSessionEndsAfterReply(ctx, user.Name)
+	outcome, err := r.apply(ctx, userChange{request: request, kind: cluster.CommandUserDrop, statement: statement, name: user.Name,
 		event: EventUserDrop, audit: "ok", line: "user " + clipQuoted(user.Name) + " dropped",
 		body: func(view cluster.UserView, actor userActor, _ clusterpepper.Key, _ string) ([]byte, error) {
 			row, _, fence := r.target(ctx, view, user.Name, user.ExpectSeq)
@@ -323,6 +346,11 @@ func (r *ringUsersReplicated) DropUser(ctx context.Context, request [16]byte, us
 			}
 			return cluster.UserDropBody{Request: request, By: actor.by, BySeq: actor.bySeq, Name: user.Name, ExpectSeq: fence}.Encode(), nil
 		}})
+	if err != nil {
+		undoEndAfterReply(own)
+		return wire.UserOutcome{}, err
+	}
+	return outcome, nil
 }
 
 // GrantRole proposes USER_GRANT; a grant already held succeeds and changes nothing.
@@ -370,14 +398,14 @@ func (r *ringUsersReplicated) role(ctx context.Context, request [16]byte, user w
 		}})
 }
 
-// clusterUserRow is a row as the wire reports it: never a salt, hash or key id; its revision is
+// clusterUserRow is a row as the wire reports it: never a salt, key or key id; its revision is
 // the row's own changed_seq, what expect_seq means in a cluster (spec 4.2).
 func clusterUserRow(row cluster.UserRow) wire.RingUserRow {
 	roles := make([]wire.RingUserGrant, len(row.Roles))
 	for i, grant := range row.Roles {
 		roles[i] = wire.RingUserGrant{Role: grant.Role, DB: grant.DB}
 	}
-	return wire.RingUserRow{Name: row.Name, Roles: roles, Enabled: row.Enabled, Epoch: row.Epoch, CreatedMs: row.CreatedMs,
+	return wire.RingUserRow{Name: row.Name, Roles: roles, Enabled: row.Enabled, LoginGeneration: row.LoginGeneration, CreatedMs: row.CreatedMs,
 		PasswordChangedMs: row.PasswordChangedMs, Revision: row.ChangedSeq}
 }
 

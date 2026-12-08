@@ -9,27 +9,27 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 	"github.com/hoarddb/hoarddb-server/internal/repofile"
-	"github.com/hoarddb/hoarddb-server/ringclient"
 )
 
 // manyDeadLinksStub is database app with count buckets that each link to "Gone", a bucket the
 // ring no longer holds.
 func manyDeadLinksStub(count int) *dumpStub {
-	var summaries []ringclient.BucketSummary
-	declarations := map[string]ringclient.BucketInfo{}
+	var summaries []ring.BucketSummary
+	declarations := map[string]ring.BucketInfo{}
 	for index := range count {
 		name := fmt.Sprintf("B%03d", index)
-		summaries = append(summaries, ringclient.BucketSummary{Name: name, State: "active"})
-		declarations["app/"+name] = ringclient.BucketInfo{Database: "app", Name: name, State: "active", Fields: []ringclient.FieldInfo{
+		summaries = append(summaries, ring.BucketSummary{Name: name, State: "active"})
+		declarations["app/"+name] = ring.BucketInfo{Database: "app", Name: name, State: "active", Fields: []ring.FieldInfo{
 			{Name: dumpBucketIDField, Type: "string"}, {Name: "L", Type: "hashStore", Of: "Gone"},
 		}}
 	}
 	return &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 500),
-		bucketPages:   map[string][]ringclient.BucketPage{"app": dumpStubBucketPages(summaries, 500)},
-		descriptions:  map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 500),
+		bucketPages:   map[string][]ring.BucketPage{"app": dumpStubBucketPages(summaries, 500)},
+		descriptions:  map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
 		declarations:  declarations,
 	}
 }
@@ -60,12 +60,12 @@ func TestEveryDeadLinkIsCarriedPastTheCap(t *testing.T) {
 // not dead and restore must keep it.
 func TestALinkToABucketTheFileHoldsIsNotDeadWhenItIsDroppedLater(t *testing.T) {
 	stub := deadLinkStub(t)
-	stub.bucketPages["app"] = dumpStubBucketPages([]ringclient.BucketSummary{{Name: "User", State: "active"}, {Name: "Room", State: "active"}}, 500)
-	stub.describeHook = func(_, bucket string, call int) (ringclient.BucketInfo, error, bool) {
+	stub.bucketPages["app"] = dumpStubBucketPages([]ring.BucketSummary{{Name: "User", State: "active"}, {Name: "Room", State: "active"}}, 500)
+	stub.describeHook = func(_, bucket string, call int) (ring.BucketInfo, error, bool) {
 		if bucket == "User" && call > 1 {
-			return ringclient.BucketInfo{}, &ringclient.Error{Code: cluster.CodeNotFound, Message: "dropped"}, true
+			return ring.BucketInfo{}, &ring.Error{Code: ringwire.CodeNotFound, Message: "dropped"}, true
 		}
-		return ringclient.BucketInfo{}, nil, false
+		return ring.BucketInfo{}, nil, false
 	}
 	outPath := filepath.Join(t.TempDir(), "later.hoarddump")
 	if code, stdout, stderr := runStubDump(t, stub, "--out", outPath); code != ExitOK {
@@ -91,22 +91,22 @@ func leftOutPlaces(t *testing.T, outPath, what string) []string {
 // PERMISSION_DENIED for is hidden from the dumping session, and one that is dropping is leaving;
 // both are dead links. The two cases are two guards in the decision.
 func TestADeadLinkTargetTheSessionMayNotDescribeOrIsDroppingIsDead(t *testing.T) {
-	for name, answer := range map[string]func() (ringclient.BucketInfo, error){
-		"permission denied": func() (ringclient.BucketInfo, error) {
-			return ringclient.BucketInfo{}, &ringclient.Error{Code: cluster.CodePermissionDenied, Message: "may not describe"}
+	for name, answer := range map[string]func() (ring.BucketInfo, error){
+		"permission denied": func() (ring.BucketInfo, error) {
+			return ring.BucketInfo{}, &ring.Error{Code: ringwire.CodePermissionDenied, Message: "may not describe"}
 		},
-		"dropping": func() (ringclient.BucketInfo, error) {
-			return ringclient.BucketInfo{Database: "app", Name: "Gone", State: dumpBucketDroppingState}, nil
+		"dropping": func() (ring.BucketInfo, error) {
+			return ring.BucketInfo{Database: "app", Name: "Gone", State: dumpBucketDroppingState}, nil
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			stub := deadLinkStub(t)
-			stub.describeHook = func(_, bucket string, _ int) (ringclient.BucketInfo, error, bool) {
+			stub.describeHook = func(_, bucket string, _ int) (ring.BucketInfo, error, bool) {
 				if bucket == "Gone" {
 					info, err := answer()
 					return info, err, true
 				}
-				return ringclient.BucketInfo{}, nil, false
+				return ring.BucketInfo{}, nil, false
 			}
 			outPath := filepath.Join(t.TempDir(), "hidden.hoarddump")
 			if code, stdout, stderr := runStubDump(t, stub, "--out", outPath); code != ExitOK {
@@ -144,7 +144,7 @@ func TestADumpOfOneBucketSaysWhenItsLinkTargetIsLeftOut(t *testing.T) {
 func TestNoteLinksKeepsOneEntryPerTarget(t *testing.T) {
 	run := &ringDumpRun{flags: &ringDumpFlags{}}
 	for index := range 20000 {
-		run.noteLinks("app", fmt.Sprintf("B%d", index), ringclient.BucketInfo{Fields: []ringclient.FieldInfo{{Name: "L", Type: "string", Of: "Shared"}}})
+		run.noteLinks("app", fmt.Sprintf("B%d", index), ring.BucketInfo{Fields: []ring.FieldInfo{{Name: "L", Type: "string", Of: "Shared"}}})
 	}
 	if len(run.linkTargets) != 1 {
 		t.Errorf("the run keeps %d link targets for one shared bucket, want 1", len(run.linkTargets))
@@ -158,7 +158,7 @@ func TestNoteLinksKeepsOneEntryPerTarget(t *testing.T) {
 // count after the ack each answer NOT_FOUND for a document deleted behind the dump, which is
 // not a failure of the run.
 func TestSettleSurvivesADocumentDeletedAtAnyOfItsThreeCalls(t *testing.T) {
-	gone := &ringclient.Error{Code: cluster.CodeNotFound, Message: "no such document"}
+	gone := &ring.Error{Code: ringwire.CodeNotFound, Message: "no such document"}
 	for name, script := range map[string]func(*dumpStub){
 		"first count": func(s *dumpStub) {
 			s.storeCountFailAt, s.storeCountErr = map[string]int{"app/Jobs/j1/Queue": 1}, gone

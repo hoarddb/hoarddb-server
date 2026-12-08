@@ -21,7 +21,7 @@ import (
 func connectSpecFor(t *testing.T, address, user, password string) ConnectSpec {
 	t.Helper()
 	for _, name := range []string{
-		"HOARDDB_ROOT_USER", "HOARDDB_ROOT_PASSWORD", "HOARDDB_AUTH_TOKEN",
+		"HOARDDB_ROOT_USER", "HOARDDB_ROOT_PASSWORD",
 		"HOARDDB_TCP_LISTEN", "HOARDDB_DATA_DIR",
 	} {
 		t.Setenv(name, "")

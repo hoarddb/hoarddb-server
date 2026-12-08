@@ -94,7 +94,7 @@ var (
 
 	// storeManyOpsTotal and storeManyElementsTotal count the push many and put many writes this
 	// node applied as owner, and their elements, so an operator sees that a loader uses the many
-	// verbs and how full its operations are (GAP-47 §11). Labelled by verb only: two series each,
+	// verbs and how full its operations are. Labelled by verb only: two series each,
 	// nothing per bucket, store or document.
 	storeManyOpsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "hoarddb_ring_store_many_ops_total",
@@ -105,24 +105,12 @@ var (
 		Help: "Elements the writes counted by hoarddb_ring_store_many_ops_total carried, by verb.",
 	}, []string{"verb"})
 
-	// Auth-config replication (spec 5.3.3). The per-node version alone cannot
-	// show divergence or how long a member has been behind, which is why the
-	// master also publishes the count and the oldest unacked age.
+	// The user store's version, which a cluster member's table follower advances and a node
+	// without a cluster advances on every change. It is one node-wide gauge: a series per bucket
+	// is cardinality that 10^6 buckets cannot afford.
 	authConfigVersion = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "hoarddb_auth_config_version",
-		Help: "This node's auth config version.",
-	})
-	authConfigLag = prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "hoarddb_auth_config_lag",
-		Help: "Versions the furthest-behind reachable member is behind the master.",
-	})
-	authConfigDivergedMembers = prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "hoarddb_auth_config_diverged_members",
-		Help: "Members whose auth config version differs from the master's.",
-	})
-	authConfigOldestUnackedSeconds = prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "hoarddb_auth_config_oldest_unacked_seconds",
-		Help: "Age of the oldest auth-config push the master has not acknowledged.",
+		Help: "This node's user store version.",
 	})
 
 	// Failed applies (shared-storage spec §4.4 rule 5, §11 Q23 and Q24). Both
@@ -145,7 +133,7 @@ var (
 	})
 	// indexesByState counts this node's declared indexes by state, a closed
 	// set of four values: ready, building, conflicted, unreadable. Per-index
-	// detail is describe's, on demand (GAP-14 build doc S-10).
+	// detail is describe's, on demand.
 	indexesByState = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "hoarddb_indexes",
 		Help: "Declared secondary indexes on this node, by state. A conflicted or unreadable index refuses search; describe names it.",
@@ -340,30 +328,6 @@ var (
 	}, []string{"peer", "lane"})
 )
 
-// internodeInFlightObserver feeds one peer's pool into the internode
-// in-flight gauge. The two series are looked up once, here, and each call
-// adds to its own: after forgetInternodeInFlight removes them, a pool still
-// draining adds only to series nothing exports, so a closed peer's series
-// never reappear.
-func internodeInFlightObserver(peerID string) func(transport.Lane, int) {
-	control := internodeInFlight.WithLabelValues(peerID, transport.LaneControl.String())
-	request := internodeInFlight.WithLabelValues(peerID, transport.LaneRequest.String())
-	return func(lane transport.Lane, delta int) {
-		if lane == transport.LaneControl {
-			control.Add(float64(delta))
-			return
-		}
-		request.Add(float64(delta))
-	}
-}
-
-// forgetInternodeInFlight removes a peer's internode in-flight series.
-func forgetInternodeInFlight(peerID string) {
-	for _, lane := range []transport.Lane{transport.LaneControl, transport.LaneRequest} {
-		internodeInFlight.DeleteLabelValues(peerID, lane.String())
-	}
-}
-
 func init() {
 	prometheus.MustRegister(
 		requestsTotal,
@@ -376,9 +340,6 @@ func init() {
 		storeManyElementsTotal,
 		pipelineDrainWaitSeconds,
 		authConfigVersion,
-		authConfigLag,
-		authConfigDivergedMembers,
-		authConfigOldestUnackedSeconds,
 		applyFailuresOwed,
 		applyFailuresNotReplayed,
 		replicaConstraintDisagreements,
@@ -549,11 +510,10 @@ func newMetricsMux(server *Server) *http.ServeMux {
 }
 
 // metricsGatherer is what /metrics serves: the default registry and, beside
-// it, the server's own capacity registry (capacity_metrics.go) and its
-// cluster's replication gauges (replication_metrics.go), which are per Server
-// so that in-process servers keep separate series. A nil server gets the
-// default registry alone; a bare one whose sampler never started has no
-// capacity registry, and a standalone node has no cluster.
+// it, the server's own registries (capacity_metrics.go, the seeding counters,
+// the document cache), which are per Server so that in-process servers keep
+// separate series. A nil server gets the default registry alone; a bare one
+// whose sampler never started has no capacity registry.
 func metricsGatherer(server *Server) prometheus.Gatherer {
 	gatherers := prometheus.Gatherers{prometheus.DefaultGatherer}
 	if server == nil {
@@ -562,17 +522,11 @@ func metricsGatherer(server *Server) prometheus.Gatherer {
 	if server.capacity != nil {
 		gatherers = append(gatherers, server.capacity.metrics.registry)
 	}
-	if server.walMetrics != nil {
-		gatherers = append(gatherers, server.walMetrics)
-	}
 	if server.seedMetrics != nil {
 		gatherers = append(gatherers, server.seedMetrics)
 	}
 	if server.documentCacheMetrics != nil {
 		gatherers = append(gatherers, server.documentCacheMetrics)
-	}
-	if server.cluster != nil {
-		gatherers = append(gatherers, server.cluster.metrics)
 	}
 	return gatherers
 }

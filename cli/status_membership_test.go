@@ -17,7 +17,7 @@ func TestStatusShowsWhetherTheNodeHasBeenAdded(t *testing.T) {
 		detail     string
 		want       string
 	}{
-		{"confirmed", server.MembershipConfirmed, "", "Membership:   confirmed\n"},
+		{"confirmed", "confirmed", "", "Membership:   confirmed\n"},
 		{"not added yet", server.MembershipNotAddedYet, "", "Membership:   NOT ADDED YET - run 'join <address>' on a member\n"},
 		{"refused", server.MembershipRefused, "refusing to exchange cluster membership with n2: ...",
 			"Membership:   NOT CONFIRMED - refusing to exchange cluster membership with n2: ...\n"},

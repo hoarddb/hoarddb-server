@@ -3,6 +3,7 @@ package storage
 import (
 	"errors"
 	"fmt"
+	"unicode/utf8"
 )
 
 // Key component type tags (conventions §5). They live here, a leaf package, so
@@ -40,6 +41,27 @@ func EncodedComponentLen(body []byte) (int, error) {
 		return 0, fmt.Errorf("a key component of tag 0x%02x is %d bytes, want %d", body[0], len(body), width)
 	}
 	return width, nil
+}
+
+// ClientIDTextValid reports whether encID, an EncodeComponent body that fills itself,
+// is a document id a client may send: anything but a string-tagged id whose text is
+// not valid UTF-8. A zero byte in the text is valid UTF-8 and its escaped form is not,
+// so the payload is unescaped before it is checked. A binary id, and every other tag,
+// is not a string and is outside this rule.
+func ClientIDTextValid(encID []byte) bool {
+	if len(encID) < 3 || encID[0] != TagString {
+		return true
+	}
+	text := make([]byte, 0, len(encID)-3)
+	for i := 1; i < len(encID)-2; i++ {
+		if encID[i] == 0x00 && i+1 < len(encID)-2 && encID[i+1] == 0xFF {
+			text = append(text, 0x00)
+			i++
+			continue
+		}
+		text = append(text, encID[i])
+	}
+	return utf8.Valid(text)
 }
 
 // EncodedComponentLenDesc is EncodedComponentLen for a component written with

@@ -69,6 +69,10 @@ type WriteState struct {
 	// LeaseValidAtAnswer is the lease read immediately before the answer is
 	// handed to the transport (conventions §15), not the one read at admission.
 	LeaseValidAtAnswer bool
+	// StoppedWaiting is true when the wait ended short of the level because
+	// this node began to stop: it no longer hears its copies, so a missing
+	// acknowledgement says nothing about them (BUG-1003).
+	StoppedWaiting bool
 
 	// Level is the concern the write asked for.
 	Level Concern
@@ -123,14 +127,20 @@ func levelReallyMet(state WriteState) bool {
 //
 //	A  durable, owner now, level met, lease valid          applied
 //	B  durable, owner now, level missed, lease valid       applied_degraded
+//	B' durable, owner now, level missed, node stopping     unknown
 //	C  durable, not owner, drained or acked, level met     applied
 //	D  durable, not owner, drained or acked, level missed  applied_degraded
 //	E  durable, not owner, not drained, not acked          unknown
 //	E' durable, owner now, lease lapsed at answer time     unknown
 //	F  not durable                                         UNAVAILABLE, no outcome
 //
-// An epoch change inside the critical section is row A/B or C/D, never E: the
-// write was sequenced and applied, so the READY covers it.
+// An epoch change inside the critical section is row A/B or C/D when the new
+// owner's READY names the write's pair alone and carries a position of the
+// epoch the write was ordered in: the write was sequenced and applied, so that
+// READY covers it. A READY that carries a position of a later epoch, or one
+// position for several pairs, covers nothing (the new owner may have opened
+// the pair without this node's log), and the write is row E unless the new
+// owner acknowledged it as a copy (BUG-1057).
 func Answer(state WriteState) (Outcome, cluster.Code) {
 	if !state.Durable {
 		return 0, cluster.CodeUnavailable
@@ -140,7 +150,9 @@ func Answer(state WriteState) (Outcome, cluster.Code) {
 	if state.OwnerNow {
 		// The lease is re-read in the same step as the answer: a node that
 		// lost it while the concern waited may already have been replaced.
-		cannotVouch = !state.LeaseValidAtAnswer
+		// A node that stopped waiting because it is stopping cannot say the
+		// level was missed: its copies may hold the write and it did not hear.
+		cannotVouch = !state.LeaseValidAtAnswer || (state.StoppedWaiting && !levelReallyMet(state))
 	} else {
 		cannotVouch = !state.DrainedOrAcked
 	}

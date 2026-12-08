@@ -286,7 +286,10 @@ func (s *ringServer) execute(ctx context.Context, ref bucketRef, requestID [16]b
 	if err != nil {
 		return RingReply{}, err
 	}
-	if reply.WriteOutcome != "" {
+	if reply.WriteOutcome != "" && reply.ServedBy == "" {
+		// A forwarded write's reply already names the owner that ordered it; this node ordered
+		// the rest (BUG-1001: stamping every reply named the entry node as the holder of a
+		// write it never held).
 		reply.ServedBy = s.node.cfg.NodeID
 	}
 	epoch, stateSeq := int64(s.node.topology.Committed()), s.node.topology.seq.Load()
@@ -299,10 +302,13 @@ func (s *ringServer) execute(ctx context.Context, ref bucketRef, requestID [16]b
 // (bucketIDCache) and the remembered place is trusted only after the bucket's current
 // declaration still has this id; otherwise each database's reverse index is asked until one
 // has the id. A database that cannot answer is skipped, because an existing bucket must not
-// become unreadable for the sake of an unrelated database; when no database has the id the
-// refusal is UNAVAILABLE, since then the node cannot say the bucket does not exist, and its
-// text names no database and no node (the cause is logged).
-// A bucket id is 8 random bytes, so the first match is taken.
+// become unreadable for the sake of an unrelated database, and that case is UNAVAILABLE, since
+// the node cannot say the bucket does not exist. The same id can be committed in a database
+// this node has not applied yet, so an id no database it holds has is UNAVAILABLE while the
+// node is behind the committed position (BUG-1040); only a node that has applied every
+// committed command may refuse the id as unknown. That check runs on a miss only and reads the
+// node's own position (the commit index, the last committed command's log index and the applied
+// floor); a hit reads none of it.
 //
 // admit is asked about the database and bucket the id names before anything else reads
 // that bucket, and a refusal from it, like an id no database has, is ringDenied: the one
@@ -353,7 +359,52 @@ func (n *Node) bucketByID(ctx context.Context, bucketID uint64, admit func(datab
 			"the bucket for id %d was not found, but a database could not be asked and it may be in that one. Nothing was done. Retry in a moment; a retry with the same request id is safe",
 			bucketID)}
 	}
+	if n.mayBeBehind(ctx) {
+		// A database row that holds this id may be committed and not applied here, so the miss
+		// says nothing about the id. The answer must be one the driver retries; the cause names
+		// no database or bucket either.
+		slog.Warn("a ring request named a bucket id no database this node holds has, and this node cannot prove its state is the cluster's, so the id may be in a database it has not applied",
+			"bucket_id", bucketID)
+		return bucketRef{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+			"this node has not applied every committed change yet, so it cannot say whether bucket id %d exists. Nothing was done. Retry in a moment; a retry with the same request id is safe",
+			bucketID)}
+	}
 	return bucketRef{}, ringDenied()
+}
+
+// bucketMissProofBound bounds how long a keyed miss may wait to prove this node's state is the
+// cluster's. A read-index round takes a few milliseconds; a node that cannot prove it in this
+// time answers the transient refusal, which costs the caller one retry and never a wrong final
+// answer.
+const bucketMissProofBound = time.Second
+
+// mayBeBehind reports whether this node cannot prove its committed state is the cluster's, so a
+// bucket id it cannot find may be held by a database row committed elsewhere and not applied
+// here. The cheap checks come first: no Raft means no cluster position to be behind; a node that
+// has not applied every command at or below its commit index is behind at once. A node with no
+// cluster parts, and the leader of the term, know the cluster's commit position themselves. A
+// follower's own commit index can be one heartbeat behind the leader's, so it asks for the
+// cluster's read index (one shared internal round trip, the login's own mechanism) and is behind
+// unless that position is one it has applied. Any doubt answers behind: the answer it produces is
+// transient, and the retry is what the caller would have had to do anyway.
+func (n *Node) mayBeBehind(ctx context.Context) bool {
+	if n.raft == nil {
+		return false
+	}
+	if !n.raft.AppliedCommitted() {
+		return true
+	}
+	if n.cl == nil || n.raft.IsLeader() {
+		return false
+	}
+	ask, cancel := context.WithTimeout(ctx, bucketMissProofBound)
+	defer cancel()
+	seq, err := n.clusterReadIndex(ask)
+	if err != nil {
+		slog.Warn("a keyed bucket id was not found and this node could not read the cluster's position", "error", err)
+		return true
+	}
+	return seq > n.raft.StateSeq()
 }
 
 // ringDenied is the PERMISSION_DENIED answer for a bucket id the session may not use. It
@@ -623,7 +674,7 @@ func ringWriteReply(answer WriteAnswer, err error) (RingReply, error) {
 	if outcome == "" {
 		outcome = outcomeApplied
 	}
-	return RingReply{WriteOutcome: outcome, CopiesConfirmed: &copies, Position: &answer.Pos, Deduped: answer.Deduped}, nil
+	return RingReply{WriteOutcome: outcome, CopiesConfirmed: &copies, Position: &answer.Pos, Deduped: answer.Deduped, ServedBy: answer.ServedBy}, nil
 }
 
 func (s *ringServer) writeDocument(ctx context.Context, ref bucketRef, op cluster.Op, sent cluster.Op, opts writeOptions) (RingReply, error) {
@@ -654,7 +705,7 @@ func (s *ringServer) writeDocument(ctx context.Context, ref bucketRef, op cluste
 		return RingReply{}, fmt.Errorf("inserting into %s.%s: %w", ref.db, ref.name, ErrNoPeers)
 	}
 	// The owner's outcome, as every other class sends it: a degraded or unvouched insert is not "applied" (BUG-0919).
-	reply, err := ringWriteReply(WriteAnswer{Outcome: inserted.Outcome, CopiesConfirmed: inserted.CopiesConfirmed, Pos: inserted.Pos, Deduped: inserted.Deduped}, nil)
+	reply, err := ringWriteReply(WriteAnswer{Outcome: inserted.Outcome, CopiesConfirmed: inserted.CopiesConfirmed, Pos: inserted.Pos, Deduped: inserted.Deduped, ServedBy: inserted.ServedBy}, nil)
 	reply.ID = id
 	return reply, err
 }
@@ -707,6 +758,9 @@ func ringCheckDocument(ref bucketRef, op cluster.Op, targets referenceNamer) err
 				"the value of field %s in %s.%s is not a BSON value: %v. Nothing was written. Send the type byte then the BSON bytes", entry.Name, ref.db, ref.name, err)}
 		}
 		if err := ringCheckReferenceValue(ref, entry, field.Value, targets); err != nil {
+			return err
+		}
+		if err := ref.scalarRefusal(entry, field.Value, false); err != nil {
 			return err
 		}
 	}
@@ -847,6 +901,9 @@ func (s *ringServer) writeUpdate(ctx context.Context, ref bucketRef, op cluster.
 	if err := ref.referenceRefusal(sent.Fields, s.referenceNamer(ctx, ref)); err != nil {
 		return RingReply{}, err
 	}
+	if err := ref.scalarRefusals(sent.Fields); err != nil {
+		return RingReply{}, err
+	}
 	op.Fields = sent.Fields
 	op.Guard, op.Return = sent.Guard, sent.Return
 	answer, err := s.node.send(ctx, ref, op.EncID, op, opts)
@@ -892,7 +949,7 @@ func ringGuardedReply(ref bucketRef, sent cluster.Op, answer WriteAnswer, err er
 		if entry, ok := entryByID(ref.table, answer.GuardField); ok {
 			field = entry.Name
 		}
-		return RingReply{WriteOutcome: outcomeNotApplied, Reason: reasonGuard, GuardField: field, Document: document}, nil
+		return RingReply{WriteOutcome: outcomeNotApplied, Reason: reasonGuard, GuardField: field, Document: document, ServedBy: answer.ServedBy}, nil
 	}
 	reply, err := ringWriteReply(answer, nil)
 	if err != nil || sent.Return == cluster.ReturnNone {

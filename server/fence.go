@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"sync/atomic"
 
@@ -55,105 +54,6 @@ type fenceEntry struct {
 	// refs counts holders and waiters, under Server.fenceMapMu. A waiter holds
 	// a reference, so no entry is deleted under anyone.
 	refs int
-
-	// applyMu guards the apply tickets below. It is a leaf: nothing else is
-	// taken while it is held.
-	applyMu sync.Mutex
-	// applying holds the tickets of the writes of this bucket between their
-	// WAL position being chosen and their local apply returning.
-	applying map[*applyTicket]struct{}
-}
-
-// applyTicket orders one write's local apply among the same bucket's writes
-// (build doc §2.1). Its fields are guarded by fenceEntry.applyMu.
-type applyTicket struct {
-	// floor is the lowest sequence the write can have until the WAL assigns
-	// one, and that sequence afterwards.
-	floor uint64
-	// assigned is set once floor is the WAL's sequence. Only an assigned
-	// ticket is given its turn: two tickets can open with one floor, and the
-	// one whose append lands second gets the higher sequence.
-	assigned bool
-	// turn is closed once the ticket is assigned and no other open ticket has
-	// a lower floor. Only the tickets whose turn has come are woken, not every
-	// waiter on every change.
-	turn chan struct{}
-}
-
-// openApply registers a write about to be appended to the WAL, before the
-// append. The floor is read under the lock, after every earlier ticket's
-// registration, and the WAL's last sequence only grows, so the sequence the
-// append assigns is at least it.
-func (e *fenceEntry) openApply(lastSeq func() uint64) *applyTicket {
-	e.applyMu.Lock()
-	defer e.applyMu.Unlock()
-	if e.applying == nil {
-		e.applying = make(map[*applyTicket]struct{})
-	}
-	ticket := &applyTicket{floor: lastSeq() + 1, turn: make(chan struct{})}
-	e.applying[ticket] = struct{}{}
-	return ticket
-}
-
-// assignApply records the sequence the WAL gave the write.
-func (e *fenceEntry) assignApply(ticket *applyTicket, seq uint64) {
-	e.applyMu.Lock()
-	defer e.applyMu.Unlock()
-	ticket.floor, ticket.assigned = seq, true
-	e.releaseTurnsLocked()
-}
-
-// waitApplyTurn blocks until no other open ticket of this bucket has a lower
-// floor: every same-bucket write that could have a lower sequence has
-// applied or given up. A ticket opened after this write's append has a floor
-// above its sequence, so latecomers never hold it up. Call it after
-// assignApply; an unassigned ticket's turn never comes.
-func (e *fenceEntry) waitApplyTurn(ctx context.Context, ticket *applyTicket) error {
-	select {
-	case <-ticket.turn:
-		return nil
-	case <-ctx.Done():
-		e.applyMu.Lock()
-		seq := ticket.floor
-		e.applyMu.Unlock()
-		return fmt.Errorf("waiting for earlier writes of the bucket to apply before seq %d: %w", seq, ctx.Err())
-	}
-}
-
-// closeApply retires the ticket, waking the writes behind it. Every path out
-// of an ordered write must reach it, so callers defer it and may also call it
-// earlier; a second call does nothing.
-func (e *fenceEntry) closeApply(ticket *applyTicket) {
-	e.applyMu.Lock()
-	defer e.applyMu.Unlock()
-	if _, open := e.applying[ticket]; !open {
-		return
-	}
-	delete(e.applying, ticket)
-	e.releaseTurnsLocked()
-}
-
-// releaseTurnsLocked gives their turn to the assigned tickets with the lowest
-// floor — the ones no other open ticket, assigned or not, is below. A floor
-// only rises, so a turn given is never taken back.
-func (e *fenceEntry) releaseTurnsLocked() {
-	lowest := uint64(0)
-	first := true
-	for ticket := range e.applying {
-		if first || ticket.floor < lowest {
-			lowest, first = ticket.floor, false
-		}
-	}
-	for ticket := range e.applying {
-		if !ticket.assigned || ticket.floor != lowest {
-			continue
-		}
-		select {
-		case <-ticket.turn:
-		default:
-			close(ticket.turn)
-		}
-	}
 }
 
 // fenceHold is one acquisition of a fence.
@@ -189,21 +89,6 @@ func (s *Server) acquireFence(key placementKey, mode fenceMode) *fenceHold {
 		entry.mu.RLock()
 	}
 	return &fenceHold{s: s, key: key, entry: entry, mode: mode}
-}
-
-// tryAcquireFenceShared takes the fence of the bucket placed by key shared if
-// that does not wait, and returns nil if it would: a drop, a create or a
-// snapshot holds the fence or waits for it. It is for a caller that already
-// holds another bucket's fence, which must never wait for a second one: two
-// such callers, each waiting behind a drop queued on the fence the other
-// holds, would wait for ever.
-func (s *Server) tryAcquireFenceShared(key placementKey) *fenceHold {
-	entry := s.referenceFence(key)
-	if !entry.mu.TryRLock() {
-		s.dereferenceFence(key, entry)
-		return nil
-	}
-	return &fenceHold{s: s, key: key, entry: entry, mode: fenceShared}
 }
 
 // referenceFence returns the fence of the bucket placed by key, created if
@@ -292,11 +177,10 @@ func (s *Server) dispatchInFence(ctx context.Context, frame *transport.Frame) (*
 		return errorFrame(frame, wcErr), nil
 	}
 	if !replicationRequired(frame.Opcode) {
-		if s.cluster != nil {
-			return s.cluster.readAtOneMemberDoor(ctx, frame, meta)
-		}
-		// A node with no cluster (zero config) is its spread buckets'
-		// router: their reads are routed, never answered from a template.
+		// A node with no cluster (the ring, and zero config) is its spread
+		// buckets' router: their reads are routed, never answered from a
+		// template. Asking the old replicated mode's member door here went
+		// with the mode (slice 6a).
 		return s.dispatchRoutingSpread(ctx, frame, meta)
 	}
 	bucket, database := meta.scope(frame.Opcode)
@@ -310,16 +194,6 @@ func (s *Server) dispatchInFence(ctx context.Context, frame *transport.Frame) (*
 		if refusal, _ := s.filteredUpdateRefusal(database, bucket); refusal != nil {
 			return errorFrame(frame, withOutcome(outcomeNotApplied, refusal)), nil
 		}
-	}
-	// A clustered node alone on its ring comes in by this door: a node a
-	// removal left alone, or one removed from a two-node cluster. It asks what
-	// the routed door asks (BUG-0625, BUG-0626).
-	if s.cluster != nil {
-		admitted, err := s.cluster.admitAtOneMemberDoor(ctx, frame.Opcode, database, bucket, frame.Payload)
-		if err != nil {
-			return errorFrame(frame, withOutcome(outcomeNotApplied, err)), nil
-		}
-		ctx = admitted
 	}
 	// A node that does not route is its own owner: it judges a create's shape
 	// here (the name length and the replication factor), before anything is
@@ -373,17 +247,10 @@ func (s *Server) dispatchInFence(ctx context.Context, frame *transport.Frame) (*
 	if hook := beforeOneMemberFenceHook.Load(); hook != nil {
 		(*hook)(frame)
 	}
-	// A clustered node takes the fence as the bucket's owner when a removal
-	// left it alone (Cluster.fenceAtOneMemberDoor, BUG-0630).
-	var hold *fenceHold
-	if s.cluster != nil {
-		hold, err = s.cluster.fenceAtOneMemberDoor(ctx, frame.Opcode, database, bucket, frame.Payload)
-		if err != nil {
-			return errorFrame(frame, withOutcome(outcomeNotApplied, err)), nil
-		}
-	} else {
-		hold = s.acquireFence(placementOf(database, bucket), fenceModeFor(frame.Opcode))
-	}
+	// A node with no cluster takes the fence as the bucket's owner; taking it
+	// through Cluster for a removal-left-alone node was the old replicated
+	// mode's door (BUG-0630) and went with the mode (slice 6a).
+	hold := s.acquireFence(placementOf(database, bucket), fenceModeFor(frame.Opcode))
 	defer hold.release()
 	// The router's check above ran before the fence; a drop and a spread
 	// create of the name may have landed since (spreadTemplateUnderFence).

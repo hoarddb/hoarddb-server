@@ -48,7 +48,7 @@ func TestCountsReportPendingDeadAndTheSoonestDeadline(t *testing.T) {
 	}
 }
 
-// TestCountsOfABucketThatNeverClaimedReadNoDeadlineKey (rule 11, CA-34): with no
+// TestCountsOfABucketThatNeverClaimedReadNoDeadlineKey: with no
 // lease there is no seek for a deadline and no deadline; with one there is
 // exactly one iterator on the 'd' range, for Counts and for PeekCounts alike.
 func TestCountsOfABucketThatNeverClaimedReadNoDeadlineKey(t *testing.T) {

@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
-	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-bson/bson/bsoncodec"
 
 	"github.com/hoarddb/hoarddb-server/server"
@@ -19,8 +19,13 @@ import (
 // handler decodes, which is where the wire names come from. The ring opcodes
 // take theirs from ringRequestFields.
 var requestTypes = map[transport.Opcode]reflect.Type{
-	transport.OpAuth: reflect.TypeFor[server.AuthRequest](),
+	transport.OpAuth:      reflect.TypeFor[server.AuthRequest](),
+	transport.OpAuthProof: reflect.TypeFor[server.AuthProof](),
 }
+
+// nodeIdentityAuthFields are the AUTH request's names that only the node identity sends, on the
+// internode listener; a driver logs in with the exchange and never sends them.
+var nodeIdentityAuthFields = []string{"username", "password"}
 
 // ringRequestFields are the wire names of the BSON ring requests. RING_KEYED and
 // CLUSTER_PROBE are binary and have none (their vectors carry payload_hex alone).
@@ -59,6 +64,9 @@ func allowedFieldsFor(op transport.Opcode) ([]string, bool) {
 	}
 	var names []string
 	for _, name := range wireNames(requestType) {
+		if op == transport.OpAuth && slices.Contains(nodeIdentityAuthFields, name) {
+			continue
+		}
 		if !slices.Contains(internalRequestFields, name) {
 			names = append(names, name)
 		}
@@ -104,8 +112,8 @@ func answerFieldsFor(answer, request transport.Opcode) []string {
 		answerType = reflect.TypeFor[server.AuthFailResponse]()
 	case transport.OpAuthOK:
 		answerType = reflect.TypeFor[server.AuthResponse]()
-	case transport.OpExistsResponse:
-		return []string{"exists"}
+	case transport.OpAuthChallenge:
+		answerType = reflect.TypeFor[server.AuthChallenge]()
 	default:
 		return []string{}
 	}
@@ -177,12 +185,12 @@ func exchangeCases() []func(db string) exchangeCase {
 	return sessionCases()
 }
 
-// sessionCases are the PING and AUTH exchanges, numbers 1 to 10 of the table.
-// Number 11 was a legacy GET before AUTH and is retired with the rest.
+// sessionCases are the PING and login exchanges, numbers 1 to 11 of the table. The login is
+// the challenge-response exchange: a two-frame case sends client-first,
+// reads the challenge and sends the client-final it computes; a one-frame case is refused
+// before a challenge. Numbers 3, 6 and 7 held the token rows and 11 a legacy GET before the
+// exchange took them.
 func sessionCases() []func(db string) exchangeCase {
-	authOK := func(username, password string) server.AuthRequest {
-		return server.AuthRequest{Username: username, Password: password, ProtocolVersion: 1, Capabilities: []string{}, Client: "hoarddb-vectors/1"}
-	}
 	return []func(db string) exchangeCase{
 		func(db string) exchangeCase {
 			return exchangeCase{
@@ -194,80 +202,85 @@ func sessionCases() []func(db string) exchangeCase {
 		},
 		func(db string) exchangeCase {
 			return exchangeCase{
-				name: "auth with a password", group: "auth", connection: connFresh,
-				notes: "capabilities is varied: the list grows with the server version, so it is not compared and a driver " +
-					"must not depend on it being frozen. What is frozen is the rule that a driver ignores strings it does not " +
-					"know and sends an option only when the server advertised its capability (wire.md section 6).",
-				request:    call{op: transport.OpAuth, payload: authOK(rootUser, rootPassword)},
-				wantOpcode: transport.OpAuthOK,
-				vary:       []string{"capabilities"},
-				wantField:  map[string]any{"success": true, "protocol_version": 1},
+				name: "auth exchange: success", group: "auth", connection: connFresh, noReplay: true,
+				notes: loginNotes + " capabilities is varied: the list grows with the server version, so it is not compared and a driver " +
+					"must not depend on it being frozen; a driver ignores strings it does not know and sends an option only when the " +
+					"server advertised its capability (wire.md section 6). server_final is varied: it signs this run's nonces, and a " +
+					"driver verifies it with the ServerKey it derived before it reads any other field of AUTH_OK.",
+				login:      &loginScript{proofPassword: rootPassword},
+				request:    call{op: transport.OpAuth, payload: vectorClientFirst(db, rootUser, "")},
+				wantOpcode: transport.OpAuthChallenge,
+				proofWant:  proofAnswer{opcode: transport.OpAuthOK, vary: []string{"capabilities", "server_final"}, field: map[string]any{"success": true, "protocol_version": 1}},
 			}
 		},
 		func(db string) exchangeCase {
 			return exchangeCase{
-				name: "auth with a resumption token", group: "auth", server: "auth", connection: connFresh, noReplay: true,
-				notes: "The setup's AUTH mints the token this request presents on the same connection (a refresh); the " +
-					"token differs every run, so the request is recorded with it normalised and is not replayed.",
-				setup:         []call{{op: transport.OpAuth, payload: authOK(rootUser, rootPassword)}},
-				request:       call{op: transport.OpAuth, payload: tokenAuth{username: rootUser}},
-				useSetupToken: true,
-				wantOpcode:    transport.OpAuthOK,
-				vary:          []string{"capabilities"},
-			}
-		},
-		func(db string) exchangeCase {
-			return exchangeCase{
-				name: "auth refused: wrong password", group: "auth", server: "auth", connection: connFresh,
-				request:     call{op: transport.OpAuth, payload: authOK(rootUser, "not-the-password")},
+				name: "auth exchange: proof without a challenge", group: "auth", server: "auth", connection: connFresh,
+				notes: "AUTH_PROOF as the first frame of a connection: no challenge is waiting, so it is refused as EXCHANGE " +
+					"and counts as a failed login of the address.",
+				request: call{op: transport.OpAuthProof, payload: server.AuthProof{Message: "c=biws,r=" + vectorNonce(db) + vectorNonce(db) +
+					",p=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}},
 				wantOpcode:  transport.OpAuthFail,
-				wantReason:  transport.AuthFailCredentials,
-				wantMessage: []string{"invalid username or password"},
+				wantReason:  transport.AuthFailExchange,
+				wantMessage: []string{"no challenge is waiting on this connection"},
 			}
 		},
 		func(db string) exchangeCase {
 			return exchangeCase{
-				name: "auth refused: unknown user", group: "auth", server: "auth", connection: connFresh,
-				request:     call{op: transport.OpAuth, payload: authOK("nobody", rootPassword)},
+				name: "auth exchange: wrong password", group: "auth", server: "auth", connection: connFresh, noReplay: true,
+				notes:      loginNotes + " The proof is computed from a wrong password, so the server refuses it as CREDENTIALS.",
+				login:      &loginScript{proofPassword: "not-the-password"},
+				request:    call{op: transport.OpAuth, payload: vectorClientFirst(db, rootUser, "")},
+				wantOpcode: transport.OpAuthChallenge,
+				proofWant: proofAnswer{opcode: transport.OpAuthFail, reason: transport.AuthFailCredentials,
+					message: []string{"invalid username or password"}},
+			}
+		},
+		func(db string) exchangeCase {
+			return exchangeCase{
+				name: "auth exchange: unknown user (salt stable)", group: "auth", server: "auth", connection: connFresh, noReplay: true,
+				notes: loginNotes + " The account does not exist; the server still answers with a challenge shaped like a " +
+					"created account's (the default work factor and salt length) whose salt is the same on every connection " +
+					"and every node, so a challenge does not tell whether a name exists. The capture asks twice and requires the " +
+					"same salt. The proof is refused with the CREDENTIALS text a wrong password gets.",
+				login:      &loginScript{username: "nobody", proofPassword: rootPassword, stableSalt: true},
+				request:    call{op: transport.OpAuth, payload: vectorClientFirst(db, "nobody", "")},
+				wantOpcode: transport.OpAuthChallenge,
+				proofWant: proofAnswer{opcode: transport.OpAuthFail, reason: transport.AuthFailCredentials,
+					message: []string{"invalid username or password"}},
+			}
+		},
+		func(db string) exchangeCase {
+			return exchangeCase{
+				name: "auth exchange: password sent", group: "auth", server: "auth", connection: connFresh,
+				notes: "A client-first that also carries a password member: the server never takes a password at login and " +
+					"refuses it as EXCHANGE before it looks at anything else. refused_fields names the member a driver never sends.",
+				request:     call{op: transport.OpAuth, payload: clientFirstWithPassword{ClientFirst: vectorClientFirst(db, rootUser, ""), Password: rootPassword}},
+				refused:     []string{"password"},
 				wantOpcode:  transport.OpAuthFail,
-				wantReason:  transport.AuthFailCredentials,
-				wantMessage: []string{"invalid username or password"},
+				wantReason:  transport.AuthFailExchange,
+				wantMessage: []string{"never takes a password or token at login"},
 			}
 		},
 		func(db string) exchangeCase {
 			return exchangeCase{
-				name: "auth refused: invalid token", group: "auth", server: "auth", connection: connFresh,
-				request:     call{op: transport.OpAuth, payload: server.AuthRequest{Username: rootUser, ProtocolVersion: 1, Capabilities: []string{}, Client: "hoarddb-vectors/1", Token: "not-a-token"}},
+				name: "auth exchange: channel binding requested", group: "auth", server: "auth", connection: connFresh,
+				notes: "A client-first whose GS2 header asks for channel binding (p=tls-server-end-point): hoardDB offers " +
+					"none, so the header must be exactly \"n,,\".",
+				request:     call{op: transport.OpAuth, payload: vectorClientFirst(db, rootUser, "p=tls-server-end-point,,")},
 				wantOpcode:  transport.OpAuthFail,
-				wantReason:  transport.AuthFailTokenInvalid,
-				wantMessage: []string{"authenticate again with a password"},
-			}
-		},
-		func(db string) exchangeCase {
-			return exchangeCase{
-				name: "auth refused: expired token", group: "auth", server: "auth", connection: connFresh, noReplay: true,
-				notes: "The setup's AUTH mints a one-second token (HOARDDB_TOKEN_TTL=1, HOARDDB_AUTH_SKEW=0); the capture " +
-					"waits it out and presents it. Recorded with the token normalised; not replayed.",
-				setup: []call{{op: transport.OpAuth, payload: authOK(rootUser, rootPassword)}},
-				before: func(ctx context.Context, g *generation, db string) error {
-					select {
-					case <-ctx.Done():
-						return ctx.Err()
-					case <-time.After(2500 * time.Millisecond):
-						return nil
-					}
-				},
-				request:       call{op: transport.OpAuth, payload: tokenAuth{username: rootUser}},
-				useSetupToken: true,
-				wantOpcode:    transport.OpAuthFail,
-				wantReason:    transport.AuthFailTokenExpired,
-				wantMessage:   []string{"AUTH token expired"},
+				wantReason:  transport.AuthFailExchange,
+				wantMessage: []string{"channel binding"},
 			}
 		},
 		func(db string) exchangeCase {
 			return exchangeCase{
 				name: "auth refused: protocol mismatch", group: "auth", server: "auth", connection: connFresh,
-				request:     call{op: transport.OpAuth, payload: server.AuthRequest{Username: rootUser, Password: rootPassword, ProtocolVersion: 2, Capabilities: []string{}, Client: "hoarddb-vectors/1"}},
+				request: call{op: transport.OpAuth, payload: func() clientFirstRequest {
+					first := vectorClientFirst(db, rootUser, "")
+					first.ProtocolVersion = 2
+					return first
+				}()},
 				wantOpcode:  transport.OpAuthFail,
 				wantReason:  transport.AuthFailProtocolMismatch,
 				wantMessage: []string{"server speaks protocol 1, client sent 2"},
@@ -275,41 +288,51 @@ func sessionCases() []func(db string) exchangeCase {
 		},
 		func(db string) exchangeCase {
 			return exchangeCase{
-				name: "auth refused: a second password on one connection", group: "auth",
-				notes:       "The harness authenticated the connection with the password first; a connection has one password attempt.",
-				request:     call{op: transport.OpAuth, payload: authOK(rootUser, rootPassword)},
+				name: "auth exchange: second exchange on a logged-in connection", group: "auth",
+				notes:       "The harness logged the connection in first; a connection has one login exchange.",
+				request:     call{op: transport.OpAuth, payload: vectorClientFirst(db, rootUser, "")},
 				wantOpcode:  transport.OpAuthFail,
 				wantReason:  transport.AuthFailAlreadyAuthed,
-				wantMessage: []string{"connection is already authenticated"},
+				wantMessage: []string{"this connection is already logged in as admin"},
 			}
 		},
 		func(db string) exchangeCase {
 			return exchangeCase{
 				name: "auth refused: rate limited", group: "auth", server: "ratelimit", connection: connFresh, noReplay: true,
-				notes: "Before this request, one AUTH with a wrong password is sent from the same address on another " +
-					"connection; the server refuses the address after HOARDDB_TCP_AUTH_MAX_FAILS=1 failure, checks no " +
-					"credential, and closes the connection.",
+				notes: "Before this request, one login exchange with a wrong password is run from the same address on another " +
+					"connection; the server refuses the address after HOARDDB_TCP_AUTH_MAX_FAILS=1 failure, before it sends a " +
+					"salt, and closes the connection.",
 				before:      wrongPasswordElsewhere,
-				request:     call{op: transport.OpAuth, payload: authOK(rootUser, rootPassword)},
+				request:     call{op: transport.OpAuth, payload: vectorClientFirst(db, rootUser, "")},
 				wantOpcode:  transport.OpAuthFail,
 				wantReason:  transport.AuthFailRateLimited,
 				wantMessage: []string{"too many failed"},
 			}
 		},
+		func(db string) exchangeCase {
+			return exchangeCase{
+				name: "auth exchange: foreign nonce", group: "auth", server: "auth", connection: connFresh, noReplay: true,
+				notes: loginNotes + " The client-final names a nonce the server did not send: it is refused as EXCHANGE " +
+					"before the proof is checked, and the challenge is spent.",
+				login:      &loginScript{proofPassword: rootPassword, foreignNonce: true},
+				request:    call{op: transport.OpAuth, payload: vectorClientFirst(db, rootUser, "")},
+				wantOpcode: transport.OpAuthChallenge,
+				proofWant: proofAnswer{opcode: transport.OpAuthFail, reason: transport.AuthFailExchange,
+					message: []string{"the client-final nonce is not the one this server sent"}},
+			}
+		},
 	}
 }
 
-// tokenAuth is an AUTH request whose token is the setup's, filled at capture.
-type tokenAuth struct {
-	username string
-}
+// loginNotes opens the notes of every two-frame login vector.
+const loginNotes = "A login exchange of two frames: request is client-first and response the server-first " +
+	"challenge; proof.request is the client-final the capture computed from that challenge, and proof.response its " +
+	"answer. The server nonce, the salt and the work factor (response message), the proof (proof.request message) and " +
+	"server-final vary per run and are normalised, so the vector is not replayed byte for byte: a driver runs the " +
+	"exchange itself against the server of server_env and checks the answers' shapes and refusals."
 
-func (t tokenAuth) with(token string) any {
-	return server.AuthRequest{Username: t.username, ProtocolVersion: 1, Capabilities: []string{}, Client: "hoarddb-vectors/1", Token: token}
-}
-
-// wrongPasswordElsewhere spends the address's one allowed failure on another
-// connection to the rate-limited server.
+// wrongPasswordElsewhere spends the address's one allowed failure on another connection to the
+// rate-limited server: a login exchange whose proof is refused.
 func wrongPasswordElsewhere(ctx context.Context, g *generation, db string) error {
 	running, ok := g.servers["ratelimit"]
 	if !ok {
@@ -320,16 +343,9 @@ func wrongPasswordElsewhere(ctx context.Context, g *generation, db string) error
 		return err
 	}
 	defer conn.close()
-	payload, err := bson.Marshal(server.AuthRequest{Username: rootUser, Password: "not-the-password", ProtocolVersion: 1, Capabilities: []string{}})
-	if err != nil {
-		return fmt.Errorf("encoding AUTH: %w", err)
-	}
-	answer, err := conn.roundTrip(transport.OpAuth, fixedRequestID(0), payload)
-	if err != nil {
-		return err
-	}
-	if answer.Opcode != transport.OpAuthFail {
-		return fmt.Errorf("a wrong password answered %s", answer.Opcode)
+	err = conn.authenticateAs(rootUser, "not-the-password")
+	if err == nil || !strings.Contains(err.Error(), "invalid username or password") {
+		return fmt.Errorf("a login with a wrong password was not refused with the CREDENTIALS text: %v", err)
 	}
 	return nil
 }

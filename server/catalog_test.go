@@ -593,24 +593,3 @@ func TestCreateOfAnExistingBucketThatNamesAnotherFactorSaysWhatItKept(t *testing
 		}
 	}
 }
-
-// TestMaterialiseWritesTheFactorIntoTheCatalogEntry is the materialise row of
-// T-28. materializeRange builds the pulled bucket's entry from a literal, the
-// second of the two sites that would drop the factor without an error.
-func TestMaterialiseWritesTheFactorIntoTheCatalogEntry(t *testing.T) {
-	s := newTestServer(t)
-	if resp, err := s.CreateDatabase("app"); err != nil || !resp.Success {
-		t.Fatalf("CreateDatabase = %+v, %v", resp, err)
-	}
-	pulled := migratedBucket{database: "app", name: "events", storeType: BucketTypeHash, replicationFactor: 3}
-	if err := s.materializeRange(pulled, nil, 0); err != nil {
-		t.Fatalf("materializeRange: %v", err)
-	}
-	entry, catalogued, err := s.readCatalogEntry("app", "events")
-	if err != nil || !catalogued || entry.ReplicationFactor != 3 {
-		t.Fatalf("the materialised bucket's entry is %+v (catalogued %v, %v), want factor 3", entry, catalogued, err)
-	}
-	if got := servedBucket(t, s, "app", "events").rec.replicationFactor.Load(); got != 3 {
-		t.Fatalf("the materialised bucket holds factor %d, want 3", got)
-	}
-}

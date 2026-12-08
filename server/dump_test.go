@@ -681,7 +681,7 @@ func dumpWithUnreadableIndexes(t *testing.T, indices []bson.M) (message string) 
 // TestDumpOfAnUnreadableIndexIsRefusedOrRestoredIntact: a dump
 // that carried an index this binary cannot read as a plain one, or not at
 // all, would restore a unique constraint as a non-unique index or lose it,
-// with nothing said (rule 10). This build refuses the dump, naming the index
+// with nothing said. This build refuses the dump, naming the index
 // and the way out; it never writes a manifest that misdescribes the bucket.
 func TestDumpOfAnUnreadableIndexIsRefusedOrRestoredIntact(t *testing.T) {
 	newerUnique := bson.M{"id": int32(0), "name": "Email_1", "fields": bson.A{"Email"}, "unique": true, "version": int32(3)}

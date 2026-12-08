@@ -67,7 +67,7 @@ func u62Marker(t *testing.T, node *Node, field string) string {
 }
 
 // u62SeedHeap puts elements into Ranked straight through the store, because the
-// argument encoding of a heap push is not specified yet (SPEC-GAP-1).
+// argument encoding of a heap push is not specified yet.
 func u62SeedHeap(t *testing.T, node *Node, priorities map[string]int64) {
 	t.Helper()
 	ref, err := node.bucket(context.Background(), u30iDB, "Box")

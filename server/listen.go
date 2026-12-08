@@ -11,10 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net"
-	"os"
 	"path/filepath"
 	"sync/atomic"
 	"time"
@@ -169,6 +167,14 @@ func OpenNodeKeys(cfg *config.Config) (*NodeKeys, error) {
 
 // newService builds the service on keys already opened.
 func newService(cfg *config.Config, logger *slog.Logger, keys *NodeKeys) (*Service, error) {
+	// The earlier replicated mode is not supported. Refuse it here, before the first key, the WAL or
+	// the data directory is created, so a caller that builds the config in code is told the setting
+	// that selected it and the ring fix instead of failing later on whichever file the mode wanted
+	// next. The text is config.Validate's: one refusal for the operator's start and for this caller.
+	if legacyRingOn(cfg) {
+		return nil, cfg.Validate()
+	}
+
 	// The node master is the root of all node-level encryption; the keystore
 	// and the node master are nil when keystore=off.
 	ks, nm, keyUnwrappedAt := keys.keystore, keys.nodeMaster, keys.unwrappedAt
@@ -207,29 +213,11 @@ func newService(cfg *config.Config, logger *slog.Logger, keys *NodeKeys) (*Servi
 		return nil, fmt.Errorf("make server TLS config: %w", err)
 	}
 
-	// Create auth manager. The signing keyring and epoch counters live beside
-	// the cluster token. A clustered node derives the key from the cluster
-	// token so every node validates every other node's tokens; a standalone
-	// node uses a per-node key file (spec 3.5). The decision follows cluster
-	// mode, not the mere presence of cluster.token: no start of this release
-	// writes that file, but an earlier build left one in every data
-	// directory, standalone included, and that token is not what a
-	// standalone node's user tokens should hang off.
-	clusterToken, err := clusterAuthToken(cfg, credentials)
-	if err != nil {
-		return nil, err
-	}
-	keyring, err := buildKeyring(keyringRequest{
-		dataDir:      cfg.Storage.DataDir,
-		clusterToken: clusterToken,
-		deploymentID: cfg.Auth.AuthDeploymentID,
-		window:       time.Duration(cfg.Auth.AuthKeyringWindowSeconds) * time.Second,
-		credentials:  credentials,
-		logger:       logger,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("build auth signing keyring: %w", err)
-	}
+	// Create auth manager. A one-voter node masks and seals its users under a pepper key
+	// kept in auth.token.key; a cluster member
+	// checks passwords under the cluster's password key and has no use for one, so none is
+	// built or created on it.
+	var keyring *Keyring
 	usersPath := UsersFilePath(cfg.Storage.DataDir)
 	if cfg.Cluster.Enabled {
 		// A cluster member's users are the cluster's replicated table (ring user store spec 6.3):
@@ -238,33 +226,17 @@ func newService(cfg *config.Config, logger *slog.Logger, keys *NodeKeys) (*Servi
 			return nil, err
 		}
 		usersPath = ""
-	}
-	if clusterToken != "" && !cfg.Cluster.Enabled {
-		if err := refuseStandaloneUsersInCluster(cfg.Storage.DataDir, keyring, nm, credentials); err != nil {
-			return nil, err
+	} else {
+		keyring, err = buildKeyring(keyringRequest{dataDir: cfg.Storage.DataDir, credentials: credentials, logger: logger})
+		if err != nil {
+			return nil, fmt.Errorf("build the password pepper keyring: %w", err)
 		}
 	}
-	epochs, err := LoadEpochStore(cfg.Storage.DataDir)
-	if err != nil {
-		return nil, fmt.Errorf("load auth epoch store: %w", err)
-	}
-	authMgr := NewAuthManager(AuthTokenOptions{
-		TTL:          time.Duration(cfg.Auth.TokenTTLSeconds) * time.Second,
-		MaxLifetime:  time.Duration(cfg.Auth.TokenMaxLifetimeHours) * time.Hour,
-		Skew:         time.Duration(cfg.Auth.AuthSkewSeconds) * time.Second,
-		Keyring:      keyring,
-		Epochs:       epochs,
-		NodeID:       cfg.Server.NodeID,
-		DeploymentID: cfg.Auth.AuthDeploymentID,
-		UsersPath:    usersPath,
-		Master:       cfg.Server.NodeID,
-		Argon2: Argon2Params{
-			Memory:      cfg.Auth.Argon2Memory,
-			Iterations:  cfg.Auth.Argon2Iterations,
-			Parallelism: cfg.Auth.Argon2Parallelism,
-			SaltLen:     cfg.Auth.Argon2SaltLen,
-			HashLen:     cfg.Auth.Argon2HashLen,
-		},
+	authMgr := NewAuthManager(AuthOptions{
+		Keyring:        keyring,
+		DeploymentID:   cfg.Auth.AuthDeploymentID,
+		UsersPath:      usersPath,
+		Master:         cfg.Server.NodeID,
 		MaxDerivations: cfg.Auth.AuthMaxDerivations,
 		// config clamps the setting to 1..1024, so it fits an int32.
 		PasswordMinLength: int32(cfg.Auth.PasswordMinLength),
@@ -278,32 +250,11 @@ func newService(cfg *config.Config, logger *slog.Logger, keys *NodeKeys) (*Servi
 	// Load the persisted users before anything can serve AUTH. A missing file
 	// leaves the manager empty for BootstrapUsers to seed; a corrupt or
 	// logically-wrong file is a startup error, never "start fresh".
-	present, folded := false, 0
 	if !cfg.Cluster.Enabled {
-		present, folded, err = authMgr.LoadUsers(usersPath, nm, epochs)
-		if err != nil {
-			if clusterToken != "" && errors.Is(err, ErrUsersKeyMissing) {
-				return nil, memberTokenChanged(cfg.Storage.DataDir, usersPath, err)
-			}
+		if _, err := authMgr.LoadUsers(usersPath, nm); err != nil {
 			return nil, fmt.Errorf("load users file %s: %w", usersPath, err)
 		}
 	}
-	if !present && legacyRingOn(cfg) {
-		// A clustered node with no config must not serve logins from an empty
-		// user list; it blocks AUTH until the master's first push arrives
-		// (spec 5.3.4). A node that has a file serves immediately while it
-		// reconciles, which is what keeps a cold start with the master
-		// arriving last from deadlocking.
-		authMgr.SetConfigBlocked(true)
-	}
-	if _, statErr := os.Stat(filepath.Join(cfg.Storage.DataDir, epochsFile)); statErr == nil {
-		// The retired side file is left in place on purpose (spec 6.4.2):
-		// deleting it turns a rollback into a silent security regression.
-		logger.Warn("auth.token.epochs is retired and no longer written; its counters were folded into users.json",
-			"path", filepath.Join(cfg.Storage.DataDir, epochsFile),
-			"counters_folded", folded)
-	}
-
 	// Create the core server (no gRPC).
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -399,72 +350,20 @@ func newService(cfg *config.Config, logger *slog.Logger, keys *NodeKeys) (*Servi
 		}
 	}
 
-	// Replication needs a durable log: an entry is recorded, then applied,
-	// then shipped, and a restart replays the log to rebuild state. Open it
-	// only when replication can actually happen, so a single node pays
-	// nothing for it.
-	if legacyRingOn(cfg) {
-		walDir := filepath.Join(cfg.Storage.DataDir, "wal")
-		// The epoch registry is unwrapped exactly once, here, above the WAL
-		// open: it is sealed under the node master, and the only other place
-		// that could do it is a per-write path (trap 2). A nil node master —
-		// keystore=off — gives a nil key source, which is today's plaintext
-		// format byte for byte. Nothing is created on a node with no WAL,
-		// because this whole block only runs when replication can happen.
-		walKeys, err := LoadOrCreateWALKeySource(cfg.Storage.DataDir, nm)
-		if err != nil {
-			return nil, errors.Join(fmt.Errorf("load WAL epoch registry in %s: %w", walDir, err), closeNodeStoreOnFailure(kv))
-		}
-		walMode := walPreallocateResolver(cfg, walDir)
-		w, err := storage.OpenWALWithOptions(walDir, walKeys, storage.WALOptions{Preallocate: walMode.On, SegmentBytes: walSegmentBytes})
-		if err != nil {
-			return nil, errors.Join(fmt.Errorf("open WAL in %s: %w", walDir, err), closeNodeStoreOnFailure(kv))
-		}
-		s.wal = w
-		s.walMode = walMode
-		walMode.logWALMode(logger)
-		if s.walMetrics, err = newWALMetrics(w); err != nil {
-			return nil, errors.Join(err, w.Close(), closeNodeStoreOnFailure(kv))
-		}
-		logger.Info("write-ahead log open", "dir", walDir, "sealed", walKeys != nil)
-		// Every open starts a format 2 segment, so this is where the format
-		// changes, before anything is written.
-		noteSegmentFormat2(walDir, logger)
-		// A repaired log means the previous run stopped mid-entry: a crash or a
-		// full disk. Say so loudly — the entries that were dropped were never
-		// acknowledged, but an operator still needs to know the log was cut.
-		if rec := w.Recovery(); rec != nil {
-			logger.Warn("WAL ended in a partial entry and was repaired by discarding the tail",
-				"segment", rec.Segment,
-				"recovered_to_offset", rec.RecoveredTo,
-				"dropped_bytes", rec.DroppedBytes,
-				"reason", rec.Reason)
-		}
-		// Before anything can append: a log found new under kept data starts
-		// below the marks the data holds (BUG-0609).
-		if err := s.passMarksUnderANewLog(); err != nil {
-			return nil, errors.Join(err, w.Close(), closeNodeStoreOnFailure(kv))
-		}
-	} else {
-		logWALPreallocateNoEffect(cfg, logger)
-	}
+	// The legacy core has no write-ahead log (the ring node opens its own), so
+	// storage.wal_preallocate set by the operator is reported as without effect here.
+	logWALPreallocateNoEffect(cfg, logger)
 
 	if warning := s.unsafeAckWarning(); warning != "" {
 		logger.Warn(warning, "component", "storage")
 	}
 
-	// The capacity probes read the store and the WAL, which are open by now,
-	// and nothing before NewCluster can reach the join guard that reads them.
+	// The capacity probes read the store, which is open by now.
 	s.probes.Store(defaultCapacityProbes(s))
-	// Built here, before NewCluster, so that its failure (it registers
-	// collectors) never has a cluster to stop. It starts at the end.
+	// Built here; it starts at the end.
 	capacity, err := newCapacitySampler(s)
 	if err != nil {
-		failure := []error{fmt.Errorf("building the capacity sampler: %w", err)}
-		if s.wal != nil {
-			failure = append(failure, s.wal.Close())
-		}
-		return nil, errors.Join(append(failure, closeNodeStoreOnFailure(kv))...)
+		return nil, errors.Join(fmt.Errorf("building the capacity sampler: %w", err), closeNodeStoreOnFailure(kv))
 	}
 
 	// The legacy replication state file's fate is a property of the data
@@ -472,31 +371,8 @@ func newService(cfg *config.Config, logger *slog.Logger, keys *NodeKeys) (*Servi
 	// positions into the store and deletes it, standalone included, and an
 	// unreadable one stops the start with the file's path and the mv remedy.
 	if err := importLegacyReplicationState(cfg.Storage.DataDir, kv, logger, nil); err != nil {
-		if s.wal != nil {
-			_ = s.wal.Close()
-		}
 		return nil, errors.Join(err, closeNodeStoreOnFailure(kv))
 	}
-
-	// Build cluster state (ring placement + peer connections). A single node
-	// with no seeds stays standalone and never routes.
-	if legacyRingOn(cfg) {
-		cl, err := NewCluster(s, cfg, logger)
-		if err != nil {
-			if s.wal != nil {
-				_ = s.wal.Close()
-			}
-			return nil, errors.Join(err, closeNodeStoreOnFailure(kv))
-		}
-		s.cluster = cl
-	}
-
-	// A node that is not the auth master trails it for config and is subject
-	// to the staleness bound (spec 5.3.5). A standalone node is its own
-	// master and never stale. The replication loop keeps this current if
-	// mastership moves.
-	authMgr.SetSelfID(s.recordedMasterID())
-	authMgr.SetFollower(!s.isAuthMaster())
 
 	handler := InstrumentHandler(NewHandler(s))
 
@@ -556,38 +432,6 @@ func (qs *Service) BootstrapUsersFrom(username, password string, allowSeed bool,
 	return qs.core.auth.BootstrapUserFrom(username, password, allowSeed, setting)
 }
 
-// memberTokenChanged is the refusal of a cluster member whose users.json was
-// sealed under a key derived from another cluster token: the cause first,
-// then the fix (AGENTS.md rule 3). A rotation cannot be carried out on a
-// running cluster in this release, so the only fix that keeps the users is to
-// put the cluster's token back.
-func memberTokenChanged(dataDir, usersPath string, cause error) error {
-	tokenPath := clusterTokenCredential.path(dataDir)
-	return fmt.Errorf("cannot open %s: this cluster member's cluster token changed. A member seals users.json with a key derived from the cluster token "+
-		"(and HOARDDB_AUTH_DEPLOYMENT_ID, if set), and the token in %s is not the one it was sealed under. "+
-		"Put back the token the cluster runs on (%s), then start this node again. "+
-		"If the cluster's token really must change, this release can only rebuild the user store: stop every node, move each users.json aside, "+
-		"start every node with a cluster.token holding the new token and HOARDDB_ROOT_PASSWORD, and create every other user again: %w",
-		usersPath, tokenPath, clusterTokenSource, cause)
-}
-
-// clusterAuthToken returns the cluster token used for the auth signing key,
-// or "" for a standalone node. It is shared by NewService and ResetPassword
-// so the pepper and the token key derive from the same material.
-func clusterAuthToken(cfg *config.Config, credentials CredentialKeys) (string, error) {
-	if !legacyRingOn(cfg) {
-		return "", nil
-	}
-	ct, err := credentials.LoadClusterToken(cfg.Storage.DataDir)
-	if err == nil {
-		return ct.Token, nil
-	}
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
-	return "", fmt.Errorf("load cluster token for auth signing key: %w", err)
-}
-
 // CheckServerStopped refuses an offline operation (a password reset, a key
 // export or import) while the driver port is bound. The bind is the
 // observable form of "a server is using this data dir": a running server
@@ -604,7 +448,7 @@ func CheckServerStopped(cfg *config.Config) error {
 	return ln.Close()
 }
 
-// Auth returns the AuthManager for external use (e.g., CLI token generation).
+// Auth returns the AuthManager for external use (e.g., the offline password reset).
 func (qs *Service) Auth() *AuthManager {
 	return qs.core.auth
 }
@@ -641,18 +485,7 @@ func (qs *Service) Start() (err error) {
 		listenAddr = "127.0.0.1:4433"
 	}
 
-	// Rebuild state from the write-ahead log before accepting connections, so
-	// no client can observe a half-replayed node.
-	if err := qs.core.replayWAL(context.Background()); err != nil {
-		return fmt.Errorf("replay write-ahead log: %w", err)
-	}
-	// Before any listener: no write of this node's own is logged until a
-	// majority of its peers has said where its log stands (start_hold.go).
-	if qs.core.cluster != nil {
-		qs.core.cluster.startHold.arm()
-	}
-
-	// The ring node opens after replay and before any listener, so the first client frame
+	// The ring node opens before any listener, so the first client frame
 	// already finds the ring opcodes. A start that fails below closes it again.
 	driverHandler, err := qs.openRingNode()
 	if err != nil {
@@ -724,6 +557,8 @@ func (qs *Service) Start() (err error) {
 		"alpn", transport.ALPNFor(transport.ProtocolMajor),
 	)
 
+	qs.logger.Info(tcpConnCapLine(qs.config), "component", "tcp")
+
 	// Internode TCP listener (the internode-tcp-build record): node-to-node traffic
 	// over a dedicated TCP port. Unconditional — there is no other transport
 	// left to reach a peer with. The listen address is the driver's
@@ -773,13 +608,6 @@ func (qs *Service) Start() (err error) {
 		"alpn", transport.ALPNFor(transport.ProtocolMajor),
 	)
 
-	// Begin replicating: connect to peers and verify that every node agrees
-	// on membership. Peers that are down are retried in the background, so a
-	// node can start while the rest of the cluster is still coming up.
-	if qs.core.cluster != nil {
-		qs.core.cluster.Start()
-	}
-
 	// Start metrics HTTP server if enabled.
 	if err := StartMetricsServer(qs.config, qs.logger, qs.core); err != nil {
 		qs.logger.Error("failed to start metrics server", "error", err)
@@ -815,13 +643,6 @@ func (qs *Service) Stop() error {
 		qs.logger.Error("stop the entry-ring node", "error", err)
 	}
 
-	// Stop replication first: in-flight batches are flushed to peers while
-	// storage is still open, and peer connections close before the transport
-	// goes away.
-	if qs.core.cluster != nil {
-		qs.core.cluster.Stop()
-	}
-
 	// Cancel context to signal all goroutines, and wait for the reclaimer,
 	// the capacity sampler, the TTL sweeper and any dump walk: they use the store, which
 	// closes below. The cancel comes first because a dump walk blocked on a
@@ -845,13 +666,6 @@ func (qs *Service) Stop() error {
 		qs.core.closeAllRecords()
 	}
 
-	// Close the WAL next: replication has stopped and storage is closed, so
-	// nothing can append to it from here on.
-	if qs.core.wal != nil {
-		if err := qs.core.wal.Close(); err != nil {
-			qs.logger.Error("failed to close WAL", "error", err)
-		}
-	}
 	// The node store goes last: every loop above may still have used it.
 	if qs.core.kv != nil {
 		if err := qs.core.kv.Close(); err != nil {

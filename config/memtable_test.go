@@ -24,10 +24,10 @@ func TestUnsetMemtableIsZeroNotDefault(t *testing.T) {
 }
 
 // TestHostMemtableSteps: the memory limit / 56 MiB, rounded down to a power of
-// two, from the 32 MiB floor to the 128 MiB the automatic choice is capped at
-// (owner ruling, release burn-down §4d item 23, which replaced item 22's 64). The steps sit between nominal
-// machine sizes, so a "4 GB" VM (about 3.8 GiB) and a "3 GB" one land on
-// different sides of 3.5 GiB and identical hosts choose identically.
+// two, from the 32 MiB floor to the 128 MiB the automatic choice is capped at.
+// The steps sit between nominal machine sizes, so a "4 GB" VM (about 3.8 GiB)
+// and a "3 GB" one land on different sides of 3.5 GiB and identical hosts
+// choose identically.
 func TestHostMemtableSteps(t *testing.T) {
 	const gib = int64(1) << 30
 	for _, tt := range []struct {

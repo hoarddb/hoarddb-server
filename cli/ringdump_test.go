@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // runRingDumpForTest runs the verb the way main does, with its own streams.
@@ -38,14 +38,14 @@ const dumpTestBucket = "Seed"
 
 // dumpTestDatabase creates the database a dump needs to get past the zero-databases
 // refusal, with one bucket in it to get past the empty-dump refusal.
-func dumpTestDatabase(t *testing.T, client *ringclient.Client, name string) {
+func dumpTestDatabase(t *testing.T, client *ring.Client, name string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if _, err := client.CreateDatabase(ctx, name, 1); err != nil {
 		t.Fatalf("creating database %s on the test host: %v", name, err)
 	}
-	if _, err := client.CreateBucket(ctx, name, dumpTestBucket, []ringclient.FieldDecl{
+	if _, err := client.CreateBucket(ctx, name, dumpTestBucket, []ring.FieldDecl{
 		{Name: "Name", Type: "string"},
 	}); err != nil {
 		t.Fatalf("creating bucket %s.%s on the test host: %v", name, dumpTestBucket, err)
@@ -98,7 +98,7 @@ func requireNoDumpFile(t *testing.T, path string) {
 // exactly one database, a database the session cannot see is a refusal that names what
 // exists, and neither writes a file (AGENTS.md rule 3, section 3.1).
 func TestDumpFlagErrorsNameTheFix(t *testing.T) {
-	addr, _ := newRingTestHost(t)
+	addr, _ := newRingDriverHost(t)
 	outDir := t.TempDir()
 	outPath := filepath.Join(outDir, "never.hoarddump")
 	tests := []struct {
@@ -159,7 +159,7 @@ func TestDumpFlagErrorsNameTheFix(t *testing.T) {
 // session may see is refused with the text of section 3.2 item 1, and no empty file is
 // written (review F-15).
 func TestDumpOfARingWithNoDatabasesIsAnErrorNotAnEmptyFile(t *testing.T) {
-	addr, _ := newRingTestHost(t)
+	addr, _ := newRingDriverHost(t)
 	outDir := t.TempDir()
 	outPath := filepath.Join(outDir, "empty.hoarddump")
 
@@ -187,7 +187,7 @@ func TestDumpOfARingWithNoDatabasesIsAnErrorNotAnEmptyFile(t *testing.T) {
 // TestDumpHeaderRecordsTheUser: the first record says which user's view the file holds, so
 // a non-root dump is a subset by construction and says so (section 3.2 item 1).
 func TestDumpHeaderRecordsTheUser(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	dumpTestDatabase(t, client, "app")
 	outPath := filepath.Join(t.TempDir(), "app.hoarddump")
 
@@ -221,7 +221,7 @@ func TestDumpHeaderRecordsTheUser(t *testing.T) {
 // version 1, and the file passes the whole-file check restore --verify runs (section 3.1,
 // D14).
 func TestDumpHeaderSaysNotPointInTime(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	dumpTestDatabase(t, client, "app")
 	outPath := filepath.Join(t.TempDir(), "app.hoarddump")
 
@@ -249,7 +249,7 @@ func TestDumpHeaderSaysNotPointInTime(t *testing.T) {
 // before the first progress line, and the end line that repeats it is the last line of the
 // run (section 3.1, "What the tool prints").
 func TestDumpPrintsTheNotPointInTimeStatementAtStartAndEnd(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	dumpTestDatabase(t, client, "app")
 	outPath := filepath.Join(t.TempDir(), "app.hoarddump")
 

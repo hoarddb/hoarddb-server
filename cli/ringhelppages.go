@@ -117,6 +117,12 @@ func ringTopicForms(topic string) (forms []ringForm, also []string) {
 	if len(forms) == 0 {
 		return nil, nil
 	}
+	// The statement the topic names exactly titles the page and comes first on it: 'help
+	// status' is about 'status', not about the longer 'status seeding' the table lists
+	// before it, and the title is taken from the first form.
+	if exact := slices.IndexFunc(forms, func(form ringForm) bool { return form.Verb == topic }); exact > 0 {
+		forms[0], forms[exact] = forms[exact], forms[0]
+	}
 	if strings.Contains(topic, " ") {
 		return forms, nil
 	}

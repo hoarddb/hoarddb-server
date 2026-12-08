@@ -31,6 +31,38 @@ var supportedWrappers = []struct{ name, shape string }{
 	{"$date", `{"$date": "2026-09-19T16:47:43Z"} (or ISODate("2026-09-19T16:47:43Z"))`},
 }
 
+// isExtendedJSONWrapper reports whether a document literal is exactly one
+// supported Extended JSON wrapper, such as {$date: "..."}. It is what makes a
+// ring statement read a wrapper as the value it names (BUG-1017).
+func isExtendedJSONWrapper(doc Value) bool {
+	if len(doc.Entries) != 1 {
+		return false
+	}
+	for _, wrapper := range supportedWrappers {
+		if wrapper.name == doc.Entries[0].Key {
+			return true
+		}
+	}
+	return false
+}
+
+// decodeExtendedJSONValue decodes one wrapper document, {$date: "..."} or
+// {$numberLong: "..."}, into the BSON value it names, through the same reader a
+// data document uses, so a statement and `hoarddb ingest` read a wrapper
+// alike. The text is wrapped one level because the BSON reader recognises a
+// wrapper in value position only. The error names the wrapper and its shape.
+func decodeExtendedJSONValue(wrapper string) (any, error) {
+	strict, err := strictDocumentText(wrapper)
+	if err != nil {
+		return nil, err
+	}
+	decoded, err := decodeDataDocument(wrapper, `{"argument": `+strict+`}`)
+	if err != nil {
+		return nil, err
+	}
+	return decoded["argument"], nil
+}
+
 // decodeDataDocument turns strict JSON (already rewritten from the relaxed
 // spelling) into a document whose values are BSON types. original is the text
 // the developer typed, quoted back in the errors.

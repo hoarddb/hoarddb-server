@@ -45,8 +45,8 @@ func newPageHost(t *testing.T, files map[string][]byte) pageHost {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	t.Cleanup(cancel)
-	addr, client := newRingTestHost(t)
-	host := pageHost{addr: addr, session: NewRingSession(NewRingAPI(client)), ctx: ctx, dir: t.TempDir(), files: files}
+	addr, _ := newRingTestHost(t)
+	host := pageHost{addr: addr, session: NewRingSession(ringAPIAt(t, addr, "root", "live-test-password")), ctx: ctx, dir: t.TempDir(), files: files}
 	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(host.dir, name), content, 0o600); err != nil {
 			t.Fatal(err)

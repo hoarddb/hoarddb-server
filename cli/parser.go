@@ -787,7 +787,7 @@ func parseRemoveNode(words []string) (*Cmd, error) {
 
 // parseBucketMethod parses db.<bucket>.<method>(args) notation. It splits at
 // the last dot, so db.Post.Comments.push({...}) addresses one flat bucket
-// named "Post.Comments": there is no nesting yet (GAP-22).
+// named "Post.Comments": there is no nesting yet.
 func parseBucketMethod(line string) (*Cmd, error) {
 	// Must start with "db." (case-insensitive).
 	if !strings.HasPrefix(strings.ToLower(line), "db.") {

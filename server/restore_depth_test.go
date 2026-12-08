@@ -306,7 +306,6 @@ func TestRecordDepthLimitTable(t *testing.T) {
 		bucketType BucketType
 		want       int
 	}{
-		{recordClaimed, BucketTypeFIFO, 100}, {recordClaimed, BucketTypeHeap, 100},
 		{recordDead, BucketTypeFIFO, 101}, {recordDead, BucketTypeLIFO, 101}, {recordDead, BucketTypeHeap, 102},
 		{recordStored, BucketTypeHash, 100}, {recordStored, BucketTypeHeap, 100},
 		{recordDumped, BucketTypeHash, 100}, {recordDumped, BucketTypeBTree, 100}, {recordDumped, BucketTypeFIFO, 100},

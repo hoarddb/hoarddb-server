@@ -123,6 +123,21 @@ func (t *SlotTable) Owner(slot uint16, rf int) (Member, bool) {
 	return Member{}, false
 }
 
+// OwnerID is the id of Owner without building the copy set: a scan that asks for every slot
+// should not allocate a slice per slot. It reports false in the cases Owner does.
+func (t *SlotTable) OwnerID(slot uint16, rf int) (string, bool) {
+	row := t.row(slot)
+	if row == nil || rf <= 0 {
+		return "", false
+	}
+	for _, idx := range row[:min(rf, len(row))] {
+		if member := &t.members[idx]; member.State != MemberDown {
+			return member.ID, true
+		}
+	}
+	return "", false
+}
+
 // Copies is the copy set: the first rf names of the ranking, down names
 // included, in rank order. Lists for different rf are nested prefixes.
 func (t *SlotTable) Copies(slot uint16, rf int) []Member {

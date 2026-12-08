@@ -7,7 +7,7 @@ import (
 
 // Pair is the owner's in-memory state for one (slot, database) pair: 73 bytes
 // plus the peer id (write path, Formats 1). It is one value per pair and
-// nothing in it is per bucket, per document or per element (AGENTS.md rule 11).
+// nothing in it is per bucket, per document or per element.
 type Pair struct {
 	// AppliedPos is the last position applied (write path §3.3).
 	AppliedPos Position

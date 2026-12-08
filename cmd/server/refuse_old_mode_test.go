@@ -1,50 +1,47 @@
 package main
 
 import (
-	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/hoarddb/hoarddb-server/config"
 )
 
-// TestTheOldReplicatedModeIsRefusedBeforeAnythingIsWritten: a replication factor above one, or a
-// seed list, without cluster.enabled used to start the earlier hash ring. prepare refuses it now
-// with the setting that selected it and the ring setting to use, and the data directory is as it
-// was. Break: delete the refusal at the top of prepare.
+// TestTheOldReplicatedModeIsRefusedBeforeAnythingIsWritten: a start whose environment still
+// selects the earlier replicated mode is refused while main loads its configuration, before the
+// data directory exists, and the text names the setting and the ring fix. Break: drop the refusal
+// from config.Validate, which is what Load runs.
 func TestTheOldReplicatedModeIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 	cases := []struct {
-		name     string
+		header   string
+		env      string
+		value    string
 		wantName string
 	}{
-		{"replication factor 2", "HOARDDB_REPLICATION_FACTOR=2"},
-		{"replication factor", "HOARDDB_REPLICATION_FACTOR=3"},
-		{"seed nodes", "HOARDDB_SEED_NODES"},
+		{"replication factor 2", "HOARDDB_REPLICATION_FACTOR", "2", "HOARDDB_REPLICATION_FACTOR=2"},
+		{"replication factor", "HOARDDB_REPLICATION_FACTOR", "3", "HOARDDB_REPLICATION_FACTOR=3"},
+		{"seed nodes", "HOARDDB_SEED_NODES", "node1@127.0.0.1:4433", "HOARDDB_SEED_NODES"},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := loadStartConfig(t)
-			switch tc.name {
-			case "replication factor 2":
-				cfg.Server.ReplicationFactor = 2
-			case "replication factor":
-				cfg.Server.ReplicationFactor = 3
-			default:
-				cfg.HashRing.SeedNodes = []string{"node1@127.0.0.1:4433"}
-			}
-			var banners, logs concurrentBuffer
-			srv, err := prepare(cfg, slog.New(slog.NewJSONHandler(&logs, nil)), &banners, noTerminal())
+		t.Run(tc.header, func(t *testing.T) {
+			dataDir := filepath.Join(t.TempDir(), "data")
+			t.Setenv("HOARDDB_DATA_DIR", dataDir)
+			t.Setenv(tc.env, tc.value)
+
+			// main's first step: the configuration, before any server, listener or file.
+			_, err := config.Load("")
 			if err == nil {
-				_ = srv.Stop()
-				t.Fatal("prepare started the old replicated mode, want a refusal")
+				t.Fatal("config.Load accepted a setting that selects the old replicated mode, so the start would begin")
 			}
-			for _, want := range []string{tc.wantName, "old replicated mode", "HOARDDB_CLUSTER_ENABLED=true", "the Cluster mode section of the configuration page of the user docs"} {
+			for _, want := range []string{tc.wantName, "old replicated mode", "HOARDDB_CLUSTER_ENABLED=true"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("refusal %q does not contain %q", err, want)
 				}
 			}
-			entries, readErr := os.ReadDir(cfg.Storage.DataDir)
-			if readErr == nil && len(entries) != 0 {
-				t.Errorf("the refusal left %d entries in the data directory, want none", len(entries))
+			if _, statErr := os.Stat(dataDir); !os.IsNotExist(statErr) {
+				t.Errorf("the refusal left %s behind: %v", dataDir, statErr)
 			}
 		})
 	}

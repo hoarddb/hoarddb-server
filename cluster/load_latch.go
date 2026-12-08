@@ -49,9 +49,10 @@ const loadScanLimit = 1 << 16
 // leader's no-op replaced is gone from the current log, so the scan finds the earlier command
 // the FSM did apply; a command still queued behind a stalled FSM is found and waited for,
 // however long the stall. A missing index, a read error or an exhausted scan answer false,
-// never true. A diverged node is never loaded.
+// never true. A diverged node is never loaded, and neither is a node held below its Min (heldBelowMin).
 func (r *Raft) LoadedNow() bool {
-	if r.IsDiverged() {
+	// A node held below its Min holds a state it cannot act at: not loaded, so nothing serves it.
+	if r.IsDiverged() || r.heldBelowMin() {
 		return false
 	}
 	floor := r.appliedFloor()

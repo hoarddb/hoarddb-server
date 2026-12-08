@@ -1490,7 +1490,7 @@ func TestDeliveriesCountsEachReturn(t *testing.T) {
 	}
 }
 
-// TestReturnedCountCostsNothingWhenNoneReturned (CA-7, rule 11): a bucket whose
+// TestReturnedCountCostsNothingWhenNoneReturned (CA-7): a bucket whose
 // entries were claimed and acked but never returned has no 'c' key, no
 // returned field, and pays no 'c' lookup.
 func TestReturnedCountCostsNothingWhenNoneReturned(t *testing.T) {
@@ -1894,8 +1894,8 @@ func TestHardCapRefusalCommitsTheReturnStep(t *testing.T) {
 	s.invariants()
 }
 
-// TestClaimEntryHeadroomHoldsAtTheFloor (§4.4 Edge 2, build doc step 7 item
-// 11): a heap element with an 8 KiB id whose delivery footprint is exactly
+// TestClaimEntryHeadroomHoldsAtTheFloor (§4.4 Edge 2): a heap element with an
+// 8 KiB id whose delivery footprint is exactly
 // maxClaimEntryBytes goes round to its K-th return on Badger at the floor. Every
 // apply commits, and the most any one of them adds beyond maxClaimEntryBytes,
 // with Badger's per-key charge, is the headroom a claimed entry needs; it must
@@ -1957,8 +1957,8 @@ func TestClaimEntryHeadroomHoldsAtTheFloor(t *testing.T) {
 // TestReleaseOverTheBudgetIsTheExemptUnit (§4.4): a release whose own lease
 // does not fit the whole budget is the apply's exempt unit, and the return step
 // returns nothing in that apply; an expired lease waits for the next verb. The
-// return step a release runs has no exempt unit of its own (owner ruling
-// 2026-10-18), which TestReleaseNeverExceedsTheBatchBound pins for the case
+// return step a release runs has no exempt unit of its own, which
+// TestReleaseNeverExceedsTheBatchBound pins for the case
 // where the release's lease does fit.
 func TestReleaseOverTheBudgetIsTheExemptUnit(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
@@ -1981,8 +1981,8 @@ func TestReleaseOverTheBudgetIsTheExemptUnit(t *testing.T) {
 	}
 }
 
-// TestReleaseNeverExceedsTheBatchBound (owner ruling 2026-10-18, claim-ack-spec
-// §4.4 "Release asks the return step to leave room"): the return step a release
+// TestReleaseNeverExceedsTheBatchBound (claim-ack-spec §4.4 "Release asks the
+// return step to leave room"): the return step a release
 // runs has no exempt unit, so an expired lease whose entry is larger than what
 // the release leaves free stays out, and the release always fits the floor
 // batch. With the exemption the large entry was returned in the same apply as a

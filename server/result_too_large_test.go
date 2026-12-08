@@ -79,7 +79,7 @@ func TestErrorFrameOmitsResultFieldsForOtherErrors(t *testing.T) {
 }
 
 // TestResultTooLargeMessages holds W-2's three shapes: each names the query,
-// the ceiling and the fix (AGENTS.md rule 3).
+// the ceiling and the fix.
 func TestResultTooLargeMessages(t *testing.T) {
 	cases := []struct {
 		name    string

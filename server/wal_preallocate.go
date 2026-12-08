@@ -8,11 +8,6 @@ import (
 	"github.com/hoarddb/hoarddb-server/config"
 )
 
-// walSegmentBytes is the size at which the log rotates; zero means the
-// storage default of 64 MiB. A variable only so a test can rotate a
-// preallocating log in kilobytes.
-var walSegmentBytes int64
-
 // walPreallocateResolver turns storage.wal_preallocate into the bool the log
 // opens with. A variable so the server tests, which pin it off in TestMain,
 // can ask for another answer.
@@ -102,11 +97,6 @@ func (r walModeResolution) startLine() string {
 	default:
 		return plain + "(storage.wal_preallocate=" + r.Configured + ": " + r.Reason + ")"
 	}
-}
-
-// logWALMode logs the mode in effect, with the fields a log search wants.
-func (r walModeResolution) logWALMode(logger *slog.Logger) {
-	logger.Info(r.startLine(), "mode", r.modeWord(), "configured", r.Configured, "filesystem", r.Filesystem, "reason", r.Reason, "component", "storage")
 }
 
 // logRingWALMode logs the mode of the entry-ring node's log. The line carries the

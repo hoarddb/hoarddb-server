@@ -476,6 +476,13 @@ func (s *ClusterState) applyCommandObserving(cmd Command, hide func(field string
 	if cmd.BaseSeq != uint64(s.StateSeq) {
 		return Result{}, stateMovedRefusal(s.StateSeq, cmd.BaseSeq)
 	}
+	// After both stamp checks and before the applier: a stale entry from a
+	// deposed leader is restamped rather than refused for vocabulary, because only STATE_MOVED tells
+	// clusterFSM.Apply that this is not a divergence, and a member that refuses an entry it could
+	// have restamped would stop on a log it cannot explain.
+	if err := requireVocabulary(s, cmd); err != nil {
+		return Result{}, err
+	}
 	fields, err := newCommandFieldsObserving("command body", cmd.Body, hide, observe)
 	if err != nil {
 		return Result{}, err
@@ -1119,8 +1126,8 @@ func (s *ClusterState) applyAlterDatabase(f *commandFields) error {
 	if !ok {
 		return unknownDatabaseID(id)
 	}
-	// The rule is the state machine's, so a command applied at any state is checked at that state
-	// (owner ruling 2026-11-23): a proposer that skips the node's pre-check changes nothing.
+	// The rule is the state machine's, so a command applied at any state is checked at that state:
+	// a proposer that skips the node's pre-check changes nothing.
 	if err := CheckAlterRF(*s, s.Databases[i], int(rf)); err != nil {
 		return err
 	}
@@ -1154,6 +1161,15 @@ func (s *ClusterState) applyDropDatabase(f *commandFields) error {
 }
 
 func (s *ClusterState) applySetSetting(f *commandFields) error {
+	before := s.Settings.StopBound()
+	if err := s.applySettingValue(f); err != nil {
+		return err
+	}
+	s.noteStopBound(before)
+	return nil
+}
+
+func (s *ClusterState) applySettingValue(f *commandFields) error {
 	key, err := f.str("key")
 	if err != nil {
 		return err

@@ -24,10 +24,9 @@ func handleListDatabases(ctx context.Context, frame *transport.Frame, s *Server)
 			return errorResponse(frame, fmt.Errorf("unmarshal list databases request: %w", err))
 		}
 	}
-	resp, err := s.listDatabases(req.OwnedCounts)
-	if err != nil {
-		return errorResponse(frame, err)
-	}
+	// req names a member's owned-count request, which the old replicated mode
+	// answered; a node with no cluster counts what it holds.
+	resp := s.listDatabases()
 	return respond(frame, transport.OpListDBs, databasesVisibleTo(ctx, resp))
 }
 
@@ -207,15 +206,6 @@ func handleDeleteBucket(ctx context.Context, frame *transport.Frame, s *Server) 
 	var req DeleteBucketRequest
 	if err := bson.Unmarshal(frame.Payload, &req); err != nil {
 		return errorResponse(frame, fmt.Errorf("unmarshal delete bucket request: %w", err))
-	}
-	// A drop the cluster stamped, shipped or is replaying is a drop entry: it
-	// removes one incarnation and is recorded (R8-C). A client's drop to a node
-	// with no cluster is not.
-	switch {
-	case s.cluster != nil && generationsTrusted(ctx):
-		ctx = withDropEntry(ctx, droppedIncarnation{incarnation: req.Incarnation, originSeq: lineageFrom(ctx).originSeq, epoch: s.cluster.Epoch()})
-	case s.cluster != nil && s.cluster.recordsLoneDrops():
-		ctx = withLoneDrop(ctx)
 	}
 	resp, err := s.DeleteBucketCtx(ctx, req)
 	if err != nil {

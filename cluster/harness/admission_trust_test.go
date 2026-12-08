@@ -125,7 +125,7 @@ func TestTheTrustTableSurvivesAFounderRestartWithNoLocalState(t *testing.T) {
 	}
 }
 
-// TestAJoinIsHeldToTheKeyIDTheOperatorGave: [owner ruling 2026-11-23, join --key-id: the join dials
+// TestAJoinIsHeldToTheKeyIDTheOperatorGave: join --key-id: the join dials
 // the newcomer under no key, so the key id the operator copied from the newcomer's start-up line is
 // the one check that the node at the address is the one meant. A join without it is refused and
 // says to run it with that key id; a join whose key id is not the key the node answers with is

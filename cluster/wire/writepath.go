@@ -60,8 +60,8 @@ type Topology interface {
 	Table() *cluster.SlotTable
 	// Database is the row of database db.
 	Database(db uint64) (DatabaseInfo, bool)
-	// Target is the highest position a reachable ready holder reports for the pair
-	// (conv §10 rule 2); the zero Position when this node was already the owner.
+	// Target is the highest position a reachable ready holder reports for the pair,
+	// and the zero Position when this node was already the owner.
 	Target(slot uint16, db uint64) cluster.Position
 }
 
@@ -362,6 +362,9 @@ type WriterConfig struct {
 // every pair's state is in Pairs and is touched under that pair's lock only.
 type Writer struct {
 	cfg WriterConfig
+	// stopping ends when the node begins to stop (StopWaiting); every concern wait ends with it.
+	stopping    context.Context
+	stopWaiting context.CancelFunc
 }
 
 // NewWriter returns a Writer over cfg.
@@ -374,8 +377,16 @@ func NewWriter(cfg WriterConfig) *Writer {
 	if cfg.WallMillis == nil {
 		cfg.WallMillis = func() int64 { return time.Now().UnixMilli() }
 	}
-	return &Writer{cfg: cfg}
+	stopping, stopWaiting := context.WithCancel(context.Background())
+	return &Writer{cfg: cfg, stopping: stopping, stopWaiting: stopWaiting}
 }
+
+// StopWaiting ends every wait for a copy's acknowledgement, now and from now on. A node calls it
+// as the first step of its stop, the step that also makes it refuse what its copies send: from
+// then on a wait can only run out, and a write answered at the end of one would be reported
+// applied_degraded for a copy that did nothing wrong (BUG-1003). The writes it ends are answered
+// unknown. It is safe to call twice.
+func (w *Writer) StopWaiting() { w.stopWaiting() }
 
 // maxBatchOps is the op index width of conv §18.
 const maxBatchOps = 255
@@ -511,11 +522,11 @@ func writtenFieldIDs(op cluster.Op) []uint16 {
 // admission reads the world once and fills machine.Admission for checks 1 to 5. Dedupe
 // and the precondition are not read here: they are I/O and run only for an operation
 // that got that far (see evaluate).
-func (w *Writer) admission(p cluster.Pair, req WriteRequest, dbRow DatabaseInfo, readmitted bool) machine.Admission {
+func (w *Writer) admission(p cluster.Pair, req WriteRequest, dbRow DatabaseInfo, readmits int) machine.Admission {
 	rank1 := w.rank1(req.Slot, dbRow.RF)
 	view := w.cfg.Schema.View(req.DBID, req.Op.BucketID)
 	seen := req.Op.SchemaVersionSeen
-	if readmitted {
+	if readmits > 0 {
 		seen = view.Seen
 	}
 	lease := w.leaseDecision()
@@ -535,7 +546,7 @@ func (w *Writer) admission(p cluster.Pair, req WriteRequest, dbRow DatabaseInfo,
 		Decl:            view.Decl,
 		Seen:            seen,
 		Published:       view.Published,
-		ReAdmitted:      readmitted,
+		ReAdmitted:      readmits >= machine.MaxReAdmissions,
 		PayloadBucketID: req.Op.BucketID,
 		AdmittedVersion: req.Op.DeclVersion,
 		WrittenFieldIDs: writtenFieldIDs(req.Op),
@@ -543,44 +554,82 @@ func (w *Writer) admission(p cluster.Pair, req WriteRequest, dbRow DatabaseInfo,
 	}
 }
 
-// admitAndReEnterOnce is checks 1 to 5 with the one transparent re-admission of check 4:
-// when the miss is only schema_version_seen < s, it leaves the section, refetches the
-// declaration outside it and evaluates once more with the new seen. No position is
-// taken, so nothing is undone. A refetch that fails is DECL_UNAVAILABLE, whose text is
-// the whole contract; the cause is the ring's and is not this path's to decide.
-func (w *Writer) admitAndReEnterOnce(ctx context.Context, req WriteRequest) (machine.Admission, machine.AdmissionResult) {
+// admitAndReEnter is checks 1 to 5 with the transparent re-admissions of check 4: while the
+// miss is only schema_version_seen < s (or a cold cache), it leaves the section, refetches the
+// declaration outside it and evaluates again with the new seen, at most
+// machine.MaxReAdmissions times. No position is taken, so nothing is undone. It returns how
+// many re-admissions it made: the write's later evaluations draw on the same bound. A refetch
+// that fails is DECL_UNAVAILABLE, whose text is the whole contract; the cause is the ring's
+// and is not this path's to decide. When the declaration's holder did not answer, silent is the
+// refusal that names it, which the result's code alone cannot carry (BUG-1042).
+func (w *Writer) admitAndReEnter(ctx context.Context, req WriteRequest) (adm machine.Admission, res machine.AdmissionResult, readmits int, silent *cluster.Error) {
 	dbRow, ok := w.cfg.Topology.Database(req.DBID)
 	if !ok {
-		return machine.Admission{}, machine.AdmissionResult{Code: cluster.CodeNotFound}
+		return machine.Admission{}, machine.AdmissionResult{Code: cluster.CodeNotFound}, 0, nil
 	}
-	var adm machine.Admission
-	var res machine.AdmissionResult
-	check := func(p *cluster.Pair, readmitted bool) {
-		adm = w.admission(*p, req, dbRow, readmitted)
+	check := func(p *cluster.Pair, readmits int) {
+		adm = w.admission(*p, req, dbRow, readmits)
 		res = machine.Check(adm)
 		w.noteBehind(req, res)
 	}
-	evaluate := func(readmitted bool) {
+	evaluate := func(readmits int) {
 		if _, pipelined := w.pipelinedAdvancer(dbRow); pipelined {
 			// Checks 1 to 5 read flags and the committed state only, and the section orders nothing,
 			// so it must not wait for the pair's pending writes: the first section decides again.
 			w.cfg.Pairs.WithPipeline(req.Slot, req.DBID, func(p *cluster.Pair, _ *cluster.Pipeline) bool {
-				check(p, readmitted)
+				check(p, readmits)
 				return true
 			})
 			return
 		}
-		w.cfg.Pairs.With(req.Slot, req.DBID, func(p *cluster.Pair) { check(p, readmitted) })
+		w.cfg.Pairs.With(req.Slot, req.DBID, func(p *cluster.Pair) { check(p, readmits) })
 	}
-	evaluate(false)
-	if !res.ReAdmit {
-		return adm, res
+	waited := false
+	// The fence stops asking once the bound is reached and the owner waits for its own schema
+	// at most once, so this loop ends.
+	for evaluate(readmits); ; evaluate(readmits) {
+		switch {
+		case res.ReAdmit:
+			if err := w.cfg.Schema.Refetch(ctx, req.DBID, req.Op.BucketID); err != nil {
+				refusal, _ := silentHolderRefusal(err)
+				return adm, machine.AdmissionResult{Code: refetchCode(err)}, readmits, refusal
+			}
+			readmits++
+		case !waited && ownerBehind(adm, res):
+			// A forwarder that applied a bump before this owner did is not a stale entry: the
+			// owner is the one behind, and a refusal would blame a bucket nobody touched.
+			waited = true
+			w.awaitPublished(ctx, req, adm.Seen)
+		default:
+			return adm, res, readmits, nil
+		}
 	}
-	if err := w.cfg.Schema.Refetch(ctx, req.DBID, req.Op.BucketID); err != nil {
-		return adm, machine.AdmissionResult{Code: refetchCode(err)}
+}
+
+// ownerBehind reports that the fence refused a write because the schema_version it was admitted
+// under is above this owner's published one (BUG-1025).
+func ownerBehind(adm machine.Admission, res machine.AdmissionResult) bool {
+	return res.Code == cluster.CodeSchemaNotCurrent && adm.Present && adm.Seen > adm.Published
+}
+
+// awaitPublished polls this owner's published schema_version until it reaches seen, the
+// context ends or ownerBehindWait passes. Polling because applying a bump has no wait
+// point to join: the apply path publishes the version and moves on, and the lag it covers is
+// milliseconds. The caller evaluates again whatever happened here, so the fence still decides.
+func (w *Writer) awaitPublished(ctx context.Context, req WriteRequest, seen int64) {
+	deadline := time.NewTimer(ownerBehindWait)
+	defer deadline.Stop()
+	tick := time.NewTicker(ownerBehindPoll)
+	defer tick.Stop()
+	for w.cfg.Schema.View(req.DBID, req.Op.BucketID).Published < seen {
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			return
+		case <-tick.C:
+		}
 	}
-	evaluate(true)
-	return adm, res
 }
 
 // ordered is what the critical section hands to the answer.
@@ -623,8 +672,8 @@ func preconditionOf(applier Applier, slot uint16, db uint64, op cluster.Op) (pre
 // evaluate is checks 1 to 6a under the pair lock, with Published re-read at this
 // instant: the second evaluation of the fence, immediately before the append. applier reads
 // check 6a and the guard: the Writer's own, or one over the pair's pending state.
-func (w *Writer) evaluate(p cluster.Pair, req WriteRequest, dbRow DatabaseInfo, readmitted bool, applier Applier) (machine.AdmissionResult, *machine.DedupeEntry, preconditionVerdict, machine.Admission, *GuardVerdict, error) {
-	adm := w.admission(p, req, dbRow, readmitted)
+func (w *Writer) evaluate(p cluster.Pair, req WriteRequest, dbRow DatabaseInfo, readmits int, applier Applier) (machine.AdmissionResult, *machine.DedupeEntry, preconditionVerdict, machine.Admission, *GuardVerdict, error) {
+	adm := w.admission(p, req, dbRow, readmits)
 	res := machine.Check(adm)
 	w.noteBehind(req, res)
 	if !res.Admitted() {
@@ -711,9 +760,9 @@ func (w *Writer) preconditionRefusal(verdict preconditionVerdict, req WriteReque
 // path §2 rows 1 to 10). The advancer takes the pair lock, runs stage under it and
 // releases it before the answer waits; the writer never holds the lock when it calls the
 // advancer, because the lock is not reentrant.
-func (w *Writer) order(ctx context.Context, req WriteRequest, dbRow DatabaseInfo, readmitted bool) (ordered, error) {
+func (w *Writer) order(ctx context.Context, req WriteRequest, dbRow DatabaseInfo, readmits int) (ordered, error) {
 	if advancer, pipelined := w.pipelinedAdvancer(dbRow); pipelined {
-		return w.orderPipelined(ctx, advancer, req, dbRow, readmitted)
+		return w.orderPipelined(ctx, advancer, req, dbRow, readmits)
 	}
 	var out ordered
 	var refusal error
@@ -727,7 +776,7 @@ func (w *Writer) order(ctx context.Context, req WriteRequest, dbRow DatabaseInfo
 		Stage: func(batch storage.KVBatch, p *cluster.Pair) (AdvanceTo, error) {
 			pair, staged = p, true
 			var to AdvanceTo
-			out, to, refusal = w.stage(p, batch, req, dbRow, readmitted)
+			out, to, refusal = w.stage(p, batch, req, dbRow, readmits)
 			if refusal != nil || !out.durable || out.applyFailure != nil {
 				return AdvanceTo{}, errNothingStaged
 			}
@@ -768,8 +817,8 @@ func (w *Writer) order(ctx context.Context, req WriteRequest, dbRow DatabaseInfo
 
 // stage is the body of the critical section, run under the pair lock by the advancer. A
 // durable result with no applyFailure has filled batch and names the record to move to.
-func (w *Writer) stage(p *cluster.Pair, batch storage.KVBatch, req WriteRequest, dbRow DatabaseInfo, readmitted bool) (ordered, AdvanceTo, error) {
-	plan, out, proceed, err := w.planStage(p, req, dbRow, readmitted, pendingView{applier: w.cfg.Applier}, w.cfg.Topology.Committed)
+func (w *Writer) stage(p *cluster.Pair, batch storage.KVBatch, req WriteRequest, dbRow DatabaseInfo, readmits int) (ordered, AdvanceTo, error) {
+	plan, out, proceed, err := w.planStage(p, req, dbRow, readmits, pendingView{applier: w.cfg.Applier}, w.cfg.Topology.Committed)
 	if !proceed {
 		return out, AdvanceTo{}, err
 	}
@@ -833,7 +882,7 @@ type stagePlan struct {
 // none of which takes a position, and out and err are what stage returns for it. over is what the checks
 // are judged over when writes of the pair are appended and not applied yet. committedNow is read once,
 // where the epoch is assigned, so a caller that decided something on an epoch can hand the same value in.
-func (w *Writer) planStage(p *cluster.Pair, req WriteRequest, dbRow DatabaseInfo, readmitted bool, over pendingView, committedNow func() uint64) (plan stagePlan, out ordered, proceed bool, err error) {
+func (w *Writer) planStage(p *cluster.Pair, req WriteRequest, dbRow DatabaseInfo, readmits int, over pendingView, committedNow func() uint64) (plan stagePlan, out ordered, proceed bool, err error) {
 	if req.Rewrite != nil {
 		fields, err := req.Rewrite()
 		if err != nil {
@@ -848,7 +897,7 @@ func (w *Writer) planStage(p *cluster.Pair, req WriteRequest, dbRow DatabaseInfo
 	attemptNow := w.cfg.WallMillis()
 	probe := req
 	probe.Op.ExpireNow = attemptNow
-	res, entry, precondition, admitted, verdict, err := w.evaluate(view, probe, dbRow, readmitted, over.applier)
+	res, entry, precondition, admitted, verdict, err := w.evaluate(view, probe, dbRow, readmits, over.applier)
 	if errors.Is(err, errRequestIDReused) {
 		return stagePlan{}, ordered{}, false, err
 	}
@@ -857,7 +906,7 @@ func (w *Writer) planStage(p *cluster.Pair, req WriteRequest, dbRow DatabaseInfo
 	}
 	switch {
 	case res.Code != 0:
-		return stagePlan{}, ordered{}, false, w.refusalFor(res.Code, req, cluster.Position{}, nil, admitted.Lease)
+		return stagePlan{}, ordered{}, false, w.admissionRefusal(res, req, admitted.Lease)
 	case res.ReAdmit:
 		return stagePlan{}, ordered{readmit: true}, false, nil
 	case res.Hold:
@@ -1077,10 +1126,12 @@ func (w *Writer) Write(ctx context.Context, req WriteRequest) (WriteAnswer, erro
 			"slot %d of database %d is %s on this node, so it orders no write. Nothing was written. Run 'status seeding' to see its progress, then retry: a retry with the same request id is safe", req.Slot, req.DBID, why)}
 	}
 
-	adm, res := w.admitAndReEnterOnce(ctx, req)
+	adm, res, readmits, silent := w.admitAndReEnter(ctx, req)
 	switch {
+	case silent != nil:
+		return WriteAnswer{}, silent
 	case res.Code != 0:
-		return WriteAnswer{}, w.refusalFor(res.Code, req, cluster.Position{}, nil, adm.Lease)
+		return WriteAnswer{}, w.admissionRefusal(res, req, adm.Lease)
 	case res.Hold:
 		return WriteAnswer{Held: true}, nil
 	case res.Forward:
@@ -1088,22 +1139,25 @@ func (w *Writer) Write(ctx context.Context, req WriteRequest) (WriteAnswer, erro
 	}
 	req.Op.SchemaVersionSeen = adm.Seen
 
-	readmitted := adm.ReAdmitted
 	for {
-		out, err := w.order(ctx, req, dbRow, readmitted)
+		out, err := w.order(ctx, req, dbRow, readmits)
 		if err != nil {
 			return WriteAnswer{}, err
 		}
 		if !out.readmit {
 			return w.conclude(ctx, req, dbRow, out)
 		}
-		// A bump landed between the first evaluation and the append and left the
-		// bucket's own table alone: the one re-admission, outside the section.
+		// A bump landed between the last evaluation and the append and left the bucket's own
+		// table alone: one more re-admission, outside the section. The fence asks for it only
+		// while readmits is under machine.MaxReAdmissions, so the loop ends.
 		if err := w.cfg.Schema.Refetch(ctx, req.DBID, req.Op.BucketID); err != nil {
+			if refusal, silent := silentHolderRefusal(err); silent {
+				return WriteAnswer{}, refusal
+			}
 			return WriteAnswer{}, w.refusal(refetchCode(err), req, cluster.Position{}, nil)
 		}
 		req.Op.SchemaVersionSeen = w.cfg.Schema.View(req.DBID, req.Op.BucketID).Seen
-		readmitted = true
+		readmits++
 	}
 }
 
@@ -1171,11 +1225,16 @@ func (w *Writer) conclude(ctx context.Context, req WriteRequest, dbRow DatabaseI
 		if need := target - 1; need > 0 {
 			budget := w.waitBudget(req)
 			waitCtx, cancel := context.WithTimeout(ctx, budget)
+			// No goroutine: the callback is only registered, and runs if the node stops meanwhile.
+			unregister := context.AfterFunc(w.stopping, cancel)
 			acked = w.cfg.Replication.Await(waitCtx, req.Slot, req.DBID, out.pos, need)
+			unregister()
+			state.StoppedWaiting = acked < need && w.stopping.Err() != nil
 			// Only a wait that ran the whole wc_timeout is evidence about a copy: Await also returns
 			// early (every missing copy already suspect or not a copy), and a client deadline ended
-			// first says nothing about a peer. Reporting either would extend a hold with no new evidence.
-			if acked < need && budget == w.cfg.WCTimeout && ctx.Err() == nil && waitCtx.Err() != nil {
+			// first, or this node's own stop, says nothing about a peer. Reporting any of those would
+			// extend a hold with no new evidence.
+			if acked < need && !state.StoppedWaiting && budget == w.cfg.WCTimeout && ctx.Err() == nil && waitCtx.Err() != nil {
 				w.cfg.Replication.NoteWaitTimeout(req.Slot, req.DBID, out.pos, budget)
 			}
 			cancel()
@@ -1338,6 +1397,31 @@ func (d *replayDeferrals) stopped() (keys map[pairKey]struct{}, lowest uint64, c
 // Node.finishBootReplay applies them all, in the same order, once the declaration can be read.
 // A record is never dropped: the pair record keeps its cursor, so the log keeps the tail.
 func (w *Writer) replay(rec cluster.WALRecord, d *replayDeferrals) error {
+	return w.replayFrom(rec, d, scanStart{})
+}
+
+// scanStart says where a recovery scan began and which pair it recovers. The zero value is a scan that
+// makes no claim about its start: the boot replay, which starts at the lowest cursor of every pair that
+// has one.
+type scanStart struct {
+	cursor     uint64
+	recovering pairKey
+}
+
+// replayFrom is replay for a scan that began at start.
+//
+// A recovery scan (recoverPair) starts at ONE pair's cursor, so for any other pair it begins mid-history
+// and cannot have judged the records of that pair below its start (BUG-0841). The recovered pair is
+// always applied: its own cursor is where the scan began. Another pair applies the scan's records only
+// when nothing of it can lie below start.cursor: its last applied record sits at cursor start.cursor-1
+// or above (pair.TailCursor), so every record of the pair the scan reads is above that cursor
+// and follows its applied position in log order, with every record between them read by this scan
+// before it. Each record applied therefore either belongs to the pair being recovered or follows the
+// last record its own pair applied. Any other pair whose cursor is lower, or unknown (0, a pair seeded and not
+// written since), may owe a record below the start: it is left to its own recovery, which starts at its own
+// cursor and applies its records in order. Applying its later record here would move its applied
+// position and cursor past the owed one, which no scan or boot replay reads again.
+func (w *Writer) replayFrom(rec cluster.WALRecord, d *replayDeferrals, start scanStart) error {
 	// Scanning the tail is how appendedSeq is learned (TailScanner), so it is raised for every
 	// record before the advancer runs, under the pair's lock on its own: a record-less pair's
 	// replay stages nothing (ApplyAdvance's Replay case), and a raise inside the Stage would
@@ -1346,11 +1430,16 @@ func (w *Writer) replay(rec cluster.WALRecord, d *replayDeferrals) error {
 	// applied yet (epoch 0 on a multi-node node until a leader's commit index arrives), and
 	// appendedAt counts the append only once that epoch is the committed one, so an older or
 	// a not-yet-committed epoch learned here is inert.
+	mayOweBelowStart := false
 	w.cfg.Pairs.With(rec.Slot, rec.DB, func(p *cluster.Pair) {
 		if rec.Pos.Epoch > p.AppendedEpoch || (rec.Pos.Epoch == p.AppendedEpoch && rec.Pos.Seq > p.AppendedSeq) {
 			p.AppendedSeq, p.AppendedEpoch = rec.Pos.Seq, rec.Pos.Epoch
 		}
+		mayOweBelowStart = start.cursor > 1 && pairKey{rec.Slot, rec.DB} != start.recovering && p.TailCursor+1 < start.cursor
 	})
+	if mayOweBelowStart {
+		return nil
+	}
 	if d != nil && d.skips(rec.Slot, rec.DB) {
 		return nil
 	}
@@ -1430,6 +1519,35 @@ var refusalConditions = map[cluster.Code]cluster.Condition{
 	cluster.CodeUnavailable:      cluster.CondPoisonedLog,
 }
 
+// schemaKeptMovingRefusal is the SCHEMA_NOT_CURRENT of a request that spent its re-admissions
+// while only other buckets of its database changed (machine.FenceResult.DatabaseMoved): it
+// says that, and that a retry is safe. The names come from the declaration cache and the
+// database row, as fillSchemaNotCurrent's do; an id it cannot name stays an id in the text.
+func schemaKeptMovingRefusal(schema Schema, topo Topology, dbID, bucketID uint64) error {
+	view := schema.View(dbID, bucketID)
+	args := map[string]string{
+		"db":     strconv.FormatUint(dbID, 10),
+		"bucket": strconv.FormatUint(bucketID, 10),
+		"n":      strconv.Itoa(machine.MaxReAdmissions),
+		"s":      strconv.FormatInt(view.Published, 10),
+	}
+	if row, ok := topo.Database(dbID); ok && row.Name != "" {
+		args["db"] = row.Name
+	}
+	if view.Name != "" {
+		args["bucket"] = view.Name
+	}
+	return &cluster.Error{Code: cluster.CodeSchemaNotCurrent, Message: cluster.CodeSchemaNotCurrent.Text(cluster.CondSchemaKeptMoving, args)}
+}
+
+// admissionRefusal is the coded error of a write the admission checks refused.
+func (w *Writer) admissionRefusal(res machine.AdmissionResult, req WriteRequest, lease machine.LeaseDecision) error {
+	if res.Code == cluster.CodeSchemaNotCurrent && res.DatabaseMoved {
+		return schemaKeptMovingRefusal(w.cfg.Schema, w.cfg.Topology, req.DBID, req.Op.BucketID)
+	}
+	return w.refusalFor(res.Code, req, cluster.Position{}, nil, lease)
+}
+
 // fillSchemaNotCurrent sets the arguments of the owner-fence SCHEMA_NOT_CURRENT text and
 // returns the condition to render. The owner path holds ids, so the names come from the
 // declaration cache entry and the database row; when either is gone (the bucket was dropped
@@ -1448,13 +1566,32 @@ func fillSchemaNotCurrent(args map[string]string, schema Schema, topo Topology, 
 
 // voterFigure is the "<v>" of the NO_QUORUM text: the number of voters the committed state
 // lists, when the topology can say (a ClusterTopology does), and the member count otherwise,
-// which is the same number in a cluster whose members all vote. "<n>" is the literal "too few":
-// a node that has lost its quorum knows that fewer than a majority answered, not how many.
+// which is the same number in a cluster whose members all vote.
 func voterFigure(topology Topology) string {
 	if counted, ok := topology.(interface{ Voters() int }); ok {
 		return strconv.Itoa(counted.Voters())
 	}
 	return strconv.Itoa(topology.Members())
+}
+
+// quorumUndated is the "<age>" of the NO_QUORUM text when the lease cannot date its last
+// confirmed round: the bound is known to the code, the figure is not.
+var quorumUndated = fmt.Sprintf("more than %d heartbeats ago, and this node cannot date it more closely", quorumAgeHeartbeats)
+
+// quorumAgeFigure is the "<age>" of the NO_QUORUM text: how long ago this node last confirmed
+// a voter majority, with the bound it must confirm within. The refusal fires on that age, so
+// it is what the node knows; a count of answers was never known and read as a voter that is
+// down (BUG-1016). A lease that cannot report the age says so instead of leaving a placeholder.
+func quorumAgeFigure(lease ServeChecker) string {
+	reporter, ok := lease.(QuorumReporter)
+	if !ok {
+		return quorumUndated
+	}
+	age, bound, dated := reporter.QuorumAge()
+	if !dated {
+		return quorumUndated
+	}
+	return fmt.Sprintf("%d ms ago, and the bound is %d ms", age.Milliseconds(), bound.Milliseconds())
 }
 
 // refusal is the coded error of a write that took no position. The owner path holds
@@ -1478,12 +1615,15 @@ func (w *Writer) refusalFor(code cluster.Code, req WriteRequest, pos cluster.Pos
 		"epoch":  strconv.FormatUint(w.cfg.Topology.Committed(), 10),
 		"seq":    strconv.FormatUint(pos.Seq, 10),
 	}
-	args["v"], args["n"] = voterFigure(w.cfg.Topology), "too few"
+	args["v"], args["age"] = voterFigure(w.cfg.Topology), quorumAgeFigure(w.cfg.Lease)
 	if seen != 0 {
 		args["e_seen"], args["kind"], args["owner"] = strconv.FormatUint(seen, 10), "request", w.cfg.Topology.Self()
 	}
 	if !pos.Zero() {
 		args["epoch"] = strconv.FormatUint(pos.Epoch, 10)
+	}
+	if code == cluster.CodeEpochFenced && seen == 0 {
+		fillFencedFrame(args, req.FrameEpoch, w.cfg.Topology.Committed())
 	}
 	if cause != nil {
 		args["cause"] = cause.Error()
@@ -1521,6 +1661,9 @@ func (w *Writer) refusalFor(code cluster.Code, req WriteRequest, pos cluster.Pos
 type QuorumReporter interface {
 	// QuorumLost reports that no voter majority was confirmed within the quorum bound.
 	QuorumLost() bool
+	// QuorumAge reports how long ago a voter majority was last confirmed and the bound
+	// QuorumLost tests that age against. dated is false when no round has been confirmed.
+	QuorumAge() (age, bound time.Duration, dated bool)
 }
 
 func (w *Writer) quorumLost() bool {

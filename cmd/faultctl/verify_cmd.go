@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 )
 
 // runVerify is faultctl verify: it prints the verdict block and returns an error when any
@@ -15,8 +16,9 @@ func runVerify(args []string, out io.Writer) error {
 	obsPath := flags.String("obs", "", "CSV written by faultctl read (required)")
 	lostPath := flags.String("lost", "", "declared loss set: one 'id reason' per line")
 	replicationFactor := flags.Int("rf", 1, "replication factor of the run's database")
-	maxRefused := flags.Int("max-refused", 50, "consecutive refusals a live node may give before it is a bug; 0 for no bound (a deliberately full disk)")
+	maxRefusedMS := flags.Int("max-refused-ms", 3000, "how long, in milliseconds, a live node may refuse a client's every request in a row before it is a bug; 0 for no bound (a deliberately full disk)")
 	down := flags.String("down", "", "windows when the node was down on purpose, FROM_NS:TO_NS[,FROM_NS:TO_NS] (Unix nanoseconds)")
+	diskFailed := flags.String("disk-failed", "", "windows when the node's disk was failed on purpose, FROM_NS:TO_NS[,FROM_NS:TO_NS]; refusals inside one are not bounded by --max-refused-ms")
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("parsing verify flags: %w", err)
 	}
@@ -42,7 +44,11 @@ func runVerify(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	verdicts := verify(acks, obs, verifyOptions{Lost: lost, RF: *replicationFactor, MaxRefused: *maxRefused, Down: windows})
+	failedDisk, err := parseWindows("disk-failed", *diskFailed)
+	if err != nil {
+		return err
+	}
+	verdicts := verify(acks, obs, verifyOptions{Lost: lost, RF: *replicationFactor, MaxRefusedFor: time.Duration(*maxRefusedMS) * time.Millisecond, Down: windows, DiskFailed: failedDisk})
 	var block strings.Builder
 	failed := 0
 	for _, found := range verdicts {

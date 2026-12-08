@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // This file prints the seeding statements: status seeding, seeding retry and seeding forget.
@@ -27,7 +27,7 @@ func ringAgo(idle time.Duration) string {
 
 // ringCopied writes how much of the range is copied: "10.0 MiB of 40.0 MiB (25%)" when the
 // source has said how big the range is, the bytes so far when it has not, "-" before the first chunk.
-func ringCopied(row ringclient.SeedingRow) string {
+func ringCopied(row ring.SeedingRow) string {
 	switch {
 	case row.BytesKnown > 0:
 		// Divide first: done*100 overflows int64 for a range past 2^56 bytes.
@@ -42,7 +42,7 @@ func ringCopied(row ringclient.SeedingRow) string {
 // ringSeedingExplanation is the line under the table for a row that needs an operator's eye: a
 // stalled pull or a refusal says why and names the statement that fixes it, and a retired slot
 // names the statement that lets go of it. It returns "" for a row that is simply working.
-func ringSeedingExplanation(row ringclient.SeedingRow) string {
+func ringSeedingExplanation(row ring.SeedingRow) string {
 	database, slot := terminalSafe(row.Database), ringSlotText(row.Slot)
 	reason := terminalSafe(row.Refusal)
 	switch row.State {
@@ -79,12 +79,12 @@ const (
 // statusSeeding prints the slot pulls, narrowed by the database and slot the statement names. It
 // follows the server's pages itself, up to ringSeedingRows rows, so the statement has no paging to learn.
 func (s *RingSession) statusSeeding(ctx context.Context, st Statement) (RingOutput, error) {
-	query := ringclient.SeedingQuery{Database: ringText(st, "database"), Page: ringclient.PageRequest{Limit: ringSeedingPage}}
+	query := ring.SeedingQuery{Database: ringText(st, "database"), Page: ring.PageRequest{Limit: ringSeedingPage}}
 	if slotArg, ok := st.Arg("slot"); ok {
 		slot := int(slotArg.Int)
 		query.Slot = &slot
 	}
-	var rows []ringclient.SeedingRow
+	var rows []ring.SeedingRow
 	truncated := false
 	for {
 		previous := query.Page.Cursor

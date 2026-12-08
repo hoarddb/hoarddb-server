@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // The two outcomes of the ledger. A write is acked only when the server answered "applied"
@@ -77,9 +77,9 @@ func padOf(check string, size int) string {
 }
 
 // drillBody is the document written under id.
-func drillBody(round, writer int, seq int64, id string, padBytes int) ringclient.Doc {
+func drillBody(round, writer int, seq int64, id string, padBytes int) ring.Doc {
 	check := checkOf(id)
-	return ringclient.Doc{"Round": int64(round), "Writer": int64(writer), "Seq": seq, "Check": check, "Pad": padOf(check, padBytes)}
+	return ring.Doc{"Round": int64(round), "Writer": int64(writer), "Seq": seq, "Check": check, "Pad": padOf(check, padBytes)}
 }
 
 // bodyMatches reports whether check and pad are what drillBody wrote under id.

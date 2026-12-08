@@ -93,7 +93,7 @@ var documentCacheSeriesNames = map[string]prometheus.ValueType{
 }
 
 // TestDocumentCacheMetricsAreNodeWide: the registry holds the nine series, one metric each and
-// no label, so no bucket or database can become one (AGENTS.md rule 11), and each is read at
+// no label, so no bucket or database can become one, and each is read at
 // scrape time.
 func TestDocumentCacheMetricsAreNodeWide(t *testing.T) {
 	source := &fakeDocumentCache{stats: wire.DocumentCacheStats{Hits: 5, Misses: 4, FillsRefused: 3, Invalidations: 2, Downgrades: 1, Evictions: 6, Bytes: 7, Entries: 8, Budget: 9}}

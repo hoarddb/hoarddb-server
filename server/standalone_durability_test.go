@@ -195,7 +195,7 @@ func standaloneWrites() []standaloneWrite {
 
 // TestStandaloneAcknowledgedWriteSurvivesAPowerLoss: a standalone
 // node has no write-ahead log, so the store itself must be synced before a
-// write is acknowledged (owner ruling 43). On the fault store a power loss
+// write is acknowledged. On the fault store a power loss
 // drops every batch committed without a sync, the model the drop and
 // retention tests use.
 func TestStandaloneAcknowledgedWriteSurvivesAPowerLoss(t *testing.T) {

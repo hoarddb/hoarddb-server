@@ -467,7 +467,7 @@ func TestARefusedPeerWithALongIdDoesNotBreakDescribeNode(t *testing.T) {
 	}
 }
 
-// TestDescribeNodeNamesItsKeyIDAndClusterIdentity: [owner ruling 2026-11-23, item 5: status shows
+// TestDescribeNodeNamesItsKeyIDAndClusterIdentity: [status shows
 // the node's own key id, the one join --key-id takes, and the identity of its cluster, the one
 // --cluster-identity takes; a node with no key or no cluster yet sends neither].
 func TestDescribeNodeNamesItsKeyIDAndClusterIdentity(t *testing.T) {

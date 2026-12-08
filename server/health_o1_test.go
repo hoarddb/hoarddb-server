@@ -10,7 +10,7 @@ import (
 
 // TestHealthCheckDoesNotWaitOnABucket proves HEALTH_CHECK touches no bucket
 // lock: a probe that waits on a bucket takes longer the more buckets a node
-// holds (catalog-gc spec Open Question 1, owner ruling 41).
+// holds (catalog-gc spec Open Question 1).
 func TestHealthCheckDoesNotWaitOnABucket(t *testing.T) {
 	s := newTestServer(t)
 	createTestBucket(t, s, "app", "users", BucketTypeHash)

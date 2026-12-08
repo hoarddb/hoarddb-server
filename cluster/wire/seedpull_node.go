@@ -321,6 +321,22 @@ func replicaReady(slots recordSlots) func(slot uint16, db uint64) bool {
 	return slots.Admits
 }
 
+// handoffReady is HandoffConfig.Ready: whether this node's own record of the pair is ready, the
+// state a peer asked for this node's position would report as ready. It is not the replicator's
+// Ready (Admits), which also says yes for a pair with no record: that pair holds nothing, a peer
+// asking would be told "seeding", and counting it as a ready answer in the node's own query could
+// stand in for a copy that holds a write acknowledged to a client (BUG-1060). A node without a
+// cluster has no seed records and every pair is its own, so it returns nil (always ready).
+func (n *Node) handoffReady() func(slot uint16, db uint64) bool {
+	if n.cl == nil {
+		return nil
+	}
+	// Node.peers stores the seed parts before the Handoff exists, so the load is never nil here.
+	return func(slot uint16, db uint64) bool {
+		return n.cl.seeding.Load().slotsView().State(slot, db) == machine.SlotReady
+	}
+}
+
 type wallClockNow struct{}
 
 // Now implements Clock.
@@ -381,7 +397,8 @@ func (n *Node) runSeedDriver(ctx context.Context) {
 		case <-parts.wake:
 		case <-tick.C:
 		}
-		if err := n.driveSeeding(ctx); err != nil {
+		// A pass the closing node stopped is not news: the next start redoes it.
+		if err := n.driveSeeding(ctx); err != nil && ctx.Err() == nil {
 			n.cl.report(err)
 		}
 	}
@@ -394,7 +411,7 @@ func (n *Node) runSeedDriver(ctx context.Context) {
 // that pass and stays test-only); a witness holds no data and runs none. Until the first
 // pass a reseed is delayed, not wrong: the machine's world is unknown and the horizon row
 // answers nothing. The driver's context is passed into the pass, which checks it per
-// database, so a closing node stops a pass between databases.
+// slot, so a closing node stops a pass at the next slot (BUG-0998).
 func (n *Node) driveSeeding(ctx context.Context) error {
 	// First, before stateLoaded: a node that refused a committed entry holds a frozen state, and
 	// a pass against it retires the pairs of every database that state lacks, which with
@@ -604,6 +621,14 @@ func (n *Node) SlotRecordState(slot uint16, db uint64) machine.SlotState {
 	return machine.SlotAbsent
 }
 
+// firstPassDone says whether the seeding driver has finished its first pass since the node started:
+// the pass that offers every ready copy pair to the catch-up queue, or a witness's, which has none.
+func (p *seedParts) firstPassDone() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.started
+}
+
 // SeedPasses is how many reconcile passes this node's seeding driver has finished. A pass
 // runs once per committed state_seq change, so a test reads it to prove the driver does no
 // work while the state holds still.
@@ -612,6 +637,20 @@ func (n *Node) SeedPasses() int64 {
 		return 0
 	}
 	return n.cl.seeding.Load().passes.Load()
+}
+
+// SeedPassedSeq is the committed state_seq the seeding driver's last finished pass judged, 0 before
+// the first pass. A test that is about to stop this node waits for it to reach the node's own
+// state_seq: a node stopped inside a pass has no record of the pairs the pass had not reached, and
+// as a down member it pulls each of them when it returns (BUG-1011).
+func (n *Node) SeedPassedSeq() uint64 {
+	if n.cl == nil || n.cl.seeding.Load() == nil {
+		return 0
+	}
+	parts := n.cl.seeding.Load()
+	parts.mu.Lock()
+	defer parts.mu.Unlock()
+	return parts.lastSeq
 }
 
 // SeedingPairs is how many pairs the pull still has queued or running.

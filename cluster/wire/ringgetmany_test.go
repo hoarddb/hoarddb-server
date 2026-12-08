@@ -234,7 +234,7 @@ func TestGetManyRefusesTrailingBytesTruncationAndLyingCounts(t *testing.T) {
 	u65AssertRefused(t, err, "key 3 of 4", "is missing", "Nothing was read")
 }
 
-// TestGetManyFramingIsTheLengthPrefixAndNothingIsGuessed: [FRAMING owner ruling 2026-11-09]. Each
+// TestGetManyFramingIsTheLengthPrefixAndNothingIsGuessed: [FRAMING]. Each
 // key is [len:2 BE][body]; the decoder cuts the body at len and decodes that slice whole.
 func TestGetManyFramingIsTheLengthPrefixAndNothingIsGuessed(t *testing.T) {
 	reads := getManyReads()

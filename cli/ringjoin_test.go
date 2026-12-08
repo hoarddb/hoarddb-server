@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hoarddb/hoarddb-go/ring"
+
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/ringclient"
 	"github.com/hoarddb/hoarddb-server/server"
@@ -26,7 +28,7 @@ import (
 // send the node and address the statement names, and let a refusal through unchanged.
 func TestJoinStatementPrintsTheServersResultLine(t *testing.T) {
 	session, fake := u52Session()
-	fake.membership = ringclient.MembershipResult{Epoch: 2, StateSeq: 9, Result: "Added node-b@127.0.0.1:4443 as a member: joining, then active when it holds the slots it will own (epoch 2)"}
+	fake.membership = ring.MembershipResult{Epoch: 2, StateSeq: 9, Result: "Added node-b@127.0.0.1:4443 as a member: joining, then active when it holds the slots it will own (epoch 2)"}
 	ctx := context.Background()
 	for _, statement := range []string{"join node-b@127.0.0.1:4443 --key-id SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a", "promote node-b"} {
 		output, err := session.Execute(ctx, statement)
@@ -37,7 +39,7 @@ func TestJoinStatementPrintsTheServersResultLine(t *testing.T) {
 	if got := strings.Join(fake.calls, " | "); got != "join node-b@127.0.0.1:4443 key=SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a witness=false | Join | promote node-b | Promote" {
 		t.Errorf("the session sent %s", got)
 	}
-	fake.failures = map[string]error{"Join": &ringclient.Error{Code: 0x1D, Message: "node node-b is already a member at 127.0.0.1:1, so it cannot be joined again"}}
+	fake.failures = map[string]error{"Join": &ring.Error{Code: 0x1D, Message: "node node-b is already a member at 127.0.0.1:1, so it cannot be joined again"}}
 	_, err := session.Execute(ctx, "join node-b@127.0.0.1:4443 --key-id SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a")
 	if err == nil || !strings.Contains(err.Error(), "already a member") || ringFailure(err).Exit != 8 {
 		t.Errorf("a refusal came back as %v, want the server's text and exit 8", err)
@@ -83,6 +85,15 @@ func ringJoinCluster(t *testing.T) []*ringJoinNode {
 // test can hand it an address that is already taken.
 func ringJoinClusterOn(t *testing.T, pickListen func(*testing.T) string) []*ringJoinNode {
 	t.Helper()
+	return ringJoinClusterWith(t, pickListen, false)
+}
+
+// ringJoinClusterWith is ringJoinClusterOn with the choice of whether each node publishes its
+// driver address in the cluster state (tcp.advertise). A loopback listen address is never
+// published on its own, so without it a driver sees no client address and reaches every
+// document through the node it dialled; the routing test needs the members reachable.
+func ringJoinClusterWith(t *testing.T, pickListen func(*testing.T) string, advertise bool) []*ringJoinNode {
+	t.Helper()
 	nodes := []*ringJoinNode{{id: "node-a"}, {id: "node-b"}, {id: "node-w"}, {id: "node-c"}}
 	dirs := map[string]string{}
 	for _, node := range nodes {
@@ -94,7 +105,7 @@ func ringJoinClusterOn(t *testing.T, pickListen func(*testing.T) string) []*ring
 		node.fingerprint = fingerprint
 	}
 	for _, node := range nodes {
-		node.service = startRingJoinNode(t, node, nodes[0], dirs[node.id], pickListen)
+		node.service = startRingJoinNode(t, node, nodes[0], dirs[node.id], pickListen, advertise)
 	}
 	return nodes
 }
@@ -105,7 +116,7 @@ func ringJoinClusterOn(t *testing.T, pickListen func(*testing.T) string) []*ring
 // before it binds the driver and internode listeners, so a first node whose later bind failed has
 // already founded its cluster under the peer address it was given; started again on that
 // directory it would listen on the new address while the cluster names the old one.
-func startRingJoinNode(t *testing.T, node, first *ringJoinNode, dir string, pickListen func(*testing.T) string) *server.Service {
+func startRingJoinNode(t *testing.T, node, first *ringJoinNode, dir string, pickListen func(*testing.T) string, advertise bool) *server.Service {
 	t.Helper()
 	const attempts = 10
 	for range attempts {
@@ -123,14 +134,14 @@ func startRingJoinNode(t *testing.T, node, first *ringJoinNode, dir string, pick
 		cfg.Metrics.Enabled, cfg.Audit.Enabled = false, false
 		cfg.Server.NodeID, cfg.Server.Listen, cfg.TCP.Listen = node.id, node.listen, node.driver
 		cfg.Cluster.Enabled = true
+		if advertise {
+			cfg.TCP.Advertise = node.driver
+		}
 		cfg.Cluster.Witness = node.id == "node-w"
 		// The first node lists nobody; the others list it and wait to be joined. No node is given
 		// another's key: join --key-id names each joiner's.
 		if node != first {
 			cfg.HashRing.SeedNodes = []string{"node-a@" + first.listen}
-			if _, _, err := (server.CredentialKeys{}).InitClusterToken(cfg.Storage.DataDir); err != nil {
-				t.Fatal(err)
-			}
 		}
 		service, err := server.NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		if err != nil {
@@ -238,7 +249,7 @@ func TestARingJoinFirstNodeWhoseStartFailedAfterItsRingOpenedIsReachedAtItsSecon
 	if _, err := rootA.Join(ctx, nodes[1].id, nodes[1].listen, nodes[1].fingerprint, false); err != nil {
 		t.Fatalf("join node-b: %v", err)
 	}
-	listing := ringRecord(ctx, NewRingSession(NewRingAPI(rootA)), []string{"nodes"})
+	listing := ringRecord(ctx, NewRingSession(ringAPIAt(t, nodes[0].driver, "root", "live-test-password")), []string{"nodes"})
 	if strings.Contains(listing, firstListen) || !strings.Contains(listing, nodes[0].listen) {
 		t.Errorf("the cluster names node-a at its first address %s and not at %s, where it listens:\n%s", firstListen, nodes[0].listen, listing)
 	}
@@ -253,8 +264,7 @@ func TestRingJoinTranscript(t *testing.T) {
 	nodes := ringJoinCluster(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
-	client := ringUsersDial(t, nodes[0].driver, "root", "live-test-password", 30*time.Second)
-	session := NewRingSession(NewRingAPI(client))
+	session := NewRingSession(ringAPIAt(t, nodes[0].driver, "root", "live-test-password"))
 	statements := []string{"join node-b@" + nodes[1].listen + " --key-id " + nodes[1].fingerprint, "join node-w@" + nodes[2].listen + " --key-id " + nodes[2].fingerprint,
 		"join node-c@" + nodes[3].listen + " --key-id " + nodes[3].fingerprint, "nodes"}
 	transcript := ringRecord(ctx, session, statements)
@@ -287,4 +297,24 @@ func containsLine(lines []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// ringUsersDial logs in as user on addr over the older client, failing the test unless it works
+// within timeout. The join and route tests hand its client to code still on ringclient.
+func ringUsersDial(t *testing.T, addr, user, password string, timeout time.Duration) *ringclient.Client {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, Login: ringclient.NewLogin(user, password), Insecure: true})
+		cancel()
+		if err == nil {
+			t.Cleanup(func() { _ = client.Close() })
+			return client
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s could not log in on %s within %v: %v", user, addr, timeout, err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }

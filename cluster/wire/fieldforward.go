@@ -77,18 +77,17 @@ type FieldAnswer struct {
 	Aggregate AggregateAnswer
 }
 
-// forwardedReplyBytes is the most element bytes the owner puts in the reply of a forwarded
-// store read. A peer link carries at most 16 MiB a message, half the client frame, so the
-// owner answers a peer with less than it answers a client; a list then pages sooner.
+// forwardedReplyBytes is the most element bytes the owner puts in one reply to a store read.
+// A peer link carries at most 16 MiB a message, half the client frame, so a forwarded reply is
+// bound to 8 MiB. A client is bound to the same figure (BUG-0788): a peek or a lease read is
+// one reply with no cursor, and a larger bound for a client would answer at the owner what a
+// non-owner must refuse.
 const forwardedReplyBytes = 8 << 20
 
-// replyBytes is the most element bytes one reply to req carries: the client frame's bound
-// for a client, the peer link's for a read another node forwarded.
-func (r *Reader) replyBytes(req ReadRequest) int {
-	if req.FromNode {
-		return forwardedReplyBytes
-	}
-	return peekReplyBytes
+// replyBytes is the most element bytes one reply to req carries: one bound for every route, so
+// a read answers or is refused the same whichever node the client asked.
+func (r *Reader) replyBytes(ReadRequest) int {
+	return forwardedReplyBytes
 }
 
 // checkForwardedField refuses a read a peer sent when the owner's declaration does not hold the
@@ -103,7 +102,7 @@ func (r *Reader) checkForwardedField(req ReadRequest, field fieldTarget, admitte
 	if engine, isStore := engineOfType(entry.Type); found && isStore && engine == field.Engine {
 		return nil
 	}
-	return r.cfg.Gate.refusal(cluster.CodeSchemaNotCurrent, req)
+	return r.cfg.Gate.staleFieldRefusal(req)
 }
 
 // checkNearestQuery refuses a forwarded nearest query outside the bounds the ring edge holds

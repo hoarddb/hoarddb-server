@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hoarddb/hoarddb-go/ring"
 	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
 )
 
 // ringAloneSetupNote closes nodes and status on a node that holds no cluster state: no epoch, no leader. cluster.enabled
@@ -87,7 +87,7 @@ func (s *RingSession) nodes(ctx context.Context) (RingOutput, error) {
 // published one. Otherwise it prints the cluster address, which is also what 'join' takes, marked (cluster)
 // so an operator does not read it as a driver address. It is for reading; nothing dials it, because the
 // cluster address serves no driver.
-func nodeAddress(member ringclient.Member) string {
+func nodeAddress(member ring.Member) string {
 	if member.Addr != "" {
 		return member.Addr
 	}
@@ -112,8 +112,13 @@ func (s *RingSession) clusterStatus(ctx context.Context) (RingOutput, error) {
 	if node.Leader != "" {
 		leader = terminalSafe(node.Leader)
 	}
-	facts := []fact{{"Node", name}, {"Epoch", fmt.Sprint(node.Epoch)}, {"Leader", leader}, {"Serving", ringServing(node.Serving)},
-		{"Voters", fmt.Sprintf("%d of %d members", node.Voters, node.Members)}}
+	facts := []fact{{"Node", name}, {"Epoch", fmt.Sprint(node.Epoch)}, {"Leader", leader}, {"Serving", ringServing(node.Serving)}}
+	// A server older than the member sends no catch_up, and nil is "the server did not say", never
+	// "caught up": the line is left out rather than guessed.
+	if node.CatchUp != nil {
+		facts = append(facts, fact{"Catch-up", catchUpText(node.CatchUp)})
+	}
+	facts = append(facts, fact{"Voters", fmt.Sprintf("%d of %d members", node.Voters, node.Members)})
 	if node.KeyID != "" {
 		facts = append(facts, fact{"Key id", terminalSafe(node.KeyID)})
 	}
@@ -140,6 +145,15 @@ func (s *RingSession) clusterStatus(ctx context.Context) (RingOutput, error) {
 		lines = append(lines, ringAloneNote(node.Epoch, node.Leader))
 	}
 	return RingOutput{Lines: lines}, nil
+}
+
+// catchUpText words describe_node's catch_up for the Catch-up line of 'status'. It is the server's
+// own wording, so the line an operator reads here is the one the node logs and the admin answer
+// carries: what is still behind or held, that stopping another node now can lose writes
+// acknowledged with one copy, and the command that shows it done (BUG-1046).
+func catchUpText(state *ring.CatchUp) string {
+	return cluster.CatchUpStatus(cluster.CatchUp{PairsBehind: state.PairsBehind, Held: state.Held,
+		Seeding: state.Seeding, Checked: state.Checked})
 }
 
 // passwordKeyText words describe_node's password_key (ring user store spec 5.2); "held" stays the

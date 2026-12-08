@@ -16,8 +16,9 @@ import (
 
 // peerLinks is the real Link, handoff link, read forwarder and write forwarder of a
 // networked node: each method is one request and one reply on a peer's data channel.
-// Replication and handoff use the main lane; a forwarded client request uses the forward
-// lane, so a long catch-up never queues a client write behind it.
+// Replication and handoff use the main lane; a catch-up request uses the catch-up lane, so it
+// and replication never queue behind each other (BUG-0991); a forwarded client request uses the
+// forward lane, so a long catch-up never queues a client write behind it.
 type peerLinks struct {
 	self  string
 	net   *peer.Network
@@ -53,6 +54,18 @@ func (l *peerLinks) envelope(kind byte, epoch uint64, slot uint16, db uint64) tr
 // client request keeps the client's own deadline.
 const linkCallTimeout = 2 * time.Second
 
+// catchUpServeTimeout bounds the log read an owner does for one CATCHUP_REQ of one of its copies,
+// and catchUpCallTimeout the copy's wait for its answer: the read plus a link bound, so an owner
+// whose read ran out sends that answer before the copy stops waiting. A served catch-up reads the
+// log back from the pair's tail (BUG-0980), and on an owner whose cache is cold after a restart and
+// whose disk is busy with its own ship walks one chunk can take longer than linkCallTimeout; with
+// that bound it failed every time, and the copy stayed behind for hours (BUG-0993). The catch-up
+// lane has connections of its own (BUG-0991), so a long call holds no replication.
+const (
+	catchUpServeTimeout = 10 * time.Second
+	catchUpCallTimeout  = catchUpServeTimeout + linkCallTimeout
+)
+
 func (l *peerLinks) call(ctx context.Context, target string, lane peer.Lane, env transport.Envelope, body []byte, wantKind byte) (*transport.Message, error) {
 	return l.callOn(ctx, transport.ChannelData, target, lane, env, body, wantKind)
 }
@@ -60,13 +73,22 @@ func (l *peerLinks) call(ctx context.Context, target string, lane peer.Lane, env
 // callOn is call on channel ch: the data channel for replication and handoff, the seed
 // channel for a pull.
 func (l *peerLinks) callOn(ctx context.Context, ch transport.Channel, target string, lane peer.Lane, env transport.Envelope, body []byte, wantKind byte) (*transport.Message, error) {
-	// Only the data channel's replication, handoff and declaration-read calls are bounded
-	// here. A seed call has its own bound (dialSeed): the register's 2 s, the stream's
+	// Only the data channel's replication, handoff, catch-up and declaration-read calls are
+	// bounded here. A seed call has its own bound (dialSeed): the register's 2 s, the stream's
 	// seed_idle_seconds.
-	if (lane == peer.LaneMain || lane == peer.LaneDecl) && ch == transport.ChannelData {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, linkCallTimeout)
-		defer cancel()
+	if ch == transport.ChannelData {
+		bound := time.Duration(0)
+		switch lane {
+		case peer.LaneMain, peer.LaneDecl:
+			bound = linkCallTimeout
+		case peer.LaneCatchUp:
+			bound = catchUpCallTimeout
+		}
+		if bound > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, bound)
+			defer cancel()
+		}
 	}
 	reply, err := l.net.Call(ctx, target, ch, lane, transport.Message{Env: env, Body: body})
 	if err != nil {
@@ -142,7 +164,7 @@ func (l *peerLinks) WriteBatch(ctx context.Context, target string, frames []Writ
 
 // CatchUp implements Link.
 func (l *peerLinks) CatchUp(ctx context.Context, source string, req CatchUpRequest) (CatchUpChunk, error) {
-	reply, err := l.call(ctx, source, peer.LaneMain, l.envelope(0x03, req.Epoch, req.Slot, req.DB), EncodeCatchUpReqBody(req), 0x04)
+	reply, err := l.call(ctx, source, peer.LaneCatchUp, l.envelope(0x03, req.Epoch, req.Slot, req.DB), EncodeCatchUpReqBody(req), 0x04)
 	if err != nil {
 		return CatchUpChunk{}, fmt.Errorf("asking %s for a catch-up of slot %d: %w", source, req.Slot, err)
 	}
@@ -278,22 +300,65 @@ type networkDeclarations struct {
 	self  string
 	local *LocalDeclarationReader
 	links *peerLinks
+	// miss refuses a miss of the local store while this node's pair is not proven current
+	// (Node.missRefusal); nil is always final.
+	miss func(slot uint16, db uint64) *cluster.Error
+	// wait parks on the hold of this node's own pair and reports whether it ended (Node.awaitMissHold);
+	// nil never waits. Only a read with WaitOnHold uses it (BUG-1062).
+	wait func(ctx context.Context, slot uint16, db uint64) bool
+	// warn logs a refusal this reader hands to its caller (Node.warnMissRefused); nil logs nothing.
+	warn func(slot uint16, db uint64, refusal *cluster.Error)
+}
+
+// refused is the refusal a read finally returns, logged once.
+func (r networkDeclarations) refused(slot uint16, db uint64, refusal *cluster.Error) *cluster.Error {
+	if r.warn != nil {
+		r.warn(slot, db, refusal)
+	}
+	return refusal
 }
 
 var _ DeclarationReader = networkDeclarations{}
+var _ reverseStateReader = networkDeclarations{}
 
 // ReadDeclaration implements DeclarationReader.
 func (r networkDeclarations) ReadDeclaration(ctx context.Context, owner cluster.Member, read DeclarationRead) (map[uint16][]byte, bool, error) {
-	if owner.ID == r.self {
-		return r.local.ReadDeclaration(ctx, owner, read)
+	if owner.ID != r.self {
+		return r.links.readStored(ctx, owner.ID, read)
 	}
-	return r.links.readStored(ctx, owner.ID, read)
+	stored, found, err := r.local.ReadDeclaration(ctx, owner, read)
+	if err != nil || found || r.miss == nil {
+		return stored, found, err
+	}
+	refusal := r.miss(read.Slot, read.DBID)
+	if refusal == nil {
+		return stored, found, nil
+	}
+	if !read.WaitOnHold || r.wait == nil || !r.wait(ctx, read.Slot, read.DBID) {
+		return nil, false, r.refused(read.Slot, read.DBID, refusal)
+	}
+	// The hold ended: one more read and one more verdict. A pair held for a reason the Handoff
+	// does not end meets the same cause here and is refused, so there is no loop.
+	stored, found, err = r.local.ReadDeclaration(ctx, owner, read)
+	if err != nil || found {
+		return stored, found, err
+	}
+	if refusal = r.miss(read.Slot, read.DBID); refusal != nil {
+		return nil, false, r.refused(read.Slot, read.DBID, refusal)
+	}
+	return nil, false, nil
 }
 
 // ReadBucketName implements DeclarationReader.
 func (r networkDeclarations) ReadBucketName(ctx context.Context, owner cluster.Member, read DeclarationRead) (string, bool, error) {
 	if owner.ID == r.self {
-		return r.local.ReadBucketName(ctx, owner, read)
+		name, found, err := r.local.ReadBucketName(ctx, owner, read)
+		if err == nil && !found && r.miss != nil {
+			if refusal := r.miss(read.Slot, read.DBID); refusal != nil {
+				return "", false, r.refused(read.Slot, read.DBID, refusal)
+			}
+		}
+		return name, found, err
 	}
 	stored, found, err := r.links.readStored(ctx, owner.ID, read)
 	if err != nil || !found {
@@ -304,6 +369,30 @@ func (r networkDeclarations) ReadBucketName(ctx context.Context, owner cluster.M
 		return "", false, fmt.Errorf("reading the name of the reverse-index document %x: %w", read.EncodedID, err)
 	}
 	return name, true, nil
+}
+
+// ReadReverseState implements reverseStateReader: the state word of the reverse-index document of
+// read, from this node's own store when it owns the slot and the owner's data channel otherwise,
+// as ReadBucketName reads the same document.
+func (r networkDeclarations) ReadReverseState(ctx context.Context, owner cluster.Member, read DeclarationRead) (string, bool, error) {
+	if owner.ID == r.self {
+		state, found, err := r.local.ReadReverseState(ctx, owner, read)
+		if err == nil && !found && r.miss != nil {
+			if refusal := r.miss(read.Slot, read.DBID); refusal != nil {
+				return "", false, r.refused(read.Slot, read.DBID, refusal)
+			}
+		}
+		return state, found, err
+	}
+	stored, found, err := r.links.readStored(ctx, owner.ID, read)
+	if err != nil || !found {
+		return "", false, err
+	}
+	state, err := storedString(stored[createFieldState])
+	if err != nil {
+		return "", false, fmt.Errorf("reading the state of the reverse-index document %x: %w", read.EncodedID, err)
+	}
+	return state, true, nil
 }
 
 // ScanCount sends one SLOT_COUNT to owner for the slots of req.Mask and returns its count. The
@@ -332,6 +421,32 @@ func (l *peerLinks) ScanCount(ctx context.Context, owner string, req cluster.Slo
 	}
 	count, err := decodeSlotCountAnswer(reply.Body)
 	return count, clientFacing(err, owner)
+}
+
+// ScanList sends one SLOT_LIST to owner for the slots of req.Mask and returns its page. The error
+// forms are those of ScanCount.
+func (l *peerLinks) ScanList(ctx context.Context, owner string, req cluster.SlotListRequest) (cluster.SlotListReply, error) {
+	body, err := EncodeSlotList(SlotListRequest{
+		DBID: req.DBID, BucketID: req.BucketID, Filter: req.Filter, Mask: req.Mask[:],
+		ResumeSlot: req.ResumeSlot, ResumeID: req.ResumeID, Want: int32(req.Want), MaxBytes: req.MaxBytes, Fields: req.Fields,
+	})
+	if err != nil {
+		return cluster.SlotListReply{}, err
+	}
+	reply, err := l.call(ctx, owner, peer.LaneCount, l.envelope(KindSlotList, req.Epoch, 0, req.DBID), body, KindSlotListReply)
+	if err != nil {
+		if refused := slotListNotServed(owner, err); refused != nil {
+			return cluster.SlotListReply{}, refused
+		}
+		var refusal *transport.WireError
+		if errors.As(err, &refusal) {
+			return cluster.SlotListReply{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+				"%s answered the listing with an error: %s. Nothing was returned. Look at the log of %s for the cause, then run the command again", owner, strings.TrimSuffix(refusal.Message, "."), owner)}
+		}
+		return cluster.SlotListReply{}, fmt.Errorf("asking %s to list its slots: %w", owner, err)
+	}
+	page, err := decodeSlotListAnswer(reply.Body)
+	return page, clientFacing(err, owner)
 }
 
 // QueryPositions implements HandoffLink: one POSITION_BATCH_QUERY for the slots of database db.

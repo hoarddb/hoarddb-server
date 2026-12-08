@@ -33,7 +33,7 @@ func TestALPNForRoundTrip(t *testing.T) {
 
 // TestVerifyNegotiatedALPNRefusedWithList verifies a client that negotiates
 // an ALPN this build does not serve (or none at all) is refused with the
-// supported-version list named in the message (spec 3.1 rule 1).
+// supported-version list named in the message (spec 3.1).
 func TestVerifyNegotiatedALPNRefusedWithList(t *testing.T) {
 	if err := VerifyNegotiatedALPN(ALPNv1); err != nil {
 		t.Fatalf("expected the served ALPN to verify, got: %v", err)

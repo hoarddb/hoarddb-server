@@ -52,7 +52,7 @@ func benchLiveBucket(b *testing.B, benchKeys int) *ringclient.Bucket {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	b.Cleanup(cancel)
 	client, err := ringclient.Dial(ctx, ringclient.Options{
-		Addr: addr, User: "root", Password: "live-bench-password", Insecure: true,
+		Addr: addr, Login: ringclient.NewLogin("root", "live-bench-password"), Insecure: true,
 	})
 	if err != nil {
 		b.Fatal(err)

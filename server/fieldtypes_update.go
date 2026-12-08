@@ -3,7 +3,8 @@ package server
 import (
 	"context"
 	"fmt"
-	"strings"
+
+	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
 // Enforcement of a bucket's typed-field declaration on updates (typed-fields
@@ -525,14 +526,10 @@ func (e *updateTypeRefusal) Error() string {
 // kindArticle is a declared word as a value of it is named: "a string",
 // "an int"; any names no type, so "a value".
 func kindArticle(kind fieldKind) string {
-	word := kind.String()
-	switch {
-	case kind == kindAny:
+	if kind == kindAny {
 		return "a value"
-	case strings.ContainsRune("aeio", rune(word[0])):
-		return "an " + word
 	}
-	return "a " + word
+	return cluster.Articled(kind.String())
 }
 
 // throughText is E-14's text for a path through a declared field: the

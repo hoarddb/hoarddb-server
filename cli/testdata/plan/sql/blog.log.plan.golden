@@ -60,7 +60,7 @@ The log covers 2026-11-23 10:00:02 to 2026-11-23 10:02:18: a report that runs mo
   - cost: seek
 - read across owners (trace line 3)
   - source: `list posts by author_id sort created_at:desc`
-  - hoardDB: `db.Post.list({filter: {author_id: ...}})`
+  - hoardDB: `db.Post.list({filter: {author_id: "<value>"}})`
   - cost: scan  needs indexes (not available yet)
 - key read (trace line 4)
   - source: `get posts by _id`
@@ -68,7 +68,7 @@ The log covers 2026-11-23 10:00:02 to 2026-11-23 10:02:18: a report that runs mo
   - cost: seek
 - read across owners (trace line 5)
   - source: `get users by email`
-  - hoardDB: `db.User.list({filter: {email: ...}})`
+  - hoardDB: `db.User.list({filter: {email: "<value>"}})`
   - cost: scan  needs indexes (not available yet)
 - child rows by parent key, ordered (trace line 6)
   - source: `list post_tags by post_id`

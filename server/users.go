@@ -11,16 +11,19 @@ import (
 	"path/filepath"
 
 	"github.com/hoarddb/hoarddb-server/authrules"
-	"github.com/hoarddb/hoarddb-server/config"
+	"github.com/hoarddb/hoarddb-server/authscram"
 )
 
 // UsersFileName is the on-disk auth store, held by every node (§5.1).
 const UsersFileName = "users.json"
 
-// usersFormatVersion is the only accepted on-disk layout. It is frozen once a
-// users.json has shipped: there is no unpeppered record anywhere, so there is
-// no migration path to invent (spec 3.2).
-const usersFormatVersion = 1
+// usersFormatVersion is the only accepted on-disk layout: 2, the SCRAM-Argon2id record. Format 1
+// held a peppered Argon2id hash that no challenge-response login can
+// check, and nothing converts it: LoadUsersConfig refuses it with the way out.
+const usersFormatVersion = 2
+
+// usersFormatV12 is the format hoardDB before 1.3 wrote.
+const usersFormatV12 = 1
 
 // maxUsers is the supported ceiling (§9). A single document held in memory on
 // every node and rewritten whole per mutation breaks on write amplification
@@ -66,11 +69,6 @@ type usersSealing struct {
 	Keyring    *Keyring
 	NodeMaster *NodeMaster
 	Mode       string
-	// Argon2 is the server's configured work factor. The clamp's upper bounds
-	// are relative to it, so a save judged against the package default would
-	// refuse a server's own credentials once it is tuned above that default.
-	// Zero fields mean the package default.
-	Argon2 Argon2Params
 }
 
 // usersConfig is the whole {dataDir}/users.json document (§5.1): the fence
@@ -118,6 +116,11 @@ func LoadUsersConfig(path string, keyring *Keyring, nodeMaster *NodeMaster) (*us
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("parse users file %s: %w", path, err)
 	}
+	if cfg.FormatVersion == usersFormatV12 {
+		return nil, fmt.Errorf("users.json at %s is format 1, written by hoardDB before 1.3, whose passwords cannot be checked by this version "+
+			"(logins became a challenge-response exchange). Move it aside (mv %s %s.v12), start the node with HOARDDB_ROOT_PASSWORD set, "+
+			"and create the other accounts again", path, path, path)
+	}
 	return &cfg, nil
 }
 
@@ -131,6 +134,15 @@ func (c *usersConfig) NewerThan(term, version uint64) bool {
 	return c.Version > version
 }
 
+// SnapshotConfig returns a copy of the records the manager holds, for a
+// caller that reads the store without taking its lock (a stopped node's
+// reset check, an operator's question about what this node has).
+func (am *AuthManager) SnapshotConfig() *usersConfig {
+	am.mu.RLock()
+	defer am.mu.RUnlock()
+	return am.configLocked()
+}
+
 // Save writes the store atomically at 0600 using the five-step order of §4 step 5:
 //  1. Write the new users.json to a temp file
 //  2. Fsync the temp file
@@ -142,7 +154,7 @@ func (c *usersConfig) NewerThan(term, version uint64) bool {
 // At mode=on or mode=require, a nil or empty node master is a refusal, not a
 // plaintext write.
 func (c *usersConfig) Save(path string, sealing usersSealing) error {
-	if err := c.validateWith(sealing.Argon2.withDefaults()); err != nil {
+	if err := c.Validate(); err != nil {
 		return fmt.Errorf("refusing to save invalid users file %s: %w", path, err)
 	}
 	data, err := json.MarshalIndent(c, "", "  ")
@@ -304,13 +316,6 @@ func sweepPlaintextPrev(path string) (bool, error) {
 // cannot brick every node's startup. Each refusal names the problem and the
 // way out.
 func (c *usersConfig) Validate() error {
-	return c.validateWith(defaultArgon2Params())
-}
-
-// validateWith is Validate against a caller-supplied server default, so the
-// upper bounds follow the running configuration rather than a fixed package
-// literal. The handler uses it on receipt (§6.2).
-func (c *usersConfig) validateWith(configuredDefault Argon2Params) error {
 	if c.FormatVersion != usersFormatVersion {
 		return fmt.Errorf("unsupported format_version %d; this server speaks %d — restore %s.prev or migrate the file explicitly",
 			c.FormatVersion, usersFormatVersion, UsersFileName)
@@ -333,7 +338,10 @@ func (c *usersConfig) validateWith(configuredDefault Argon2Params) error {
 			return fmt.Errorf("user %q appears more than once", record.Username)
 		}
 		seenUsers[record.Username] = struct{}{}
-		if err := validateCredentialClamp(record.Credentials, configuredDefault); err != nil {
+		if err := validateCredentialClamp(record.Credentials); err != nil {
+			return fmt.Errorf("user %q: %w", record.Username, err)
+		}
+		if err := validateStoredKeys(record.Credentials); err != nil {
 			return fmt.Errorf("user %q: %w", record.Username, err)
 		}
 		if record.Enabled && record.hasAdminGrant() {
@@ -353,15 +361,40 @@ func (c *usersConfig) validateWith(configuredDefault Argon2Params) error {
 }
 
 // validateCredentialMaterial judges credential material a client has just
-// sent (USER_CREATE, USER_ALTER): the §6.2 clamp plus the salt encoding. The
-// file-level validateWith runs only the clamp, because a salt defect makes one
-// account unusable and must not stop a server booting, saving or applying a
-// push; warnUnusableSalts reports such accounts instead.
-func validateCredentialMaterial(material CredentialMaterial, configuredDefault Argon2Params) error {
-	if err := validateCredentialClamp(material, configuredDefault); err != nil {
+// sent (USER_CREATE, USER_ALTER): the §6.2 clamp, the salt encoding, two
+// unmasked keys of 32 bytes and no mask nonce, which only the node that masks
+// draws. The file-level validateWith runs the clamp and validateStoredKeys,
+// because a salt defect makes one account unusable and must not stop a server
+// booting, saving or applying a push; warnUnusableSalts reports such accounts
+// instead.
+func validateCredentialMaterial(material CredentialMaterial) error {
+	if err := validateCredentialClamp(material); err != nil {
 		return err
 	}
+	if material.MaskNonce != "" {
+		return errors.New("the credential carries a mask_nonce, which the node that stores it draws; send the salt and the two keys only")
+	}
+	if _, _, err := clientKeys(material); err != nil {
+		return fmt.Errorf("credential keys: %w; derive the credential again with a current client", err)
+	}
 	return validateCredentialSalt(material)
+}
+
+// validateStoredKeys checks a stored record's key fields decode: a mask nonce of 16 bytes and two
+// masked keys of 32.
+func validateStoredKeys(material CredentialMaterial) error {
+	nonce, err := base64.StdEncoding.DecodeString(material.MaskNonce)
+	if err != nil || len(nonce) != authscram.MaskNonceLen {
+		return fmt.Errorf("credentials mask_nonce must be base64 of %d bytes", authscram.MaskNonceLen)
+	}
+	var key [authscram.KeyLen]byte
+	if err := decodeKey(material.StoredKey, "stored_key", &key); err != nil {
+		return fmt.Errorf("credentials: %w", err)
+	}
+	if err := decodeKey(material.ServerKey, "server_key", &key); err != nil {
+		return fmt.Errorf("credentials: %w", err)
+	}
+	return nil
 }
 
 // validateCredentialSalt refuses a salt that VerifyUser could never decode,
@@ -405,39 +438,22 @@ func (c *usersConfig) warnUnusableSalts(logger *slog.Logger, source string) {
 // validateCredentialClamp enforces the §6.2 clamp. The client chooses the
 // work factor, so every field lands on the Argon2 verification path and must
 // be inside a window: too low is an account with no work factor, too high is a
-// memory bomb planted through the legitimate creation path.
-func validateCredentialClamp(material CredentialMaterial, configuredDefault Argon2Params) error {
-	if material.Algo != "argon2id" {
-		return fmt.Errorf("credentials algo %q is not supported; the only accepted value is \"argon2id\"", material.Algo)
+// memory bomb planted through the legitimate creation path. The window is the
+// client's: a credential outside it is one no client derives, so no account can
+// log in with it.
+func validateCredentialClamp(material CredentialMaterial) error {
+	if material.Algo != CredentialAlgo {
+		return fmt.Errorf("credentials algo %q is not supported; the only accepted value is %q", material.Algo, CredentialAlgo)
 	}
 	if material.Salt == "" {
 		return errors.New("credentials salt is empty")
 	}
-	if material.Hash == "" {
-		return errors.New("credentials hash is empty")
+	if material.StoredKey == "" || material.ServerKey == "" {
+		return errors.New("credentials stored_key or server_key is empty")
 	}
 	params := material.Params
-	maxMemory := config.Argon2WorkFactorScale * configuredDefault.Memory
-	if params.Memory < config.MinArgon2Memory || params.Memory > maxMemory {
-		return fmt.Errorf("credentials params memory %d is outside the permitted range [%d, %d]",
-			params.Memory, config.MinArgon2Memory, maxMemory)
-	}
-	if params.Iterations < config.MinArgon2Iterations {
-		return fmt.Errorf("credentials params iterations %d is below the minimum of %d",
-			params.Iterations, config.MinArgon2Iterations)
-	}
-	maxIterations := config.Argon2WorkFactorScale * max(configuredDefault.Iterations, config.MinArgon2Iterations)
-	if params.Iterations > maxIterations {
-		return fmt.Errorf("credentials params iterations %d is outside the permitted range [%d, %d]; derive the credential again with iterations in that range (the server's configured default is %d), or raise auth.argon2_iterations if this is the server's own work factor",
-			params.Iterations, config.MinArgon2Iterations, maxIterations, configuredDefault.Iterations)
-	}
-	if params.Parallelism < config.MinArgon2Parallelism || params.Parallelism > config.MaxArgon2Parallelism {
-		return fmt.Errorf("credentials params parallelism %d is outside the permitted range [%d, %d]; derive the credential again with a parallelism in that range (the server default is %d), or set auth.argon2_parallelism inside it if this is the server's own work factor",
-			params.Parallelism, config.MinArgon2Parallelism, config.MaxArgon2Parallelism, defaultArgon2Parallelism)
-	}
-	if params.SaltLen < defaultArgon2SaltLen {
-		return fmt.Errorf("credentials params salt_len %d is below the minimum of %d",
-			params.SaltLen, defaultArgon2SaltLen)
+	if outside := authscram.WindowViolation(scramParams(params), params.SaltLen); outside != "" {
+		return fmt.Errorf("credentials params are outside the window every client derives at: %s; derive the credential again inside it", outside)
 	}
 	if params.HashLen != defaultArgon2HashLen {
 		return fmt.Errorf("credentials params hash_len %d must be %d",
@@ -446,8 +462,9 @@ func validateCredentialClamp(material CredentialMaterial, configuredDefault Argo
 	return nil
 }
 
-// defaultArgon2Params is the package default work factor, used where no
-// configured default is threaded through (tests, validation on load).
+// defaultArgon2Params is the one work factor every credential is derived at: the constants every
+// hoarddb client derives with (ringclient, hoarddb-go), so a server-side derivation and an unknown
+// name's challenge have a client-created account's shape.
 func defaultArgon2Params() Argon2Params {
 	return Argon2Params{
 		Memory:      defaultArgon2Memory,

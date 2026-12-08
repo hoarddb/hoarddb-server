@@ -36,10 +36,8 @@ var profiles = map[string]profile{
 	"single": {name: "single"},
 	// auth is the dedicated server of the authentication refusals: the
 	// failed-login limiter counts per address, so they never share a server
-	// with anything else (handbook auth.md section 4). A one-second token
-	// with no skew lets a capture wait one out.
-	"auth": {name: "auth", env: map[string]string{"HOARDDB_TOKEN_TTL": "1", "HOARDDB_AUTH_SKEW": "0"},
-		apply: func(cfg *config.Config) { cfg.Auth.TokenTTLSeconds = 1; cfg.Auth.AuthSkewSeconds = 0 }},
+	// with anything else (handbook auth.md section 4).
+	"auth": {name: "auth"},
 	// ratelimit refuses an address after one failure.
 	"ratelimit": {name: "ratelimit", env: map[string]string{"HOARDDB_TCP_AUTH_MAX_FAILS": "1"},
 		apply: func(cfg *config.Config) { cfg.TCP.AuthMaxFails = 1 }},
@@ -52,7 +50,7 @@ var profiles = map[string]profile{
 // a ring node serves AUTH, PING and the ring opcodes, and answers every opcode
 // of the earlier single-engine protocol with an error (server.ErrLegacyOpcodeOnRingNode).
 func legacyOpcodeRefusal(op transport.Opcode) error {
-	if op == transport.OpAuth || op == transport.OpPing || op == transport.OpClusterProbe {
+	if op == transport.OpAuth || op == transport.OpAuthProof || op == transport.OpPing || op == transport.OpClusterProbe {
 		return nil
 	}
 	if _, ring := ringDecoders[op]; ring {
@@ -263,7 +261,7 @@ func (g *generation) close() {
 
 // vectorsServerCommit is what the driver corpus writes as server_commit, always. The file is public
 // (the bson library carries it) and the server's git history is private, so the corpus never names a
-// commit (owner ruling 2026-11-21); the BSON and trust corpora write it too.
+// commit; the BSON and trust corpora write it too.
 const vectorsServerCommit = "unknown"
 
 // uniqueNames refuses two vectors with one name.

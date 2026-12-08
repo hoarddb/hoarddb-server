@@ -105,7 +105,7 @@ func sleepTimer(ctx context.Context, d time.Duration) error {
 	case <-timer.C:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("waiting to retry the alter: %w", ctx.Err())
+		return fmt.Errorf("waiting to retry the schema change: %w", ctx.Err())
 	}
 }
 
@@ -114,10 +114,20 @@ func sleepTimer(ctx context.Context, d time.Duration) error {
 // commit is what makes the table effective. A crash or a refusal between the two leaves the
 // old table in force and the bucket writable; running the same alter again finishes it.
 //
-// Cost (rule 11), per alter and never per bucket or document: one declaration write of 1 key
+// An alter answers success only after a bump it proposed itself has committed, proposed
+// after its table was written (BUG-1051). The bump of another bucket can put the table in
+// force, but it carries no note for this bucket and it may have been committed before the
+// table was written; so an alter that finds its change in force without having bumped commits
+// one more bump (alterRun.announce).
+//
+// Cost, per alter and never per bucket or document: one declaration write of 1 key
 // (3 when it first folds a published pending table), one Raft commit and one pair-lock pass
-// on each node. Adding a field to a bucket of 10^6 documents rewrites no document; dropping
-// one only records a retired id. Nothing is held between alters.
+// on each node; one more commit and pass when another bucket's bump took the alter's version,
+// and one for an alter that finds nothing to change. One bump commits per version, so k schema
+// changes of one database that meet lose up to k-1 bumps each; maxSchemaBumpsLost is the k up
+// to which all of them finish. Adding a field to a bucket of 10^6
+// documents rewrites no document; dropping one only records a retired id. Nothing is held
+// between alters.
 type AlterBucket struct {
 	cfg AlterBucketConfig
 }
@@ -128,6 +138,15 @@ func NewAlterBucket(cfg AlterBucketConfig) *AlterBucket { return &AlterBucket{cf
 // maxAlterAttempts bounds the rebuilds one alter makes when another alter, a bump or a
 // publication moves under it. Each attempt is one declaration write and one commit.
 const maxAlterAttempts = 8
+
+// maxSchemaBumpsLost bounds, apart from the attempts, the bumps one alter or one drop loses to
+// other changes of the same database. A lost bump means another change committed: the database
+// made progress and this coordinator did nothing wrong, so it does not use up an attempt
+// (BUG-1051: every coordinator commits a bump of its own, one bump commits per version, and
+// k coordinators that meet can each lose k-1 times). The bound only ends a coordinator that
+// would wait behind an endless stream of changes, and it is the number of schema changes of
+// one database that can run at once and all finish.
+const maxSchemaBumpsLost = 64
 
 // publicationWait is how long a repeat waits for this node to publish a committed bump.
 const publicationWait = 10 * time.Millisecond
@@ -150,8 +169,9 @@ const (
 )
 
 // Run alters bucket name of database dbID and returns the field table in force afterwards.
-// It is idempotent: a change the table in force already holds writes nothing, and the same
-// alter run after an interrupted one writes the same pending table and commits the bump.
+// It is idempotent: a change the table in force already holds writes nothing to the ring and
+// commits one bump, and the same alter run after an interrupted one writes the same pending
+// table and commits the bump.
 func (a *AlterBucket) Run(ctx context.Context, dbID uint64, name string, change AlterChange) (machine.FieldTable, error) {
 	dbName, ok := a.cfg.DatabaseName(dbID)
 	if !ok {
@@ -191,13 +211,19 @@ func (a *AlterBucket) Run(ctx context.Context, dbID uint64, name string, change 
 	if sleep == nil {
 		sleep = sleepTimer
 	}
-	for attempt := 0; attempt < maxAlterAttempts; attempt++ {
-		if attempt > 0 {
-			if err := sleep(ctx, alterBackoff(attempt-1, rng)); err != nil {
+	// refused is the note of this alter's bumps that other changes' bumps beat.
+	var refused cluster.BumpNote
+	// rebuilds counts the attempts that found the world moved; lost counts those that only lost
+	// their bump to another change, which wait the shortest jittered delay and try again.
+	rebuilds, lost := 0, 0
+	var wait time.Duration
+	for rebuilds < maxAlterAttempts && lost < maxSchemaBumpsLost {
+		if rebuilds+lost > 0 {
+			if err := sleep(ctx, wait); err != nil {
 				return machine.FieldTable{}, err
 			}
 		}
-		run := &alterRun{AlterBucket: a, ctx: ctx, dbID: dbID, dbName: dbName, name: name, change: change, pinned: &pinned}
+		run := &alterRun{AlterBucket: a, ctx: ctx, dbID: dbID, dbName: dbName, name: name, change: change, pinned: &pinned, refused: &refused}
 		table, done, err := run.attempt()
 		if err != nil {
 			return machine.FieldTable{}, err
@@ -205,10 +231,17 @@ func (a *AlterBucket) Run(ctx context.Context, dbID uint64, name string, change 
 		if done {
 			return table, nil
 		}
+		if run.lostBump {
+			lost++
+			wait = alterBackoff(0, rng)
+		} else {
+			rebuilds++
+			wait = alterBackoff(rebuilds-1, rng)
+		}
 	}
 	return machine.FieldTable{}, &cluster.Error{Code: cluster.CodeSchemaNotCurrent, Message: fmt.Sprintf(
 		"altering bucket %q in database %q kept meeting another change to the database's schema and gave up after %d tries, so the change may be only partly applied. Nothing is lost. Run 'describe bucket %s in %s' to see the fields in force, then run the same 'alter bucket %s in %s { … }' again to finish it",
-		name, dbName, maxAlterAttempts, name, dbName, name, dbName)}
+		name, dbName, rebuilds+lost, name, dbName, name, dbName)}
 }
 
 // Bump commits the move of database dbID from schema_version from to to. The caller has made
@@ -228,6 +261,13 @@ type alterRun struct {
 	// pinned is the id of the bucket the first read found, shared by every attempt of one alter:
 	// a name that carries another id was dropped and created again, and this alter is not for it.
 	pinned *uint64
+	// refused is what the bumps of this alter that lost to another change still owe, shared by
+	// every attempt: the ids in it are announced by no committed bump yet. Every later bump of
+	// the alter carries them, and the one that commits clears it. Its BucketID is zero when
+	// nothing is owed.
+	refused *cluster.BumpNote
+	// lostBump is set when this attempt ended because its bump lost to another change.
+	lostBump bool
 	// wroteAt is the schema_version the owner built the pending table on, set by the owner's
 	// read-modify-write; the bump goes from it.
 	wroteAt int64
@@ -254,14 +294,15 @@ func (r *alterRun) attempt() (table machine.FieldTable, done bool, err error) {
 		changed = true
 	}
 	if !changed {
-		// Everything asked is already in force: a repeat of an alter that finished. The reply
-		// is described from the published table, so answer only once this node publishes the
-		// version the committed table came from; until then the caller reads again.
+		// Everything asked is already in force: a repeat of an alter that finished, or this
+		// alter's table put in force by another bucket's bump. The reply is described from the
+		// published table, so go on only once this node publishes the version the committed
+		// table came from; until then the caller reads again.
 		if r.cfg.Published(r.dbID) != committed {
 			time.Sleep(publicationWait)
 			return machine.FieldTable{}, false, nil
 		}
-		return base, true, nil
+		return r.announce(decl, base, committed)
 	}
 	err = r.writePending()
 	if errors.Is(err, errAlterMoved) {
@@ -274,21 +315,115 @@ func (r *alterRun) attempt() (table machine.FieldTable, done bool, err error) {
 	// (U43). It is a claim to be checked, not an order: a node deletes an id only if the
 	// declaration in force retires it, so two alters at one version cannot make the loser's
 	// ids a sweep target (SPEC-GAP U40-2).
-	var note cluster.BumpNote
-	if retired := retiredBy(base, planned); len(retired) > 0 {
-		note = cluster.BumpNote{BucketID: decl.BucketID, Retired: retired, Epoch: epoch}
-	}
+	note := r.noteWithOwed(decl.BucketID, retiredBy(base, planned), epoch)
 	err = r.Bump(r.ctx, r.dbID, r.wroteAt, r.wroteAt+1, note)
-	var refusal *cluster.Error
-	if errors.As(err, &refusal) && (refusal.Code == cluster.CodeStateMoved || refusal.Code == cluster.CodeSchemaNotCurrent) {
+	if bumpTaken(err) {
 		// Another change took the version first. The pending table we wrote may have been
-		// overwritten by theirs; read again and see what is in force.
+		// overwritten by theirs; read again and see what is in force. If it is ours, their
+		// bump published it without this note, which the next bump of this alter carries:
+		// announce's, or this path's when the table has to be built again.
+		*r.refused, r.lostBump = note, true
 		return machine.FieldTable{}, false, nil
 	}
 	if err != nil {
 		return machine.FieldTable{}, false, err
 	}
+	*r.refused = cluster.BumpNote{}
 	return r.confirm()
+}
+
+// noteWithOwed is the note of a bump that retires ids at epoch, joined with the ids an earlier
+// bump of this alter was refused with. An attempt that builds its table again plans from the
+// table then in force, where those ids are retired already, so its own list leaves them out;
+// without the join the bump that commits would never name them.
+func (r *alterRun) noteWithOwed(bucketID uint64, retired []uint16, epoch uint64) cluster.BumpNote {
+	owed := r.refused.Retired
+	if len(retired) == 0 {
+		// Nothing new: the owed ids keep the epoch they were stamped with.
+		epoch = r.refused.Epoch
+	}
+	ids := slices.Concat(retired, owed)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	if len(ids) > cluster.MaxBumpRetired {
+		// One note holds one alter's worth of ids. The owed ones stay owed; a pair that
+		// becomes ready sweeps them (RetireSweep.RerunOnReady).
+		ids = retired
+	}
+	if len(ids) == 0 {
+		return cluster.BumpNote{}
+	}
+	return cluster.BumpNote{BucketID: bucketID, Retired: ids, Epoch: epoch}
+}
+
+// bumpTaken reports whether a bump was refused because another change moved the database's
+// schema_version or the cluster state first. Nothing was committed, and the caller reads again.
+func bumpTaken(err error) bool {
+	var refusal *cluster.Error
+	return errors.As(err, &refusal) && (refusal.Code == cluster.CodeStateMoved || refusal.Code == cluster.CodeSchemaNotCurrent)
+}
+
+// announce commits the bump of an alter that found its change in force without a bump of its
+// own in this attempt: another bucket's bump took the version it wrote its table at, or this
+// is a repeat of an alter that died before its bump, or of one that finished. The three look
+// the same in the declaration, so all three bump (BUG-1051). The bump does two things the
+// other bucket's could not:
+//
+//   - it carries the note, so the ids this alter retired reach every node's sweep;
+//   - it is proposed after the table was read in force, so it commits after the table was
+//     written, and every member's published version moves past any version a declaration
+//     read before that write was cached under (it bounds BUG-1050 to the time until here).
+//
+// A refusal because yet another change took the version proves neither, so the caller reads
+// again and announces again. Cost: one Raft commit and one pair-lock pass on each node, per
+// alter that takes this path; nothing per bucket.
+func (r *alterRun) announce(decl machine.Declaration, inForce machine.FieldTable, committed int64) (machine.FieldTable, bool, error) {
+	err := r.Bump(r.ctx, r.dbID, committed, committed+1, r.owedNote(decl, inForce, committed))
+	if bumpTaken(err) {
+		r.lostBump = true
+		return machine.FieldTable{}, false, nil
+	}
+	if err != nil {
+		return machine.FieldTable{}, false, fmt.Errorf("the change this alter of bucket %q in database %q asked for is in force, but the bump that tells every node about it was not committed, so a dropped field's values may not be deleted yet. Run 'alter bucket %s in %s { … }' again with the same changes to finish it: it is safe to repeat: %w",
+			r.name, r.dbName, r.name, r.dbName, err)
+	}
+	*r.refused = cluster.BumpNote{}
+	return r.confirm()
+}
+
+// owedNote is the note announce carries: the ids this alter retired that no committed bump is
+// known to have announced. A node deletes an id only if the declaration in force retires it,
+// and a retired id stays retired, so a note that repeats one already announced costs each node
+// one more pass over the bucket and deletes nothing more.
+//
+// Within one run it is what the refused bumps still owe. A fresh run of an alter that
+// drops fields has no such memory, and a retired id does not keep its name, so it announces
+// what the table in force retired beyond field 5: the ids of the last alter of this bucket,
+// which is this one unless a later alter of the bucket folded its table first. That case is
+// left to RetireSweep.RerunOnReady.
+func (r *alterRun) owedNote(decl machine.Declaration, inForce machine.FieldTable, committed int64) cluster.BumpNote {
+	if r.refused.BucketID != 0 {
+		return *r.refused
+	}
+	asksForDropped := slices.ContainsFunc(r.change.Drop, func(name string) bool {
+		_, declared := entryNamed(inForce, name)
+		return !declared
+	})
+	if !asksForDropped || decl.Pending == nil || decl.Pending.Version > committed {
+		return cluster.BumpNote{}
+	}
+	// The stored tables are not built here, so the prefix is checked and not assumed.
+	added := decl.Pending.Table.Retired
+	if len(added) <= len(decl.Fields.Retired) {
+		return cluster.BumpNote{}
+	}
+	added = added[len(decl.Fields.Retired):]
+	note := cluster.BumpNote{BucketID: decl.BucketID, Epoch: added[0].Epoch}
+	for _, retired := range added {
+		note.Retired = append(note.Retired, retired.ID)
+	}
+	slices.Sort(note.Retired)
+	return note
 }
 
 // retiredBy lists, ascending, the field ids planned retires beyond those base already had.
@@ -355,7 +490,7 @@ func (r *alterRun) usable(decl machine.Declaration, found bool) error {
 			map[string]string{"bucket": r.name, "db": r.dbName})}
 	case decl.State != machine.StateActive:
 		return &cluster.Error{Code: cluster.CodeBucketDropping, Message: cluster.CodeBucketDropping.Text(cluster.CondBucketDropping,
-			map[string]string{"bucket": r.name, "db": r.dbName, "n": "0"})}
+			map[string]string{"bucket": r.name, "db": r.dbName})}
 	}
 	return nil
 }
@@ -395,7 +530,7 @@ func (r *alterRun) writePending() error {
 	}
 	switch {
 	case answer.Held || answer.Forward:
-		return refuse(cluster.CodeUnavailable, "the declaration write of the alter of bucket %q in database %q was not ordered here because %s. Nothing was changed. Run 'alter bucket %s in %s { … }' again in a few seconds: it is safe to repeat",
+		return refuse(cluster.CodeUnavailable, "the declaration write of the alter of bucket %q in database %q was not ordered here because %s. Nothing was changed. Run 'alter bucket %s in %s { … }' again once that has ended: it is safe to repeat, and 'nodes' shows whether a copy the pair waits for is down",
 			r.name, r.dbName, answer.notOrderedBecause(), r.name, r.dbName)
 	case answer.ApplyFailure != nil:
 		return errors.Join(refuse(cluster.CodeUnavailable, "the declaration write of the alter of bucket %q in database %q is durable at %s but applying it failed on this node, so it was not confirmed. Run 'alter bucket %s in %s { … }' again once the pair has recovered: it is safe to repeat",

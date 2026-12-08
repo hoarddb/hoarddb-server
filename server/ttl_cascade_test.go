@@ -15,7 +15,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// Owner ruling 2026-09-30: a TTL expiry is a real delete. It removes the
+// A TTL expiry is a real delete. It removes the
 // document's field stores and unlinks its blob payloads exactly as a user's
 // delete does, on every node that applies it, and a document whose stores are
 // too large to delete in one batch is skipped whole rather than half-deleted.

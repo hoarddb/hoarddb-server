@@ -20,7 +20,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // dumpParallelLargeElements is how many elements each large entity of the size-gated memory
@@ -128,8 +128,8 @@ func dumpWaitFor(t *testing.T, what string, deadline time.Duration, condition fu
 // about.
 func dumpParallelStoresStub(t *testing.T) *dumpStub {
 	t.Helper()
-	declaration := func(name string) ringclient.BucketInfo {
-		return ringclient.BucketInfo{Database: "app", Name: name, State: "active", Fields: []ringclient.FieldInfo{
+	declaration := func(name string) ring.BucketInfo {
+		return ring.BucketInfo{Database: "app", Name: name, State: "active", Fields: []ring.FieldInfo{
 			{Name: dumpBucketIDField, Type: "string"},
 			{Name: "Name", Type: "string"},
 			{Name: "Queue", Type: dumpFifoStoreWord},
@@ -141,20 +141,20 @@ func dumpParallelStoresStub(t *testing.T) *dumpStub {
 		}}
 	}
 	stub := &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 1),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 1),
+		bucketPages: map[string][]ring.BucketPage{
+			"app": dumpStubBucketPages([]ring.BucketSummary{
 				{Name: "Alpha", State: "active"},
 				{Name: "Beta", State: "active"},
 			}, 1),
 		},
-		descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		declarations: map[string]ringclient.BucketInfo{
+		descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		declarations: map[string]ring.BucketInfo{
 			"app/Alpha": declaration("Alpha"),
 			"app/Beta":  declaration("Beta"),
 		},
-		documentPages: map[string][]ringclient.EntryPage{},
-		elementPages:  map[string][]ringclient.ElementPage{},
+		documentPages: map[string][]ring.EntryPage{},
+		elementPages:  map[string][]ring.ElementPage{},
 	}
 	for _, scripted := range []struct {
 		bucket   string
@@ -164,10 +164,10 @@ func dumpParallelStoresStub(t *testing.T) *dumpStub {
 		{bucket: "Alpha", entities: 6, pageSize: 2},
 		{bucket: "Beta", entities: 5, pageSize: 3},
 	} {
-		entries := make([]ringclient.Entry, scripted.entities)
+		entries := make([]ring.Entry, scripted.entities)
 		for index := range entries {
 			id := fmt.Sprintf("%s-%d", strings.ToLower(scripted.bucket), index)
-			entries[index] = ringclient.Entry{ID: id, Body: dumpTestBody(t, id, fmt.Sprintf("%s entity %d", scripted.bucket, index))}
+			entries[index] = ring.Entry{ID: id, Body: dumpTestBody(t, id, fmt.Sprintf("%s entity %d", scripted.bucket, index))}
 			key := "app/" + scripted.bucket + "/" + id + "/"
 			// One queue spans three pages of 800 elements and three chunks of 1,000; the
 			// rest are short, so the page walk is exercised at both sizes.
@@ -179,20 +179,20 @@ func dumpParallelStoresStub(t *testing.T) *dumpStub {
 			for element := range queue {
 				queue[element] = dumpTestElement(t, fmt.Sprintf("m%d-%d", index, element))
 			}
-			stub.elementPages[key+"Queue"] = dumpStubElementPages(ringclient.ElementPage{Elements: queue}, 800)
-			stub.elementPages[key+"Stack"] = dumpStubElementPages(ringclient.ElementPage{Elements: []bson.Raw{
+			stub.elementPages[key+"Queue"] = dumpStubElementPages(ring.ElementPage{Elements: queue}, 800)
+			stub.elementPages[key+"Stack"] = dumpStubElementPages(ring.ElementPage{Elements: []bson.Raw{
 				dumpTestElement(t, "s1"), dumpTestElement(t, "s2"), dumpTestElement(t, "s3"),
 			}}, 2)
 
 			keys := []string{"k1", "k2", "k3"}
 			tags := []bson.Raw{dumpTestElement(t, "t1"), dumpTestElement(t, "t2"), dumpTestElement(t, "t3")}
-			stub.elementPages[key+"Tags"] = dumpStubElementPages(ringclient.ElementPage{Elements: tags, Keys: keys}, 2)
+			stub.elementPages[key+"Tags"] = dumpStubElementPages(ring.ElementPage{Elements: tags, Keys: keys}, 2)
 			recipes := []bson.Raw{dumpTestElement(t, "r1"), dumpTestElement(t, "r2")}
-			stub.elementPages[key+"Recipes"] = dumpStubElementPages(ringclient.ElementPage{
+			stub.elementPages[key+"Recipes"] = dumpStubElementPages(ring.ElementPage{
 				Elements: recipes, Keys: []string{"r1", "r2"},
 			}, 2)
 			books := []bson.Raw{dumpTestElement(t, "b1"), dumpTestElement(t, "b2"), dumpTestElement(t, "b3")}
-			stub.elementPages[key+"Books"] = dumpStubElementPages(ringclient.ElementPage{
+			stub.elementPages[key+"Books"] = dumpStubElementPages(ring.ElementPage{
 				Elements: books, Keys: []string{"e1", "e2", "e3"}, Priorities: []int64{30, 20, 10},
 			}, 2)
 		}
@@ -324,33 +324,33 @@ func TestParallelDumpIsByteIdenticalToSerial(t *testing.T) {
 // every worker of a page at a known moment.
 func dumpParallelFifoStub(t *testing.T, entityCount, pagesPerEntity int) *dumpStub {
 	t.Helper()
-	entries := make([]ringclient.Entry, entityCount)
+	entries := make([]ring.Entry, entityCount)
 	stub := &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 1),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "Jobs", State: "active"}}, 1),
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 1),
+		bucketPages: map[string][]ring.BucketPage{
+			"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "Jobs", State: "active"}}, 1),
 		},
-		descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		declarations: map[string]ringclient.BucketInfo{
-			"app/Jobs": {Database: "app", Name: "Jobs", State: "active", Fields: []ringclient.FieldInfo{
+		descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		declarations: map[string]ring.BucketInfo{
+			"app/Jobs": {Database: "app", Name: "Jobs", State: "active", Fields: []ring.FieldInfo{
 				{Name: dumpBucketIDField, Type: "string"},
 				{Name: "Name", Type: "string"},
 				{Name: "Queue", Type: dumpFifoStoreWord},
 			}},
 		},
-		documentPages: map[string][]ringclient.EntryPage{},
-		elementPages:  map[string][]ringclient.ElementPage{},
+		documentPages: map[string][]ring.EntryPage{},
+		elementPages:  map[string][]ring.ElementPage{},
 	}
 	for index := range entries {
 		id := fmt.Sprintf("job-%d", index)
-		entries[index] = ringclient.Entry{ID: id, Body: dumpTestBody(t, id, fmt.Sprintf("job %d", index))}
+		entries[index] = ring.Entry{ID: id, Body: dumpTestBody(t, id, fmt.Sprintf("job %d", index))}
 		elements := make([]bson.Raw, pagesPerEntity)
 		for page := range elements {
 			elements[page] = dumpTestElement(t, fmt.Sprintf("m-%s-%d", id, page))
 		}
-		stub.elementPages["app/Jobs/"+id+"/Queue"] = dumpStubElementPages(ringclient.ElementPage{Elements: elements}, 1)
+		stub.elementPages["app/Jobs/"+id+"/Queue"] = dumpStubElementPages(ring.ElementPage{Elements: elements}, 1)
 	}
-	stub.documentPages["app/Jobs"] = []ringclient.EntryPage{{Entries: entries}}
+	stub.documentPages["app/Jobs"] = []ring.EntryPage{{Entries: entries}}
 	return stub
 }
 
@@ -505,36 +505,36 @@ func dumpParallelLargeStub(t *testing.T) (*dumpStub, int) {
 	t.Helper()
 	element := dumpParallelElement(t, 1<<10)
 	ids := []string{"small-0", "large-0", "small-1", "large-1"}
-	entries := make([]ringclient.Entry, len(ids))
+	entries := make([]ring.Entry, len(ids))
 	for index, id := range ids {
-		entries[index] = ringclient.Entry{ID: id, Body: dumpTestBody(t, id, id)}
+		entries[index] = ring.Entry{ID: id, Body: dumpTestBody(t, id, id)}
 	}
 	stub := &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 1),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "Events", State: "active"}}, 1),
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 1),
+		bucketPages: map[string][]ring.BucketPage{
+			"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "Events", State: "active"}}, 1),
 		},
-		descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		declarations: map[string]ringclient.BucketInfo{
-			"app/Events": {Database: "app", Name: "Events", State: "active", Fields: []ringclient.FieldInfo{
+		descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		declarations: map[string]ring.BucketInfo{
+			"app/Events": {Database: "app", Name: "Events", State: "active", Fields: []ring.FieldInfo{
 				{Name: dumpBucketIDField, Type: "string"},
 				{Name: "Name", Type: "string"},
 				{Name: "Blob", Type: dumpFifoStoreWord},
 			}},
 		},
-		documentPages: map[string][]ringclient.EntryPage{"app/Events": {{Entries: entries}}},
+		documentPages: map[string][]ring.EntryPage{"app/Events": {{Entries: entries}}},
 	}
-	stub.elementPageSource = func(key string, after []byte) (ringclient.ElementPage, error) {
+	stub.elementPageSource = func(key string, after []byte) (ring.ElementPage, error) {
 		if strings.HasSuffix(key, "/small-0/Blob") || strings.HasSuffix(key, "/small-1/Blob") {
-			return ringclient.ElementPage{Elements: []bson.Raw{element, element, element}}, nil
+			return ring.ElementPage{Elements: []bson.Raw{element, element, element}}, nil
 		}
 		if !strings.HasSuffix(key, "/large-0/Blob") && !strings.HasSuffix(key, "/large-1/Blob") {
-			return ringclient.ElementPage{}, fmt.Errorf("the lazy element source was asked for %s", key)
+			return ring.ElementPage{}, fmt.Errorf("the lazy element source was asked for %s", key)
 		}
 		offset := 0
 		if len(after) > 0 {
 			if len(after) != 8 {
-				return ringclient.ElementPage{}, fmt.Errorf("the lazy element source was asked for %s with a cursor of %d bytes", key, len(after))
+				return ring.ElementPage{}, fmt.Errorf("the lazy element source was asked for %s with a cursor of %d bytes", key, len(after))
 			}
 			offset = int(binary.BigEndian.Uint64(after))
 		}
@@ -543,7 +543,7 @@ func dumpParallelLargeStub(t *testing.T) (*dumpStub, int) {
 		for index := range elements {
 			elements[index] = element
 		}
-		page := ringclient.ElementPage{Elements: elements, More: offset+count < dumpParallelLargeElements}
+		page := ring.ElementPage{Elements: elements, More: offset+count < dumpParallelLargeElements}
 		if page.More {
 			page.Cursor = binary.BigEndian.AppendUint64(nil, uint64(offset+count))
 		}
@@ -663,21 +663,21 @@ func TestOneMaximumElementEntityStaysInsideTheFormula(t *testing.T) {
 	const payloadBytes = 20 << 20
 	element := dumpParallelElement(t, payloadBytes)
 	stub := &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 1),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "Book", State: "active"}}, 1),
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 1),
+		bucketPages: map[string][]ring.BucketPage{
+			"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "Book", State: "active"}}, 1),
 		},
-		descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		declarations: map[string]ringclient.BucketInfo{
-			"app/Book": {Database: "app", Name: "Book", State: "active", Fields: []ringclient.FieldInfo{
+		descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		declarations: map[string]ring.BucketInfo{
+			"app/Book": {Database: "app", Name: "Book", State: "active", Fields: []ring.FieldInfo{
 				{Name: dumpBucketIDField, Type: "string"},
 				{Name: "Blob", Type: dumpFifoStoreWord},
 			}},
 		},
-		documentPages: map[string][]ringclient.EntryPage{
-			"app/Book": {{Entries: []ringclient.Entry{{ID: "b1", Body: dumpTestBody(t, "b1", "big")}}}},
+		documentPages: map[string][]ring.EntryPage{
+			"app/Book": {{Entries: []ring.Entry{{ID: "b1", Body: dumpTestBody(t, "b1", "big")}}}},
 		},
-		elementPages: map[string][]ringclient.ElementPage{
+		elementPages: map[string][]ring.ElementPage{
 			"app/Book/b1/Blob": {{Elements: []bson.Raw{element}}},
 		},
 	}
@@ -707,8 +707,8 @@ func TestOneMaximumElementEntityStaysInsideTheFormula(t *testing.T) {
 }
 
 // TestParallelFlagRefusesOutOfRangeValues: --parallel is 1 to 64, and a value outside it is
-// a usage refusal naming the range and the fix, before anything is dialled or read
-// (section 3.3, AGENTS.md rule 3). The help names the flag too.
+// a usage refusal naming the range and the fix, before anything is dialled or read.
+// The help names the flag too.
 func TestParallelFlagRefusesOutOfRangeValues(t *testing.T) {
 	stub := &dumpStub{}
 	for _, value := range []string{"0", "65", "-1"} {

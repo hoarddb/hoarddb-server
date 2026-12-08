@@ -12,7 +12,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// The upgrade rebuild (GAP-14 build doc Step 4, S-3). An index declared before
+// The upgrade rebuild. An index declared before
 // this build (a descriptor with no version) indexes a document missing its
 // field with no entry; this build indexes it as null. The two cannot share an
 // index, so a pre-build index is rebuilt from the documents once, at attach,
@@ -306,36 +306,6 @@ func (c *rebuildChecks) holder(index *store.SecondaryIndex, indexID uint16, enco
 }
 
 func (c *rebuildChecks) close() { c.committed.Discard() }
-
-// verifyUniqueIndexesLocked walks each ready unique index of a bucket whose
-// range arrived without being checked — a migration writes the source's keys
-// raw (C-46) — and marks one that holds a value twice conflicted. It is
-// detection, not prevention (spec §4.5): O(entries of each unique index), one
-// snapshot each. The caller holds bucket.mu.
-func (s *Server) verifyUniqueIndexesLocked(bucket *inMemoryBucket, database, name string) error {
-	specs := bucket.declaredIndexes()
-	verified := cloneSpecs(specs)
-	changed := false
-	for position, spec := range specs {
-		if !spec.Unique || spec.State != store.IndexReady || indexesAPath(spec) {
-			continue
-		}
-		first, second, found, err := store.NewSecondaryIndex(s.kv, bucket.slot, bucket.databaseID, bucket.id.Load(), spec.ID).FirstDuplicate(len(spec.Fields))
-		if err != nil {
-			return fmt.Errorf("verifying unique index %s of bucket %q in database %q: %w", spec.Name, name, database, err)
-		}
-		if !found {
-			continue
-		}
-		verified[position].State = store.IndexConflicted
-		changed = true
-		s.logConflictedIndex(database, name, spec.Name, rebuildConflict{first: string(first), second: string(second)})
-	}
-	if !changed {
-		return nil
-	}
-	return s.persistIndexSpecs(bucket, database, name, verified)
-}
 
 // boundedBatch commits every rebuildBatchEntries keys, or sooner when the
 // batch nears a quarter of what the store commits atomically.

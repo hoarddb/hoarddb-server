@@ -72,7 +72,7 @@ understand, instead of guessing:
   server configured without it, and the reverse; see
   [Configuration](configuration.md#encryption-at-rest).
 - **Sealed credential files.** On a node with encryption at rest, the cluster
-  token, the signing key and the TLS private key are sealed under the node key.
+  token, the password key and the TLS private key are sealed under the node key.
   A node that finds them in plaintext seals them in place at its next start, and
   that is one-way. A sealed file belongs to its node;
   do not copy the file to a new node. See
@@ -100,6 +100,16 @@ have the details.
 
 ## Upgrading
 
+**Upgrading from 1.2 to 1.3 is not an upgrade of a data directory.** A login became a
+challenge-response exchange and the cluster state changed with it, so a 1.3 node
+refuses a 1.2 `ring` directory at start, exits with status 70 and changes nothing in
+it. Start 1.3 on an empty data directory, give `HOARDDB_ROOT_PASSWORD` for the first
+administrator and create the other accounts again; in a cluster, do this on every
+node and form the cluster again. Keep the 1.2 directory if you want its data: only 1.2
+reads it. The `-auth-token` flag, which the CLI now refuses, and the settings that shaped
+login tokens are gone ([Defaults](defaults.md#authentication)). Use the 1.3 CLI and a driver
+release that speaks the exchange.
+
 Upgrading from 1.1 to 1.2 is not an in-place upgrade: a 1.2 node refuses a 1.1
 data directory, so you move the data with `dump` against the 1.1 cluster and
 `restore` into a fresh 1.2 cluster ([Restore a dump](backup-restore.md#restore-a-dump)).
@@ -113,9 +123,9 @@ one to follow when a release's notes do not say otherwise.
    leaves out blob payloads and user accounts, and it does not carry data in a
    node's earlier single-node store (what programs using the earlier driver
    interface wrote: the public Node and Python drivers, the Go driver's root
-   package). `dump` refuses when a node holds such data, unless you pass
-   `--leave-legacy-store-data`, and `restore` cannot put it back. A copy of the
-   directory keeps all of it. On a cluster, use this release's CLI for any dump:
+   package). Since 1.3 `dump` does not carry such data and does not refuse for
+   it, and `restore` cannot put it back. A copy of the directory keeps all of
+   it. On a cluster, use this release's CLI for any dump:
    the 1.1.0 CLI dumped only the member it connected to.
 4. **Install the new build on every node.**
 5. **Start every node.** Check `hoarddb-server -v` on each, then `status` and
@@ -142,7 +152,7 @@ restore where a data directory is refused, is the only supported procedure.
 **The cluster carries a committed cluster version.** Each build declares the
 cluster versions it can run: `hoarddb-server -v` prints `state_level` (the
 newest) and `state_range` (from the oldest to the newest). In this release the
-level is `6` and the range is `6-6`. The cluster records the version it runs, set when it is bootstrapped,
+level is `7` and the range is `7-7`. The cluster records the version it runs, set when it is bootstrapped,
 and every member keeps it with the cluster state; `status` prints it as
 `Cluster version: 1 (1.1)`. Every node checks it:
 
@@ -171,6 +181,38 @@ cluster to a newer cluster version, and turning a feature on only once every
 member supports it, are not available yet. **There is no per-node rollback:** the
 way back is the copy of the data directory taken before the upgrade, restored on
 every node.
+
+### Restarting a member under writes
+
+A setting that needs a restart is applied one member at a time
+([Configuration](configuration.md#write-ahead-log-segments)), and that
+is a rolling restart: the members that stay up take the writes while one is away. A
+write acknowledged with fewer copies than asked while a member is down is held by
+one copy, and it is lost if that copy stops answering before another copy has
+caught up with it. So wait before you stop the next member:
+
+1. Stop the member, start it again, and let it rejoin.
+2. Run `status` on the member you just restarted, and run it again until it
+   shows `0 pairs behind` on its `Catch-up:` line. While its copies are still
+   behind, the line names how many and says what that costs, for example
+   `5383 pairs of this node's copies are behind their owners`, followed by why
+   stopping another node now can lose writes acknowledged with one copy and what
+   to do. A member that has not looked at its copies yet says so instead of a
+   count.
+3. Stop the next member only after its `Catch-up:` line shows `0 pairs behind`. The
+   member's log says the same thing in more words: `catch-up: 5383 pairs of this
+   node's copies are behind their owners`, then every minute while they still
+   are, and `catch-up: done.` when it is level again. A catch-up that finishes
+   in under five seconds logs no line, so a member that logs nothing is already
+   level. Then repeat on the next member.
+
+A pair is one slot of one database, the unit a member copies. The line counts
+how many of this node's pairs are behind their owners, how many pairs it owns
+are held until it has caught up, and how many are still being copied to it;
+`status seeding` lists the last group. Stopping another member is safe only
+when the member you restarted reads 0: a write acknowledged with one copy while
+its other copy was down lives on the restarted member alone until catch-up
+has run.
 
 ## Supported platforms
 

@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // planSynopsis is printed, with the example, when `hoarddb plan` has nothing to read.
@@ -29,8 +29,7 @@ const planSynopsis = `usage: hoarddb plan <file-or-dir>... [--trace <file>] [--a
 hoarddb plan reads a sample of your data, a MySQL or PostgreSQL schema dump, a
 model file or the declarations of an existing database, and prints a design you
 read, edit and run yourself. It creates nothing. Only --from connects, and it reads
-the cluster topology (to count the members), 'show buckets' and 'describe bucket'.
-It reads no document.
+'show buckets' and 'describe bucket'. It reads no document.
 
 Examples:
   hoarddb plan dump/ --trace app.trace.jsonl --out -
@@ -120,6 +119,9 @@ func runPlan(args []string, env planEnv) int {
 		say(env.stdout, "%s", planSynopsis)
 		say(env.stdout, "\nFlags:\n")
 		planFlagSet(&planOptions{}, new(string)).VisitAll(func(f *flag.Flag) {
+			if f.Name == retiredTokenFlagName {
+				return
+			}
 			say(env.stdout, "  --%s  %s (default %q)\n", f.Name, f.Usage, f.DefValue)
 		})
 		return ExitOK
@@ -140,7 +142,7 @@ func runPlan(args []string, env planEnv) int {
 	reportPlanRefusal(err, asJSON, env)
 	// A refusal the server sent (a missing database, a permission) is exit 2, as
 	// dump reports it; every refusal the command made itself is exit 1.
-	var serverRefusal *ringclient.Error
+	var serverRefusal *ring.Error
 	if errors.As(err, &serverRefusal) {
 		return ExitRefused
 	}
@@ -232,7 +234,7 @@ func parsePlanFlags(args []string, env planEnv) (planOptions, error) {
 }
 
 // planConnectionFlagNames are the flags that only --from uses.
-var planConnectionFlagNames = []string{"address", "config", "auth-token", "user", "password", "insecure", "fingerprint"}
+var planConnectionFlagNames = []string{"address", "config", "user", "password", "insecure", "fingerprint"}
 
 // planConnectionFlagGiven names the first connection flag the command line set, or "".
 func planConnectionFlagGiven(fs *flag.FlagSet) string {
@@ -247,7 +249,7 @@ func planConnectionFlagGiven(fs *flag.FlagSet) string {
 // planFlagSet declares the flags once, for parsing and for -h.
 func planFlagSet(options *planOptions, sample *string) *flag.FlagSet {
 	fs := flag.NewFlagSet("hoarddb plan", flag.ContinueOnError)
-	fs.StringVar(&options.from, "from", "", "plan from the declarations of this database on a running server (needs a single-node ring)")
+	fs.StringVar(&options.from, "from", "", "plan from the declarations of this database on a running server")
 	options.connection = registerConnectionFlags(fs)
 	fs.BoolVar(&options.count, "count", false, "with --from: count each bucket's documents (walks every document of every bucket)")
 	fs.StringVar(&options.trace, "trace", "", "access trace, JSON Lines")
@@ -264,7 +266,7 @@ func planFlagSet(options *planOptions, sample *string) *flag.FlagSet {
 	fs.StringVar(&options.saveModel, "save-model", "", "write the model built from the inputs to this file")
 	fs.BoolVar(&options.force, "force", false, "overwrite an --out, --save-answers or --save-model file the advisor did not write")
 	fs.BoolVar(&options.showThreshes, "thresholds", false, "print the thresholds and exit")
-	fs.IntVar(&options.maxBuckets, "max-buckets", defaultMaxBuckets, "most files read from one directory")
+	fs.IntVar(&options.maxBuckets, "max-buckets", defaultMaxBuckets, "most files read from one directory, tables read from a schema, or buckets read with --from")
 	return fs
 }
 
@@ -506,7 +508,7 @@ func planModelFromRing(options planOptions, env planEnv) (*PlanModel, error) {
 	}
 	source := env.database
 	if source == nil {
-		client, _, _, exit := dialRingForVerbUser(ctx, env.stderr, options.flagSet, options.connection)
+		client, _, exit := dialDriverForVerbUser(ctx, env.stderr, options.flagSet, options.connection)
 		if client == nil {
 			return nil, &planConnectError{exit: exit}
 		}

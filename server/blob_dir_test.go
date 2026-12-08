@@ -152,24 +152,3 @@ func TestBlobDirSharedByTwoNodesIsRefused(t *testing.T) {
 		t.Fatalf("stopping the second node: %v", err)
 	}
 }
-
-// TestMigrationBetweenDifferentBlobDirs is §4(c): the stream carries blob ids
-// and bytes, never a path, so a target with its own blob_dir writes every
-// payload under its own root and serves it.
-func TestMigrationBetweenDifferentBlobDirs(t *testing.T) {
-	sourceBlobs, targetBlobs := filepath.Join(t.TempDir(), "src-blobs"), filepath.Join(t.TempDir(), "dst-blobs")
-	source := newBlobDirService(t, t.TempDir(), sourceBlobs)
-	target := newBlobDirService(t, t.TempDir(), targetBlobs)
-
-	migrated := newMigrationSource(t, source, "photos")
-	if err := target.materializeRange(migratedBucket{database: "app", name: "photos", storeType: BucketTypeBlob}, migrated.stream, 0); err != nil {
-		t.Fatalf("materializing on the target: %v", err)
-	}
-	if files := payloadFilesOf(t, targetBlobs, lookupBucket(target, "app", "photos").id.Load()); len(files) != 1 {
-		t.Fatalf("the target holds %d payload files under its own blob_dir %s, want 1", len(files), targetBlobs)
-	}
-	read, err := target.BlobRead(BlobReadRequest{Database: "app", Bucket: "photos", Key: "big"})
-	if err != nil || !read.Found || !bytes.Equal(read.Data, migrated.content) {
-		t.Fatalf("reading the migrated blob on the target: found=%v, %d bytes, err %v", read.Found, len(read.Data), err)
-	}
-}

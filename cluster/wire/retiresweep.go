@@ -26,7 +26,7 @@ import (
 // field and store spaces, which is what the first pass costs too. A cursor kept in memory makes
 // one run of a record linear; nothing about it needs to survive a restart.
 //
-// Cost (rule 11): one 39-byte record per held pair and retired field while the work is
+// Cost: one 39-byte record per held pair and retired field while the work is
 // pending, then none; no goroutine per bucket (one per node), no file descriptor, no metric.
 // Work is O(keys in the one bucket) per held pair, budgeted by
 // config:Config.Storage.ReclaimKeysPerSecond, and it touches no other bucket.

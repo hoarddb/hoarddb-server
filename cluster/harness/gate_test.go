@@ -20,6 +20,21 @@ import (
 // harness cannot import because it is private.
 const gateCallTimeout = 5 * time.Second
 
+// gateIdleWindow is how long the one-pass-per-state_seq test watches the driver with the
+// state_seq held still, and gateIdlePasses how many passes may complete inside it.
+//
+// The test's question is whether a pass runs when the state_seq has not moved, and a pass that
+// was already running when the window opened still completes inside it: the driver increments
+// its counter when a pass ends. One more can follow, because a pass writes lastSeq when it
+// ends, with the state_seq it began on, so a pass that straddled the last move is run again.
+// That is two on the accounting alone; the third is margin. A driver that runs a pass on every
+// wake and tick, which is the break this test is written for, completes about twenty in the
+// same window at the driver's 250 ms tick.
+const (
+	gateIdleWindow = 5 * time.Second
+	gateIdlePasses = 3
+)
+
 // gateRaftTimeout keeps the leader steady under the race detector while a test writes: the
 // test stops the leader itself, and a flap before that would make it stop a follower.
 const gateRaftTimeout = time.Second
@@ -95,7 +110,6 @@ func gateLeaderless(t *testing.T, c *harness.Cluster, leader, owner, copyNode st
 // state held still.
 // [BREAK: in runSeedDriver call a pass on every wake and tick, skipping the unchanged check]
 func TestReportsRunOnePassPerStateSeq(t *testing.T) {
-	t.Skip("BUG-0808: the state_seq sampler (500 us apart) misses commits under load, so two passes can count as one value, and a pass with no state_seq change is by design; skipped during the feature freeze (owner 2026-11-21), to be fixed in the seeding rework")
 	c, _ := t3Cluster(t, 2, 6, harness.Options{Seed: wire.SeedOptions{SlotsInFlight: 8}})
 	added := c.AddNode()
 	node := c.Node(added)
@@ -130,13 +144,41 @@ func TestReportsRunOnePassPerStateSeq(t *testing.T) {
 	}()
 
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
-	c.AwaitWhileSeedingMoves("the joiner to be seeded", 90*time.Second, 240*time.Second, func() bool { return leader.CheckSeeded(proofCtx(t), added) == nil })
+	// The stall bound is two minutes, not one: the report behind BUG-1014 gave up at 1m24s and
+	// 1m32s, and the counter this wait watches moves only when a pair is queued or finished,
+	// not while that pair's chunks are pulled, so a long silence is a bound on a proxy. The
+	// same test seeds in 24-38 s on the VMs here. A seeding that stopped still fails at the
+	// bound, and the ceiling covers a host that is slow throughout.
+	c.AwaitWhileSeedingMoves("the joiner to be seeded", 2*time.Minute, 5*time.Minute, func() bool { return leader.CheckSeeded(proofCtx(t), added) == nil })
 
-	// Left alone: nothing commits, so nothing may run a pass.
-	idleSeq, idlePasses := node.State().StateSeq, node.SeedPasses()
-	time.Sleep(3 * time.Second)
-	if seq, passes := node.State().StateSeq, node.SeedPasses(); seq == idleSeq && passes != idlePasses {
-		t.Fatalf("%d reconcile passes ran in 3 s while state_seq held at %d", passes-idlePasses, seq)
+	// Left alone: nothing commits, so nothing may run a pass. The window says something only
+	// when the state_seq holds still for all of it, and the state keeps committing bits for a
+	// while after the leader first reports the joiner seeded, so a window that sees the
+	// state_seq move is opened again; one that never holds still gives up and says so rather
+	// than failing on a state this check cannot read (see gateIdlePasses for the allowance).
+	idleDeadline := time.Now().Add(2 * time.Minute)
+	for {
+		idleSeq, idlePasses := node.State().StateSeq, node.SeedPasses()
+		opened := time.Now()
+		held := true
+		for time.Since(opened) < gateIdleWindow {
+			if node.State().StateSeq != idleSeq {
+				held = false
+				break
+			}
+			// sleep-lint:allow polling interval inside a window bounded by gateIdleWindow and idleDeadline; the state_seq decides, the sleep only spaces the looks
+			time.Sleep(20 * time.Millisecond)
+		}
+		if held {
+			if ran := node.SeedPasses() - idlePasses; ran > gateIdlePasses {
+				t.Fatalf("%d reconcile passes ran in %s while state_seq held at %d: a pass runs only when the state_seq moves", ran, gateIdleWindow, idleSeq)
+			}
+			break
+		}
+		if time.Now().After(idleDeadline) {
+			t.Logf("the state_seq never held still for %s, so no pass count was checked against it", gateIdleWindow)
+			break
+		}
 	}
 
 	close(stop)
@@ -161,8 +203,12 @@ func TestReportsRunOnePassPerStateSeq(t *testing.T) {
 // elected the clear commits and the record flips.
 // [BREAK: have the BeforeReset hook in startCluster return nil when the clear fails]
 func TestAReseedWaitsForALeaderToTakeItsClear(t *testing.T) {
-	t.Skip("BUG-0808: seeding activation family; the copy's pair is not ready again within a minute and the data-channel calls fail with closed connections, in about one run in three alone on this tree and one in four on the pre-merge base; skipped during the feature freeze (owner 2026-11-21), to be fixed in the replication rework")
-	c := proofSetup(t, harness.Options{NoDetection: true, RaftTimeout: gateRaftTimeout, ProposalBudget: 5 * time.Second, Seed: wire.SeedOptions{ChunkEntries: 2}})
+	// Detection stays on. The copy's pull rebuilds the expiry queue of its slot, and that reads
+	// the declaration and the reverse-index document of every bucket in it from the slot that
+	// owns them. A killed node that is never declared down keeps owning those slots, so the
+	// read is refused against a dead peer for as long as the test waits (BUG-1013); declared
+	// down, its slots fail over to the survivors, whose copies answer.
+	c := proofSetup(t, harness.Options{RaftTimeout: gateRaftTimeout, ProposalBudget: 5 * time.Second, Seed: wire.SeedOptions{ChunkEntries: 2}})
 	leader := c.AwaitLeader(10 * time.Second)
 	seed, owner, copyNode := gateIDLedBy(t, c, leader, "wait")
 	ids := reseedIDsInOneSlot(t, seed, 2*reseedWindow+28)
@@ -212,7 +258,9 @@ func TestAReseedWaitsForALeaderToTakeItsClear(t *testing.T) {
 		t.Fatalf("the record is seeding and the committed row of %s still has bit %d", copyNode, slot)
 	}
 	c.DelayChannel(copyNode, owner, transport.ChannelSeed, 0)
-	c.Await("the copy's pair to be ready again", 60*time.Second, func() bool {
+	// The pull can rebuild only once the survivors have a leader and the killed node is
+	// declared down, so this covers an election and a slot failover on a loaded VM.
+	c.Await("the copy's pair to be ready again", 2*time.Minute, func() bool {
 		return c.Node(copyNode).SlotRecordState(slot, uint64(dbID)) == machine.SlotReady
 	})
 }

@@ -11,7 +11,7 @@ import (
 // newLoginTimingManager seeds alice (enabled) and bob (disabled).
 func newLoginTimingManager(t *testing.T) *AuthManager {
 	t.Helper()
-	am := newTokenManager(t, nil, nil)
+	am := newKeyedAuthManager(t, nil)
 	seedUser(t, am, "alice")
 	seedUser(t, am, "bob")
 	am.mu.Lock()

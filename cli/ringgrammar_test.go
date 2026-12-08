@@ -188,7 +188,7 @@ var u51KnownBadFixes = map[string]string{}
 
 // u80UnavailableQuotedFixes are the commands refusal texts quote whose statements parse but
 // are refused in ring mode (Unavailable forms). It is the known gap of the quoted-fix guard.
-const u80UnavailableQuotedFixes = "leave <voter> | remove-node <dead voter> | remove-node <node> | " +
+const u80UnavailableQuotedFixes = "leave <voter> | remove-node <dead voter> | " +
 	"show placement for <id> in <db>.<bucket> | " +
 	"show replication for <db>.<bucket> slot <slot> | show replication for <db>._buckets slot <slot>"
 

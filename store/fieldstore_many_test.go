@@ -104,7 +104,7 @@ func manyEntries(t *testing.T, numbers ...int) [][]byte {
 }
 
 // TestFieldPushManyTakesConsecutivePositions: a push many takes the positions n single pushes
-// would, in list order, so a fifo pops the list first to last and a lifo last to first (GAP-47 §4.2).
+// would, in list order, so a fifo pops the list first to last and a lifo last to first (spec §4.2).
 func TestFieldPushManyTakesConsecutivePositions(t *testing.T) {
 	for _, engine := range []FieldEngine{FieldFIFO, FieldLIFO} {
 		m := newManyStore(t)
@@ -188,7 +188,7 @@ func TestLIFOPushManyAfterPopKeepsTheTail(t *testing.T) {
 // TestFieldPutManyCountsEveryNewKey: over a store of 3 keys, a put many of 5 new keys and the 3
 // present ones leaves 8, with the 3 replaced. A loop of FieldPut over the one snapshot of an apply
 // counts from the same state each time and ends low with no error, which is the trap the many form
-// exists for (GAP-47 §16 item 1); the test shows the trap too, so a "simplified" FieldPutMany that
+// exists for (spec §16 item 1); the test shows the trap too, so a "simplified" FieldPutMany that
 // loops is caught.
 func TestFieldPutManyCountsEveryNewKey(t *testing.T) {
 	m := newManyStore(t)
@@ -225,7 +225,7 @@ func TestFieldPutManyCountsEveryNewKey(t *testing.T) {
 }
 
 // TestFieldHeapPushManyReplacesSamePair: an entry at a stored (p, e) is replaced and not counted;
-// the same entry id at another priority is another element (GAP-47 §4.3, §4.4).
+// the same entry id at another priority is another element (spec §4.3, §4.4).
 func TestFieldHeapPushManyReplacesSamePair(t *testing.T) {
 	m := newManyStore(t)
 	ref := m.ref(6, FieldHeap)

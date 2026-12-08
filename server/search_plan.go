@@ -10,10 +10,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// search: the planner's index, or a scan that says so (GAP-14 build doc
-// Steps 11–13, S-8 — recommendation taken: a filter no index serves is
-// answered by a full scan, with the limit applied and IndexUsed saying so,
-// which is what find does and what the field exists to make visible).
+// search: the planner's index, or a scan that says so. A filter no index
+// serves is answered by a full scan, with the limit applied and IndexUsed
+// saying so, which is what find does and what the field exists to make
+// visible.
 
 // indexUsedFullScan is IndexUsed for an answer no index served.
 const indexUsedFullScan = "none — full scan"

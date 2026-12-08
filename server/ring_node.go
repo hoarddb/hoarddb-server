@@ -172,6 +172,7 @@ func (qs *Service) openRingNode() (transport.RequestHandler, error) {
 		ctx, stop := context.WithCancel(qs.core.ctx)
 		qs.stopUsers = stop
 		qs.users.start(ctx)
+		qs.core.loginUsersCurrent.Store(&usersCurrentGate{readIndex: node.UsersReadIndex, installed: follower})
 	}
 	ringSeal := checkStoreSeal(filepath.Join(settings.Dir, ringStoreDirName), qs.config.Encryption.Mode)
 	qs.core.ringSeal.Store(&ringSeal)
@@ -179,7 +180,9 @@ func (qs *Service) openRingNode() (transport.RequestHandler, error) {
 		qs.logger.Warn("the ring store is configured to be sealed but its files do not show it", "problem", ringSeal.problem)
 	}
 	qs.logger.Info(qs.core.ringAtRestLine())
-	loading := func() string { return ringLoadingReason(node.IsDiverged(), node.StateLoaded()) }
+	loading := func() string {
+		return ringLoadingReason(node.IsDiverged(), node.StateLoaded(), node.LeaderID(), node.VoterCount())
+	}
 	qs.core.ringLoading.Store(&loading)
 	passwordKey := node.PasswordKeyStatus
 	qs.core.ringPasswordKey.Store(&passwordKey)
@@ -297,6 +300,8 @@ func (qs *Service) closeRingNode() error {
 	qs.ringNode = nil
 	// The root task reads the node and the follower: it ends before both.
 	qs.stopRootTask()
+	// A login's read index reads the node and waits on the follower: it goes before both.
+	qs.core.loginUsersCurrent.Store(nil)
 	if qs.stopUsers != nil {
 		// The follower reads the node: it ends before the node closes.
 		qs.stopUsers()

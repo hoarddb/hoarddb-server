@@ -1,4 +1,4 @@
-level 6
+level 7
 command_version 1
 snapshot_version 1
 kind 0x01
@@ -96,12 +96,14 @@ kind 0x10 field to 32-bit integer
 kind 0x11 field created_ms 64-bit integer
 kind 0x11 field credential embedded document
 kind 0x11 field credential.algo string
-kind 0x11 field credential.hash binary
 kind 0x11 field credential.iterations 64-bit integer
+kind 0x11 field credential.mask_nonce binary
 kind 0x11 field credential.memory 64-bit integer
 kind 0x11 field credential.parallelism 32-bit integer
 kind 0x11 field credential.pepper_kid string
 kind 0x11 field credential.salt binary
+kind 0x11 field credential.server_key binary
+kind 0x11 field credential.stored_key binary
 kind 0x11 field name string
 kind 0x11 field request binary
 kind 0x12 field by string
@@ -109,12 +111,14 @@ kind 0x12 field by_seq 64-bit integer
 kind 0x12 field created_ms 64-bit integer
 kind 0x12 field credential embedded document
 kind 0x12 field credential.algo string
-kind 0x12 field credential.hash binary
 kind 0x12 field credential.iterations 64-bit integer
+kind 0x12 field credential.mask_nonce binary
 kind 0x12 field credential.memory 64-bit integer
 kind 0x12 field credential.parallelism 32-bit integer
 kind 0x12 field credential.pepper_kid string
 kind 0x12 field credential.salt binary
+kind 0x12 field credential.server_key binary
+kind 0x12 field credential.stored_key binary
 kind 0x12 field enabled boolean
 kind 0x12 field expect_drop_seq 64-bit integer
 kind 0x12 field name string
@@ -126,12 +130,14 @@ kind 0x13 field by string
 kind 0x13 field by_seq 64-bit integer
 kind 0x13 field credential embedded document
 kind 0x13 field credential.algo string
-kind 0x13 field credential.hash binary
 kind 0x13 field credential.iterations 64-bit integer
+kind 0x13 field credential.mask_nonce binary
 kind 0x13 field credential.memory 64-bit integer
 kind 0x13 field credential.parallelism 32-bit integer
 kind 0x13 field credential.pepper_kid string
 kind 0x13 field credential.salt binary
+kind 0x13 field credential.server_key binary
+kind 0x13 field credential.stored_key binary
 kind 0x13 field enabled boolean
 kind 0x13 field expect_seq 64-bit integer
 kind 0x13 field name string
@@ -185,7 +191,7 @@ domain credential window: memory_kib 65536..131072 iterations 3..6 parallelism 1
 domain user request list: 256
 domain user ceiling: 10000
 domain reserved user name: __node__
-domain credential algorithm: argon2id
+domain credential algorithm: scram-argon2id
 domain ledger entry kind 1
 domain ledger entry kind 2
 domain ledger entry kind 3
@@ -228,6 +234,8 @@ snapshot.settings.dead_ms 64-bit integer
 snapshot.settings.probe_interval_ms 64-bit integer
 snapshot.settings.probe_timeout_ms 64-bit integer
 snapshot.settings.probe_failures 32-bit integer
+snapshot.prior_stop_bound_ms 64-bit integer
+snapshot.prior_stop_bound_seq 64-bit integer
 snapshot.users array
 snapshot.users[].name string
 snapshot.users[].roles array
@@ -235,13 +243,14 @@ snapshot.users[].roles[].role string
 snapshot.users[].roles[].db string
 snapshot.users[].algo string
 snapshot.users[].salt binary
-snapshot.users[].hash binary
+snapshot.users[].mask_nonce binary
+snapshot.users[].stored_key binary
+snapshot.users[].server_key binary
 snapshot.users[].pepper_kid string
 snapshot.users[].memory 64-bit integer
 snapshot.users[].iterations 64-bit integer
 snapshot.users[].parallelism 32-bit integer
 snapshot.users[].enabled boolean
-snapshot.users[].epoch 64-bit integer
 snapshot.users[].login_generation 64-bit integer
 snapshot.users[].created_ms 64-bit integer
 snapshot.users[].password_changed_ms 64-bit integer

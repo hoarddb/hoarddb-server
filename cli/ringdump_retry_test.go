@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // dumpRetryStub scripts two one-entity document pages and a queue of two pages, so a
@@ -23,26 +23,26 @@ import (
 func dumpRetryStub(t *testing.T) *dumpStub {
 	t.Helper()
 	return &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 1),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "Jobs", State: "active"}}, 1),
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 1),
+		bucketPages: map[string][]ring.BucketPage{
+			"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "Jobs", State: "active"}}, 1),
 		},
-		descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		declarations: map[string]ringclient.BucketInfo{
-			"app/Jobs": {Database: "app", Name: "Jobs", State: "active", Fields: []ringclient.FieldInfo{
+		descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		declarations: map[string]ring.BucketInfo{
+			"app/Jobs": {Database: "app", Name: "Jobs", State: "active", Fields: []ring.FieldInfo{
 				{Name: dumpBucketIDField, Type: "string"},
 				{Name: "Name", Type: "string"},
 				{Name: "Queue", Type: dumpFifoStoreWord},
 			}},
 		},
-		documentPages: map[string][]ringclient.EntryPage{
-			"app/Jobs": dumpStubDocumentPages([]ringclient.Entry{
+		documentPages: map[string][]ring.EntryPage{
+			"app/Jobs": dumpStubDocumentPages([]ring.Entry{
 				{ID: "job-1", Body: dumpTestBody(t, "job-1", "one")},
 				{ID: "job-2", Body: dumpTestBody(t, "job-2", "two")},
 			}, 1),
 		},
-		elementPages: map[string][]ringclient.ElementPage{
-			"app/Jobs/job-1/Queue": dumpStubElementPages(ringclient.ElementPage{Elements: []bson.Raw{
+		elementPages: map[string][]ring.ElementPage{
+			"app/Jobs/job-1/Queue": dumpStubElementPages(ring.ElementPage{Elements: []bson.Raw{
 				dumpTestElement(t, "m1"), dumpTestElement(t, "m2"),
 			}}, 1),
 		},
@@ -52,12 +52,12 @@ func dumpRetryStub(t *testing.T) *dumpStub {
 // dumpRetryOwnerDown and dumpRetryStateMoved are the two refusals a moving slot answers
 // (section 3.5): the ring says the slot moved, or that its owner is down.
 func dumpRetryOwnerDown() error {
-	return &ringclient.Error{Code: cluster.CodeOwnerDown,
+	return &ring.Error{Code: ringwire.CodeOwnerDown,
 		Message: "the node that owns this slot is down. Run 'nodes' to see the members, then run the command again."}
 }
 
 func dumpRetryStateMoved() error {
-	return &ringclient.Error{Code: cluster.CodeStateMoved,
+	return &ring.Error{Code: ringwire.CodeStateMoved,
 		Message: "this slot is moving to another node. Run 'nodes' to see the members, then run the command again."}
 }
 
@@ -225,9 +225,15 @@ func TestDumpStopsAfterFiveRefusedAttemptsOfAPage(t *testing.T) {
 	}
 }
 
-// TestDumpDoesNotRetryOtherRefusals: a permission refusal, a NOT_OWNER and an error the
-// ring did not answer each end the run on the first attempt with their own exit class. A
-// retry is only for a page the ring refused because a slot moved or its owner is down.
+// TestDumpDoesNotRetryOtherRefusals: a permission refusal and an error the ring did not
+// answer each end the run on the first attempt with their own exit class. A retry is only
+// for a page the ring refused because a slot moved, its owner is down, or the client's view
+// of the owner is stale (C2's retry set, cli/ringdump_retry.go:ringDumpPageRefusal).
+//
+// The NOT_OWNER row this test used to carry was deleted in C2: the driver routes a keyed read
+// by its own view, so NOT_OWNER and STALE_EPOCH became retryable, and
+// TestC2APageRefusedNotOwnerOrStaleEpochIsRetried is the test that now owns them. Keeping the
+// row would assert the opposite of the card's contract.
 func TestDumpDoesNotRetryOtherRefusals(t *testing.T) {
 	tests := []struct {
 		reason   string
@@ -237,16 +243,10 @@ func TestDumpDoesNotRetryOtherRefusals(t *testing.T) {
 	}{
 		{
 			reason: "a permission refusal",
-			failure: &ringclient.Error{Code: cluster.CodePermissionDenied,
+			failure: &ring.Error{Code: ringwire.CodePermissionDenied,
 				Message: `field "Queue" of "app"."Jobs" is not one this user may read`},
-			wantExit: cluster.CodePermissionDenied.Exit(),
+			wantExit: ringwire.CodePermissionDenied.Exit(),
 			wantText: `field "Queue" of "app"."Jobs" is not one this user may read`,
-		},
-		{
-			reason:   "NOT_OWNER",
-			failure:  &ringclient.Error{Code: cluster.CodeNotOwner, Message: "this node does not own the slot. Run the command again against the owner."},
-			wantExit: cluster.CodeNotOwner.Exit(),
-			wantText: "this node does not own the slot",
 		},
 		{
 			reason:   "an error the ring did not answer",
@@ -268,7 +268,7 @@ func TestDumpDoesNotRetryOtherRefusals(t *testing.T) {
 				t.Fatalf("%s: exit %d, want %d\nstdout: %s\nstderr: %s", test.reason, code, test.wantExit, stdout, stderr)
 			}
 			if got := stub.callCounts().ListDocuments; got != 1 {
-				t.Errorf("%s: ListDocuments was called %d times, want 1: only a STATE_MOVED or OWNER_DOWN page is retried", test.reason, got)
+				t.Errorf("%s: ListDocuments was called %d times, want 1: only a page refused because the slot moved, its owner is down, or the view is stale is retried", test.reason, got)
 			}
 			if !strings.Contains(stderr, test.wantText) {
 				t.Errorf("%s: the failure does not say %q:\nstderr: %s", test.reason, test.wantText, stderr)

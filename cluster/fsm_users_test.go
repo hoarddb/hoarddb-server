@@ -35,9 +35,13 @@ func userReq(n byte) [UserRequestIDLen]byte {
 func userCred(seed int) UserCredential {
 	salt := bytes.Repeat([]byte{0x5A}, authrules.MinSaltLen)
 	salt[0], salt[1] = byte(seed), byte(seed>>8)
-	hash := bytes.Repeat([]byte{0x3C}, authrules.Argon2HashLen)
-	hash[0], hash[1] = byte(seed), byte(seed>>8)
-	return UserCredential{Salt: salt, Hash: hash, Memory: authrules.MinArgon2MemoryKiB, Iterations: authrules.MinArgon2Iterations, Parallelism: 4, PepperKID: userTestKID}
+	stored := bytes.Repeat([]byte{0x3C}, authrules.CredentialKeyLen)
+	stored[0], stored[1] = byte(seed), byte(seed>>8)
+	server := bytes.Repeat([]byte{0x3D}, authrules.CredentialKeyLen)
+	server[0], server[1] = byte(seed), byte(seed>>8)
+	nonce := bytes.Repeat([]byte{0x4E}, authrules.MaskNonceLen)
+	nonce[0], nonce[1] = byte(seed), byte(seed>>8)
+	return UserCredential{Salt: salt, MaskNonce: nonce, StoredKey: stored, ServerKey: server, Memory: authrules.MinArgon2MemoryKiB, Iterations: authrules.MinArgon2Iterations, Parallelism: 4, PepperKID: userTestKID}
 }
 
 // userFixture is a cluster state with a user table, and the helpers that build commands against it
@@ -313,7 +317,7 @@ func TestARepeatOfAnAppliedCommandIsRefusedWhileItsRequestIsRemembered(t *testin
 	}
 }
 
-// TestARetriedCreateNeverBringsADroppedAccountBack (review R3, owner ruling 2026-11-20): create
+// TestARetriedCreateNeverBringsADroppedAccountBack: create
 // ada, drop ada, then no-op commands; a retry of the create under its first body is refused at
 // every distance, inside the request list and long after it is evicted (300 and 10,000 later
 // commands), and ada stays gone. Break: drop the expect_drop_seq check; red at 255.
@@ -405,7 +409,7 @@ func TestANoOpGrantAndRevokeChangeNothingOnTheRow(t *testing.T) {
 		seq := fx.st.StateSeq
 		res := fx.apply(c.kind, body.Encode())
 		after := fx.row("ada")
-		if after.Epoch != before.Epoch || after.ChangedSeq != before.ChangedSeq || !reflect.DeepEqual(after.Roles, before.Roles) {
+		if after.LoginGeneration != before.LoginGeneration || after.ChangedSeq != before.ChangedSeq || !reflect.DeepEqual(after.Roles, before.Roles) {
 			t.Fatalf("kind 0x%02x of a no-op changed the row: %+v -> %+v", c.kind, before, after)
 		}
 		if res.StateSeq != seq+1 {
@@ -417,37 +421,40 @@ func TestANoOpGrantAndRevokeChangeNothingOnTheRow(t *testing.T) {
 	}
 }
 
-func TestARoleGrantAndRevokeBumpTheEpochAndARoleReplacementDoesNot(t *testing.T) {
+// TestOnlyANewPasswordOrADisableMovesTheLoginGeneration: a grant, a revoke, a role replacement and an
+// enable end no session; a new password and a disable end them all. The per-row epoch that a grant
+// and a revoke used to move was the token revocation counter and is gone with the tokens.
+func TestOnlyANewPasswordOrADisableMovesTheLoginGeneration(t *testing.T) {
 	fx := newUserFixture(t)
 	fx.create("root", "ada", readerApp)
-	step := func(what string, kind byte, body []byte, epoch, generation int64) {
+	step := func(what string, kind byte, body []byte, generation int64) {
 		t.Helper()
 		before := fx.row("ada")
 		fx.apply(kind, body)
 		after := fx.row("ada")
-		if after.Epoch-before.Epoch != epoch || after.LoginGeneration-before.LoginGeneration != generation {
-			t.Fatalf("%s moved epoch by %d and login_generation by %d, want %d and %d", what, after.Epoch-before.Epoch, after.LoginGeneration-before.LoginGeneration, epoch, generation)
+		if after.LoginGeneration-before.LoginGeneration != generation {
+			t.Fatalf("%s moved login_generation by %d, want %d", what, after.LoginGeneration-before.LoginGeneration, generation)
 		}
 		if after.ChangedSeq != fx.st.StateSeq {
 			t.Fatalf("%s did not move changed_seq to the commit's state_seq", what)
 		}
 	}
-	step("grant", CommandUserGrant, fx.roleBody("root", "ada", writerApp).Encode(), 1, 0)
-	step("revoke", CommandUserRevoke, fx.roleBody("root", "ada", writerApp).Encode(), 1, 0)
+	step("grant", CommandUserGrant, fx.roleBody("root", "ada", writerApp).Encode(), 0)
+	step("revoke", CommandUserRevoke, fx.roleBody("root", "ada", writerApp).Encode(), 0)
 	replace := fx.alterBody("root", "ada")
 	replace.Roles = &[]authrules.Grant{writerApp}
-	step("role replacement", CommandUserAlter, replace.Encode(), 0, 0)
+	step("role replacement", CommandUserAlter, replace.Encode(), 0)
 	password := fx.alterBody("root", "ada")
 	cred := fx.cred()
 	password.Credential, password.PasswordChangedMs = &cred, 5
-	step("new password", CommandUserAlter, password.Encode(), 1, 1)
+	step("new password", CommandUserAlter, password.Encode(), 1)
 	off, on := false, true
 	disable := fx.alterBody("root", "ada")
 	disable.Enabled = &off
-	step("disable", CommandUserAlter, disable.Encode(), 1, 1)
+	step("disable", CommandUserAlter, disable.Encode(), 1)
 	enable := fx.alterBody("root", "ada")
 	enable.Enabled = &on
-	step("enable", CommandUserAlter, enable.Encode(), 0, 0)
+	step("enable", CommandUserAlter, enable.Encode(), 0)
 	if fx.row("ada").PasswordChangedMs != 5 {
 		t.Fatal("the new password did not stamp password_changed_ms from the command")
 	}
@@ -839,7 +846,9 @@ func deepUsers(users []UserRow) []UserRow {
 		out[i] = row
 		out[i].Roles = slices.Clone(row.Roles[:cap(row.Roles)])
 		out[i].Salt = slices.Clone(row.Salt[:cap(row.Salt)])
-		out[i].Hash = slices.Clone(row.Hash[:cap(row.Hash)])
+		out[i].MaskNonce = slices.Clone(row.MaskNonce[:cap(row.MaskNonce)])
+		out[i].StoredKey = slices.Clone(row.StoredKey[:cap(row.StoredKey)])
+		out[i].ServerKey = slices.Clone(row.ServerKey[:cap(row.ServerKey)])
 	}
 	return out
 }
@@ -909,7 +918,7 @@ func TestAUserApplierNeverWritesIntoTheStateItWasGiven(t *testing.T) {
 				default:
 				}
 				for _, row := range f.userView().Users {
-					_ = len(row.Salt) + int(row.Hash[0])
+					_ = len(row.Salt) + int(row.StoredKey[0]) + int(row.ServerKey[0]) + int(row.MaskNonce[0])
 					for _, g := range row.Roles {
 						_ = g.Role + g.DB
 					}

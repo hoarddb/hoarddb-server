@@ -2,8 +2,8 @@ package cluster
 
 import "testing"
 
-// TestOpcodecAcceptsVerbsSixAndSeven pins push many (6) and put many (7) in the store verb table
-// (GAP-47 §2.1): an owner that refuses them cannot decode the record a client's call writes, and a
+// TestOpcodecAcceptsVerbsSixAndSeven pins push many (6) and put many (7) in the store verb table:
+// an owner that refuses them cannot decode the record a client's call writes, and a
 // build that accepts verb 8 would take a record no apply knows. The record body is the single
 // verb's: one field, one verb byte, one arg.
 func TestOpcodecAcceptsVerbsSixAndSeven(t *testing.T) {

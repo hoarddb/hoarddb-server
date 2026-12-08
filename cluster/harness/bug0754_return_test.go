@@ -12,6 +12,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/harness"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
+	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -62,6 +63,28 @@ func bug0754InsertThrough(t *testing.T, c *harness.Cluster, via, id string) wire
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// bug0754AwaitPlaced waits until every pair of the proof database has its record ready on both
+// of its holders, which is a fresh database's first reconcile pass finished on every node. The
+// tests below are about a member that held its pairs and missed one write while it was down. A
+// stop no longer waits for a pass to finish (BUG-0998), so a member killed while its first pass
+// was still recording would come back with thousands of pairs to pull, and a returned member
+// pulls each one with a sync: about 45 a second under the race detector, past the 15 s budget.
+func bug0754AwaitPlaced(t *testing.T, c *harness.Cluster) {
+	t.Helper()
+	want := 2 * storage.SlotCount // RF 2: two holders per slot
+	c.Await("every pair of the RF 2 database ready on both of its holders", 60*time.Second, func() bool {
+		ready := 0
+		for _, id := range c.Running() {
+			counts := c.Node(id).SeedCounts()
+			if counts.Seeding != 0 {
+				return false
+			}
+			ready += counts.Ready
+		}
+		return ready == want
+	})
 }
 
 // bug0754WriteWhileN2IsDown writes id through n1 and requires an acknowledged outcome that a
@@ -134,6 +157,7 @@ func bug0754AwaitReturned(t *testing.T, c *harness.Cluster, missed string) {
 func TestADownMemberThatRestartsIsActivatedOnceCaughtUp(t *testing.T) {
 	c := proofSetup(t, bug0754ReturnOptions())
 	id := bug0754IDWithN2(t, c, "d0754", false)
+	bug0754AwaitPlaced(t, c)
 	c.Kill("n2")
 	h3AwaitMember(t, c, "n1", "n2", cluster.MemberDown, 30*time.Second)
 	bug0754WriteWhileN2IsDown(t, c, id)
@@ -159,6 +183,7 @@ func TestADownMemberThatHealsIsActivatedOnceCaughtUp(t *testing.T) {
 // committed once; asking again commits nothing (BUG-0754).
 func TestAHandAskedActivationOfADownMemberIsCommitted(t *testing.T) {
 	c := proofSetup(t, harness.Options{FastDetection: true, HoldSeedReports: true, WCTimeout: 5 * time.Second})
+	bug0754AwaitPlaced(t, c)
 	c.Kill("n2")
 	h3AwaitMember(t, c, "n1", "n2", cluster.MemberDown, 30*time.Second)
 	c.Restart("n2")

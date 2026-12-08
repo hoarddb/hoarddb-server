@@ -545,7 +545,7 @@ func TestWALOpenReportsBytesDroppedFromAWalkedOverSegment(t *testing.T) {
 
 // TestWALOpenWalksOverATailWhoseFirstEntryDoesNotRise: at open, the highest
 // segment's first entry must rise above the first sequence of the previous
-// non-empty segment (spec §3.3 rule 5 at open). A segment whose entries start
+// non-empty segment (the rising-sequence check of spec §3.3, at open). A segment whose entries start
 // again from 1 is not the log's tail: it is walked over and cut, and the log
 // continues after the segment below it. Break by: scanning the candidate with
 // no previous sequence.

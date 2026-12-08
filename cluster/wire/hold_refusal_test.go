@@ -40,7 +40,7 @@ func TestAReadParkedByARestartHoldIsRefusedNamingTheRestart(t *testing.T) {
 	defer cancel()
 	got := u33Result(t, u33Park(node, ctx, HeldRequest{Slot: slot, DB: u33DB, RequestID: [16]byte{1}, Read: true}))
 	text := u57refusal(t, got.err)
-	for _, want := range []string{"restarted", "step_down_ms", "Retry in a few seconds", "Nothing was returned"} {
+	for _, want := range []string{"restarted", "step_down_ms", "Retry once every copy of the pair has answered", "Nothing was returned"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("refusal %q lacks %q", text, want)
 		}
@@ -73,7 +73,7 @@ func TestTheReadGateNamesTheRestartHold(t *testing.T) {
 		t.Fatalf("cause of a handoff from A = %q, must not name a restart", named)
 	}
 	text := u57refusal(t, gate.holdRefusal(req, restart))
-	if !strings.Contains(text, "Retry in a few seconds") || strings.Contains(text, "previous owner") {
+	if !strings.Contains(text, "Retry once every copy of the pair has answered") || strings.Contains(text, "previous owner") {
 		t.Fatalf("restart refusal %q must say retry and not point at a previous owner", text)
 	}
 }

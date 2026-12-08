@@ -122,6 +122,15 @@ func (m *ringMatcher) parseValue(pos, depth int) (Value, int, bool) {
 			m.expect(pos, ringExpect{hint: "a value: " + ringValueHint})
 			return Value{}, 0, false
 		}
+		if isExtendedJSONWrapper(doc) {
+			written := ringRenderValue(doc)
+			wrapped, err := decodeExtendedJSONValue(written)
+			if err != nil {
+				m.refuse(pos, err.Error())
+				return Value{}, 0, false
+			}
+			return Value{Kind: ValueWrapped, Text: written, Wrapped: wrapped}, end, true
+		}
 		return doc, end, true
 	case tok.kind == tokPunct && tok.text == "[":
 		return m.parseArray(pos, depth+1)
@@ -259,6 +268,8 @@ func ringRenderValue(v Value) string {
 	case ValueBinary:
 		return `{"$binary": {"base64": "` + base64.StdEncoding.EncodeToString(v.Bytes) +
 			`", "subType": "` + fmt.Sprintf("%02x", v.Subtype) + `"}}`
+	case ValueWrapped:
+		return v.Text
 	}
 	parts := make([]string, len(v.Entries))
 	for i, entry := range v.Entries {

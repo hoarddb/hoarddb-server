@@ -33,3 +33,33 @@ func TestDescribeNodeDoesNotSayOKWhileReplayingOrDiverged(t *testing.T) {
 		t.Errorf("a replaying reply is refused by the check: %v", err)
 	}
 }
+
+// TestDescribeNodeSaysNoQuorumWhileALoadingMemberKnowsNoLeader (BUG-1066): a member restarted
+// with the other voters down knows no leader, so its log cannot finish applying and it is not
+// replaying in the sense the CLI reports ("it finishes by itself"). describe_node must report the
+// no-quorum state instead. Diverged still wins, a loading member with a leader keeps the replay
+// value, and a one-member group needs no quorum, so it keeps it too. Break: let the loading stage
+// win over a missing leader.
+func TestDescribeNodeSaysNoQuorumWhileALoadingMemberKnowsNoLeader(t *testing.T) {
+	four := u83State(cluster.MemberActive, "node-a", "node-b", "node-c", "node-d")
+	for _, tc := range []struct {
+		name  string
+		state cluster.ClusterState
+		live  u83Liveness
+		stage string
+		want  string
+	}{
+		{"loading, no leader, four members", four, u83Liveness{"", true}, ServingReplaying, ServingNoQuorum},
+		{"loading, no leader, one member", u83State(cluster.MemberActive, "node-a"), u83Liveness{"", true}, ServingReplaying, ServingReplaying},
+		{"loading with a leader", four, u83Liveness{"node-b", true}, ServingReplaying, ServingReplaying},
+		{"diverged with no leader", four, u83Liveness{"", true}, ServingDiverged, ServingDiverged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node := u83Fake(tc.state, tc.live)
+			node.live = loadingLiveness{tc.live, tc.stage}
+			if got := node.describeNode(RingNodeFacts{Version: "v", StartedAt: time.Now()}).Serving; got != tc.want {
+				t.Errorf("serving = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

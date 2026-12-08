@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/transport"
+	"github.com/hoarddb/hoarddb-server/version"
 )
 
 // This file is the privilege model from spec 4. It is a table, not a habit: a
@@ -89,9 +90,11 @@ type OpRule struct {
 // silently.
 var opRules = map[transport.Opcode]OpRule{
 	// Authentication flow.
-	transport.OpAuth:     {ActionNone, ScopeNone},
-	transport.OpAuthOK:   {ActionNone, ScopeNone},
-	transport.OpAuthFail: {ActionNone, ScopeNone},
+	transport.OpAuth:          {ActionNone, ScopeNone},
+	transport.OpAuthChallenge: {ActionNone, ScopeNone},
+	transport.OpAuthProof:     {ActionNone, ScopeNone},
+	transport.OpAuthOK:        {ActionNone, ScopeNone},
+	transport.OpAuthFail:      {ActionNone, ScopeNone},
 
 	// Hash store.
 	transport.OpPut:            {ActionWrite, ScopeDatabase},
@@ -193,19 +196,20 @@ var opRules = map[transport.Opcode]OpRule{
 	transport.OpGetFast:         {ActionRead, ScopeDatabase},
 	transport.OpGetFastResponse: {ActionNone, ScopeNone},
 
-	// Cluster: the operator-facing mutations (add, remove, migrate) require
-	// cluster-manager and are dispatched below the gate so that this table is
-	// what decides them. The node-to-node opcodes are dispatched above it and
-	// carry ActionNone: the driver listener refuses them by name and their
-	// handlers check the cluster token. OpClusterPropose is one of those; its
-	// cluster-manager entry is not what protects it.
+	// The earlier cluster mode's opcodes. NewHandler refuses all of them
+	// below the gate (ErrOldClusterOpcode). The operator-facing mutations
+	// (add, remove, migrate) keep their cluster-manager rows, which a user
+	// without the role meets first and which ring_authz.go reads for the
+	// ring's membership classes. The node-to-node opcodes carry ActionNone:
+	// the driver listener refuses them by name, and every session that sends
+	// one elsewhere gets the same refusal.
 	transport.OpGossip:       {ActionNone, ScopeNone},
 	transport.OpReplPush:     {ActionNone, ScopeNone},
 	transport.OpReplAck:      {ActionNone, ScopeNone},
 	transport.OpMigrateStart: {ActionNone, ScopeNone},
 	transport.OpMigrateData:  {ActionNone, ScopeNone},
 	transport.OpMigrateDone:  {ActionNone, ScopeNone},
-	// The control probe is node-to-node, like gossip: dispatched above the gate.
+	// The control probe is node-to-node, like gossip.
 	transport.OpClusterProbe:      {ActionNone, ScopeNone},
 	transport.OpClusterProbeReply: {ActionNone, ScopeNone},
 	// The ring opcodes are served by wire.NewRingHandler, which authorizes every
@@ -222,7 +226,7 @@ var opRules = map[transport.Opcode]OpRule{
 	transport.OpRingAdmin:      {ActionNone, ScopeNone},
 	transport.OpRingTopology:   {ActionNone, ScopeNone},
 	transport.OpRingReply:      {ActionNone, ScopeNone},
-	transport.OpClusterPropose: {ActionClusterAdmin, ScopeNone},
+	transport.OpClusterPropose: {ActionNone, ScopeNone},
 	transport.OpClusterAdd:     {ActionClusterAdmin, ScopeNone},
 	transport.OpMigrate:        {ActionClusterAdmin, ScopeNone},
 	transport.OpClusterRemove:  {ActionClusterAdmin, ScopeNone},
@@ -284,7 +288,7 @@ var opRules = map[transport.Opcode]OpRule{
 // authzDenialInterval is how often a repeated denial is reported in full. In
 // between, repeats increment a counter and are summarised on the next full
 // line, so a misconfigured client in a retry loop cannot flood the audit log
-// with the cluster's authorization layout (spec 4 rule 5).
+// with the cluster's authorization layout.
 const authzDenialInterval = 60 * time.Second
 
 // denialKey is the dedup key: one full report per (user, action, resource)
@@ -381,22 +385,20 @@ var errMemberOpcodeNotSent error = &sentencedError{
 	cause: ErrPermissionDenied,
 }
 
-// memberGatedOpcodes is the closed set of opcodes that reach authorize on a
-// cluster member's session and are admitted without opRules: the ones a member
-// sends as itself over the internode connection. Every other member frame is
-// dispatched above the gate (server/dispatch.go) or is ActionNone. OpMigrate
-// is the only one today (server/migrate.go:askNodeToMigrate); a client frame a
-// follower forwards travels inside OpReplPush instead.
+// memberGatedOpcodes is the closed set of opcodes authorize admits without
+// opRules on a session holding the node identity. OpMigrate was the one frame
+// a member of the earlier cluster mode sent as itself; NewHandler now refuses
+// it for every session (ErrOldClusterOpcode), so the exemption admits a frame
+// to a refusal and nothing else.
 var memberGatedOpcodes = map[transport.Opcode]struct{}{
 	transport.OpMigrate: {},
 }
 
-// clusterMemberSession reports whether sess is a cluster member's internode
-// connection: it arrived on the internode listener and authenticated as the
-// node identity, which takes the cluster token. The listener alone is not
-// enough. The exemption exists because a coordinator authorizes the original
-// client before it forwards, and only a member forwards; a session that is
-// merely on the port has been authorized by nobody.
+// clusterMemberSession reports whether sess arrived on the internode listener
+// and holds the node identity. No connection obtains that identity:
+// handleAuth refuses the node's AUTH whatever it carries, and the login
+// exchange refuses every session of the internode listener
+// (TestRingNodeRefusesNodeAuth). The listener alone was never enough.
 func clusterMemberSession(sess *transport.Session) bool {
 	if sess == nil || !sess.Peer {
 		return false
@@ -405,17 +407,10 @@ func clusterMemberSession(sess *transport.Session) bool {
 	return ok && identity.Username == NodeUser
 }
 
-// authorize applies opRules to one authenticated frame. A cluster-member
-// session (clusterMemberSession: arrived on the internode listener and
-// authenticated as NodeUser) is exempt for memberGatedOpcodes only. A client
-// frame a follower forwards is not sent raw as OpPut or OpGet: Cluster.forward
-// (server/write_path.go) wraps it as an entry inside an OpReplPush request
-// (ReplPushRequest), and OpReplPush is dispatched above this gate by
-// server/dispatch.go. The only gated opcode a member sends as itself is
-// OpMigrate (server/migrate.go:askNodeToMigrate). Members are trusted; a
-// compromised member can act as any user on the owner of a forwarded write,
-// and carrying the acting user's identity on forwarded frames is v2
-// (spec 4 rule 3).
+// authorize applies opRules to one authenticated frame. A session holding the
+// node identity (clusterMemberSession) is exempt for memberGatedOpcodes only,
+// and no connection holds it. Any other frame on the internode listener that
+// needs an action is refused whatever account the session holds.
 func (s *Server) authorize(ctx context.Context, frame *transport.Frame) error {
 	sess, ok := transport.SessionFromContext(ctx)
 	if !ok || sess == nil {
@@ -433,8 +428,17 @@ func (s *Server) authorize(ctx context.Context, frame *transport.Frame) error {
 	rule, ok := opRules[frame.Opcode]
 	if !ok {
 		s.logger.Error("no authorization rule for opcode; refusing (default deny)", "opcode", frame.Opcode)
-		return fmt.Errorf("no authorization rule is declared for opcode 0x%02X %q; refusing the frame (default deny)",
-			uint8(frame.Opcode), frame.Opcode.String())
+		// The default deny is also what a build answers an opcode it does not
+		// know at all: a newer client's ring or driver verb. It is
+		// UNSUPPORTED_VERSION, not INTERNAL, because the node is older than
+		// the caller, and the sentence says which build and what to do
+		// (BUG-0735). The wording "no authorization rule is declared" stays:
+		// the CLI recognises an older server by it (cli/storefields.go).
+		return &sentencedError{cause: ErrOpcodeNotImplemented, message: fmt.Sprintf(
+			"no authorization rule is declared for opcode 0x%02X %q; refusing the frame (default deny). "+
+				"This node's build is %s, which does not know this opcode: upgrade this node to a build that implements opcode 0x%02X, then retry. "+
+				"'hoarddb-server -v' prints a node's build",
+			uint8(frame.Opcode), frame.Opcode.String(), version.String(), uint8(frame.Opcode))}
 	}
 	if rule.Action == ActionNone {
 		return nil
@@ -644,7 +648,7 @@ func roleSatisfies(role string, action Action) bool {
 //
 // A grant survives iff its role is in the presented roles and its database is
 // in the presented databases, with "*" honouring every value. A global record
-// grant is bounded by the presented databases, so a narrowed token stays
+// grant is bounded by the presented databases, so a narrowed login stays
 // narrowed: a session can never hold a grant the presented claims did not
 // carry.
 func sessionGrants(record *UserRecord, presentedRoles, presentedDatabases []string) []transport.ScopedGrant {

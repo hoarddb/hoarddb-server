@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/base64"
 	"fmt"
 	"sort"
 	"strconv"
@@ -155,7 +154,7 @@ func (am *AuthManager) CreateUserAs(grantor *Grantor, username string, material 
 }
 
 // CreateSpec is one create: who asks, the account, and the drop fence it was read at. It is a
-// struct because the operation has six parts (AGENTS.md rule 7).
+// struct because the operation has six parts.
 type CreateSpec struct {
 	// Grantor is who asks; nil is the server acting for itself.
 	Grantor  *Grantor
@@ -191,7 +190,7 @@ func (am *AuthManager) CreateUserWith(spec CreateSpec) error {
 	if err := checkUsername(username); err != nil {
 		return err
 	}
-	if err := validateCredentialMaterial(material, am.argon2); err != nil {
+	if err := validateCredentialMaterial(material); err != nil {
 		return credentialRefusal("create user", username, err)
 	}
 	grants, err := checkGrants(grants)
@@ -205,20 +204,18 @@ func (am *AuthManager) CreateUserWith(spec CreateSpec) error {
 		return err
 	}
 
-	// The client sent its raw Argon2 hash; the stored value is that hash
-	// HMAC'd with the current key's pepper (spec 6.2.1). Captured before
-	// am.mu because the keyring's prune callback reads am.mu.
+	// The client sent its two keys unmasked; the stored value is each masked
+	// under the current key's pepper with a nonce drawn here. Captured before
+	// am.mu because the keyring's prune
+	// callback reads am.mu.
 	key := am.keyring.Current()
 	if len(key.Bytes) == 0 {
-		return fmt.Errorf("create user %q: no signing key loaded", username)
+		return fmt.Errorf("create user %q: no password pepper key loaded", username)
 	}
-	clientHash, err := base64.StdEncoding.DecodeString(material.Hash)
+	material, err = maskClientMaterial(material, PepperForKey(key, am.deploymentID), key.ID)
 	if err != nil {
-		return credentialRefusal("create user", username, fmt.Errorf("the hash is not base64: %w", err))
+		return credentialRefusal("create user", username, err)
 	}
-	pepper := PepperForKey(key, am.deploymentID)
-	material.Hash = base64.StdEncoding.EncodeToString(PepperHash(pepper, clientHash))
-	material.PepperKID = key.ID
 
 	am.mu.Lock()
 	defer am.mu.Unlock()
@@ -257,14 +254,13 @@ func (am *AuthManager) CreateUserWith(spec CreateSpec) error {
 
 // AlterSpec is the set of changes an alter applies. A nil field means
 // unchanged; a non-nil Roles replaces the whole set (an empty slice clears
-// it). It exists because a sixth positional parameter is unreadable
-// (AGENTS.md rule 7) and because "absent" and "empty" have different meanings
-// here (spec 12.4).
+// it). It exists because a sixth positional parameter is unreadable, and
+// because "absent" and "empty" have different meanings here (spec 12.4).
 // AlterSpec is one alter operation: who, what, and the fence it was read at.
 // A nil Grants or Enabled means unchanged; a non-nil Grants replaces the whole
 // set (an explicitly empty slice clears it). It carries the username and the
 // version rather than taking them as further arguments, because the operation
-// is the struct (AGENTS.md rule 7) and because "absent" and "empty" have
+// is the struct, and because "absent" and "empty" have
 // different meanings here (spec 12.4).
 type AlterSpec struct {
 	// Grantor is who asks; nil is the server acting for itself.
@@ -286,10 +282,10 @@ type AlterSpec struct {
 // accepts, run through the same clamp and pepper, so there is exactly one
 // password path (spec 12.3).
 //
-// The epoch is bumped only when credentials are replaced or the account is
-// disabled. A role change reaches a live session at its next refresh through
-// MintClaims; bumping the epoch would refuse that refresh and force a password
-// re-entry, which is stricter than spec 8.8 promises (spec 3.2, 12.4).
+// The login generation moves only when credentials are replaced or the account
+// is disabled. A role change reaches a live session at its next request;
+// moving the generation would end the session and force a password re-entry,
+// which is stricter than spec 8.8 promises (spec 3.2, 12.4).
 func (am *AuthManager) AlterUser(spec AlterSpec) (uint64, error) {
 	if err := am.refuseInCluster("alter user"); err != nil {
 		return 0, err
@@ -309,21 +305,18 @@ func (am *AuthManager) AlterUser(spec AlterSpec) (uint64, error) {
 	var peppered *CredentialMaterial
 	if spec.Credential != nil {
 		material := *spec.Credential
-		if err := validateCredentialMaterial(material, am.argon2); err != nil {
+		if err := validateCredentialMaterial(material); err != nil {
 			return 0, credentialRefusal("alter user", username, err)
 		}
 		key := am.keyring.Current()
 		if len(key.Bytes) == 0 {
-			return 0, fmt.Errorf("alter user %q: no signing key loaded", username)
+			return 0, fmt.Errorf("alter user %q: no password pepper key loaded", username)
 		}
-		clientHash, err := base64.StdEncoding.DecodeString(material.Hash)
+		masked, err := maskClientMaterial(material, PepperForKey(key, am.deploymentID), key.ID)
 		if err != nil {
-			return 0, credentialRefusal("alter user", username, fmt.Errorf("the hash is not base64: %w", err))
+			return 0, credentialRefusal("alter user", username, err)
 		}
-		pepper := PepperForKey(key, am.deploymentID)
-		material.Hash = base64.StdEncoding.EncodeToString(PepperHash(pepper, clientHash))
-		material.PepperKID = key.ID
-		peppered = &material
+		peppered = &masked
 	}
 
 	am.mu.Lock()
@@ -366,11 +359,10 @@ func (am *AuthManager) AlterUser(spec AlterSpec) (uint64, error) {
 
 	credentialsReplaced := peppered != nil
 	justDisabled := record.Enabled && !newEnabled
-	bumpEpoch := credentialsReplaced || justDisabled
+	endsLogins := credentialsReplaced || justDisabled
 
 	previousRoles := record.Roles
 	previousEnabled := record.Enabled
-	previousEpoch := record.Epoch
 	previousCredentials := record.Credentials
 	previousChanged := record.PasswordChangedAt
 
@@ -381,20 +373,18 @@ func (am *AuthManager) AlterUser(spec AlterSpec) (uint64, error) {
 		record.PasswordChangedAt = time.Now().UTC()
 	}
 	previousGeneration := record.LoginGeneration
-	if bumpEpoch {
-		record.Epoch++
+	if endsLogins {
 		record.LoginGeneration++
 	}
 	if err := am.persistLocked(); err != nil {
 		record.Roles = previousRoles
 		record.Enabled = previousEnabled
-		record.Epoch = previousEpoch
 		record.LoginGeneration = previousGeneration
 		record.Credentials = previousCredentials
 		record.PasswordChangedAt = previousChanged
 		return 0, fmt.Errorf("alter user %q: %w", username, err)
 	}
-	if bumpEpoch {
+	if endsLogins {
 		am.revokeLoginsLocked(username)
 	}
 	return am.version, nil
@@ -499,10 +489,8 @@ func (am *AuthManager) GrantRoleAs(grantor *Grantor, username string, grant Gran
 		return 0, err
 	}
 	record.Roles = append(record.Roles, grant)
-	record.Epoch++
 	if err := am.persistLocked(); err != nil {
 		record.Roles = record.Roles[:len(record.Roles)-1]
-		record.Epoch--
 		return 0, fmt.Errorf("grant role %s@%s to %q: %w", grant.Role, grant.DB, username, err)
 	}
 	return am.version, nil
@@ -550,12 +538,9 @@ func (am *AuthManager) RevokeRoleAs(grantor *Grantor, username string, grant Gra
 	}
 
 	previousRoles := record.Roles
-	previousEpoch := record.Epoch
 	record.Roles = remaining
-	record.Epoch++
 	if err := am.persistLocked(); err != nil {
 		record.Roles = previousRoles
-		record.Epoch = previousEpoch
 		return 0, fmt.Errorf("revoke role %s@%s from %q: %w", grant.Role, grant.DB, username, err)
 	}
 	return am.version, nil
@@ -595,7 +580,7 @@ func userInfo(record *UserRecord) UserInfo {
 		Username:          record.Username,
 		Roles:             roles,
 		Enabled:           record.Enabled,
-		Epoch:             record.Epoch,
+		LoginGeneration:   record.LoginGeneration,
 		CreatedAt:         record.CreatedAt,
 		PasswordChangedAt: record.PasswordChangedAt,
 	}

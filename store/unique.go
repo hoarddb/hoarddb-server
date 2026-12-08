@@ -13,12 +13,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The unique constraint (GAP-14 spec §4, build doc Step 5). unique is an
+// The unique constraint (spec §4). unique is an
 // obligation the write path discharges inside Apply's operation, before the
 // batch commits, against the snapshot Apply opened — which no other writer of
 // the bucket can change underneath it, because every writer holds the bucket
-// mutex from before that snapshot until after the commit (build doc RD-2,
-// C-18). It is not an index type: a unique index's entries are laid out like
+// mutex from before that snapshot until after the commit. It is not an index
+// type: a unique index's entries are laid out like
 // any other's, with the document key in the key, so a duplicate that ever
 // slipped past the check would be two visible entries, never one silent
 // overwrite (RD-1, S-2).
@@ -29,7 +29,7 @@ var ErrDuplicateKey = errors.New("duplicate value for a unique index")
 
 // DuplicateKeyError is the refusal (spec §4.6). It is an operation refusal,
 // never a store failure: Apply returns it unmarked, so a refused sequence is
-// settled rather than owed (build doc §4 F-2(c)). Value is rendered from the
+// settled rather than owed. Value is rendered from the
 // decoded document, never from key bytes; it reaches a response, never a log
 // line (RD-10).
 type DuplicateKeyError struct {
@@ -72,7 +72,7 @@ func (e *DuplicateKeyError) Unwrap() error { return ErrDuplicateKey }
 // UniqueClaims is one operation's view of what its own earlier documents did
 // to the unique indexes: Apply's snapshot does not see the batch's own writes,
 // so two documents of one batch carrying one new value would both pass a
-// snapshot check (build doc §4 F-5). Documents are checked in frame order: a
+// snapshot check. Documents are checked in frame order: a
 // key claimed by an earlier document of the batch is taken, and a key an
 // earlier document moved off is free, though the snapshot still shows it
 // held. The zero value is empty and ready; nil is a write of one document.
@@ -196,7 +196,7 @@ func (s *SecondaryIndex) Holder(snap storage.KVSnapshot, encodedKey, docID []byt
 }
 
 // RenderIndexValue renders a document's value in an index the way a developer
-// wrote it: `Email = "dalek@example.com"`, `Email = null`, and for a compound
+// wrote it: `Email = "user@example.com"`, `Email = null`, and for a compound
 // index `(CustomerID, CreatedAt) = ("c1", 2026-09-29T10:00:00Z)`.
 func RenderIndexValue(spec IndexSpec, doc map[string]interface{}) string {
 	rendered := make([]string, 0, len(spec.Fields))
@@ -266,7 +266,7 @@ func (s *SecondaryIndex) FirstDuplicate(arity int) (first, second []byte, found 
 // hold one value twice: it cannot say which of them the value belongs to, and
 // nothing is chosen for the operator. Value is rendered from a holder's
 // document, for a caller already authorised on the bucket; it never reaches a
-// log line (build doc RD-10).
+// log line.
 type ConflictedIndexError struct {
 	Index   string
 	Holders []string

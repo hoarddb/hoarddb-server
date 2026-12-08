@@ -7,7 +7,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // u85Session is a live server with app.User and the document ada, every store type declared.
@@ -101,7 +101,7 @@ func TestU85HeapPagesShowEntryIDThenPriorityThenElement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := ringclient.ElementPage{Elements: []bson.Raw{element, element}, Keys: []string{"first", "second"}, Priorities: []int64{9, -2}}
+	page := ring.ElementPage{Elements: []bson.Raw{element, element}, Keys: []string{"first", "second"}, Priorities: []int64{9, -2}}
 	lines, err := session.ringPageLines(page)
 	if err != nil || strings.Join(lines, "|") != `first  9  {"job": "x"}|second  -2  {"job": "x"}` {
 		t.Fatalf("heap page = %q, %v", lines, err)

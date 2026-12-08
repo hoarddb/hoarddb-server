@@ -499,7 +499,7 @@ func (snap catalogCountingSnapshot) Get(key []byte) ([]byte, error) {
 	return snap.KVSnapshot.Get(key)
 }
 
-// TestLookupOfAnIdleBucketReadsNoStore (owner ruling 41.2: no cold catalog):
+// TestLookupOfAnIdleBucketReadsNoStore (no cold catalog):
 // after a restart, finding an idle bucket reads nothing from the store. A
 // writer's resolve and a peek open no snapshot and read no catalog key, and a
 // read opens exactly the one snapshot it reads from.

@@ -12,8 +12,9 @@ import (
 type Options struct {
 	// Addr is the host:port of the node's TCP listener.
 	Addr string
-	// User and Password are the AUTH credentials.
-	User, Password string
+	// Login is the account every connection logs in as: make it once with NewLogin and share it
+	// between every Dial of the process.
+	Login *Login
 	// Fingerprint pins the server's certificate: the ed25519 fingerprint the server prints
 	// when it starts. Set this or Insecure; Dial refuses a connection that does neither.
 	Fingerprint string

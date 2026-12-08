@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // leftOutDumpFile writes a format 2 file through the stub ring of the A2 tests: a queue
@@ -60,7 +60,7 @@ func TestRestorePrintsWhatTheDumpLeftOutTwice(t *testing.T) {
 		t.Errorf("before the list the run printed %q, want only the consistency statement", lines)
 	}
 
-	addr, _ := newRingTestHost(t)
+	addr, _ := newRingDriverHost(t)
 	code, stdout, stderr := restoreOnHost(t, addr, file)
 	if code != ExitOK {
 		t.Fatalf("restore: exit %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
@@ -127,7 +127,7 @@ func TestRestoreOfAFormatOneFileSaysSo(t *testing.T) {
 // join it when accounts are restored (dispatch C).
 func TestRestoreClosingLineCountsByKind(t *testing.T) {
 	file := leftOutDumpFile(t, nil)
-	addr, _ := newRingTestHost(t)
+	addr, _ := newRingDriverHost(t)
 	code, stdout, stderr := restoreOnHost(t, addr, file)
 	if code != ExitOK {
 		t.Fatalf("restore: exit %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
@@ -143,10 +143,10 @@ func TestRestoreClosingLineCountsByKind(t *testing.T) {
 func TestRestoreSaysNothingAboutAggregatesRebuilding(t *testing.T) {
 	file := leftOutDumpFile(t, func(stub *dumpStub) {
 		orders := stub.declarations["app/Orders"]
-		orders.Aggregates = []ringclient.AggregateInfo{{Store: "Lines", Kind: "count by", By: "Product"}}
+		orders.Aggregates = []ring.AggregateInfo{{Store: "Lines", Kind: "count by", By: "Product"}}
 		stub.declarations["app/Orders"] = orders
 	})
-	addr, _ := newRingTestHost(t)
+	addr, _ := newRingDriverHost(t)
 	code, stdout, stderr := restoreOnHost(t, addr, file, "--json")
 	if code != ExitOK {
 		t.Fatalf("restore: exit %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
