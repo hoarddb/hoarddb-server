@@ -52,6 +52,10 @@ type Faults struct {
 	stalled map[string]bool
 	// addrs maps an internode address to its node id.
 	addrs map[string]string
+	// alias maps an address a node advertises to the address it listens on: a test that gives a
+	// node a routable-looking address (SetAdvertise) has every dial of that address reach the
+	// node's real loopback listener.
+	alias map[string]string
 	// dropReplies holds the paths whose established connections lose what they read: the
 	// request is delivered and handled, the answer never arrives.
 	dropReplies map[faultPath]bool
@@ -68,7 +72,7 @@ type faultPath struct {
 func newFaults() *Faults {
 	return &Faults{
 		blocked: map[[2]string]bool{}, oneWay: map[[2]string]bool{}, delay: map[faultPath]time.Duration{}, refuse: map[faultPath]int{},
-		conns: map[*faultConn]struct{}{}, addrs: map[string]string{}, stalled: map[string]bool{}, dropReplies: map[faultPath]bool{},
+		conns: map[*faultConn]struct{}{}, addrs: map[string]string{}, alias: map[string]string{}, stalled: map[string]bool{}, dropReplies: map[faultPath]bool{},
 		dead: map[string]bool{},
 	}
 }
@@ -84,6 +88,14 @@ func (f *Faults) register(id, addr string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.addrs[addr] = id
+}
+
+// advertise makes dials of addr reach node id's real listener at listensOn.
+func (f *Faults) advertise(id, addr, listensOn string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.addrs[addr] = id
+	f.alias[addr] = listensOn
 }
 
 // block cuts a and b from each other.
@@ -218,6 +230,10 @@ func (f *Faults) dialer(from string, trust *peer.Trust) peer.Dialer {
 		}
 		f.mu.Lock()
 		to := f.addrs[addr]
+		target := addr
+		if real, ok := f.alias[addr]; ok {
+			target = real
+		}
 		path := faultPath{from, to, ch}
 		cut := f.blocked[pairOf(from, to)]
 		cutOneWay := f.oneWay[[2]string{from, to}]
@@ -244,7 +260,7 @@ func (f *Faults) dialer(from string, trust *peer.Trust) peer.Dialer {
 		if refused {
 			return nil, fmt.Errorf("harness: the %s channel from %s to %s is dropped", ch, from, to)
 		}
-		raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+		raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", target)
 		if err != nil {
 			return nil, fmt.Errorf("harness: dialing %s: %w", to, err)
 		}

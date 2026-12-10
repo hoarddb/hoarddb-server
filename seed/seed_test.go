@@ -8,6 +8,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -20,8 +21,63 @@ import (
 
 const testPassword = "seed-test-password-1"
 
-// startServer runs one in-process hoarddb-server on a free local port and returns a client on it.
+// startServer starts one in-process hoarddb-server as a one-member cluster, the way a
+// zero-config node starts one, and returns a client
+// logged in as its first administrator. The ports are reserved by listening on port 0 and
+// closing, because the service does not report the ports it bound; another process can take
+// one in between, so a start that finds one in use is repeated on fresh ports and a fresh
+// data directory.
 func startServer(t *testing.T) *ring.Client {
+	t.Helper()
+	const attempts = 20
+	var startErr error
+	for range attempts {
+		peerAddr, driverAddr := reserveSeedAddr(t), reserveSeedAddr(t)
+		cfg := serverconfig.DefaultConfig()
+		cfg.Storage.DataDir = t.TempDir()
+		cfg.Server.NodeID = "node-a"
+		cfg.Server.Listen = peerAddr
+		cfg.TCP.Listen = driverAddr
+		cfg.Cluster.Enabled = true
+		// Metrics and audit bind or write addresses of their own, and a seed test needs
+		// neither; both stay off so the only ports are the ones reserved here.
+		cfg.Metrics.Enabled, cfg.Audit.Enabled = false, false
+		service, err := server.NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The cluster's first administrator comes from the node's root task, as cmd/server
+		// arms it; seeding it directly is refused on a cluster member.
+		if err := service.BootstrapUsers("admin", testPassword, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
+			t.Fatal(err)
+		}
+		startErr = service.Start()
+		if startErr == nil {
+			t.Cleanup(func() {
+				if err := service.Stop(); err != nil {
+					t.Errorf("stopping the seeded one-node cluster: %v", err)
+				}
+			})
+			dialContext, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			return dialSeedAdmin(t, dialContext, driverAddr)
+		}
+		// The next attempt starts on a fresh data directory: a start that founded its
+		// cluster and then failed to bind would otherwise come back on another peer
+		// address while its state still names the first one.
+		if err := service.Stop(); err != nil {
+			t.Logf("stopping the attempt that did not come up: %v", err)
+		}
+		if !errors.Is(startErr, syscall.EADDRINUSE) {
+			t.Fatal(startErr)
+		}
+	}
+	t.Fatalf("every one of %d loopback port pairs was taken before the server could bind it: %v", attempts, startErr)
+	return nil
+}
+
+// reserveSeedAddr asks the kernel for a free loopback address and releases it.
+func reserveSeedAddr(t *testing.T) string {
 	t.Helper()
 	reserved, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -31,29 +87,30 @@ func startServer(t *testing.T) *ring.Client {
 	if err := reserved.Close(); err != nil {
 		t.Fatal(err)
 	}
-	cfg := serverconfig.DefaultConfig()
-	cfg.Storage.DataDir = t.TempDir()
-	cfg.Server.Listen = "127.0.0.1:0"
-	cfg.TCP.Listen = addr
-	service, err := server.NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err != nil {
-		t.Fatal(err)
+	return addr
+}
+
+// dialSeedAdmin dials the node and logs in as its first administrator, waiting while the
+// root task commits that account: for a moment after the start the node answers that the
+// cluster has no users yet.
+func dialSeedAdmin(t *testing.T, ctx context.Context, addr string) *ring.Client {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		client, err := ring.Dial(ctx, ring.Options{Addr: addr, User: "admin", Password: testPassword, Insecure: true})
+		if err == nil {
+			t.Cleanup(func() {
+				if closeErr := client.Close(); closeErr != nil {
+					t.Errorf("closing the seed client: %v", closeErr)
+				}
+			})
+			return client
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the one-node cluster on %s did not answer an admin login within 30 s: %v", addr, err)
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
-	if err := service.SeedRootUser("admin", testPassword); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = service.Stop() })
-	dialContext, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	client, err := ring.Dial(dialContext, ring.Options{Addr: addr, User: "admin", Password: testPassword, Insecure: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-	return client
 }
 
 // smallLayout is a layout capped at two elements per store (model.Options.ElementsPerStore), so a

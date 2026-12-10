@@ -314,6 +314,17 @@ func (t *TrustTable) fold(n int, e LedgerEntry) error {
 			t.Members = slices.Insert(t.Members, at, e.Row)
 			return nil
 		}
+		// The state machine's same-incarnation arm (applyRegisterMember) moves a member's own
+		// address under its own key and incarnation, and appends this entry only when the address
+		// changes; a replay that refused it would refuse every ledger pushed after a sole member
+		// changed its address, and no node could join. The key must be the same and the address
+		// must differ: only the address moves, and a repeat of the row is still refused.
+		movesOnlyTheAddress := e.Row.Incarnation == t.Members[at].Incarnation && bytes.Equal(e.Row.PublicKey, t.Members[at].PublicKey) &&
+			e.Row.DataAddr != t.Members[at].DataAddr
+		if movesOnlyTheAddress {
+			t.Members[at] = e.Row
+			return nil
+		}
 		if e.Row.Incarnation <= t.Members[at].Incarnation {
 			return trustRefusal("ledger entry %d admits %q at incarnation %d, and the entries before it already hold it at incarnation %d: an identity returns only under a higher incarnation", n, e.Row.ID, e.Row.Incarnation, t.Members[at].Incarnation)
 		}

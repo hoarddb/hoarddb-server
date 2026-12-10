@@ -5,7 +5,6 @@ import (
 	"os"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -48,26 +47,10 @@ func TestFingerprintFormatUnified(t *testing.T) {
 	}
 }
 
-// TestSingleNodeUnaffected: no seeds means no pinning, no new failure mode,
-// and no cluster state (the common case).
+// TestSingleNodeUnaffected: no seeds means no pinning and no new failure mode, and a node that
+// declares no peers still starts as a cluster of one (cluster-always-on spec 7.3, step A3).
 func TestSingleNodeUnaffected(t *testing.T) {
-	cfg := config.DefaultConfig()
-	cfg.Storage.DataDir = t.TempDir()
-	cfg.Server.Listen = "127.0.0.1:0"
-	cfg.TCP.Listen = "127.0.0.1:0"
-	cfg.TCP.InternodeListen = "127.0.0.1:0"
-	cfg.Metrics.Enabled = false
-	cfg.Audit.Enabled = false
-	cfg.Logging.Output = "stderr"
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("single-node config rejected: %v", err)
-	}
-	srv, err := NewService(cfg, discardLogger())
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
-	}
-	t.Cleanup(func() { _ = srv.Stop() })
-	if err := srv.Start(); err != nil {
-		t.Fatalf("Start: %v", err)
+	if _, err := startOneNodeClusterForTest(t); err != nil {
+		t.Fatalf("a one-member cluster with no seeds: %v", err)
 	}
 }

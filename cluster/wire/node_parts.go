@@ -94,7 +94,7 @@ func (t *ClusterTopology) Refresh() cluster.ClusterState {
 	view := &topologyView{
 		epoch:          uint64(state.Epoch),
 		seq:            state.StateSeq,
-		members:        len(state.Members),
+		members:        leaseMemberCount(state),
 		voters:         len(state.Voters),
 		selfState:      selfMemberState(t.self, state.Members),
 		clusterVersion: state.ClusterVersion, clusterIdentity: state.AnchorKeyID(),
@@ -117,7 +117,7 @@ func (t *ClusterTopology) Refresh() cluster.ClusterState {
 		view.anyMemory = view.anyMemory || memory
 		view.byID[uint64(row.ID)] = databaseRow{
 			name:    row.Name,
-			info:    DatabaseInfo{Name: row.Name, RF: int(row.RF), DefaultConcern: machine.ConcernMajority, Memory: memory},
+			info:    DatabaseInfo{Name: row.Name, RF: int(row.RF), DefaultConcern: machine.ConcernMajority, Memory: memory, Buffered: row.Durability == cluster.DurabilityBuffered},
 			version: row.SchemaVersion,
 		}
 		view.byName[row.Name] = uint64(row.ID)

@@ -15,11 +15,11 @@ import (
 func (s *ringServer) list(ctx context.Context, frame *transport.Frame) (*transport.Frame, error) {
 	req, err := DecodeRingList(frame.Payload)
 	if err != nil {
-		return ringFailure(frame, err)
+		return s.failure(frame, err)
 	}
 	reply, err := s.serveList(ctx, req)
 	if err != nil {
-		return ringFailure(frame, err)
+		return s.failure(frame, err)
 	}
 	return s.replyFrame(frame, reply)
 }
@@ -27,11 +27,11 @@ func (s *ringServer) list(ctx context.Context, frame *transport.Frame) (*transpo
 func (s *ringServer) count(ctx context.Context, frame *transport.Frame) (*transport.Frame, error) {
 	req, err := DecodeRingCount(frame.Payload)
 	if err != nil {
-		return ringFailure(frame, err)
+		return s.failure(frame, err)
 	}
 	reply, err := s.serveCount(ctx, req)
 	if err != nil {
-		return ringFailure(frame, err)
+		return s.failure(frame, err)
 	}
 	return s.replyFrame(frame, reply)
 }
@@ -42,7 +42,7 @@ func (s *ringServer) replyFrame(frame *transport.Frame, reply RingReply) (*trans
 	reply.Epoch, reply.StateSeq = &epoch, &stateSeq
 	payload, err := EncodeRingReply(reply)
 	if err != nil {
-		return ringFailure(frame, err)
+		return s.failure(frame, err)
 	}
 	return transport.NewFrameWithID(transport.OpRingReply, frame.RequestID, payload), nil
 }

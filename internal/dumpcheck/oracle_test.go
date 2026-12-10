@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
+
+	"github.com/hoarddb/hoarddb-server/cluster"
+	"github.com/hoarddb/hoarddb-server/ringclient"
 )
 
 // TestWithoutMembersKeepsTheRestByteForByte: the oracle drops the store-field members a list
@@ -34,5 +37,25 @@ func TestExpectationsAreSorted(t *testing.T) {
 	want := "EXPECT d1.Big 2000\nEXPECT d1.Empty 0\nEXPECT d2.Big 3\n"
 	if got != want {
 		t.Errorf("Expectations gave %q, want %q", got, want)
+	}
+}
+
+// TestTheSeederRetriesTheRefusalsThatAppliedNothing: a refusal decided before the write took effect is
+// sent again, and any other refusal is the caller's. STOPPING joins NO_QUORUM and LEASE_LAPSED: a node
+// that drains before it stops wrote nothing. [BREAK: drop CodeStopping from retryableRefusal]
+func TestTheSeederRetriesTheRefusalsThatAppliedNothing(t *testing.T) {
+	for _, tc := range []struct {
+		code cluster.Code
+		want bool
+	}{
+		{cluster.CodeNoQuorum, true},
+		{cluster.CodeLeaseLapsed, true},
+		{cluster.CodeStopping, true},
+		{cluster.CodeConflict, false},
+		{cluster.CodePermissionDenied, false},
+	} {
+		if got := retryableRefusal(&ringclient.Error{Code: tc.code}); got != tc.want {
+			t.Errorf("retryableRefusal(%v) = %v, want %v", tc.code, got, tc.want)
+		}
 	}
 }

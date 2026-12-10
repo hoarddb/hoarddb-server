@@ -291,6 +291,41 @@ func testIteratorStaysInBounds(t *testing.T, kv storage.KV) {
 			}
 		}
 	}
+	testSeekWithinEndsTheWalk(t, snapshot, lower, upper, inside)
+}
+
+// testSeekWithinEndsTheWalk: SeekWithin's end narrows the bounds for one walk, and the next
+// Seek drops it. inside is the live keys of [lower, upper) in order.
+func testSeekWithinEndsTheWalk(t *testing.T, snapshot storage.KVSnapshot, lower, upper []byte, inside [][]byte) {
+	for _, tc := range []struct {
+		name      string
+		reverse   bool
+		end       []byte
+		wantCount int
+	}{
+		{"forward, end excluded", false, inside[2], 2},
+		{"forward, end past Upper", false, []byte{0xFF}, 3},
+		{"forward, nil end", false, nil, 3},
+		{"reverse, end included", true, inside[1], 2},
+		{"reverse, end below Lower", true, []byte{0x00}, 3},
+	} {
+		iterator := snapshot.NewIterator(storage.IterOptions{Lower: lower, Upper: upper, Reverse: tc.reverse})
+		count := 0
+		for iterator.SeekWithin(nil, tc.end); iterator.Valid(); iterator.Next() {
+			count++
+		}
+		if count != tc.wantCount {
+			t.Errorf("%s: walked %d keys, want %d", tc.name, count, tc.wantCount)
+		}
+		count = 0
+		for iterator.Seek(nil); iterator.Valid(); iterator.Next() {
+			count++
+		}
+		if count != len(inside) {
+			t.Errorf("%s: the Seek after it walked %d keys, want %d", tc.name, count, len(inside))
+		}
+		iterator.Close()
+	}
 }
 
 func testIteratorVisitsCountDeleteMarkers(t *testing.T, kv storage.KV) {

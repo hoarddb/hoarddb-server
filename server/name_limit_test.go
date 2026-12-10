@@ -188,7 +188,7 @@ func TestBadgerKeyLimitIsWhatTheNameLimitAssumes(t *testing.T) {
 // Break: move the name check after the propose (or delete it); the refused names answer RING_REPLY
 // or the index grows, and the test goes red.
 func TestRingAdminCreateDatabaseUnsafeNameIsNotLogged(t *testing.T) {
-	qs, client := ringMemberWithRoot(t, t.TempDir(), ringClusterPorts(t), true)
+	qs, client := ringMemberWithRoot(t, t.TempDir(), ringClusterPeerPort(t), true)
 	t.Cleanup(func() { _ = qs.Stop() })
 	// The NUL case is absent here: wire.EncodeRingAdmin refuses a control character on the client,
 	// so the server never sees that name and there is no proposal to measure.

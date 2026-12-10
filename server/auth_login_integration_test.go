@@ -32,39 +32,37 @@ func TestHandleAuthSetsSessionIdentity(t *testing.T) {
 	}
 }
 
-// TestLoginWithParallelismFourCredentialOnOneCPU is the end of the
-// restart path: a root user seeded at GOMAXPROCS=4 must load and log in over
-// AUTH on a node that sees one CPU. Argon2 runs its lanes as goroutines, so a
-// parallelism-4 hash derives the same bytes on fewer Ps.
-func TestLoginWithParallelismFourCredentialOnOneCPU(t *testing.T) {
-	dir, _ := setupAuthDir(t)
-	pinGOMAXPROCS(t, 4)
-	if err := newPersistentManager(t, dir).BootstrapUser("admin", "test123", true); err != nil {
-		t.Fatalf("seed at GOMAXPROCS=4: %v", err)
-	}
-
-	pinGOMAXPROCS(t, 1)
-	am := newPersistentManager(t, dir)
-	if _, err := am.LoadUsers(UsersFilePath(dir), nil); err != nil {
-		t.Fatalf("LoadUsers at GOMAXPROCS=1: %v", err)
-	}
-	ctx := transport.WithSession(context.Background(), &transport.Session{})
-	resp, err := directExchange(ctx, am, &Server{logger: discardLogger()}, "admin", "test123")
-	if err != nil {
-		t.Fatalf("login exchange: %v", err)
-	}
-	if resp.Opcode != transport.OpAuthOK {
-		t.Fatalf("exchange at GOMAXPROCS=1 = %s, want AUTH_OK", resp.Opcode)
-	}
-}
-
 // TestAuthOKReportsTheConfiguredPasswordMinimum (BUG-0493): the server never
 // sees a new user's plaintext, so it tells every authenticated client its
 // configured minimum on AUTH_OK as the int32 field password_min_length.
 func TestAuthOKReportsTheConfiguredPasswordMinimum(t *testing.T) {
-	_, addr := newTCPEnabledServer(t, func(cfg *config.Config) { cfg.Auth.PasswordMinLength = 16 })
+	// A cluster member's first administrator is proposed with the root task, which refuses a
+	// password below the minimum rather than storing one, so the seed is above 16 characters.
+	const password = "administrator-password-16"
+	cfg := config.DefaultConfig()
+	cfg.Storage.DataDir = t.TempDir()
+	cfg.Auth.PasswordMinLength = 16
+	cfg.Metrics.Enabled, cfg.Audit.Enabled = false, false
+	ports := enableClusterForTest(t, cfg)
+	qs, err := NewService(cfg, discardLogger())
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
+	if err := qs.BootstrapUsers("admin", password, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
+		t.Fatalf("proposing the cluster's first administrator: %v", err)
+	}
+	if err := qs.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := qs.Stop(); err != nil {
+			t.Errorf("stopping the node: %v", err)
+		}
+	})
+	awaitClusterRoot(t, qs, "admin")
 
-	frame := dialTCPServer(t, addr).exchangeFrame("admin", "test123")
+	frame := dialTCPServer(t, qs.tcpListener.Addr().String()).exchangeFrame("admin", password)
 	if frame.Opcode != transport.OpAuthOK {
 		t.Fatalf("exchange opcode = %s, want AUTH_OK", frame.Opcode)
 	}

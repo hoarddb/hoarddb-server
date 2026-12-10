@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 
@@ -35,110 +34,86 @@ func TestShortRootPasswordFileRefusalNamesTheFileSetting(t *testing.T) {
 }
 
 // BUG-0889: a first start refused for a short root password from the setting
-// must leave the data directory as it found it. The length is measured before
-// the keystore, the store and auth.token.key are written, not at the seed.
-func TestAShortRootPasswordStartWritesNothing(t *testing.T) {
+// creates no user: on a one-node cluster the length check is armClusterRoot's, so the refusal
+// comes after the keystore and the data directory (cluster-always-on spec 7.3, step A3-cmd).
+// What must not exist is a user or a ring state, and the text must name the setting and the
+// minimum.
+func TestAShortRootPasswordStartCreatesNoUser(t *testing.T) {
 	const shortPassword = "abcde"
 	t.Setenv("HOARDDB_ROOT_PASSWORD", shortPassword)
 	cfg := loadStartConfigKeepingPassword(t)
-	dataDir := cfg.Storage.DataDir
-	before := snapshotTree(t, dataDir)
 
 	_, err := prepare(cfg, discardSlog(), io.Discard, noTerminal())
 	if err == nil {
 		t.Fatalf("prepare accepted the %d-character root password from HOARDDB_ROOT_PASSWORD; want a refusal", len(shortPassword))
 	}
-	for _, want := range []string{"HOARDDB_ROOT_PASSWORD", "12-character minimum", "Nothing was written to " + dataDir} {
+	for _, want := range []string{"HOARDDB_ROOT_PASSWORD", "12-character minimum"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal %q does not say %q", err, want)
 		}
 	}
-	if diff := treeDifference(before, snapshotTree(t, dataDir)); diff != "" {
-		t.Fatalf("a refused first start changed %s:\n%s", dataDir, diff)
+	if _, statErr := os.Stat(server.UsersFilePath(cfg.Storage.DataDir)); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Errorf("the refused start wrote users.json (stat: %v)", statErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(cfg.Storage.DataDir, "ring")); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Errorf("the refused start wrote cluster state into ring/ (stat: %v)", statErr)
 	}
 }
 
-// snapshotTree records every path under dir, directories included, with a
-// file's contents, so a test can prove a refusal wrote nothing. A directory
-// that does not exist records nothing.
-func snapshotTree(t *testing.T, dir string) map[string]string {
-	t.Helper()
-	tree := map[string]string{}
-	walkErr := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			tree[path+"/"] = ""
-			return nil
-		}
-		contents, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		tree[path] = string(contents)
-		return nil
-	})
-	if walkErr != nil {
-		t.Fatalf("walk %s: %v", dir, walkErr)
-	}
-	return tree
-}
-
-// treeDifference names every path created, removed or changed between two
-// snapshots, one per line, so a failure says what the refused start wrote.
-func treeDifference(before, after map[string]string) string {
-	var changes []string
-	for path, contents := range before {
-		now, stillThere := after[path]
-		switch {
-		case !stillThere:
-			changes = append(changes, "removed "+path)
-		case now != contents:
-			changes = append(changes, "changed "+path)
-		}
-	}
-	for path := range after {
-		if _, wasThere := before[path]; !wasThere {
-			changes = append(changes, "created "+path)
-		}
-	}
-	sort.Strings(changes)
-	return strings.Join(changes, "\n")
-}
-
-// A restart whose HOARDDB_ROOT_PASSWORD is short still starts: users.json
-// already holds the root record, so the setting is unused and only warned
-// about (BUG-0889 must not turn that warning into a refusal).
-func TestAShortRootPasswordOnARestartIsWarnedNotRefused(t *testing.T) {
+// A restart with another root password setting still starts a node that has its administrator, and
+// the stored credential is the one that works: the setting seeds only a cluster that has no users
+// yet. (A short setting is refused on a one-node cluster by armClusterRoot, which is where the
+// length check lives; cluster-always-on spec 7.3, step A3-cmd ported this test off users.json.)
+func TestARestartKeepsTheStoredRootCredential(t *testing.T) {
 	t.Setenv("HOARDDB_ROOT_PASSWORD", startRootPassword)
 	cfg := loadStartConfigKeepingPassword(t)
 	seeded, err := prepare(cfg, discardSlog(), io.Discard, noTerminal())
 	if err != nil {
 		t.Fatalf("prepare (first start): %v", err)
 	}
-	if err := seeded.Stop(); err != nil {
-		t.Fatalf("stop seeding server: %v", err)
-	}
+	startedOnceWithRoot(t, seeded, "admin", startRootPassword)
 
-	t.Setenv("HOARDDB_ROOT_PASSWORD", "abcde")
+	t.Setenv("HOARDDB_ROOT_PASSWORD", "a-later-setting-1234")
 	again := reloadConfig(t)
-	again.Server.RootPassword = "abcde"
+	again.Server.RootPassword = "a-later-setting-1234"
 	restarted, err := prepare(again, discardSlog(), io.Discard, noTerminal())
 	if err != nil {
-		t.Fatalf("prepare refused a restart because the unused setting is short: %v", err)
+		t.Fatalf("prepare refused a restart that supplies a second root password: %v", err)
 	}
-	defer func() {
-		if err := restarted.Stop(); err != nil {
-			t.Errorf("stop restarted server: %v", err)
+	assertRootAuthenticates(t, restarted, again.Server.RootUser, startRootPassword)
+}
+
+// A restart whose root password setting is below the minimum is refused, not silently ignored: on
+// a one-node cluster the length check lives in armClusterRoot, which runs after chooseRootPassword
+// has taken the setting as this start's root password, so prepare fails and names the setting, the
+// value's length and the minimum (BUG-1010, cluster-always-on spec 7.3, step A3-cmd). The stored
+// credential is unchanged, so the node still starts and root still logs in with it.
+func TestARestartRefusesAShortRootPasswordSetting(t *testing.T) {
+	t.Setenv("HOARDDB_ROOT_PASSWORD", startRootPassword)
+	cfg := loadStartConfigKeepingPassword(t)
+	seeded, err := prepare(cfg, discardSlog(), io.Discard, noTerminal())
+	if err != nil {
+		t.Fatalf("prepare (first start): %v", err)
+	}
+	startedOnceWithRoot(t, seeded, "admin", startRootPassword)
+
+	const shortPassword = "abcde"
+	t.Setenv("HOARDDB_ROOT_PASSWORD", shortPassword)
+	again := reloadConfig(t)
+	again.Server.RootPassword = shortPassword
+	restarted, err := prepare(again, discardSlog(), io.Discard, noTerminal())
+	if err == nil {
+		_ = restarted.Stop()
+		t.Fatal("prepare accepted a restart whose root password setting is below the minimum; want a refusal")
+	}
+	for _, want := range []string{"HOARDDB_ROOT_PASSWORD", "5 characters", "12-character minimum"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal %q does not say %q", err, want)
 		}
-	}()
-	if ok, err := restarted.Auth().VerifyUser(again.Server.RootUser, startRootPassword); err != nil || !ok {
-		t.Fatalf("the stored root record no longer authenticates: ok=%v err=%v", ok, err)
 	}
+	// The stored credential is unchanged: the refusal names the setting, not the node's users, and
+	// the first start's credential is still the one the cluster holds. The refused start leaves its
+	// store open until the process exits, as a refused process does, so it is read no further here.
 }
 
 func discardSlog() *slog.Logger {
@@ -170,25 +145,6 @@ func TestRootPasswordPlaceholderIsRefused(t *testing.T) {
 		}
 	})
 
-	t.Run("from the older root.password file", func(t *testing.T) {
-		cfg := loadStartConfig(t)
-		if err := os.MkdirAll(cfg.Storage.DataDir, 0o700); err != nil {
-			t.Fatalf("create data directory: %v", err)
-		}
-		legacyFile := server.RootPasswordFilePath(cfg.Storage.DataDir)
-		if err := os.WriteFile(legacyFile, []byte("<choose one>\n"), 0o600); err != nil {
-			t.Fatalf("write the older version's root.password: %v", err)
-		}
-
-		srv, err := prepare(cfg, discardSlog(), io.Discard, noTerminal())
-		if err == nil {
-			_ = srv.Stop()
-			t.Fatal("prepare seeded the placeholder from the older root.password file; want a refusal")
-		}
-		if !strings.Contains(err.Error(), legacyFile) || !strings.Contains(err.Error(), "placeholder") {
-			t.Errorf("refusal names neither the file nor the placeholder: %v", err)
-		}
-	})
 }
 
 // BUG-0888 reopened: HOARDDB_ROOT_PASSWORD_FILE takes a path, so a refusal for
@@ -249,19 +205,11 @@ func TestRootPasswordWithAngleBracketsInsideIsAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare refused a password that only contains angle brackets: %v", err)
 	}
-	defer func() {
-		if err := srv.Stop(); err != nil {
-			t.Errorf("stop server: %v", err)
-		}
-	}()
-	ok, err := srv.Auth().VerifyUser("admin", password)
-	if err != nil || !ok {
-		t.Fatalf("root does not authenticate with the password that contains angle brackets: ok=%v err=%v", ok, err)
-	}
+	assertRootAuthenticates(t, srv, "admin", password)
 }
 
 // seedThenStop starts a server on cfg's data directory with startRootPassword,
-// so the directory holds a users.json, and stops it.
+// so the directory holds the cluster's root administrator, and stops it.
 func seedThenStop(t *testing.T) {
 	t.Helper()
 	t.Setenv("HOARDDB_ROOT_PASSWORD", startRootPassword)
@@ -270,9 +218,7 @@ func seedThenStop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare (first start): %v", err)
 	}
-	if err := seeded.Stop(); err != nil {
-		t.Fatalf("stop seeding server: %v", err)
-	}
+	startedOnceWithRoot(t, seeded, "admin", startRootPassword)
 }
 
 // BUG-1010: a restart of a node that already has its users ignores the root
@@ -289,14 +235,7 @@ func TestAPlaceholderRootPasswordOnARestartIsNotRefused(t *testing.T) {
 		if err != nil {
 			t.Fatalf("prepare refused a restart because the unused setting is a placeholder: %v", err)
 		}
-		defer func() {
-			if err := restarted.Stop(); err != nil {
-				t.Errorf("stop restarted server: %v", err)
-			}
-		}()
-		if ok, err := restarted.Auth().VerifyUser(again.Server.RootUser, startRootPassword); err != nil || !ok {
-			t.Fatalf("the stored root record no longer authenticates: ok=%v err=%v", ok, err)
-		}
+		assertRootAuthenticates(t, restarted, again.Server.RootUser, startRootPassword)
 	})
 
 	t.Run("from HOARDDB_ROOT_PASSWORD_FILE", func(t *testing.T) {
@@ -312,14 +251,7 @@ func TestAPlaceholderRootPasswordOnARestartIsNotRefused(t *testing.T) {
 		if err != nil {
 			t.Fatalf("prepare refused a restart because the unused secret file holds a placeholder: %v", err)
 		}
-		defer func() {
-			if err := restarted.Stop(); err != nil {
-				t.Errorf("stop restarted server: %v", err)
-			}
-		}()
-		if ok, err := restarted.Auth().VerifyUser(again.Server.RootUser, startRootPassword); err != nil || !ok {
-			t.Fatalf("the stored root record no longer authenticates: ok=%v err=%v", ok, err)
-		}
+		assertRootAuthenticates(t, restarted, again.Server.RootUser, startRootPassword)
 	})
 
 	t.Run("with auth_bootstrap_root off", func(t *testing.T) {

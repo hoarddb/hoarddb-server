@@ -19,6 +19,13 @@ func (c *Client) admin(ctx context.Context, request wire.RingAdminRequest) (wire
 func (c *Client) adminWithID(ctx context.Context, request wire.RingAdminRequest, id [16]byte) (wire.RingAdminReply, error) {
 	body, err := wire.EncodeRingAdmin(request)
 	if err != nil {
+		// A request the shared codec refuses is the refusal the server would send for it, so it
+		// reaches the caller as the same *Error with the same text and a caller handles one type.
+		// Nothing is sent in that case: the refusal is local and no node sees the request.
+		var refusal *cluster.Error
+		if errors.As(err, &refusal) {
+			return wire.RingAdminReply{}, &Error{Code: refusal.Code, Message: refusal.Message}
+		}
 		return wire.RingAdminReply{}, fmt.Errorf("ringclient: encoding %s: %w", request.Cmd, err)
 	}
 	var payload []byte
@@ -44,6 +51,21 @@ func (c *Client) adminWithID(ctx context.Context, request wire.RingAdminRequest,
 // server, which means 1. A database that exists is a CONFLICT *Error.
 func (c *Client) CreateDatabase(ctx context.Context, name string, rf int32) (DatabaseInfo, error) {
 	return c.CreateDatabaseWithStorage(ctx, name, rf, "")
+}
+
+// CreateDatabaseWithDurability creates database name with the durability word "durable" or
+// "buffered"; "" means durable. A buffered database answers a write before its log entry is
+// fsynced, inside a window of at most one second. rf is as CreateDatabase's.
+func (c *Client) CreateDatabaseWithDurability(ctx context.Context, name string, rf int32, durability string) (DatabaseInfo, error) {
+	request := wire.RingAdminRequest{Cmd: wire.AdminCreateDatabase, Name: name, Durability: durability}
+	if rf != 0 {
+		request.RF = &rf
+	}
+	reply, err := c.admin(ctx, request)
+	if err != nil {
+		return DatabaseInfo{}, fmt.Errorf("creating database %q with durability %q: %w", name, durability, err)
+	}
+	return DatabaseInfo{ID: reply.DatabaseID, RF: reply.RF, Storage: reply.Storage}, nil
 }
 
 // MemoryStorageRefusal is the sentence a create with storage "memory" is refused with, here and on
@@ -144,12 +166,15 @@ func (c *Client) AlterBucket(ctx context.Context, database, name string, change 
 // dropping. DropBucket drops whatever bucket the name carries, and its reply's id is not returned
 // here, so a drop RETRIED after the first one completed and the name was created again drops the
 // NEW bucket: a caller that cannot tell must use DropBucketExpecting with the id it holds.
-func (c *Client) DropBucket(ctx context.Context, database, name string) error {
-	return c.dropBucket(ctx, database, name, 0)
+//
+// confirm is the name being dropped, typed by the caller: the server refuses a drop whose confirm
+// is empty or is not name byte for byte, and nothing is dropped. The client never fills it in.
+func (c *Client) DropBucket(ctx context.Context, database, name, confirm string) error {
+	return c.dropBucket(ctx, database, name, confirm, 0)
 }
 
-func (c *Client) dropBucket(ctx context.Context, database, name string, expect uint64) error {
-	if _, err := c.admin(ctx, wire.RingAdminRequest{Cmd: wire.AdminDropBucket, Database: database, Bucket: name, ExpectBucketID: expect}); err != nil {
+func (c *Client) dropBucket(ctx context.Context, database, name, confirm string, expect uint64) error {
+	if _, err := c.admin(ctx, wire.RingAdminRequest{Cmd: wire.AdminDropBucket, Database: database, Bucket: name, Confirm: confirm, ExpectBucketID: expect}); err != nil {
 		return err
 	}
 	c.headerLock.Lock()
@@ -160,9 +185,9 @@ func (c *Client) dropBucket(ctx context.Context, database, name string, expect u
 
 // DropBucketExpecting is DropBucket for a caller that holds the id of the bucket it means, from
 // a describe or a create: if the name now carries another id, because the bucket was dropped and
-// created again, nothing is dropped and the call is refused.
-func (c *Client) DropBucketExpecting(ctx context.Context, database, name string, expect uint64) error {
-	return c.dropBucket(ctx, database, name, expect)
+// created again, nothing is dropped and the call is refused. confirm is the name, as in DropBucket.
+func (c *Client) DropBucketExpecting(ctx context.Context, database, name, confirm string, expect uint64) error {
+	return c.dropBucket(ctx, database, name, confirm, expect)
 }
 
 // DescribeBucket reads the declaration in force and refreshes the cached header.
@@ -437,12 +462,13 @@ func (c *Client) membership(ctx context.Context, request wire.RingAdminRequest) 
 //     bucket), the membership verbs (join, promote, leave, remove_node, replace_node) because
 //     they change who the cluster is, and seeding_retry and seeding_forget because they act on
 //     a node's pull state, and the user commands (create, alter, drop, grant, revoke) because a resend
-//     of an account change needs its own decision about the drop sequence they carry (users.go). An unknown command is never assumed safe.
+//     of an account change needs its own decision about the drop sequence they carry (users.go), and finalize
+//     because its outcome after a lost reply is read from the cluster version (upgrade_status is a read and repeats). An unknown command is never assumed safe.
 func adminRepeats(cmd string) bool {
 	switch cmd {
 	case wire.AdminCreateDatabase, wire.AdminCreateBucket,
 		wire.AdminDescribeBucket, wire.AdminShowBuckets, wire.AdminShowDatabases,
-		wire.AdminDescribeDatabase, wire.AdminDescribeNode, wire.AdminSeedingStatus,
+		wire.AdminDescribeDatabase, wire.AdminDescribeNode, wire.AdminSeedingStatus, wire.AdminUpgradeStatus,
 		wire.AdminShowUsers, wire.AdminDescribeUser:
 		return true
 	}

@@ -65,9 +65,9 @@ func TestReadableRingFormatsCoverEveryLevelInTheRange(t *testing.T) {
 			t.Errorf("%s: readable formats %v (%v), want %v", name, got, err, c.want)
 		}
 	}
-	// Level 8 is the first with no row: level 7 has one since BUG-0814.
-	if _, err := readableRingFormats(*ru1Range(7, 9, 7), ringFormatOfLevel); err == nil || !strings.Contains(err.Error(), "level 8") {
-		t.Errorf("a declared level with no row gave %v, want an error naming level 8", err)
+	// Level 9 is the first with no row: level 8 has one with the removal rules.
+	if _, err := readableRingFormats(*ru1Range(7, 9, 7), ringFormatOfLevel); err == nil || !strings.Contains(err.Error(), "level 9") {
+		t.Errorf("a declared level with no row gave %v, want an error naming level 9", err)
 	}
 }
 
@@ -81,10 +81,10 @@ func TestADeclaredLevelWithNoRingFormatIsRefusedAtOpen(t *testing.T) {
 	node, err := OpenNode(ctx, NodeConfig{Dir: dir, Cluster: &ClusterOptions{StateRange: ru1Range(7, 9, 7), InsecureTestOnly: true}})
 	if err == nil {
 		_ = node.Close()
-		t.Fatal("a node declaring level 8 with no ring format for it opened")
+		t.Fatal("a node declaring level 9 with no ring format for it opened")
 	}
-	if !strings.Contains(err.Error(), "level 8") {
-		t.Fatalf("the refusal %q does not name level 8", err)
+	if !strings.Contains(err.Error(), "level 9") {
+		t.Fatalf("the refusal %q does not name level 9", err)
 	}
 	if digest := treeDigest(t, dir); len(digest) != 1 {
 		t.Fatalf("the refused open wrote into the directory: %v", digest)
@@ -141,12 +141,14 @@ func ru1Close(t *testing.T, node *Node) {
 	}
 }
 
-// ru1Written is a directory this build wrote as a one-voter cluster node: format 15, cluster
-// version 7, schema and the acknowledged documents of ru1Users. Closed.
+// ru1Written is a directory the previous release wrote as a one-voter cluster node: a stand-in for
+// the build at level 7, so format 15, cluster version 7, schema and the acknowledged documents of
+// ru1Users. Closed. The personas of these tests are the releases around level 7; the build itself
+// is a level above it, whose own open of this directory is the "plain" open.
 func ru1Written(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "ring")
-	node := ru1MustOpen(t, dir, nil, nil)
+	node := ru1MustOpen(t, dir, ru1Range(7, 7, 7), nil)
 	u30iSchema(t, node)
 	for _, id := range ru1Users {
 		if _, err := node.Insert(context.Background(), u30iDB, "User", u30iUser(id, "name-"+id, 30)); err != nil {
@@ -215,7 +217,7 @@ func TestANewerBuildOpensThePreviousFormatAndLeavesBothMarkers(t *testing.T) {
 		}
 		before[marker], _ = ru1File(t, marker)
 	}
-	if before[markers[0]] != ringFormatLine || before[markers[1]] != "hoarddb cluster version 7\n" {
+	if before[markers[0]] != ringFormatLineOf(15) || before[markers[1]] != "hoarddb cluster version 7\n" {
 		t.Fatalf("the plain build left markers %q", before)
 	}
 	newer := ru1MustOpen(t, dir, ru1Range(7, 8, 7), map[uint8]int{8: 16})
@@ -507,7 +509,7 @@ func ru1StateB(t *testing.T) string {
 func TestACrashBetweenTheTwoMarkerWritesFinishesTheRaiseAtTheNextStart(t *testing.T) {
 	dir := ru1StateB(t)
 	before := ru1Facts(t, dir)
-	_, err := ru1Open(t, dir, nil, nil)
+	_, err := ru1Open(t, dir, ru1Range(7, 7, 7), nil) // the build of the release before
 	var refusal *cluster.ClusterVersionError
 	if !errors.As(err, &refusal) || refusal.Version != 8 {
 		t.Fatalf("the build of the release before answered %v, want the 4.4 refusal at version 7", err)

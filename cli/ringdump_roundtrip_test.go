@@ -101,7 +101,7 @@ func seedRoundTripExtras(t *testing.T, clients []*ringclient.Client) {
 	var lastErr error
 	for attempt := 0; attempt < 60 && !dropped; attempt++ {
 		for _, member := range clients {
-			if lastErr = member.DropBucket(ctx, "three", "Target"); lastErr == nil {
+			if lastErr = member.DropBucket(ctx, "three", "Target", "Target"); lastErr == nil {
 				dropped = true
 				break
 			}

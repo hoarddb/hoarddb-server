@@ -25,6 +25,8 @@ that does not hold them yet. Restore never merges into existing data and never o
 a database that already holds buckets is refused, and the refusal names the command that
 restores under another name. Users and roles are not in a dump and are not restored.
 Check a file first with 'hoarddb restore --verify <file>'; it needs no server.
+With --buffered each database is created buffered (one copy, writes answered before they
+reach disk) and the run ends by making it durable, which confirms every write it made.
 
 %s
 
@@ -36,6 +38,7 @@ name of a dropped bucket.
 Examples:
   hoarddb restore app.hoarddump
   hoarddb restore app.hoarddump --db app --as app_restored
+  hoarddb restore app.hoarddump --db app --as app_fast --buffered
   hoarddb restore --verify app.hoarddump
 
 Flags:
@@ -61,6 +64,8 @@ type ringRestoreFlags struct {
 	members ringMemberAddresses
 	jsonOut bool
 	verify  bool
+	// buffered creates each target database buffered and ends the run by making it durable.
+	buffered bool
 }
 
 // restoreUsageError is a flag, an argument or a file problem the restore refused before it
@@ -93,6 +98,7 @@ func parseRingRestoreArgs(args []string, env ringRestoreEnv) (*ringRestoreFlags,
 	flagSet.StringVar(&parsed.as, "as", "", "restore the database --db selects under this name")
 	flagSet.BoolVar(&parsed.jsonOut, "json", false, "print one JSON result object to stdout as well as the text lines on stderr")
 	flagSet.BoolVar(&parsed.verify, "verify", false, "only check the file; contact no server")
+	flagSet.BoolVar(&parsed.buffered, "buffered", false, "create each database buffered, a much faster load that keeps one copy, and make it durable at the end")
 
 	positional, err := parseFlagsAnywhere(flagSet, args)
 	if err != nil {
@@ -190,6 +196,7 @@ func runRingRestore(ctx context.Context, args []string, env ringRestoreEnv) int 
 		stderr:       inertWriter{env.stderr},
 		stdout:       env.stdout,
 		flags:        flags,
+		buffered:     flags.buffered,
 		verification: verification,
 		client:       client,
 		creates:      client,
@@ -241,6 +248,8 @@ type ringRestoreJSONFailure struct {
 	// State is the report of what the run left behind (section 3.5), empty when nothing
 	// was created.
 	State string `json:"state,omitempty"`
+	// Unconfirmed names the buffered databases the run wrote into and never confirmed on disk.
+	Unconfirmed []string `json:"unconfirmed,omitempty"`
 }
 
 // writeRestoreJSON prints one object on stdout. A stdout that cannot take it is reported on
@@ -275,6 +284,16 @@ type ringRestoreRun struct {
 	links *restoreLinkPlan
 	// linksDropped counts the fields created without their link.
 	linksDropped int64
+	// buffered is the --buffered flag: each database is created buffered and the run ends by making it durable.
+	buffered bool
+	// bufferedTargets are the target databases this run wrote into that are buffered: the ones it
+	// created buffered, and an existing empty buffered one it found. The run ends by confirming each.
+	bufferedTargets []string
+	// unconfirmed are the buffered databases the closing confirmation could not confirm, or that a
+	// stopped run never reached; each is still buffered.
+	unconfirmed []string
+	// confirmed is what the closing confirmation reported, for the JSON object.
+	confirmed []ringRestoreConfirmed
 	// sourceInfo is the dump's size and time as pass 1 saw them.
 	sourceInfo os.FileInfo
 	started    time.Time
@@ -373,7 +392,7 @@ func (r *ringRestoreRun) fail(err error, applier *restoreApplier) int {
 	state := r.stateReport(applier)
 	_, _ = fmt.Fprintln(r.stderr, state)
 	if r.flags.jsonOut {
-		writeRestoreJSON(r.stdout, r.stderr, ringRestoreJSONFailure{Error: reason, Exit: exit, State: state})
+		writeRestoreJSON(r.stdout, r.stderr, ringRestoreJSONFailure{Error: reason, Exit: exit, State: state, Unconfirmed: r.unconfirmed})
 	}
 	return exit
 }
@@ -409,20 +428,28 @@ func (r *ringRestoreRun) finish(applier *restoreApplier) int {
 		_, _ = fmt.Fprintf(r.stderr, "%s blob fields restored empty: payloads are not in a dump.\n", formatCount(tally.blobFields))
 	}
 	printDumpLeftOut(r.stderr, r.verification)
+	confirmErr := r.confirmDurability()
+	exit := ExitOK
+	if confirmErr != nil {
+		exit = ExitUnavailable
+	}
 	if r.flags.jsonOut {
 		object := ringRestoreJSON{
 			File: r.flags.file, Databases: tally.databases, Buckets: tally.buckets, Entities: tally.entities,
 			Elements: tally.elements, BlobFieldsLeftEmpty: tally.blobFields, AggregatesRebuilding: tally.aggregates,
 			Consistency:  ringDumpJSONConsistency{Word: r.verification.Consistency, Statement: restoreConsistencyStatement},
 			LeftOut:      dumpLeftOutOf(r.verification),
-			LinksDropped: r.linksDropped,
+			LinksDropped: r.linksDropped, DatabaseDurability: r.confirmed, Unconfirmed: r.unconfirmed,
+		}
+		if confirmErr != nil {
+			object.DurableError = terminalSafeText(confirmErr.Error())
 		}
 		if r.verification.HasQueueField {
 			object.QueueMessagesLeftOut, object.QueueMessagesLeftOutText = true, restoreQueueLeftOutLine
 		}
 		writeRestoreJSON(r.stdout, r.stderr, object)
 	}
-	return ExitOK
+	return exit
 }
 
 // ringRestoreJSON is the one object --json prints after the text lines of a restore that
@@ -444,6 +471,13 @@ type ringRestoreJSON struct {
 	LeftOut []dumpLeftOut `json:"left_out"`
 	// LinksDropped is how many fields were created without their link (spec 4.3).
 	LinksDropped int64 `json:"links_dropped"`
+	// DatabaseDurability is, for each buffered database the run confirmed, what it is now and how
+	// many nodes confirmed their log; absent when the run touched no buffered database.
+	DatabaseDurability []ringRestoreConfirmed `json:"database_durability,omitempty"`
+	// DurableError is why a confirmation failed, absent when none did.
+	DurableError string `json:"durable_error,omitempty"`
+	// Unconfirmed names the buffered databases whose writes are not confirmed on disk.
+	Unconfirmed []string `json:"unconfirmed,omitempty"`
 }
 
 // refuseAccountsThisBuildCannotRestore refuses, before any server is contacted, a file that

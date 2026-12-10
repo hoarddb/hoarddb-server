@@ -753,9 +753,13 @@ func (m *ringMatcher) parseFields(pos int, push func(Arg)) (int, bool) {
 // does not import hoardDB/cluster, so the sentence is written here and must be kept the same.
 const ringStorageKindText = "storage %q is not a kind. Use storage: disk"
 
-// parseDatabaseOptions reads { key: value, ... } at token pos: replication_factor: <n> and
-// storage: disk (memory parses so the create refuses it with its own text), each at most once, in either order, with at least one. It appends
-// Arg{Name: "rf"} and Arg{Name: "storage"} to m.args itself, because push would rename both to
+// ringDurabilityModeText is R8's sentence for a durability word that is no mode.
+const ringDurabilityModeText = "durability %q is not a mode. Use durability: durable or durability: buffered"
+
+// parseDatabaseOptions reads { key: value, ... } at token pos: replication_factor: <n>,
+// storage: disk (memory parses so the create refuses it with its own text) and durability: durable
+// or buffered, each at most once, in any order, with at least one. It appends
+// Arg{Name: "rf"}, Arg{Name: "storage"} and Arg{Name: "durability"} to m.args itself, because push would rename them to
 // the element's name; ringMatcher.seq rolls m.args back when the statement fails.
 func (m *ringMatcher) parseDatabaseOptions(pos int, _ func(Arg)) (int, bool) {
 	if pos >= len(m.toks) || m.toks[pos].text != "{" || m.toks[pos].kind != tokPunct {
@@ -767,7 +771,7 @@ func (m *ringMatcher) parseDatabaseOptions(pos int, _ func(Arg)) (int, bool) {
 		return 0, false
 	}
 	pos++
-	var rf, storage *Arg
+	var rf, storage, durability *Arg
 	keyExpects := func() []ringExpect {
 		var exps []ringExpect
 		if rf == nil {
@@ -775,6 +779,9 @@ func (m *ringMatcher) parseDatabaseOptions(pos int, _ func(Arg)) (int, bool) {
 		}
 		if storage == nil {
 			exps = append(exps, ringExpect{lit: "storage"})
+		}
+		if durability == nil {
+			exps = append(exps, ringExpect{lit: "durability"})
 		}
 		return exps
 	}
@@ -785,11 +792,11 @@ func (m *ringMatcher) parseDatabaseOptions(pos int, _ func(Arg)) (int, bool) {
 		}
 		key := m.toks[pos]
 		switch {
-		case key.text != "replication_factor" && key.text != "storage":
-			m.refuse(pos, fmt.Sprintf("database option %q is not one of replication_factor, storage. Write { replication_factor: <n>, storage: disk }", key.text))
+		case key.text != "replication_factor" && key.text != "storage" && key.text != "durability":
+			m.refuse(pos, fmt.Sprintf("database option %q is not one of replication_factor, storage, durability. Write { replication_factor: <n>, storage: disk }", key.text))
 			m.expect(pos, keyExpects()...)
 			return 0, false
-		case (key.text == "replication_factor" && rf != nil) || (key.text == "storage" && storage != nil):
+		case (key.text == "replication_factor" && rf != nil) || (key.text == "storage" && storage != nil) || (key.text == "durability" && durability != nil):
 			m.refuse(pos, fmt.Sprintf("database option %q is given twice. Give each once", key.text))
 			m.expect(pos, keyExpects()...)
 			return 0, false
@@ -800,7 +807,8 @@ func (m *ringMatcher) parseDatabaseOptions(pos int, _ func(Arg)) (int, bool) {
 			return 0, false
 		}
 		pos++
-		if key.text == "replication_factor" {
+		switch key.text {
+		case "replication_factor":
 			if pos >= len(m.toks) || m.toks[pos].kind != tokWord {
 				m.expect(pos, ringExpect{hint: "a number"})
 				return 0, false
@@ -812,7 +820,19 @@ func (m *ringMatcher) parseDatabaseOptions(pos int, _ func(Arg)) (int, bool) {
 				return 0, false
 			}
 			rf = &Arg{Name: "rf", Kind: ArgInt, Int: n}
-		} else {
+		case "durability":
+			if pos >= len(m.toks) || m.toks[pos].kind != tokWord {
+				m.expect(pos, m.litExpect("durable")...)
+				return 0, false
+			}
+			word := strings.ToLower(m.toks[pos].text)
+			if word != "durable" && word != "buffered" {
+				m.refuse(pos, fmt.Sprintf(ringDurabilityModeText, m.toks[pos].text))
+				m.expect(pos, m.litExpect("durable")...)
+				return 0, false
+			}
+			durability = &Arg{Name: "durability", Kind: ArgText, Text: word}
+		default:
 			if pos >= len(m.toks) || m.toks[pos].kind != tokWord {
 				m.expect(pos, m.litExpect("disk")...)
 				return 0, false
@@ -840,6 +860,9 @@ func (m *ringMatcher) parseDatabaseOptions(pos int, _ func(Arg)) (int, bool) {
 	}
 	if storage != nil {
 		m.args = append(m.args, *storage)
+	}
+	if durability != nil {
+		m.args = append(m.args, *durability)
 	}
 	return pos + 1, true
 }

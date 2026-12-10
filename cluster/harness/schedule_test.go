@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -246,6 +247,23 @@ func TestRandomSchedule(t *testing.T) {
 	}
 }
 
+// TestRandomStopSchedule is TestRandomSchedule for plain schedules that also stop members cleanly: a member
+// stopped the way SIGTERM stops it drains its copies, and the loss rule no longer excuses what a drained
+// stop acknowledged. Same variables, same replay.
+func TestRandomStopSchedule(t *testing.T) {
+	if os.Getenv("HOARDDB_HARNESS_FAULT") != "1" {
+		t.Skip("set HOARDDB_HARNESS_FAULT=1 to run the seeded fault schedules")
+	}
+	seeds := seedsToRun(t)
+	steps := scheduleStepsToRun(t)
+	t.Logf("seeds %v, %d steps each", seeds, steps)
+	for _, seed := range seeds {
+		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
+			runSeededSchedule(t, harness.NewStopSchedule(seed, 3, 2, steps, harness.P1))
+		})
+	}
+}
+
 // TestAShortScheduleOfFixedSeedsLeavesTheLedgerClean: seeds 1 and 2 at eight steps run on every
 // test pass, with no HOARDDB_HARNESS_FAULT gate, so a regression in the ledger's fault judgement
 // fails the default suite rather than waiting for someone to set the variable.
@@ -271,7 +289,12 @@ func scheduleClusterOptions() harness.Options {
 func runSeededSchedule(t *testing.T, schedule harness.Schedule) {
 	began := time.Now()
 	seed := schedule.Seed
-	c := ledgerSetupN(t, schedule.N, schedule.ReplicationFactor(), scheduleClusterOptions())
+	options := scheduleClusterOptions()
+	if schedule.Stops {
+		// The default drain: a schedule that stops members cleanly must exercise the wait a server does.
+		options.StopDrain = 8 * time.Second
+	}
+	c := ledgerSetupN(t, schedule.N, schedule.ReplicationFactor(), options)
 	l := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket, ProbeID: "c1-0"})
 	verdicts := schedule.Run(t, c, l)
 	if running := c.Running(); len(running) != schedule.N {
@@ -391,5 +414,90 @@ func TestAWideSeedReplaysFromTheLog(t *testing.T) {
 		if got := rebuilt.Header() + "\n" + rebuilt.String(); got != logged || rebuilt.N != original.N || rebuilt.RF != original.RF {
 			t.Fatalf("seed %d: the schedule rebuilt from the log differs:\n%s\nwant\n%s", seed, got, logged)
 		}
+	}
+}
+
+// TestAScheduleWithStopsReplaysFromItsLog (H9): a schedule built with clean stops prints stops=1 in
+// its header, and the log alone rebuilds it, plain and wide. One without stops draws no stop step
+// and prints no stops=1, so every existing seed replays as it did.
+func TestAScheduleWithStopsReplaysFromItsLog(t *testing.T) {
+	for name, build := range map[string]func(seed int64) harness.Schedule{
+		"plain": func(seed int64) harness.Schedule { return harness.NewStopSchedule(seed, 3, 2, 24, harness.P1) },
+		"wide":  func(seed int64) harness.Schedule { return harness.NewWideStopSchedule(seed, 2, 24, harness.P1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			drewStop := false
+			for seed := int64(1); seed <= 40; seed++ {
+				original := build(seed)
+				if !strings.Contains(original.Header(), " stops=1") {
+					t.Fatalf("seed %d: the header %q does not say stops=1", seed, original.Header())
+				}
+				logged := original.Header() + "\n" + original.String()
+				fromLog, err := harness.ScheduleFromLog("    schedule_test.go:1: " + logged)
+				if err != nil {
+					t.Fatalf("seed %d: rebuilding from the log: %v", seed, err)
+				}
+				if got := fromLog.Header() + "\n" + fromLog.String(); got != logged {
+					t.Fatalf("seed %d: the schedule rebuilt from the log differs:\n%s\nwant\n%s", seed, got, logged)
+				}
+				for _, st := range original.Steps {
+					drewStop = drewStop || st.Kind == harness.StepStop
+				}
+			}
+			if !drewStop {
+				t.Error("no stop step was drawn in 40 seeds")
+			}
+		})
+	}
+	for seed := int64(1); seed <= 40; seed++ {
+		plain := harness.NewSchedule(seed, 3, 2, 24, harness.P1)
+		wide := harness.NewWideSchedule(seed, 2, 24, harness.P1)
+		for _, s := range []harness.Schedule{plain, wide} {
+			if strings.Contains(s.Header(), "stops=1") {
+				t.Errorf("seed %d: a schedule built without stops prints %q", seed, s.Header())
+			}
+			for _, st := range s.Steps {
+				if st.Kind == harness.StepStop {
+					t.Errorf("seed %d: a schedule built without stops drew %s", seed, st)
+				}
+			}
+		}
+	}
+}
+
+// TestNoScheduleStopsAMemberThatIsCutOff: a stop between a partition and its heal keeps the member away
+// longer than dead_ms, the cluster commits it dead, and only replace-node admits it again, so the run
+// would wait for a rejoin that cannot come. [BREAK: the stop option draws from members that are cut off]
+func TestNoScheduleStopsAMemberThatIsCutOff(t *testing.T) {
+	for name, build := range map[string]func(seed int64) harness.Schedule{
+		"plain": func(seed int64) harness.Schedule { return harness.NewStopSchedule(seed, 3, 2, 24, harness.P1) },
+		"wide":  func(seed int64) harness.Schedule { return harness.NewWideStopSchedule(seed, 2, 24, harness.P1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			stops := 0
+			for seed := int64(1); seed <= 300; seed++ {
+				cut := map[string]bool{}
+				for _, st := range build(seed).Steps {
+					switch st.Kind {
+					case harness.StepPartition:
+						for _, node := range st.Nodes {
+							cut[node] = true
+						}
+					case harness.StepHeal:
+						clear(cut)
+					case harness.StepStop:
+						stops++
+						for _, node := range st.Nodes {
+							if cut[node] {
+								t.Errorf("seed %d: %s is stopped while it is partitioned", seed, node)
+							}
+						}
+					}
+				}
+			}
+			if stops == 0 {
+				t.Error("no stop step was drawn in 300 seeds")
+			}
+		})
 	}
 }

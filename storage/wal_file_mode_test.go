@@ -8,8 +8,9 @@ import (
 
 // TestWALDirSegmentAndStateFileModes: the WAL directory, its
 // active segment file, and its incarnation chain must match the F13 hygiene
-// rule's 0600/0700 house pattern (auth.token.key, users.json), not the process
-// umask default (0755 for the directory, 0644 for the files) OpenWAL and the
+// rule's 0600/0700 house pattern (auth.cluster.pepper in
+// server/credential_files.go), not the process umask default (0755 for the
+// directory, 0644 for the files) OpenWAL and the
 // state file it no longer keeps used to leave behind. The directory is created fresh under t.TempDir() so
 // the assertion exercises OpenWAL's own os.MkdirAll mode, not the mode
 // t.TempDir() itself already sets.

@@ -90,6 +90,7 @@ var kindChannels = map[byte]Channel{
 	KindWriteAckBatch: ChannelData, KindWriteBatch: ChannelData,
 	KindPositionBatchQuery: ChannelData, KindPositionBatchReply: ChannelData,
 	KindReadIndexReq: ChannelControl, KindReadIndexReply: ChannelControl,
+	KindLogSync: ChannelData, KindLogSyncReply: ChannelData,
 }
 
 // KindChannel returns the one channel a kind is valid on, and false for a kind

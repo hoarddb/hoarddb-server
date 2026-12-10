@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -306,6 +307,31 @@ func TestRetryOfAnUnknownDatabaseIsRefusedAsAbsent(t *testing.T) {
 	}
 	if f.fed != 0 || len(f.requeued) != 0 {
 		t.Errorf("an unknown database fed %d retries and requeued %v", f.fed, f.requeued)
+	}
+}
+
+// TestRetryOfAnAbsentSlotOnABusyPairIsRefusedAsAbsent: [guard: hand a slot with no record to
+// the engine, which answers UNAVAILABLE while it is changing the pair] an absent slot is
+// SEED_NOT_HELD naming absent even then, so the operator gets the refusal with its fix
+// instead of a vague UNAVAILABLE (BUG-1091); a record that is seeding still reports the busy
+// error, because whether the restart took effect is unknown.
+func TestRetryOfAnAbsentSlotOnABusyPairIsRefusedAsAbsent(t *testing.T) {
+	f := newS4vFake()
+	busy := func(uint16, uint64) (machine.SlotAction, error) {
+		return machine.SlotAction{}, fmt.Errorf("slot 5 db 1: %w. Retry in a moment", ErrPairBusy)
+	}
+	f.feedRetry = busy
+	err := f.view().Retry(context.Background(), "app", 5)
+	var refusal *cluster.Error
+	if !errors.As(err, &refusal) || refusal.Code != cluster.CodeSeedNotHeld || !strings.Contains(refusal.Message, "is absent on this node") {
+		t.Fatalf("Retry of an absent slot on a busy pair = %v, want SEED_NOT_HELD naming absent", err)
+	}
+	if f.fed != 0 {
+		t.Errorf("the view fed the engine %d times for a slot it holds no record of", f.fed)
+	}
+	f.hold(6, 1, machine.SeedSeeding, "node-b")
+	if err := f.view().Retry(context.Background(), "app", 6); !errors.Is(err, ErrPairBusy) {
+		t.Errorf("Retry of a seeding slot on a busy pair = %v, want the busy error", err)
 	}
 }
 

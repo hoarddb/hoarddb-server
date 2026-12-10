@@ -40,10 +40,15 @@ import (
 // TCP driver port (trust.md section 6). The canonical form writes it out.
 const DefaultDriverPort = 7433
 
+// knownServersLockWaitDefault is how long a save waits for the lock before it
+// names it: a save holds the lock for one read and one write, so a wait this
+// long means a process is stuck, not busy. A loaded host stretches both, and
+// the saves of one client queue behind each other, so it is not shorter.
+const knownServersLockWaitDefault = 5 * time.Second
+
 // knownServersLockWait bounds how long a save waits for another process's
-// save. A save holds the lock for one read and one write, so a wait this long
-// means a process is stuck, not busy. A variable only so a test can shorten it.
-var knownServersLockWait = 5 * time.Second
+// save. A variable only so a test can shorten it.
+var knownServersLockWait = knownServersLockWaitDefault
 
 // errSymbolicLink is what openNoFollow wraps when the last component of the
 // path is a link; each caller says which of the store's files it was.

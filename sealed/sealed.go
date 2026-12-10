@@ -35,15 +35,13 @@ const (
 	// PurposeSegmentEntry for why the name stays.
 	PurposeBlobIndex     = 0x07
 	PurposeEpochRegistry = 0x08
-	// PurposeAuthKey, PurposeClusterToken and PurposeTLSKey seal the node's
-	// credential files under the node master when encryption at rest is on:
-	// auth.token.key, cluster.token and keys/server.key. Each file has its
-	// own byte, so one cannot be presented where another is expected.
-	PurposeAuthKey      = 0x09
-	PurposeClusterToken = 0x0A
-	PurposeTLSKey       = 0x0B
+	// 0x09 and 0x0A are retired: they sealed the old single-node password key file and a cluster
+	// token file, which no node writes any more, so never reuse either byte.
+	//
+	// PurposeTLSKey seals keys/server.key under the node master when encryption at rest is on.
+	PurposeTLSKey = 0x0B
 	// PurposeClusterPepper seals auth.cluster.pepper, the ring cluster's password key (ring user
-	// store spec 5.4), under the node master like the three files above.
+	// store spec 5.4), under the node master like the file above.
 	PurposeClusterPepper = 0x0C
 	// PurposeClusterAnchor seals cluster.anchor.key, the private half of the cluster's anchor on
 	// the node that founded the cluster (replication admission spec 4.14), like the files above.

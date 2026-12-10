@@ -179,6 +179,49 @@ func TestSameFactorWhileAMemberIsDownIsANoOp(t *testing.T) {
 	}
 }
 
+// TestADatabaseCreatedHereIsShownReadyButStillGatesARaise is BUG-1090: `describe database app` on a
+// database just created at one copy must not say it is copying, but the raise gate must still wait for
+// the first report. A raise let through before it would leave the new copy finding no bit anywhere,
+// writing itself ready and empty, and losing the owner's writes of that window.
+// [BREAK: give CopiesReadyOn the shown shortcut, or drop the no-rows or one-copy half of it]
+func TestADatabaseCreatedHereIsShownReadyButStillGatesARaise(t *testing.T) {
+	cluster := func(rf int32) ClusterState {
+		var st ClusterState
+		fsmApply(t, &st, CommandBootstrap, fsmBootstrapBody("n1"))
+		for _, id := range []string{"n2", "n3"} {
+			fsmApply(t, &st, CommandRegisterMember, fsmRegisterBody(id, 1, id+":1", false))
+			fsmApply(t, &st, CommandSetMemberState, fsmSetMemberStateBody(id, "active"))
+			fsmApply(t, &st, CommandSetVoters, fsmVotersBody(id, true))
+		}
+		fsmApply(t, &st, CommandCreateDatabase, fsmCreateDatabaseBody("app", st.NextDatabaseID, rf))
+		return st
+	}
+
+	created := cluster(1)
+	if ready, total := CopiesShownReady(created, created.Databases[0], BuildTable(created)); ready != total || total == 0 {
+		t.Fatalf("a database just created at one copy is shown with %d of %d copies ready, so describe database app says it is copying", ready, total)
+	}
+	if ready, total := CopiesReady(created, created.Databases[0]); ready != 0 || total == 0 {
+		t.Fatalf("the gate's count of a database no member has reported is %d of %d, want 0 ready", ready, total)
+	}
+	if err := CheckAlterRF(created, created.Databases[0], 2); err == nil {
+		t.Fatal("a raise right after create was accepted before any member reported its copy: the new copy would write itself ready and empty")
+	}
+
+	// Once one member has reported, the database is shown by its bits: the members yet to report count
+	// as copying, so the shortcut covers only the moment before the first report.
+	fsmApply(t, &created, CommandSeeded, fsmNodeBitsBody("n1", created.Databases[0].ID, fsmBitsAt(7)))
+	if ready, total := CopiesShownReady(created, created.Databases[0], BuildTable(created)); ready >= total {
+		t.Fatalf("a database with one partial report is shown with %d of %d copies ready, want only the reported ones", ready, total)
+	}
+
+	// A database at two copies is never shown ready before its reports: its second copy may be copying.
+	wide := cluster(2)
+	if ready, total := CopiesShownReady(wide, wide.Databases[0], BuildTable(wide)); ready >= total {
+		t.Fatalf("a database at two copies that no member has reported is shown with %d of %d copies ready", ready, total)
+	}
+}
+
 // holdsPairsLinear is the logic holdsPairs had before the lookup was built once per call: kept as the
 // oracle for TestHoldsPairsMatchesTheLinearSearch (a pure refactor has no failing-first test).
 func holdsPairsLinear(state ClusterState, member string) bool {

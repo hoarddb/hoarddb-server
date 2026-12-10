@@ -63,3 +63,17 @@ func TestDescribeNodeSaysNoQuorumWhileALoadingMemberKnowsNoLeader(t *testing.T) 
 		})
 	}
 }
+
+// TestDescribeNodeKeepsItsServingWordWhileTheNodeDrains: a node whose writer refuses new writes for a
+// clean stop still reports a serving word every released client decodes, because a client refuses a word
+// it does not know and the CLI's status, banner and member checks would stop working during a stop.
+// [BREAK: describeNode reports a new word while the writer refuses].
+func TestDescribeNodeKeepsItsServingWordWhileTheNodeDrains(t *testing.T) {
+	node := u83Fake(u83State(cluster.MemberActive, "node-a", "node-b", "node-c"), u83Liveness{"node-b", true})
+	node.writer = NewWriter(WriterConfig{})
+	node.writer.BeginRefusing()
+	reply := node.describeNode(RingNodeFacts{Version: "v", StartedAt: time.Now()})
+	if reply.Serving != ServingOK {
+		t.Errorf("serving %q while the writer refuses, want %q", reply.Serving, ServingOK)
+	}
+}

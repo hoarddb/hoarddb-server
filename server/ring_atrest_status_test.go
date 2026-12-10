@@ -16,24 +16,41 @@ import (
 	"github.com/hoarddb/hoarddb-server/config"
 )
 
-// ringStartLogged is ringStartAt with the node's log written to logs.
+// ringStartLogged is ringStartAt with a one-node cluster and the node's log written to
+// logs: the start path a zero-config node runs.
 func ringStartLogged(t *testing.T, dataDir string, edit func(*config.Config), logs *ringClusterBuffer) (*Service, error) {
 	t.Helper()
+	ports := reserveNodePorts(t)
 	cfg := config.DefaultConfig()
 	cfg.Storage.DataDir = dataDir
+	cfg.Server.NodeID = "node-a"
 	cfg.Metrics.Enabled = false
 	cfg.Audit.Enabled = false
-	cfg.Server.Listen = "127.0.0.1:0"
-	cfg.TCP.Listen = "127.0.0.1:0"
+	cfg.Server.Listen = ports.ringAddr
+	cfg.TCP.Listen = ports.driverAddr
+	cfg.Cluster.Enabled = true
 	edit(cfg)
 	qs, err := NewService(cfg, slog.New(slog.NewTextHandler(logs, nil)))
 	if err != nil {
 		return nil, err
 	}
+	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
 	if err := qs.Start(); err != nil {
 		return nil, err
 	}
 	return qs, nil
+}
+
+// ringRunClusterOnce starts a one-node cluster over dataDir, lets it create its ring, and stops it.
+func ringRunClusterOnce(t *testing.T, dataDir string, edit func(*config.Config)) {
+	t.Helper()
+	qs, err := ringStartLogged(t, dataDir, edit, &ringClusterBuffer{})
+	if err != nil {
+		t.Fatalf("the first start: %v", err)
+	}
+	if err := qs.Stop(); err != nil {
+		t.Fatalf("stopping the first start: %v", err)
+	}
 }
 
 // zeroEarlierStoreLogKeyID zeroes the key id at the head of the earlier store's value log: its
@@ -71,7 +88,7 @@ func errorsJoinClose(err error, file *os.File) error {
 func TestHealthReportsTheRingStoreAsSealed(t *testing.T) {
 	dataDir := t.TempDir()
 	edit := ringKEKEdit(t, ringFirstKEK, "on")
-	ringRunOnce(t, dataDir, edit)
+	ringRunClusterOnce(t, dataDir, edit)
 	zeroEarlierStoreLogKeyID(t, dataDir)
 	qs, err := ringStartLogged(t, dataDir, edit, &ringClusterBuffer{})
 	if err != nil {
@@ -100,7 +117,7 @@ func TestHealthReportsTheRingStoreAsSealed(t *testing.T) {
 func TestTheStartLineSaysTheRingIsEncrypted(t *testing.T) {
 	dataDir := t.TempDir()
 	edit := ringKEKEdit(t, ringFirstKEK, "on")
-	ringRunOnce(t, dataDir, edit)
+	ringRunClusterOnce(t, dataDir, edit)
 	zeroEarlierStoreLogKeyID(t, dataDir)
 	logs := &ringClusterBuffer{}
 	qs, err := ringStartLogged(t, dataDir, edit, logs)
@@ -184,16 +201,16 @@ func TestRequireRefusesAHandMadeMixedRingStoreBeforeItOpens(t *testing.T) {
 			cfg.Encryption.Mode = mode
 		}
 	}
-	ringRunOnce(t, dataDir, withMode("require"))
+	ringRunClusterOnce(t, dataDir, withMode("require"))
 	storeDir := filepath.Join(dataDir, ringDirName, "badger")
 	if _, err := os.Stat(filepath.Join(dataDir, ringDirName, ringKeysDirName, ringStoreKeyFileName)); err != nil {
 		t.Fatalf("the fixture has no ring store key: %v", err)
 	}
 	// Control: the check passes a sealed ring store a require node wrote and closed.
-	ringRunOnce(t, dataDir, withMode("require"))
+	ringRunClusterOnce(t, dataDir, withMode("require"))
 	appendManifestTableWithKeyIDZero(t, storeDir)
 	before := ringStoreListing(t, storeDir)
-	_, err := ringStartAt(t, dataDir, withMode("require"))
+	_, err := ringStartLogged(t, dataDir, withMode("require"), &ringClusterBuffer{})
 	requireRefusalSays(t, err, "encryption.mode is require but the ring store at "+storeDir+" is not sealed: table 999999 has KeyID == 0")
 	after := ringStoreListing(t, storeDir)
 	if strings.Join(before, ",") != strings.Join(after, ",") {

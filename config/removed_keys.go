@@ -131,7 +131,7 @@ var removedAuthKeys = []removedAuthKey{
 	{"auth.token_max_lifetime_hours", "HOARDDB_TOKEN_MAX_LIFETIME", removedTokenReason},
 	{"auth.auth_skew_seconds", "HOARDDB_AUTH_SKEW", "it was the clock leeway on a token's expiry, and no token exists"},
 	{"auth.auth_keyring_window_seconds", "HOARDDB_AUTH_KEYRING_WINDOW",
-		"it only kept the previous token-signing key valid after a rotation; the key in auth.token.key now seeds the password pepper alone and a key no account names is dropped at once"},
+		"it only kept the previous token-signing key valid after a rotation; the cluster's password key peppers every password and no setting changes it"},
 	{"auth.argon2_memory", "", removedArgon2Reason},
 	{"auth.argon2_iterations", "", removedArgon2Reason},
 	{"auth.argon2_parallelism", "", removedArgon2Reason},

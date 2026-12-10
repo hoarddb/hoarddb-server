@@ -13,8 +13,8 @@ import (
 const classHeapField uint16 = 6
 
 // a2Vectors are the rows the Go driver needs for the second stage of its move to ring mode, on top of the ones next
-// already has: a join and a replace that carry key_id, and a push to a heapStore. They come last, so no earlier
-// request id moves: the published rows and the rows on next keep theirs (TestPublishedRowsKeepTheirIdentity,
+// already has: a join and a replace that carry key_id, and a push to a heapStore. They were appended after every row that existed then, so no earlier
+// request id moves (rows added since follow them): the published rows and the rows on next keep theirs (TestPublishedRowsKeepTheirIdentity,
 // TestRowsOnNextKeepTheirIdentity).
 func (b *ringBuilder) a2Vectors(stamp func(wire.RingReply) wire.RingReply, encID []byte) {
 	fields := ringFieldTable["admin"]

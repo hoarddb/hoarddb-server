@@ -20,9 +20,9 @@ func discardLogger() *slog.Logger {
 // keyring, with the same shape production uses.
 func newTestAuthManager(t *testing.T, logger *slog.Logger) *AuthManager {
 	t.Helper()
-	keyring, err := BuildKeyring(t.TempDir(), logger)
+	keyring, err := buildTestKeyring(t.TempDir(), logger)
 	if err != nil {
-		t.Fatalf("BuildKeyring: %v", err)
+		t.Fatalf("buildTestKeyring: %v", err)
 	}
 	return NewAuthManager(AuthOptions{
 		Keyring: keyring,

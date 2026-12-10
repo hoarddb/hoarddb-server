@@ -118,3 +118,29 @@ func validateAdvertise(advertise string) error {
 	}
 	return nil
 }
+
+// ReachableBinds lists the listeners of this node that another machine can reach, each as
+// "key=address", in the order peers, drivers, internode, metrics. An empty list means the node
+// accepts connections from this machine only. The internode address, when unset, is derived from
+// server.listen and so is as reachable as it is; the metrics listener counts only when enabled.
+func (c *Config) ReachableBinds() []string {
+	peer, peerKey := c.Cluster.Listen, "cluster.listen"
+	if peer == "" {
+		peer, peerKey = c.Server.Listen, "server.listen"
+	}
+	var reachable []string
+	for _, bind := range []struct {
+		key, address string
+		active       bool
+	}{
+		{peerKey, peer, true},
+		{"tcp.listen", c.TCP.Listen, true},
+		{"tcp.internode_listen", c.TCP.InternodeListen, c.TCP.InternodeListen != ""},
+		{"metrics.listen", c.Metrics.Listen, c.Metrics.Enabled},
+	} {
+		if bind.active && !ListensOnLoopbackOnly(bind.address) {
+			reachable = append(reachable, bind.key+"="+bind.address)
+		}
+	}
+	return reachable
+}

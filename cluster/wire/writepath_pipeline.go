@@ -12,6 +12,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/storage"
+	"github.com/hoarddb/hoarddb-server/store"
 )
 
 // The RF 1 owner write splits its critical section around the WAL fsync (pair-lock-across-fsync spec 3.2):
@@ -100,6 +101,9 @@ type firstSection struct {
 	cursor    uint64
 	pos       cluster.Position
 	committed uint64
+	// recordless is set when the entry creates the pair's record: such a write waits for its fsync
+	// even in a buffered database (BUG-0809).
+	recordless bool
 }
 
 // orderPipelined is order for an RF 1 database.
@@ -133,7 +137,7 @@ func (w *Writer) orderPipelined(ctx context.Context, advancer PipelineAdvancer, 
 		}
 		// A frame's next operation on this pair may start now: it queues behind this entry (runGroup).
 		signalAppended(ctx)
-		return w.secondSection(ref, advancer, req, &first)
+		return w.secondSection(ref, advancer, req, dbRow, &first)
 	}
 }
 
@@ -254,7 +258,7 @@ func (w *Writer) firstSection(p *cluster.Pair, pending *cluster.Pipeline, advanc
 		pushDoc = 0
 	}
 	pending.Push(cluster.PendingWrite{Pos: plan.pos, Cursor: cursor, DocKey: pushDoc, DedupeKey: dedupe, Work: work})
-	first.work, first.cursor, first.pos, first.committed = work, cursor, plan.pos, committed
+	first.work, first.cursor, first.pos, first.committed, first.recordless = work, cursor, plan.pos, committed, recordless
 	return true
 }
 
@@ -272,33 +276,83 @@ func (w *Writer) drain(pending *cluster.Pipeline) bool {
 }
 
 // secondSection waits for the write's flush with no lock held, then applies every durable entry at the head
-// of the pending list, in position order, and reads this write's own outcome.
-func (w *Writer) secondSection(ref *cluster.PipelineRef, advancer PipelineAdvancer, req WriteRequest, first *firstSection) (ordered, error) {
+// of the pending list, in position order, and reads this write's own outcome. A write to a buffered database
+// that qualifies (takesBufferedBranch) is applied and answered without the wait, once the window has
+// recorded its cursor; any other write, and a buffered one that cannot be applied yet, waits as every write
+// did before buffered durability.
+func (w *Writer) secondSection(ref *cluster.PipelineRef, advancer PipelineAdvancer, req WriteRequest, dbRow DatabaseInfo, first *firstSection) (ordered, error) {
+	if w.takesBufferedBranch(req, dbRow, first.recordless) && !w.cfg.Buffered.acknowledge(first.cursor, req.DBID) {
+		// acknowledge raised the window's high mark to this cursor before anything below applies the
+		// entry: every commit in the store is covered by a barrier that reads high afterwards. proved
+		// makes the entry applicable by this goroutine or any other's second section.
+		first.work.proved.Store(true)
+		mine, finished := w.applyAndRead(ref, advancer, req, first, w.cfg.Log.SyncedSequence(), nil)
+		if finished {
+			return w.answerOf(req, first, mine)
+		}
+		// An entry ahead of this one is not proved (a durable write still in its fsync, or the record
+		// creator), so this one cannot apply yet. Fall back to waiting for its own fsync, which covers
+		// the one ahead.
+	}
 	syncErr := w.cfg.Log.SyncThrough(first.cursor)
 	if syncErr == nil {
 		first.work.proved.Store(true)
+	} else if w.cfg.Buffered != nil {
+		w.cfg.Buffered.failed(syncErr)
 	}
-	var mine pendingApply
-	finished := false
-	ref.With(func(p *cluster.Pair, pending *cluster.Pipeline) {
+	durable := first.cursor
+	if syncErr != nil {
 		// A flush that failed proves nothing about this entry; the log's synced sequence is a lower bound of
 		// what is durable, so the entries it covers still apply, and no entry above it does.
-		durable := first.cursor
-		if syncErr != nil {
-			durable = w.cfg.Log.SyncedSequence()
-		}
+		durable = w.cfg.Log.SyncedSequence()
+	}
+	mine, finished := w.applyAndRead(ref, advancer, req, first, durable, syncErr)
+	if !finished {
+		return ordered{}, fmt.Errorf("position %s of request %x is still pending after its flush: the pair's pending list lost it, so whether it applied is not known; retry with the same request id", first.pos, req.RequestID)
+	}
+	return w.answerOf(req, first, mine)
+}
+
+// appliedOutcome is what a finished entry recorded, copied out under the pair lock.
+type appliedOutcome struct {
+	result       []byte
+	applyFailure error
+	syncErr      error
+	notSynced    error
+}
+
+// takesBufferedBranch is the buffered choice (buffered-durability spec 3.1): the database was buffered when
+// the request started and still is; the entry is not a catalog write (the buckets bucket), not a
+// read-modify-write (Rewrite) and does not create the pair's record. Only the pipelined RF 1 path reaches
+// secondSection, and buffered implies RF 1.
+func (w *Writer) takesBufferedBranch(req WriteRequest, start DatabaseInfo, recordless bool) bool {
+	if w.cfg.Buffered == nil || !start.Buffered || recordless || req.Rewrite != nil || req.Op.BucketID == store.BucketsBucketID {
+		return false
+	}
+	now, found := w.cfg.Topology.Database(req.DBID)
+	return found && now.Buffered
+}
+
+// applyAndRead applies the durable entries at the head of the pair's pending list and returns this write's
+// own result when its entry is done. A failed flush (syncErr) ends the entries it covers.
+func (w *Writer) applyAndRead(ref *cluster.PipelineRef, advancer PipelineAdvancer, req WriteRequest, first *firstSection, durable uint64, syncErr error) (mine appliedOutcome, finished bool) {
+	ref.With(func(p *cluster.Pair, pending *cluster.Pipeline) {
 		w.applyDurablePrefix(advancer, p, pending, req.Slot, req.DBID, durable)
 		if syncErr != nil {
 			w.failUnsynced(p, pending, first.cursor, syncErr)
 		}
 		if first.work.done {
 			finished = true
-			mine.result, mine.applyFailure, mine.syncErr, mine.notSynced = first.work.result, first.work.applyFailure, first.work.syncErr, first.work.notSynced
+			mine = appliedOutcome{result: first.work.result, applyFailure: first.work.applyFailure, syncErr: first.work.syncErr, notSynced: first.work.notSynced}
 		}
 	})
+	return mine, finished
+}
+
+// answerOf is the answer of a write whose entry was applied or failed: the three unknown outcomes of a
+// failed flush or a closed log, or the durable one Writer.conclude turns into applied.
+func (w *Writer) answerOf(req WriteRequest, first *firstSection, mine appliedOutcome) (ordered, error) {
 	switch {
-	case !finished:
-		return ordered{}, fmt.Errorf("position %s of request %x is still pending after its flush: the pair's pending list lost it, so whether it applied is not known; retry with the same request id", first.pos, req.RequestID)
 	case mine.syncErr != nil && errors.Is(mine.syncErr, storage.ErrLogClosed):
 		// Close fsyncs the active file, so the record is durable unless that failed, and it is not applied
 		// either way: answer as a crash after the fsync does, with no refusal code, so a retry with the same

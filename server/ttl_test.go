@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"fmt"
-	"net"
 	"runtime"
 	"strings"
 	"testing"
@@ -205,45 +204,38 @@ func TestTTLRegistryForgetsADroppedBucket(t *testing.T) {
 	}
 }
 
-// startedTTLServer is a standalone server that has been started, with its
-// sweeper ticking every second.
+// startedTTLServer is a started one-node cluster (the only supported layout), with
+// its sweeper ticking every second.
 func startedTTLServer(t *testing.T) *Service {
 	t.Helper()
 	t.Setenv("HOARDDB_TTL_SWEEP_SECONDS", "1")
+	ports := reserveNodePorts(t)
 	cfg, err := config.Load("")
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
 	}
 	cfg.Storage.DataDir = t.TempDir()
-	cfg.Server.Listen = "127.0.0.1:0"
-	cfg.TCP.Listen = freeLoopbackAddr(t)
+	cfg.Server.NodeID = "node-a"
+	cfg.Server.Listen = ports.ringAddr
+	cfg.TCP.Listen = ports.driverAddr
+	cfg.Cluster.Enabled = true
+	// The default metrics address is one loopback port the whole package would
+	// compete for, and this start only needs the two reserved here.
+	cfg.Metrics.Enabled = false
 	qs, err := NewService(cfg, quietLogger())
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
+	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
 	if err := qs.Start(); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	return qs
 }
 
-// freeLoopbackAddr is an address nothing is listening on.
-func freeLoopbackAddr(t *testing.T) string {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("finding a free port: %v", err)
-	}
-	addr := listener.Addr().String()
-	if err := listener.Close(); err != nil {
-		t.Fatalf("releasing the probe: %v", err)
-	}
-	return addr
-}
-
-// TestSweeperStandaloneNodeExpires (spec §10, §4 F-8): most users run one
-// node, with no cluster; a sweeper hung off the cluster passes every cluster
-// test and expires nothing here.
+// TestSweeperStandaloneNodeExpires (spec §10, §4 F-8): a one-node cluster is what a standalone
+// start is now, and a sweeper hung off a multi-node path would pass every cluster test
+// and expire nothing here.
 func TestSweeperStandaloneNodeExpires(t *testing.T) {
 	qs := startedTTLServer(t)
 	defer func() { _ = qs.Stop() }()

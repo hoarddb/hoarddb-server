@@ -39,6 +39,19 @@ func TestDefaultListenAddressesAreLoopback(t *testing.T) {
 	}
 }
 
+// TestDefaultConfigTurnsMetricsOnAtLoopback9433: the endpoint is on by
+// default, on loopback, on the port the user pages document. It used to be off
+// and pointed at 9090, a port every other tool also wants.
+func TestDefaultConfigTurnsMetricsOnAtLoopback9433(t *testing.T) {
+	defaults := DefaultConfig()
+	if !defaults.Metrics.Enabled {
+		t.Error("DefaultConfig leaves metrics off; the shipped default is on")
+	}
+	if defaults.Metrics.Listen != "127.0.0.1:9433" {
+		t.Errorf("metrics default listen is %q, want 127.0.0.1:9433", defaults.Metrics.Listen)
+	}
+}
+
 func clusterConfig(t *testing.T, listen string, seeds ...string) *Config {
 	t.Helper()
 	cfg := DefaultConfig()

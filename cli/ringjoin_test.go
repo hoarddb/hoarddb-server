@@ -149,7 +149,7 @@ func startRingJoinNode(t *testing.T, node, first *ringJoinNode, dir string, pick
 		}
 		if node == first {
 			// The cluster's first administrator comes from the root task, as cmd/server arms it.
-			if err := service.BootstrapUsersFrom("root", "live-test-password", true, "HOARDDB_ROOT_PASSWORD"); err != nil {
+			if err := service.BootstrapUsers("root", "live-test-password", true, "HOARDDB_ROOT_PASSWORD"); err != nil {
 				t.Fatal(err)
 			}
 		}

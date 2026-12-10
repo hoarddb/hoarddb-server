@@ -335,8 +335,7 @@ func TestBoundedDocumentReadEqualsTheUnboundedRead(t *testing.T) {
 		}
 	}
 
-	// The slot scan keeps its one unbounded iterator (see the slot scan note in the commit history);
-	// it must list the same documents however the snapshot hands out iterators.
+	// The slot scan keeps one iterator without bounds and ends each slot's Seek instead; it must list the same documents however the snapshot hands out iterators.
 	var mask cluster.SlotMask
 	mask.Set(testSlot)
 	mask.Set(testSlot + 1)

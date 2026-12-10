@@ -29,7 +29,7 @@ import (
 // connection logged in as its root. The node is stopped with the test.
 func ringPinMember(t *testing.T) (*Service, *tcpServerClient) {
 	t.Helper()
-	qs, root := ringMemberWithRoot(t, t.TempDir(), ringClusterPorts(t), true)
+	qs, root := ringMemberWithRoot(t, t.TempDir(), ringClusterPeerPort(t), true)
 	t.Cleanup(func() { _ = qs.Stop() })
 	return qs, root
 }
@@ -45,11 +45,8 @@ func ringPinNodes(t *testing.T) map[string]*Service {
 
 // TestRingNodeRefusesNodeAuth: the username-and-password AUTH of the node
 // identity is refused by every ring node, whatever password it carries, and
-// the session it arrived on holds no identity afterwards. The lines below the
-// refusal in handleAuth give the session the node identity with the admin role
-// on every database, on a listener whose handler does not refuse the earlier
-// data opcodes; the refusal is the only thing between a connection to the
-// internode port and that grant.
+// the session it arrived on holds no identity afterwards, so a connection to
+// the internode port gains nothing from presenting the node's name.
 func TestRingNodeRefusesNodeAuth(t *testing.T) {
 	for layout, qs := range ringPinNodes(t) {
 		t.Run(layout, func(t *testing.T) {
@@ -175,7 +172,7 @@ func TestRingNodeRefusesEveryOldModeOpcode(t *testing.T) {
 	if len(probed) != 11 {
 		t.Fatalf("the table probes %d opcodes, want the eleven of the earlier cluster mode", len(probed))
 	}
-	for _, fix := range []string{"'join <node>@<host:port>'", "'leave <node>'", "'status'", "Nothing was read or changed"} {
+	for _, fix := range []string{"'join <node>@<host:port>'", "'remove-node <node>'", "'status'", "Nothing was read or changed"} {
 		if !strings.Contains(ErrOldClusterOpcode.Error(), fix) {
 			t.Errorf("the refusal does not say %s: %s", fix, ErrOldClusterOpcode)
 		}
@@ -370,7 +367,6 @@ var ringNodeSeries = []string{
 	"hoarddb_batch_items_in_flight",
 	"hoarddb_batch_items_total",
 	"hoarddb_batch_requests_total",
-	"hoarddb_bucket_operations_total",
 	"hoarddb_expiry_backlog",
 	"hoarddb_expiry_orphans_total",
 	"hoarddb_expiry_removed_total",
@@ -432,8 +428,18 @@ var ringNodeSeries = []string{
 	"hoarddb_request_in_flight",
 	"hoarddb_requests_total",
 	"hoarddb_response_frame_too_large_total",
+	"hoarddb_ring_operations_total",
+	"hoarddb_ring_pairs_behind",
+	"hoarddb_ring_pairs_catching_up",
+	"hoarddb_ring_pairs_shipping",
+	"hoarddb_ring_refusals_total",
 	"hoarddb_ring_store_many_elements_total",
 	"hoarddb_ring_store_many_ops_total",
+	"hoarddb_ring_wal_buffered_barrier_fsyncs_total",
+	"hoarddb_ring_wal_buffered_capped_writes_total",
+	"hoarddb_ring_wal_buffered_flush_failures_total",
+	"hoarddb_ring_wal_buffered_flushes_total",
+	"hoarddb_ring_wal_buffered_unsynced_seconds",
 	"hoarddb_store_damaged_reads_total",
 	"hoarddb_ttl_backlog_estimate",
 	"hoarddb_ttl_sweep_budget_exhausted_total",

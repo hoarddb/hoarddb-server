@@ -1,6 +1,6 @@
 # Store Types
 
-hoardDB has six stores, and you pick the one that matches how you read. A bucket
+hoardDB has six stores, and you pick the one that matches how you access your data. A bucket
 declares fields, and a field can be a store of any of the six types, so every
 document keeps its own queues, maps and files:
 
@@ -28,11 +28,11 @@ The word you write is the store's name followed by `Store`: **`fifoStore`**,
 | `heapStore` | a priority queue | elements by priority | task queues, alerts, scheduling | `pop` `peek` `list` `count` `sum` `describe` `nearest` `get` |
 | `blobStore` | large values and files | the bytes you stored | files, images, binary assets | `count` |
 
-Two stores do not run every verb yet: a `heapStore` has no `push` statement in the
-CLI (the Go client's `Bucket.PushHeap` writes one) and a `blobStore` has no `put`
-([Limitations](limitations.md#not-available-yet)). `help types` in a
-session always lists the verbs that run on the build you have, and `help <verb>`
-(`help push`, `help claim`) prints a statement you can run as it stands.
+Two stores do not run every verb. A `heapStore` has no `push` statement in the
+shell (the Go client's `Bucket.PushHeap` writes one), and a `blobStore` answers
+`count` and takes no `put`. `help types` in a session lists the verbs that run on
+your build, and `help <verb>` (`help push`, `help claim`) prints a statement you
+can run as it stands.
 
 Spell the word exactly. `fifo`, `FIFO`, `heap` and `queue` are names of the
 structures, not words the grammar knows, and `FifoStore` is refused for its
@@ -148,7 +148,7 @@ db.Post["p1"].Comments.ack("<lease>")
 
 `claim` prints the lease id on its first line. There is no list of elements that
 keep failing: an element that is never acked is handed out again each time its
-lease ends ([Limitations](limitations.md#not-available-yet)).
+lease ends, so count attempts inside the element.
 
 ---
 
@@ -273,18 +273,17 @@ A `heapStore` field can be declared and read, and the Go client adds to it:
 id `dune` with priority 9, alone or queued on a batch. An element is identified by its priority and entry id
 together: pushing the same pair again overwrites it, and pushing the same entry id at
 another priority adds a second element, which `get` by entry id answers with the higher
-priority first. The element and its arguments may be 1 MiB at most. The CLI has no `push`
-statement for a heap, so from a session the store stays empty until a program fills
-it. It answers `peek`, `pop`, `list`, `count` and `get`
-([Limitations](limitations.md#not-available-yet)).
+priority first. The element and its arguments may be 1 MiB at most. The shell has no
+`push` statement for a heap, so from a session the store stays empty until a program
+fills it. It answers `peek`, `pop`, `list`, `count` and `get`.
 
 ---
 
 ## Blob (large values and files)
 
 A `blobStore` field is for bytes hoardDB owns. It can be declared and it answers
-`count`; writing to it is not available yet, and the refusal says so. To keep files
-today, store a pointer document and leave the bytes on storage you already run:
+`count`; it takes no write, and `put` is refused and says so. To keep files now,
+store a pointer document and leave the bytes on storage you already run:
 [Large file stores](large-files.md).
 
 ---
@@ -403,8 +402,8 @@ Fields:              (in declaration order)
   Comments     fifoStore
 ```
 
-`Photos blobStore` is declared the same way as the other stores, but it cannot be
-written to yet, so a post that needs a photo keeps its path or key in a field.
+`Photos blobStore` is declared the same way as the other stores, and it takes no
+write, so a post that needs a photo keeps its path or key in a field.
 
 **Referential design:** `Post` is its own bucket, so a post points at its author with
 the author's user id, and the application resolves it with a `get` on `User`. A

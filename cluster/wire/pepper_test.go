@@ -697,3 +697,39 @@ func TestFirstAdministratorReadyNeedsItsOwnCommittedDataRow(t *testing.T) {
 		t.Fatal("a leaving member is ready")
 	}
 }
+
+// TestPepperLineForASoleMemberNamesTheFile (A1a-8): with one data node the pepper file is the only
+// copy, so the line says which file it is and to back it up; a second member keeps the old line.
+func TestPepperLineForASoleMemberNamesTheFile(t *testing.T) {
+	sole := bareNode(openDivergedRaft(t, t.TempDir()))
+	soleFile := clusterpepper.File{Path: filepath.Join(t.TempDir(), clusterpepper.FileName)}
+	keeper, err := newPepperKeeper(soleFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sole.cl.pepper = keeper
+	if members := len(sole.State().Members); members != 1 {
+		t.Fatalf("the sole-member fixture has %d members, want 1", members)
+	}
+	var soleLines []string
+	keeper.log = func(line string) { soleLines = append(soleLines, line) }
+	if _, err := sole.BootstrapPepper(); err != nil {
+		t.Fatalf("BootstrapPepper: %v", err)
+	}
+	joined := strings.Join(soleLines, "\n")
+	for _, want := range []string{"auth.cluster.pepper", "back it up", "the only copy"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("a sole member's line %q lacks %q", joined, want)
+		}
+	}
+
+	pt := newPepperRaftTest(t)
+	var plain []string
+	pt.node.cl.pepper.log = func(line string) { plain = append(plain, line) }
+	if _, err := pt.node.BootstrapPepper(); err != nil {
+		t.Fatalf("BootstrapPepper with other members: %v", err)
+	}
+	if text := strings.Join(plain, "\n"); strings.Contains(text, "back it up") || !strings.Contains(text, "one copy until another data node fetches it") {
+		t.Errorf("a member with peers must keep the old line, got %q", text)
+	}
+}

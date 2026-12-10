@@ -51,6 +51,16 @@ func HoldPromotionsForTest(gate func(id string)) {
 	betweenAddVoterAndSetVoters = gate
 }
 
+// betweenDryRunAndApply is a test seam: proposeNow calls it after the dry run accepted a command and
+// before the library appends it, and an error it returns ends the proposal there, as a crash at
+// that point would leave the log. Nil in production.
+var betweenDryRunAndApply func() error
+
+// FailProposalsForTest makes every proposal in this process return gate's error after its dry run
+// and before it is appended (nil removes it). Public because the offline reset's test lives in
+// another package; set and clear it while no other proposal runs.
+func FailProposalsForTest(gate func() error) { betweenDryRunAndApply = gate }
+
 // RaftConfig opens one node's seat in the cluster state group.
 type RaftConfig struct {
 	// NodeID is this node's identity in the ring and in the library.
@@ -913,9 +923,9 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 	if afterRaftStreamStart != nil {
 		afterRaftStreamStart()
 	}
-	trans := hraft.NewNetworkTransportWithConfig(&hraft.NetworkTransportConfig{
+	trans := newClampedTransport(hraft.NewNetworkTransportWithConfig(&hraft.NetworkTransportConfig{
 		Stream: node.stream, MaxPool: raftMaxPool, Timeout: raftApplyTimeout, Logger: cfg.Logger,
-	})
+	}))
 
 	// The library dials its own configuration, not the committed state, so the seat must be the
 	// address peers can reach: the advertised one, else what the listener is bound to.
@@ -1158,6 +1168,22 @@ func (r *Raft) StateSeq() int64 {
 	return r.fsm.state.StateSeq
 }
 
+// AwaitLogApplied returns once this node is the leader and its state machine has applied every
+// entry its log held when the term began, or the reason it cannot before ctx ends. A member that
+// is alone has nobody to ask how far the cluster got, and after a restart it holds its committed
+// log unapplied until it has elected itself and committed the term's first entry (BUG-1112).
+func (r *Raft) AwaitLogApplied(ctx context.Context) error {
+	for !r.IsLeader() {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%s is not yet the leader of its group: %w", r.cfg.NodeID, ctx.Err())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	_, err := r.awaitTermApplied(ctx)
+	return err
+}
+
 // MemberAddr is the internode address the cluster committed for member id.
 func (r *Raft) MemberAddr(id string) (string, bool) {
 	r.fsm.mu.RLock()
@@ -1166,6 +1192,33 @@ func (r *Raft) MemberAddr(id string) (string, bool) {
 		return r.fsm.state.Members[i].DataAddr, true
 	}
 	return "", false
+}
+
+// DialAddr is the address a peer connection to member id is made at: MemberAddr, but not for a
+// member that was removed. A removed row is kept as a tombstone, and its address would let any
+// sender with a pending message for the member create a pooled connection again after the
+// removal closed them.
+func (r *Raft) DialAddr(id string) (string, bool) {
+	r.fsm.mu.RLock()
+	defer r.fsm.mu.RUnlock()
+	if i, ok := r.fsm.state.memberIndex(id); ok && r.fsm.state.Members[i].State != MemberRemoved {
+		return r.fsm.state.Members[i].DataAddr, true
+	}
+	return "", false
+}
+
+// PeerIDs lists the ids of every committed member that was not removed: the ones a notice or a
+// probe may still be sent to.
+func (r *Raft) PeerIDs() []string {
+	r.fsm.mu.RLock()
+	defer r.fsm.mu.RUnlock()
+	ids := make([]string, 0, len(r.fsm.state.Members))
+	for _, m := range r.fsm.state.Members {
+		if m.State != MemberRemoved {
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids
 }
 
 // MemberIDs lists the ids of every committed member.
@@ -1323,10 +1376,17 @@ func (r *Raft) logDeadRefusal(hello transport.Handshake, refusal error, members 
 // row's own when its process never stopped (a partition that outlasted dead_ms), so the incarnation
 // check passes it; the dead state is terminal until replace-node commits it joining again, and the
 // node needs no inbound connection before that commit (the leader asks it on the identity channel).
-func deadMemberRefusal(row Member) error {
-	return errors.New(strings.NewReplacer("<node>", row.ID, "<addr>", row.DataAddr).Replace(
+func deadMemberRefusal(row Member) error { return errors.New(DeadRefusalText(row)) }
+
+// DeadRefusalText is deadMemberRefusal as text. The dead member's own node writes this same
+// sentence to its log once it applies its own dead row (BUG-1115): a refused connection is closed
+// at the handshake, so the sentence never reaches the refused node, and its operator would read a
+// node that serves nothing with no way forward. One wording, so the member's log and the members'
+// logs of one incident say the same thing.
+func DeadRefusalText(row Member) string {
+	return strings.NewReplacer("<node>", row.ID, "<addr>", row.DataAddr).Replace(
 		"refused <node>: it is dead and must be re-admitted. Stop <node>, move its ring directory aside (keep it) and start it on an empty ring directory, " +
-			"then run 'replace-node <node> --with <node>@<addr>' on any member; it pulls the data it owns from the other copies"))
+			"then run 'replace-node <node> --with <node>@<addr>' on any member; it pulls the data it owns from the other copies")
 }
 
 // notAMemberRefusal is the answer to a node id no committed row names.
@@ -1341,9 +1401,20 @@ func (r *Raft) checkKey(hello transport.Handshake) error {
 	want, known := r.KeyOf(hello.NodeID)
 	if !known {
 		r.fsm.mu.RLock()
-		hasState := len(r.fsm.state.Members) > 0
+		members := len(r.fsm.state.Members)
+		var removed Member
+		isRemoved := false
+		if at, ok := r.fsm.state.memberIndex(hello.NodeID); ok && r.fsm.state.Members[at].State == MemberRemoved {
+			removed, isRemoved = r.fsm.state.Members[at], true
+		}
 		r.fsm.mu.RUnlock()
-		if hasState {
+		if isRemoved {
+			// The removal revoked the key, so it is unknown here; the answer is still the removal's.
+			refusal := removedMemberRefusal(removed)
+			r.logDeadRefusal(hello, refusal, members)
+			return refusal
+		}
+		if members > 0 {
 			return notAMemberRefusal(hello.NodeID)
 		}
 		return &Error{Code: CodeClusterMismatch, Message: fmt.Sprintf(
@@ -1558,7 +1629,8 @@ func stateOnDisk(snaps hraft.SnapshotStore, metas []*hraft.SnapshotMeta, store *
 func memberKeyIDs(st ClusterState) map[string]string {
 	keys := make(map[string]string, len(st.Members))
 	for _, m := range st.Members {
-		if len(m.PublicKey) != 0 {
+		// A removed row stays as a record, and its key is revoked: it is believed nowhere.
+		if len(m.PublicKey) != 0 && m.State != MemberRemoved {
 			keys[m.ID] = KeyID(m.PublicKey)
 		}
 	}
@@ -1787,6 +1859,11 @@ func (r *Raft) proposeNow(ctx context.Context, cmd Command) (Result, error) {
 	if err := r.DryRun(ctx, cmd); err != nil {
 		return Result{}, err
 	}
+	if gate := betweenDryRunAndApply; gate != nil {
+		if err := gate(); err != nil {
+			return Result{}, err
+		}
+	}
 	future := r.raft.Apply(raw, raftApplyTimeout)
 	settled := make(chan error, 1)
 	// The future resolves on commit, on lost leadership or when the library shuts down, so
@@ -1943,11 +2020,21 @@ func (r *Raft) propose(kind byte, body []byte) (Result, error) {
 // from the state it is stamped on, because a membership command's signature names that state's
 // ledger position (proposeSigned).
 func (r *Raft) stampAndPropose(kind byte, body func(st ClusterState) []byte) (Result, error) {
+	return r.stampAndProposeOrAbort(kind, func(st ClusterState) ([]byte, error) { return body(st), nil })
+}
+
+// stampAndProposeOrAbort is stampAndPropose for a body that may judge the state it is stamped on
+// and give the command up: an error from body is returned and nothing is proposed.
+func (r *Raft) stampAndProposeOrAbort(kind byte, body func(st ClusterState) ([]byte, error)) (Result, error) {
 	st := r.State()
 	if r.afterStamp != nil {
 		r.afterStamp(kind)
 	}
-	return r.Propose(Command{Version: CommandVersion, Kind: kind, BaseSeq: uint64(st.StateSeq), Body: body(st)})
+	raw, err := body(st)
+	if err != nil {
+		return Result{}, err
+	}
+	return r.Propose(Command{Version: CommandVersion, Kind: kind, BaseSeq: uint64(st.StateSeq), Body: raw})
 }
 
 // proposeStamps bounds how often a command is stamped again after STATE_MOVED.
@@ -2228,6 +2315,10 @@ func (r *Raft) KnownKey(keyID string) bool {
 		members := r.fsm.state.Members
 		r.fsm.mu.RUnlock()
 		for _, m := range members {
+			// A removed row's key still passes the TLS layer, on purpose: the connection then reaches
+			// the handshake, where checkKey refuses it with the removal's own text and logs it, the
+			// line an operator of a healthy member reads. No channel admits it: KeyOf knows no key
+			// for the removed id.
 			if len(m.PublicKey) != 0 && KeyID(m.PublicKey) == keyID {
 				return true
 			}
@@ -2499,7 +2590,8 @@ func (e *VoterCapError) Unwrap() error { return e.Refusal }
 func voterCapRefusal(id string, would, limit int) *Error {
 	return &Error{Code: CodeInvalidArgument, Message: fmt.Sprintf(
 		"promote %s would make %d voters and cluster.voters is %d. %d voters is the number this cluster runs: leave %s a non-voting member, "+
-			"or free a slot first with 'leave <voter>' or 'remove-node <dead voter>' (those two arrive in the next release; until then the voters stay as they are)", id, would, limit, limit, id)}
+			"or free a slot first: 'remove-node <node>' takes out a voter that is down or dead (it is refused while it would leave fewer than 3 voters with a database at 2 or more copies; "+
+			"then bring the voter back with 'replace-node <node> --with <node>@<addr> --key-id <key id>'). A running voter cannot be taken out in this release", id, would, limit, limit, id)}
 }
 
 // RemoveServer takes a server out of the library's configuration and, when it

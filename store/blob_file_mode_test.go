@@ -9,9 +9,9 @@ import (
 // TestBlobPayloadFileAndLeafDirModes: blob payloads are the one
 // remaining plaintext user-data format on disk, so WritePayload must create
 // them at the F13 hygiene rule's 0600/0700 — the same house pattern already
-// used for auth.token.key and users.json (authkey.go:LoadOrCreateAuthKey,
-// users.go:usersConfig.Save) — instead of leaving the process umask default
-// (0644 for the file, 0755 for the leaf directory) in place.
+// used for the node's credential files (server/credential_files.go) — instead
+// of leaving the process umask default (0644 for the file, 0755 for the leaf
+// directory) in place.
 func TestBlobPayloadFileAndLeafDirModes(t *testing.T) {
 	bs, _, root := newTestBlobStore(t)
 

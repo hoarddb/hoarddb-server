@@ -6,7 +6,7 @@ one small document per file in hoardDB saying where the file is and what it
 should look like. Your webservers look the document up, then read and serve the
 file themselves. The bytes never pass through hoardDB.
 
-This is a usage pattern, not a store type. It's an ordinary bucket: one document
+This is a usage pattern, not a store type. It is an ordinary bucket: one document
 per file, no store fields, nothing to configure.
 
 ## When to use it
@@ -22,10 +22,9 @@ per file, no store fields, nothing to configure.
 - You already have backups, retention and permissions for that storage and want
   to keep them.
 
-If you want hoardDB to own the bytes, use a `blobStore` field. You can declare
-one, but writing to it is not available yet: a `blobStore` answers `count` and
-nothing else ([Limitations](limitations.md#not-available-yet)). Until
-it is, this pattern is how files are kept.
+If you want hoardDB to own the bytes, a `blobStore` field answers `count` and
+takes no writes, so the file itself stays on storage you run. The document holds
+the truth about the file, not the file.
 
 ## Who owns what
 
@@ -36,7 +35,7 @@ it is, this pattern is how files are kept.
 | A pointer to a missing file | Does not know | Detect and repair it |
 | A file with no pointer | Does not know | Find and remove it |
 
-hoardDB treats `path` as a string like any other field. It doesn't check that
+hoardDB treats `Path` as a string like any other field. It does not check that
 the file exists. Back up the file storage yourself.
 
 ## Recording a file
@@ -84,7 +83,7 @@ To serve a request, a webserver:
 3. Uses `SHA256` as the `ETag`, and `Size` as the expected length.
 
 A webserver reaches hoardDB through a client library. The Go, Node.js and
-Python libraries are public at `github.com/hoarddb` and pre-release: their
+Python libraries are at `github.com/hoarddb`, and they are pre-release, so their
 APIs can still change.
 
 ## Removing a file
@@ -97,7 +96,7 @@ The file on `/mnt/media` is still there. Removing it is your job.
 
 ## Keeping the two in step
 
-hoardDB can't keep the pointers and the files consistent for you. Order the
+hoardDB cannot keep the pointers and the files consistent for you. Order the
 steps so that a failure halfway through leaves only a harmless leftover:
 
 - **Adding:** write the file completely (to a temporary name, then rename it

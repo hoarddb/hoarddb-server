@@ -106,9 +106,9 @@ func TestAuditRecordsAuthMethod(t *testing.T) {
 func TestTokenNeverLogged(t *testing.T) {
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
-	keyring, err := BuildKeyring(t.TempDir(), logger)
+	keyring, err := buildTestKeyring(t.TempDir(), logger)
 	if err != nil {
-		t.Fatalf("BuildKeyring: %v", err)
+		t.Fatalf("buildTestKeyring: %v", err)
 	}
 	am := NewAuthManager(AuthOptions{
 		Keyring: keyring,

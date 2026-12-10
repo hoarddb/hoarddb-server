@@ -17,6 +17,7 @@ func runVerify(args []string, out io.Writer) error {
 	lostPath := flags.String("lost", "", "declared loss set: one 'id reason' per line")
 	replicationFactor := flags.Int("rf", 1, "replication factor of the run's database")
 	maxRefusedMS := flags.Int("max-refused-ms", 3000, "how long, in milliseconds, a live node may refuse a client's every request in a row before it is a bug; 0 for no bound (a deliberately full disk)")
+	stopDrainMS := flags.Int("stop-drain-ms", 0, "the run's replication.stop_drain_ms: a node that drains before a clean stop refuses writes with STOPPING for up to this long plus 0.9 s, past --max-refused-ms")
 	down := flags.String("down", "", "windows when the node was down on purpose, FROM_NS:TO_NS[,FROM_NS:TO_NS] (Unix nanoseconds)")
 	diskFailed := flags.String("disk-failed", "", "windows when the node's disk was failed on purpose, FROM_NS:TO_NS[,FROM_NS:TO_NS]; refusals inside one are not bounded by --max-refused-ms")
 	if err := flags.Parse(args); err != nil {
@@ -48,7 +49,7 @@ func runVerify(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	verdicts := verify(acks, obs, verifyOptions{Lost: lost, RF: *replicationFactor, MaxRefusedFor: time.Duration(*maxRefusedMS) * time.Millisecond, Down: windows, DiskFailed: failedDisk})
+	verdicts := verify(acks, obs, verifyOptions{Lost: lost, RF: *replicationFactor, MaxRefusedFor: time.Duration(*maxRefusedMS) * time.Millisecond, StopDrain: time.Duration(*stopDrainMS) * time.Millisecond, Down: windows, DiskFailed: failedDisk})
 	var block strings.Builder
 	failed := 0
 	for _, found := range verdicts {

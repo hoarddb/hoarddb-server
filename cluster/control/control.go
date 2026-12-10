@@ -142,6 +142,28 @@ func (c *Control) Close() error {
 	return errors.Join(errs...)
 }
 
+// Forget closes the connection to member id and drops it, for a member that was removed: its
+// address is no longer resolved, so nothing makes a new one.
+func (c *Control) Forget(id string) error {
+	c.mu.Lock()
+	entry, ok := c.clients[id]
+	delete(c.clients, id)
+	delete(c.firstFailure, id)
+	c.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	return entry.client.Close()
+}
+
+// Held reports whether a connection to member id is held, for tests.
+func (c *Control) Held(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.clients[id]
+	return ok
+}
+
 // client returns the connection to a member, created on first use and
 // rebuilt, closing the old one, when the member's address has changed.
 func (c *Control) client(id string) (*transport.ChannelClient, error) {

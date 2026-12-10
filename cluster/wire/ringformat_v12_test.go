@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/hashicorp/go-hclog"
+
+	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
 // v12Dir is a ring directory a v1.2 build wrote: the one marker v1.2 left (format 14) over a store.
@@ -82,7 +84,10 @@ func TestFollowingTheV12AdviceStarts(t *testing.T) {
 	fresh := filepath.Join(t.TempDir(), "ring")
 	node := ru1MustOpen(t, fresh, nil, nil)
 	defer ru1Close(t, node)
-	if got, _ := ru1File(t, filepath.Join(fresh, ringFormatFile)); got != ringFormatLine {
-		t.Fatalf("a fresh directory is marked %q, want %q (the format of the lowest level this build reads)", got, ringFormatLine)
+	// The directory is marked with the lowest level's format at open, and the lone node's founding
+	// raises the marker to the format of the cluster version it founds, which is this build's level.
+	want := ringFormatLineOf(ringFormatOfLevel[cluster.StateLevel])
+	if got, _ := ru1File(t, filepath.Join(fresh, ringFormatFile)); got != want {
+		t.Fatalf("a fresh directory is marked %q, want %q (the format of the level the node founds)", got, want)
 	}
 }

@@ -35,11 +35,11 @@ func (n *Node) GetManyStats() *GetManyStats { return &n.getManyStats }
 func (s *ringServer) getMany(ctx context.Context, frame *transport.Frame) (*transport.Frame, error) {
 	req, err := DecodeRingGetMany(frame.Payload)
 	if err != nil {
-		return ringFailure(frame, err)
+		return s.failure(frame, err)
 	}
 	payload, err := EncodeRingReply(s.serveGetMany(ctx, req))
 	if err != nil {
-		return ringFailure(frame, err)
+		return s.failure(frame, err)
 	}
 	return transport.NewFrameWithID(transport.OpRingReply, frame.RequestID, payload), nil
 }
@@ -87,7 +87,7 @@ func (s *ringServer) serveGetMany(ctx context.Context, req RingGetManyRequest) R
 		read := &req.Reads[index]
 		if getManySpent(ctx) {
 			// Admission can take a lookup per key, so the deadline stops it too.
-			answers[index] = ringErrorAnswer(getManyDeadline(index, count, deadlineMs, false))
+			answers[index] = s.errorAnswer(getManyDeadline(index, count, deadlineMs, false))
 			continue
 		}
 		ref, err := s.admitIn(ctx, RingKeyedRequest{Prologue: req.Prologue, Read: read}, memo)
@@ -95,13 +95,13 @@ func (s *ringServer) serveGetMany(ctx context.Context, req RingGetManyRequest) R
 			err = getManyDeadline(index, count, deadlineMs, false)
 		}
 		if err != nil {
-			answers[index] = ringErrorAnswer(err)
+			answers[index] = s.errorAnswer(err)
 			continue
 		}
 		var project []uint16
 		if read.Class == RingClassGetFields {
 			if project, err = ref.projection(read.Fields); err != nil {
-				answers[index] = ringErrorAnswer(err)
+				answers[index] = s.errorAnswer(err)
 				continue
 			}
 		}
@@ -148,7 +148,7 @@ func (s *ringServer) serveGetMany(ctx context.Context, req RingGetManyRequest) R
 					// A read cut off by the frame's deadline ends with the context's error or with
 					// the refusal of the hold it was parked in; either way the key ran out of time.
 					// Any other error settled on its own account and keeps its own text.
-					answer = ringErrorAnswer(getManyDeadline(index, count, deadlineMs, true))
+					answer = s.errorAnswer(getManyDeadline(index, count, deadlineMs, true))
 				}
 				if answer.Reply != nil && len(answer.Reply.Elements) > 0 {
 					size := getManyAnswerBytes(*answer.Reply)
@@ -156,10 +156,10 @@ func (s *ringServer) serveGetMany(ctx context.Context, req RingGetManyRequest) R
 					case size > budget:
 						// It fits no frame, so it takes no room from the keys after it: it is
 						// dropped at once (memory stays bounded) and not counted as produced.
-						answer = ringErrorAnswer(getManyTooLarge(index, count, ref, budget))
+						answer = s.errorAnswer(getManyTooLarge(index, count, ref, budget))
 					case used+size > budget:
 						produced += size
-						answer = ringErrorAnswer(getManyDoesNotFit(index, count, ref, budget, false))
+						answer = s.errorAnswer(getManyDoesNotFit(index, count, ref, budget, false))
 					default:
 						produced += size
 						used += size
@@ -179,7 +179,7 @@ func (s *ringServer) serveGetMany(ctx context.Context, req RingGetManyRequest) R
 			continue
 		}
 		for _, index := range keysOf[at] {
-			answers[index] = ringErrorAnswer(getManyNotRead(ctx, index, count, refs[at], budget, deadlineMs, full))
+			answers[index] = s.errorAnswer(getManyNotRead(ctx, index, count, refs[at], budget, deadlineMs, full))
 		}
 	}
 
@@ -203,7 +203,7 @@ func (s *ringServer) getManyAnswer(ref bucketRef, read RingRead, result manyResu
 	case errors.As(result.err, &coded) && coded.Code == cluster.CodeNotFound:
 		return RingAnswer{Reply: &RingReply{Found: ringFalse()}}
 	}
-	return ringErrorAnswer(fmt.Errorf("reading from %s.%s: %w", ref.db, ref.name, result.err))
+	return s.errorAnswer(fmt.Errorf("reading from %s.%s: %w", ref.db, ref.name, result.err))
 }
 
 // getManyNotRead is the answer of a key whose read was never launched: the reply was already

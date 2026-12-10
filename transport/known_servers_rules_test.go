@@ -181,6 +181,13 @@ func TestKnownServersAppendAfterUnterminatedLine(t *testing.T) {
 	}
 }
 
+// knownServersLockTestWait is the bound the lock tests run a save under: the
+// promise the lock makes in production, not a tighter one. Sixteen saves queue
+// on one lock file in the starvation scrum, and each waits for one hold per save
+// ahead of it, so a smaller bound expires on a loaded host while the queue is
+// still being served and reports a starvation the lock does not have.
+const knownServersLockTestWait = knownServersLockWaitDefault
+
 // TestKnownServersLockWaitIsBounded (BUG-0531): a save waits for another
 // holder of the lock only so long, then names the lock file.
 func TestKnownServersLockWaitIsBounded(t *testing.T) {
@@ -209,7 +216,7 @@ func TestKnownServersLockWaitIsBounded(t *testing.T) {
 // and starve the others until the bound expires.
 func TestKnownServersLockDoesNotStarveWaiters(t *testing.T) {
 	previous := knownServersLockWait
-	knownServersLockWait = 500 * time.Millisecond
+	knownServersLockWait = knownServersLockTestWait
 	t.Cleanup(func() { knownServersLockWait = previous })
 
 	const savers, saves = 16, 20
@@ -244,6 +251,43 @@ func TestKnownServersLockDoesNotStarveWaiters(t *testing.T) {
 			t.Errorf("saver %d timed out with saves still to record: %v", i, err)
 		}
 	}
+}
+
+// TestKnownServersLockWaitCoversTheQueueAhead: the scrum queues up to sixteen
+// saves on one lock file, and the lock serves them one hold each, so the last
+// save to arrive waits for one hold per save ahead of it. A hold is a read, an
+// append and an fsync, which on a loaded host costs tens of milliseconds, so
+// the bound the scrum runs under has to cover the whole queue at that pace; one
+// that only covers an idle host's holds reports a starvation the lock does not
+// have. Here each waiter holds the lock for slowHold before releasing it, so the
+// last of sixteen waits fifteen of them and must still be granted.
+func TestKnownServersLockWaitCoversTheQueueAhead(t *testing.T) {
+	previous := knownServersLockWait
+	knownServersLockWait = knownServersLockTestWait
+	t.Cleanup(func() { knownServersLockWait = previous })
+
+	const waiters, slowHold, stagger = 16, 60 * time.Millisecond, 5 * time.Millisecond
+	path := knownServersTestPath(t)
+	var wg sync.WaitGroup
+	for waiter := 0; waiter < waiters; waiter++ {
+		wg.Add(1)
+		go func(waiter int) {
+			defer wg.Done()
+			lockFile, err := lockKnownServers(path)
+			if err != nil {
+				t.Errorf("waiter %d timed out behind the queue: %v", waiter, err)
+				return
+			}
+			time.Sleep(slowHold)
+			if err := lockFile.Close(); err != nil {
+				t.Errorf("waiter %d releasing the lock: %v", waiter, err)
+			}
+		}(waiter)
+		// The stagger fixes the order in which the waiters enqueue, so the
+		// last one is known to wait for the fifteen before it.
+		time.Sleep(stagger)
+	}
+	wg.Wait()
 }
 
 // TestKnownServersLockGrantsInArrivalOrder (BUG-0537): with the lock held,

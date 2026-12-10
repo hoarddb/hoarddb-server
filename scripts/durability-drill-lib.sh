@@ -84,3 +84,32 @@ drill_report_passes() {
   drill_is_count "$acknowledged" || return 1
   [ "$present" = "$acknowledged" ] && [ "$missing" = 0 ] && [ "$duplicates" = 0 ] && [ "$never_sent" = 0 ]
 }
+
+# drill_buffered_report_passes STATUS TEXT: the judge of a buffered database exited 0 and printed
+# RESULT PASS, at least one write was acknowledged, no write survived a loss before it, nothing is
+# duplicated and nothing was never sent. Acknowledged writes missing at the end of a writer's
+# sends are allowed: a buffered database acknowledges before its fsync.
+drill_buffered_report_passes() {
+  local status=$1 text=$2 acknowledged gaps duplicates never_sent
+  [ "$status" -eq 0 ] || return 1
+  grep -q '^RESULT PASS' <<<"$text" || return 1
+  ! grep -q '^RESULT FAIL\|^FAIL' <<<"$text" || return 1
+  acknowledged=$(drill_result_count acknowledged "$text")
+  gaps=$(drill_result_count 'survived after a loss' "$text")
+  duplicates=$(drill_result_count duplicates "$text")
+  never_sent=$(drill_result_count 'never sent' "$text")
+  drill_is_count "$acknowledged" || return 1
+  [ "$gaps" = 0 ] && [ "$duplicates" = 0 ] && [ "$never_sent" = 0 ]
+}
+
+# drill_sync_report_passes STATUS TEXT: a buffered pass (above) that also carries the sync counts:
+# at least one confirmed sync, at least one write covered by one, and no covered write missing.
+# A report with no sync counts is not a pass, so a judge run without --syncs cannot stand in.
+drill_sync_report_passes() {
+  local status=$1 text=$2 confirmed covered covered_missing
+  drill_buffered_report_passes "$status" "$text" || return 1
+  confirmed=$(drill_result_count 'syncs confirmed' "$text")
+  covered=$(drill_result_count 'covered by a sync' "$text")
+  covered_missing=$(drill_result_count 'covered and missing' "$text")
+  drill_is_count "$confirmed" && drill_is_count "$covered" && [ "$covered_missing" = 0 ]
+}

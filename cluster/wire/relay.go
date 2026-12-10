@@ -16,6 +16,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
 	"github.com/hoarddb/hoarddb-server/transport"
+	"github.com/hoarddb/hoarddb-server/version"
 )
 
 // The relay of cluster commands to the Raft leader (conventions 6.1 kinds 0x19 and 0x1A, build
@@ -71,10 +72,11 @@ const (
 // that is not a witness (ring user store spec 6.1 step 4): a user change is accepted on whichever
 // data node the client is logged in to. ALTER_DATABASE is relayable because its rule is the state
 // machine's (cluster.CheckAlterRF at apply time), so a relayed raise is checked against the state
-// the leader holds, whichever member sent it.
+// the leader holds, whichever member sent it. SET_CLUSTER_VERSION is relayable from any committed
+// member, a witness included: the leader asks every member again before it appends (finalize).
 func relayable(kind byte) bool {
 	return cluster.UserCommandKind(kind) || slices.Contains([]byte{cluster.CommandSetMemberState, cluster.CommandCreateDatabase, cluster.CommandSetSetting, cluster.CommandBumpSchema,
-		cluster.CommandSeeded, cluster.CommandRetire, cluster.CommandAlterDatabase}, kind)
+		cluster.CommandSeeded, cluster.CommandRetire, cluster.CommandAlterDatabase, cluster.CommandSetClusterVersion}, kind)
 }
 
 // relayKey names one proposal of one member.
@@ -178,7 +180,11 @@ func (n *Node) serveRelay(ctx context.Context, from transport.Handshake, req tra
 	} else if refusal := n.relayAuthority(ctx, from.NodeID, req); refusal != nil {
 		reply = n.relayReply(cluster.Result{}, refusal)
 	} else {
-		reply = n.relayReply(n.applyAsLeader(ctx, req.Kind, req.Body))
+		result, err := n.applyAsLeader(ctx, req.Kind, req.Body)
+		if req.Kind == cluster.CommandSetClusterVersion && err != nil {
+			err = n.mapRelayedFinalize(err, req.Body)
+		}
+		reply = n.relayReply(result, err)
 	}
 	n.cl.relays.finish(key, call, reply)
 	return reply
@@ -199,12 +205,17 @@ func (n *Node) serveRelay(ctx context.Context, from transport.Handshake, req tra
 //   - SEEDED and RETIRE: only the sender's own seed bits (node == the handshake's NodeID), and
 //     never a witness's, which holds no data. A joining member may report: it is a committed
 //     member, and the bits it holds are the point of the report.
+//   - SET_CLUSTER_VERSION: from any committed member; the leader's own readiness check and the
+//     dry run are the whole of it (relayFinalizeAuthority).
 //   - The user commands: from a committed member that is not a witness and is joining, active
 //     or down (never dead or leaving). A witness holds no
 //     password key and serves no logins, so no user change can come
 //     from a session on one. Who asked (by, by_seq) is the sender's account of it, judged by the
 //     FSM against the committed table, as CREATE_DATABASE trusts the relaying voter.
 func (n *Node) relayAuthority(ctx context.Context, sender string, req transport.RelayProposal) error {
+	if req.Kind == cluster.CommandSetClusterVersion {
+		return n.relayFinalizeAuthority(ctx, req.Body)
+	}
 	// The same dry run ProposeContext makes, so a refusal is the cluster's and a diverged leader
 	// refuses with text 4; a state that moved since the sequence was read comes back STATE_MOVED.
 	// Only the sequence is read here: the dry run takes its own copy of the state.
@@ -278,6 +289,13 @@ func (n *Node) relayAuthority(ctx context.Context, sender string, req transport.
 		}
 	}
 	return nil
+}
+
+// mapRelayedFinalize words a refusal the state machine gave a finalize at apply, where the errors are
+// typed: the relay carries the operator's text, not a stop line.
+func (n *Node) mapRelayedFinalize(err error, body []byte) error {
+	from, to, _ := finalizeTarget(body)
+	return cluster.MapFinalizeRefusal(err, cluster.FinalizeAttempt{From: from, To: to, Current: n.raft.ClusterVersion(), Self: n.cfg.NodeID, SelfBuild: version.Version})
 }
 
 // seedSenderLife is the second guard on a relayed SEEDED or RETIRE, in front of the state
@@ -374,7 +392,14 @@ func (n *Node) propose(parent context.Context, kind byte, body []byte) (cluster.
 // proposeTracked is propose that also reports whether any attempt was undecided: sent, with its
 // outcome never learned. A caller that must tell "nothing changed" from "may have changed" reads
 // it (ring user store spec 6.1 step 6, 6.2 B3).
-func (n *Node) proposeTracked(parent context.Context, kind byte, body []byte) (cluster.Result, bool, error) {
+func (n *Node) proposeTracked(parent context.Context, kind byte, body []byte) (result cluster.Result, undecided bool, err error) {
+	// An attempt that may have appended leaves every ending of the proposal unknown to the ring's admin
+	// write boundary, whatever refusal the last attempt met.
+	defer func() {
+		if err != nil && undecided {
+			err = unknownOutcome(err)
+		}
+	}()
 	var requestID [transport.RelayRequestIDLen]byte
 	if _, err := entropy.Read(requestID[:]); err != nil {
 		return cluster.Result{}, false, fmt.Errorf("drawing the request id of a cluster command: %w", err)
@@ -387,7 +412,6 @@ func (n *Node) proposeTracked(parent context.Context, kind byte, body []byte) (c
 	}
 	ctx, cancel := context.WithTimeout(parent, budget)
 	defer cancel()
-	undecided := false
 	hint := ""
 	var last error
 	for tries := 0; ; tries++ {
@@ -420,6 +444,11 @@ func (n *Node) proposeTracked(parent context.Context, kind byte, body []byte) (c
 			}
 		}
 		n.topology.Refresh()
+		if got.err != nil && !undecided && decided(got.err) {
+			// A refusal by the FSM, the relay or Raft before an append (not caught up, diverged) proves the
+			// command is not in the log, and no attempt was undecided.
+			return got.result, undecided, notApplied(got.err)
+		}
 		return got.result, undecided, got.err
 	}
 }
@@ -435,7 +464,7 @@ func (n *Node) proposalEnded(parent context.Context, kind byte, body []byte, las
 	}
 	if err := parent.Err(); err != nil {
 		if undecided {
-			return cluster.Result{}, fmt.Errorf("the command may have been committed; do not run it again yet, check the cluster state first: %w", err)
+			return cluster.Result{}, unknownOutcome(fmt.Errorf("the command may have been committed; do not run it again yet, check the cluster state first: %w", err))
 		}
 		return cluster.Result{}, fmt.Errorf("waiting for the cluster to take the command: %w", err)
 	}
@@ -445,11 +474,13 @@ func (n *Node) proposalEnded(parent context.Context, kind byte, body []byte, las
 // proposalGaveUp is the error of a proposal that found no leader in time.
 func proposalGaveUp(last error, undecided bool) error {
 	if undecided {
-		return &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
-			"no Raft leader answered in time and the command may have been committed (%v). Do not run it again yet: run 'nodes' to see who leads and check the cluster state first", last)}
+		return unknownOutcome(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+			"no Raft leader answered in time and the command may have been committed (%v). Do not run it again yet: run 'nodes' to see who leads and check the cluster state first", last)})
 	}
-	return &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
-		"no Raft leader answered in time, so nothing was changed (%v). Run 'nodes' to see which members are up, then retry", last)}
+	// Sound because every path that may have appended sets attempt.undecided in proposeOnce. A caller that
+	// ran an earlier step of a larger command bounds this tag itself (stepGuard).
+	return notApplied(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+		"no Raft leader answered in time, so nothing was changed (%v). Run 'nodes' to see which members are up, then retry", last)})
 }
 
 // retryable reports whether a refusal from the FSM means "nothing changed, try again": only
@@ -531,9 +562,10 @@ func (n *Node) awaitApplied(ctx context.Context, kind byte, body []byte, result 
 		}
 		select {
 		case <-ctx.Done():
-			return &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+			// Applied in truth, but this node cannot show it yet, so it answers unknown, never applied.
+			return unknownOutcome(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
 				"the leader committed the command at state_seq %d, but this node has not applied it yet (it is at %d). The change is not lost: do not run the command again; run 'nodes' and check in a moment",
-				result.StateSeq, n.raft.StateSeq())}
+				result.StateSeq, n.raft.StateSeq())})
 		case <-time.After(2 * time.Millisecond):
 		}
 	}
@@ -594,15 +626,27 @@ func (n *Node) committedEffect(kind byte, body []byte) (cluster.Result, bool) {
 		if v, has := doc.Lookup("storage").StringValueOK(); has {
 			word = v
 		}
+		durability := cluster.DurabilityWordDurable
+		if v, has := doc.Lookup("durability").StringValueOK(); has {
+			durability = v
+		}
 		// Ids come from NextDatabaseID, so two creators on two nodes can propose one name and id
-		// with other options: only a row with this command's own copies and storage is its effect.
+		// with other options: only a row with this command's own copies, storage and durability is
+		// its effect.
 		done = okName && okID && okRF && slices.ContainsFunc(state.Databases, func(row cluster.Database) bool {
-			return row.Name == name && row.ID == id && row.RF == rf && row.StorageWord() == word
+			return row.Name == name && row.ID == id && row.RF == rf && row.StorageWord() == word && row.DurabilityWord() == durability
 		})
 	case cluster.CommandAlterDatabase:
 		// A raise only raises: the row holds the factor asked for or more once it committed, and a
 		// resend of it is accepted as a no-op by the state machine anyway.
 		id, okID := doc.Lookup("id").Int64OK()
+		if _, naming := doc.Lookup("durability").StringValueOK(); naming {
+			// An alter to durable is done once the row is durable; a buffered row shows no effect.
+			done = okID && slices.ContainsFunc(state.Databases, func(row cluster.Database) bool {
+				return row.ID == id && row.Durability == cluster.DurabilityDurable
+			})
+			break
+		}
 		rf, okRF := doc.Lookup("rf").Int32OK()
 		done = okID && okRF && slices.ContainsFunc(state.Databases, func(row cluster.Database) bool { return row.ID == id && row.RF >= rf })
 	case cluster.CommandBumpSchema:
@@ -616,6 +660,10 @@ func (n *Node) committedEffect(kind byte, body []byte) (cluster.Result, bool) {
 		done = okID && okWord && slices.ContainsFunc(state.Members, func(m cluster.Member) bool { return m.ID == id && m.State.String() == word })
 	case cluster.CommandSeeded, cluster.CommandRetire:
 		done = seedBitsHold(state, doc, kind == cluster.CommandSeeded)
+	case cluster.CommandSetClusterVersion:
+		// A finalize only raises the version, so the cluster at or past its target is its effect.
+		_, to, ok := finalizeTarget(body)
+		done = ok && state.ClusterVersion >= to
 	}
 	return cluster.Result{Epoch: state.Epoch, StateSeq: state.StateSeq}, done
 }

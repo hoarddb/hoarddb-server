@@ -11,7 +11,6 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 
-	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
@@ -126,16 +125,13 @@ func BenchmarkSearchCompoundIndex(b *testing.B) {
 // newIndexBenchServer is newTestServer for a benchmark.
 func newIndexBenchServer(b *testing.B) *Server {
 	b.Helper()
-	cfg, err := config.Load("")
-	if err != nil {
-		b.Fatalf("config.Load: %v", err)
-	}
-	cfg.Storage.DataDir = b.TempDir()
+	cfg, ports := clusterTestConfig(b)
 	cfg.Server.ReplicationFactor = 1
 	qs, err := NewService(cfg, discardLogger())
 	if err != nil {
 		b.Fatalf("NewService: %v", err)
 	}
+	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
 	b.Cleanup(func() { _ = qs.Stop() })
 	if _, err := qs.core.CreateDatabase("bench"); err != nil {
 		b.Fatalf("CreateDatabase: %v", err)
@@ -182,7 +178,7 @@ func TestMeasureUpgradeRebuildRate(t *testing.T) {
 // one node (Step 17).
 func TestMeasureSweepDrainRateStandalone(t *testing.T) {
 	count := measurementSize(t, 20_000)
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	now := time.Now()
 	createUniqueBucket(t, s, "app", "sessions", ttlDeclaration("CreatedAt", 3600))
 	seedDocuments(t, s, "app", "sessions", count, func(int) map[string]interface{} {
@@ -209,7 +205,7 @@ func TestMeasureSweepDrainRateStandalone(t *testing.T) {
 // samples BadgerKV.Size across the horizon; nothing here forces a compaction.
 func TestMeasureStoreAfterMassExpiry(t *testing.T) {
 	count := measurementSize(t, 200_000)
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	kv, ok := s.kv.(*storage.BadgerKV)
 	if !ok {
 		t.Skipf("the node store is %T, not Badger", s.kv)

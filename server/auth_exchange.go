@@ -36,8 +36,8 @@ const credentialsRefusalMessage = "invalid username or password. Check both; if 
 
 // errNoNodePasswordKey refuses a client-first on a one-voter node whose keyring holds no key: it
 // can neither unmask a credential nor fabricate an unknown name's salt.
-var errNoNodePasswordKey = errors.New("logins are not available on this node: it holds no password key (its keyring auth.token.key is empty or could not be read). " +
-	"Check the node's start-up log for the keyring error, restore the file from a backup, and restart the node")
+var errNoNodePasswordKey = errors.New("logins are not available on this node: it holds no password key (its password keyring is empty or could not be read). " +
+	"Check the node's start-up log for the keyring error and restart the node")
 
 // exchangeRefusal is the EXCHANGE text (§4.5): rule is the rule broken.
 func exchangeRefusal(rule string) string {
@@ -88,11 +88,11 @@ func (p loginPepper) unknownUserSalt(name string, saltLen int) ([]byte, error) {
 }
 
 // recordMask is the masker a record's keys were masked with, chosen by where the record came from
-// (ring user store spec 5.5): a row of the cluster's table under the cluster's key, a users.json
-// record under the pepper for the kid it names, which is what makes a pepper-key rotation a
-// window rather than a fleet-wide re-auth. A miss means the key material changed and the operator
-// has to restore it or reset the password: say so, because "invalid password" would send them
-// looking in the wrong place.
+// (ring user store spec 5.5): a row of the cluster's table under the cluster's key, a record that
+// did not come from that table under the node's pepper keyring, for the kid it names, which is what
+// makes a pepper-key rotation a window rather than a fleet-wide re-auth. A miss means the key
+// material changed and the operator has to restore it or reset the password: say so, because
+// "invalid password" would send them looking in the wrong place.
 func (am *AuthManager) recordMask(username string, material CredentialMaterial, fromCluster bool, clusterKey clusterpepper.Key, clusterKID string) (credentialMasker, error) {
 	if fromCluster {
 		if !am.clusterMember || material.PepperKID != clusterKID {
@@ -103,7 +103,7 @@ func (am *AuthManager) recordMask(username string, material CredentialMaterial, 
 	}
 	key, ok := am.keyring.KeyByID(material.PepperKID)
 	if !ok {
-		return nil, fmt.Errorf("%w: user %q: the key material changed — the pepper key %q this password was written under is not in the keyring; restore the key material (auth.token.key and HOARDDB_AUTH_DEPLOYMENT_ID) or reset the password with --reset-password",
+		return nil, fmt.Errorf("%w: user %q: the key material changed — the pepper key %q this password was written under is not in the keyring; restore the key material (the keyring and HOARDDB_AUTH_DEPLOYMENT_ID) or reset the password with --reset-password",
 			ErrPepperKeyMissing, username, material.PepperKID)
 	}
 	return pepperMasker(PepperForKey(key, am.deploymentID)), nil
@@ -238,10 +238,10 @@ func (s *Server) handleClientFirst(ctx context.Context, frame *transport.Frame, 
 	if err != nil {
 		return refuse(transport.AuthFailExchange, "client-first grammar", exchangeRefusal(err.Error()))
 	}
-	// NodeUser is the name a node presents, never an account's, but a users file written
-	// before the name was reserved can still hold one (BUG-1053). LoadUsers promises such
-	// an account cannot log in, so refuse its name here, before any exchange state is
-	// created, with the refusal an unknown name gets at its proof.
+	// NodeUser is the name a node presents, never an account's, but a user store written
+	// before the name was reserved could still hold one (BUG-1053). Such an account cannot
+	// log in, so refuse its name here, before any exchange state is created, with the
+	// refusal an unknown name gets at its proof.
 	if clientFirst.Username == NodeUser {
 		return refuse(transport.AuthFailCredentials, "node identity name", credentialsRefusalMessage)
 	}

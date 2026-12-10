@@ -9,6 +9,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-go/ring"
 	ringwire "github.com/hoarddb/hoarddb-wire"
+	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -162,6 +163,9 @@ func ringWriteTransient(err error) bool {
 	}
 	switch code {
 	case ringwire.CodeUnavailable, ringwire.CodeNoQuorum, ringwire.CodeLeaseLapsed, ringwire.CodeDeclUnavailable:
+		return true
+	case ringwire.Code(cluster.CodeStopping):
+		// A node that drains before it stops wrote nothing; the wire module has no name for the code yet.
 		return true
 	case ringwire.CodeOwnerDown, ringwire.CodeNotOwner, ringwire.CodeStaleEpoch, ringwire.CodeStateMoved:
 		// The slot moved or the driver's view of its owner is stale: the same write goes to the

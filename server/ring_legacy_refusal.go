@@ -44,7 +44,7 @@ var legacyDataOpcodes = map[transport.Opcode]bool{
 // mode, so every node answers each of them with this one refusal, whatever the frame carries.
 var ErrOldClusterOpcode = errors.New("this opcode belongs to the earlier cluster mode, which this build does not have. " +
 	"Nothing was read or changed. A node of this build is a ring node: run 'join <node>@<host:port>' on a cluster member to add a node, " +
-	"'leave <node>' to remove one, and 'status' to see the cluster")
+	"'remove-node <node>' to remove one that is down or dead, and 'status' to see the cluster")
 
 // oldClusterOpcodes are the opcodes NewHandler answers with ErrOldClusterOpcode.
 var oldClusterOpcodes = map[transport.Opcode]bool{

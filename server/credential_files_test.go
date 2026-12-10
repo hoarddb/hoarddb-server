@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/hoarddb/hoarddb-server/clusterpepper"
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/sealed"
 )
@@ -51,7 +51,7 @@ func TestASealInterruptedAtEachFileIsFinishedByTheNextStart(t *testing.T) {
 			seal := sealEdit(t, "require")
 			restoreWriter := interruptCredentialWrite(t, file.relPath)
 
-			cfg := sealedTestConfigAt(t, dataDir, seal)
+			cfg := sealedTestConfigAt(t, dataDir, clusterSeal(t, seal))
 			if refused, err := NewService(cfg, discardLogger()); err == nil {
 				_ = refused.Stop()
 				t.Fatalf("the start went on past an interrupted write of %s", file.relPath)
@@ -63,7 +63,7 @@ func TestASealInterruptedAtEachFileIsFinishedByTheNextStart(t *testing.T) {
 			}
 			restoreWriter()
 
-			qs := newCapacityServiceAt(t, dataDir, seal)
+			qs := newCapacityServiceAt(t, dataDir, clusterSeal(t, seal))
 			assertSameCredentials(t, qs, original, fingerprint)
 			if err := qs.Stop(); err != nil {
 				t.Fatalf("Stop: %v", err)
@@ -89,7 +89,7 @@ func sealedTestConfigAt(t *testing.T, dataDir string, edit func(*config.Config))
 func TestAMissingNodeMasterBesideSealedCredentialsIsRefused(t *testing.T) {
 	dataDir := t.TempDir()
 	seal := sealEdit(t, "require")
-	first := newCapacityServiceAt(t, dataDir, seal)
+	first := newCapacityServiceAt(t, dataDir, clusterSeal(t, seal))
 	if err := first.Stop(); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
@@ -103,12 +103,23 @@ func TestAMissingNodeMasterBesideSealedCredentialsIsRefused(t *testing.T) {
 		t.Fatalf("OpenKeystore: %v", err)
 	}
 	_, err = LoadOrCreateNodeMaster(dataDir, ks)
-	if err == nil || !strings.Contains(err.Error(), "auth.token.key (sealed under the node master)") {
+	if err == nil || !strings.Contains(err.Error(), filepath.Join("keys", "server.key")+" (sealed under the node master)") {
 		t.Fatalf("a missing node master beside sealed credential files answered %v, want a refusal naming them", err)
 	}
 	if _, statErr := os.Stat(filepath.Join(dataDir, "keys", NodeMasterFileName)); !os.IsNotExist(statErr) {
 		t.Fatalf("a node master was minted beside sealed credential files")
 	}
+}
+
+// pepperPlaintext is a valid auth.cluster.pepper body, for the tests that need a credential file
+// to seal and read back.
+func pepperPlaintext(t *testing.T) []byte {
+	t.Helper()
+	pepper, err := clusterpepper.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return clusterpepper.EncodeFile(pepper)
 }
 
 // TestImportRefusesAMasterThatDoesNotOpenTheCredentialFiles: -import-key
@@ -117,46 +128,41 @@ func TestImportRefusesAMasterThatDoesNotOpenTheCredentialFiles(t *testing.T) {
 	dataDir := t.TempDir()
 	master := bytes.Repeat([]byte{0x31}, 32)
 	keys := CredentialKeys{nodeMaster: &NodeMaster{bytes: master, kid: sealed.Kid(master)}, seal: true}
-	if err := keys.SaveClusterToken(dataDir, ClusterToken{Token: knownClusterToken(0x44), CreatedAt: time.Now()}); err != nil {
-		t.Fatalf("saving a sealed token: %v", err)
+	if err := keys.writeCredential(dataDir, clusterPepperCredential, pepperPlaintext(t)); err != nil {
+		t.Fatalf("saving a sealed pepper: %v", err)
 	}
 	if err := verifyImportedMaster(dataDir, master); err != nil {
-		t.Fatalf("the master that sealed the token was refused: %v", err)
+		t.Fatalf("the master that sealed the pepper was refused: %v", err)
 	}
 	other := bytes.Repeat([]byte{0x32}, 32)
 	err := verifyImportedMaster(dataDir, other)
-	if err == nil || !strings.Contains(err.Error(), "cluster.token") {
-		t.Fatalf("a master that does not open cluster.token answered %v, want a refusal naming it", err)
+	if err == nil || !strings.Contains(err.Error(), clusterpepper.FileName) {
+		t.Fatalf("a master that does not open %s answered %v, want a refusal naming it", clusterpepper.FileName, err)
 	}
 }
 
-// TestASealedTokenIsResealedAtTheNextGeneration: each save of a sealed
-// cluster.token is sealed at the generation after the one it replaces (spec
-// §2.3), and a node without a keystore refuses the sealed file, naming the
-// settings that open it.
-func TestASealedTokenIsResealedAtTheNextGeneration(t *testing.T) {
+// TestASealedCredentialIsResealedAtTheNextGeneration: each save of a sealed credential file is
+// sealed at the generation after the one it replaces, and a node without a keystore refuses the
+// sealed file, naming the settings that open it.
+func TestASealedCredentialIsResealedAtTheNextGeneration(t *testing.T) {
 	dataDir := t.TempDir()
 	master := bytes.Repeat([]byte{0x52}, 32)
 	keys := CredentialKeys{nodeMaster: &NodeMaster{bytes: master, kid: sealed.Kid(master)}, seal: true}
 	for wantGen := uint64(1); wantGen <= 3; wantGen++ {
-		token, err := GenerateClusterToken()
-		if err != nil {
-			t.Fatalf("generating a token: %v", err)
+		if err := keys.writeCredential(dataDir, clusterPepperCredential, pepperPlaintext(t)); err != nil {
+			t.Fatalf("saving the pepper: %v", err)
 		}
-		if err := keys.SaveClusterToken(dataDir, ClusterToken{Token: token, CreatedAt: time.Now()}); err != nil {
-			t.Fatalf("saving the token: %v", err)
-		}
-		contents, err := os.ReadFile(filepath.Join(dataDir, clusterTokenFileName))
+		contents, err := os.ReadFile(filepath.Join(dataDir, clusterpepper.FileName))
 		if err != nil {
-			t.Fatalf("reading the token: %v", err)
+			t.Fatalf("reading the pepper: %v", err)
 		}
 		if gen := binary.BigEndian.Uint64(contents[14:22]); gen != wantGen {
 			t.Fatalf("save %d sealed at generation %d", wantGen, gen)
 		}
 	}
-	_, _, err := (CredentialKeys{}).readCredential(dataDir, clusterTokenCredential)
+	_, _, err := (CredentialKeys{}).readCredential(dataDir, clusterPepperCredential)
 	if err == nil || !strings.Contains(err.Error(), "HOARDDB_ENCRYPTION_KEYSTORE") {
-		t.Fatalf("a sealed token read without a keystore answered %v, want a refusal naming the settings", err)
+		t.Fatalf("a sealed pepper read without a keystore answered %v, want a refusal naming the settings", err)
 	}
 }
 
@@ -167,20 +173,20 @@ func TestASealedTokenIsResealedAtTheNextGeneration(t *testing.T) {
 // old content in place.
 func TestACredentialFileIsReplacedByRenameNotRewritten(t *testing.T) {
 	dataDir := t.TempDir()
-	path := filepath.Join(dataDir, clusterTokenFileName)
-	first := ClusterToken{Token: knownClusterToken(0x61), CreatedAt: time.Now()}
-	if err := SaveClusterToken(dataDir, first); err != nil {
+	path := filepath.Join(dataDir, clusterpepper.FileName)
+	keys := CredentialKeys{}
+	if err := keys.writeCredential(dataDir, clusterPepperCredential, pepperPlaintext(t)); err != nil {
 		t.Fatalf("first save: %v", err)
 	}
 	before, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("reading the token: %v", err)
+		t.Fatalf("reading the pepper: %v", err)
 	}
-	linkPath := filepath.Join(t.TempDir(), "old-token")
+	linkPath := filepath.Join(t.TempDir(), "old-pepper")
 	if err := os.Link(path, linkPath); err != nil {
 		t.Skipf("hard links are not available here: %v", err)
 	}
-	if err := SaveClusterToken(dataDir, ClusterToken{Token: knownClusterToken(0x62), CreatedAt: time.Now()}); err != nil {
+	if err := keys.writeCredential(dataDir, clusterPepperCredential, pepperPlaintext(t)); err != nil {
 		t.Fatalf("second save: %v", err)
 	}
 	linked, err := os.ReadFile(linkPath)
@@ -193,19 +199,19 @@ func TestACredentialFileIsReplacedByRenameNotRewritten(t *testing.T) {
 
 	current, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("reading the token: %v", err)
+		t.Fatalf("reading the pepper: %v", err)
 	}
 	// A directory where the temporary goes makes the write fail before the
 	// rename; the file must still hold what it held.
 	if err := os.Mkdir(path+".tmp", 0o700); err != nil {
 		t.Fatalf("blocking the temporary: %v", err)
 	}
-	if err := SaveClusterToken(dataDir, first); err == nil {
+	if err := keys.writeCredential(dataDir, clusterPepperCredential, pepperPlaintext(t)); err == nil {
 		t.Fatalf("a save whose temporary cannot be written succeeded")
 	}
 	after, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(after, current) {
-		t.Fatalf("a failed save changed the token file (read error %v)", err)
+		t.Fatalf("a failed save changed the pepper file (read error %v)", err)
 	}
 }
 
@@ -220,7 +226,7 @@ func TestASealedFileWithADamagedHeaderIsRefusedNotRewrapped(t *testing.T) {
 			dataDir := t.TempDir()
 			plaintextCredentialDir(t, dataDir)
 			seal := sealEdit(t, "require")
-			first := newCapacityServiceAt(t, dataDir, seal)
+			first := newCapacityServiceAt(t, dataDir, clusterSeal(t, seal))
 			if err := first.Stop(); err != nil {
 				t.Fatalf("Stop: %v", err)
 			}
@@ -233,7 +239,7 @@ func TestASealedFileWithADamagedHeaderIsRefusedNotRewrapped(t *testing.T) {
 			if err := os.WriteFile(path, damaged, 0o600); err != nil {
 				t.Fatalf("damaging %s: %v", path, err)
 			}
-			refused, err := NewService(sealedTestConfigAt(t, dataDir, seal), discardLogger())
+			refused, err := NewService(sealedTestConfigAt(t, dataDir, clusterSeal(t, seal)), discardLogger())
 			if err == nil {
 				_ = refused.Stop()
 				t.Fatalf("a node started with a damaged %s", file.relPath)
@@ -249,71 +255,43 @@ func TestASealedFileWithADamagedHeaderIsRefusedNotRewrapped(t *testing.T) {
 	}
 }
 
-// TestACopiedSealedTokenRefusalGivesOnlyTheFixThatApplies: a cluster.token
-// sealed under another node master is refused with the copy's fix, not with
-// advice about file permissions.
-func TestACopiedSealedTokenRefusalGivesOnlyTheFixThatApplies(t *testing.T) {
+// TestACopiedSealedCredentialRefusalGivesOnlyTheFixThatApplies: a pepper sealed under another
+// node master is refused with the copy's fix, not with advice about file permissions.
+func TestACopiedSealedCredentialRefusalGivesOnlyTheFixThatApplies(t *testing.T) {
 	dataDir := t.TempDir()
 	donor := bytes.Repeat([]byte{0x71}, 32)
 	donorKeys := CredentialKeys{nodeMaster: &NodeMaster{bytes: donor, kid: sealed.Kid(donor)}, seal: true}
-	if err := donorKeys.SaveClusterToken(dataDir, ClusterToken{Token: knownClusterToken(0x72), CreatedAt: time.Now()}); err != nil {
-		t.Fatalf("saving the donor's token: %v", err)
+	if err := donorKeys.writeCredential(dataDir, clusterPepperCredential, pepperPlaintext(t)); err != nil {
+		t.Fatalf("saving the donor's pepper: %v", err)
 	}
 	own := bytes.Repeat([]byte{0x73}, 32)
 	keys := CredentialKeys{nodeMaster: &NodeMaster{bytes: own, kid: sealed.Kid(own)}, seal: true}
-	_, _, err := keys.readCredential(dataDir, clusterTokenCredential)
+	_, _, err := keys.readCredential(dataDir, clusterPepperCredential)
 	if err == nil {
-		t.Fatalf("a token sealed under another node master was accepted")
+		t.Fatalf("a pepper sealed under another node master was accepted")
 	}
 	if strings.Contains(err.Error(), "chmod") {
 		t.Errorf("the refusal gives permission advice that does not apply: %v", err)
 	}
-	if !strings.Contains(err.Error(), "move cluster.token aside") {
-		t.Errorf("the refusal does not give the fix for a copied token: %v", err)
+	if !strings.Contains(err.Error(), "Move auth.cluster.pepper aside") {
+		t.Errorf("the refusal does not give the fix for a copied pepper: %v", err)
 	}
 }
 
-// TestASealedCredentialWithoutAKeystoreNamesTheRoutesThatApply: a start with no
-// keystore cannot open a sealed credential file. Its refusal always names the
-// settings that open it, and for cluster.token also the move-aside route,
-// which a start can take because nothing uses the token in the file. A sealed
-// auth.token.key has no such alternative and must not be offered one.
-func TestASealedCredentialWithoutAKeystoreNamesTheRoutesThatApply(t *testing.T) {
+// TestASealedCredentialWithoutAKeystoreNamesTheSettingsThatOpenIt: a start with no keystore cannot
+// open a sealed credential file, and its refusal names the settings that open it.
+func TestASealedCredentialWithoutAKeystoreNamesTheSettingsThatOpenIt(t *testing.T) {
 	dataDir := t.TempDir()
 	master := bytes.Repeat([]byte{0x51}, 32)
 	sealing := CredentialKeys{nodeMaster: &NodeMaster{bytes: master, kid: sealed.Kid(master)}, seal: true}
-	if err := sealing.SaveClusterToken(dataDir, ClusterToken{Token: knownClusterToken(0x52), CreatedAt: time.Now()}); err != nil {
-		t.Fatalf("sealing cluster.token: %v", err)
+	if err := sealing.writeCredential(dataDir, clusterPepperCredential, pepperPlaintext(t)); err != nil {
+		t.Fatalf("sealing the pepper: %v", err)
 	}
-	if err := sealing.writeCredential(dataDir, authKeyCredential, bytes.Repeat([]byte{0x53}, authKeyLen)); err != nil {
-		t.Fatalf("sealing auth.token.key: %v", err)
+	_, _, err := (CredentialKeys{}).readCredential(dataDir, clusterPepperCredential)
+	if err == nil {
+		t.Fatalf("a sealed %s was read with no keystore", clusterpepper.FileName)
 	}
-
-	for _, tc := range []struct {
-		file      credentialFile
-		moveAside bool
-	}{
-		{clusterTokenCredential, true},
-		{authKeyCredential, false},
-	} {
-		t.Run(tc.file.relPath, func(t *testing.T) {
-			_, _, err := (CredentialKeys{}).readCredential(dataDir, tc.file)
-			if err == nil {
-				t.Fatalf("a sealed %s was read with no keystore", tc.file.relPath)
-			}
-			if !strings.Contains(err.Error(), "HOARDDB_ENCRYPTION_KEYSTORE") {
-				t.Errorf("the refusal does not name the settings that open it: %v", err)
-			}
-			if named := strings.Contains(err.Error(), "move cluster.token aside"); named != tc.moveAside {
-				t.Errorf("move-aside advice named: %v, want %v: %v", named, tc.moveAside, err)
-			}
-			if tc.moveAside {
-				for _, want := range []string{"move cluster.token aside", "nothing is lost without it"} {
-					if !strings.Contains(err.Error(), want) {
-						t.Errorf("the move-aside route does not name %q: %v", want, err)
-					}
-				}
-			}
-		})
+	if !strings.Contains(err.Error(), "HOARDDB_ENCRYPTION_KEYSTORE") {
+		t.Errorf("the refusal does not name the settings that open it: %v", err)
 	}
 }

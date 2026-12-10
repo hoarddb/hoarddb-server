@@ -23,6 +23,7 @@ func TestRequireModeRefusesToStartWhenTheStoreIsNotSealed(t *testing.T) {
 	cfg.Metrics.Enabled = false
 	cfg.Audit.Enabled = false
 	withDataDir("require")(cfg)
+	enableClusterForTest(t, cfg)
 	refused, err := NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err == nil {
 		_ = refused.Stop()
@@ -41,7 +42,10 @@ func TestRequireModeRefusesToStartWhenTheStoreIsNotSealed(t *testing.T) {
 		t.Errorf("after the refusal the head of %s is %v (%v), want eight zero bytes: the refusal came after the store was opened", damagedLog, head[:min(8, len(head))], readErr)
 	}
 
-	// The refusal released the data directory: an on node can take it.
-	onNode := newCapacityService(t, withDataDir("on"), nil)
+	// The refusal released the data directory: a node that seals its store can take it.
+	onNode := newCapacityService(t, func(cfg *config.Config) {
+		withDataDir("on")(cfg)
+		enableClusterForTest(t, cfg)
+	}, nil)
 	stopService(t, onNode)
 }

@@ -5,11 +5,9 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime"
-	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"github.com/hoarddb/hoarddb-server/authrules"
 	"github.com/hoarddb/hoarddb-server/authscram"
@@ -45,7 +43,7 @@ var (
 
 	// ErrPepperKeyMissing means a record names a pepper key the keyring no
 	// longer holds, so its peppered password cannot be verified. The cause is
-	// almost always changed key material (auth.token.key or the deployment id),
+	// almost always changed key material (the keyring or the deployment id),
 	// not a wrong password, and the error says so (spec 6.2.1).
 	ErrPepperKeyMissing = errors.New("password pepper key missing")
 
@@ -184,9 +182,9 @@ func (r *UserRecord) hasAdminGrant() bool {
 	return grantsHaveAdmin(r.Roles)
 }
 
-// Argon2Params carries the password-hashing cost. JSON matches the frozen
-// users.json params object (spec 3.2); BSON carries the same names on the
-// client-user-creation wire so a driver and the server agree field for field.
+// Argon2Params carries the password-hashing cost. JSON keeps the field names
+// of the frozen users.json params object (spec 3.2); BSON carries the same names
+// on the client-user-creation wire so a driver and the server agree field for field.
 type Argon2Params struct {
 	Memory      uint32 `json:"memory" bson:"memory"`
 	Iterations  uint32 `json:"iterations" bson:"iterations"`
@@ -227,19 +225,16 @@ func (p Argon2Params) withDefaults() Argon2Params {
 // needs a pepper keyring, a deployment id, the derivation limits and the store's
 // location — more parameters than a readable call site.
 type AuthOptions struct {
-	// Keyring supplies the pepper key a one-voter node's users.json is sealed
-	// and masked under. A cluster member has none: its pepper is the cluster's
-	// password key.
+	// Keyring supplies the per-node pepper key. A record installed from the
+	// cluster's replicated table masks and checks under the cluster's password
+	// key instead, so a cluster member sets no keyring.
 	Keyring *Keyring
 	// DeploymentID is the domain-separation suffix the pepper is derived
-	// under (spec 6.2.1). It must match the value BuildKeyring used, or stored
+	// under (spec 6.2.1). It must match the value the keyring was built under, or stored
 	// passwords stop verifying. Empty is valid.
 	DeploymentID string
-	// UsersPath is where users.json is persisted. Empty disables persistence,
-	// which is only correct for tests that exercise in-memory auth only.
-	UsersPath string
-	// Master is the cluster master recorded in the users.json header. A
-	// standalone node records itself.
+	// Master is the cluster master a pre-cluster user file recorded. Nothing
+	// reads it now that users live in the cluster state.
 	Master string
 	// MaxDerivations bounds concurrent Argon2 derivations process-wide. <=0
 	// uses GOMAXPROCS, which is the documented default (spec 14.7).
@@ -263,12 +258,8 @@ type AuthManager struct {
 	mu           sync.RWMutex
 	users        map[string]*UserRecord
 	keyring      *Keyring
-	nodeMaster   *NodeMaster // the 32-byte root key for node-level encryption; nil when keystore=off
-	mode         string      // encryption mode: off, on, or require
 	deploymentID string
-	usersPath    string
 	master       string
-	term         uint64
 	version      uint64
 	// dropSeq is the user_drop_seq of this store (ring-user-store.md 4.3, R3): it rises on every
 	// drop, whichever path made it, and on every install, to at least the store version. It is not
@@ -398,7 +389,6 @@ func NewAuthManager(opts AuthOptions, logger *slog.Logger) *AuthManager {
 		users:             make(map[string]*UserRecord),
 		keyring:           keyring,
 		deploymentID:      opts.DeploymentID,
-		usersPath:         opts.UsersPath,
 		master:            opts.Master,
 		gate:              newDerivationGate(maxDerivations),
 		derivationTimeout: derivationTimeout,
@@ -474,10 +464,6 @@ func (am *AuthManager) SeedRootUser(username, password string) error {
 	}
 	am.users[username] = record
 	am.logger.Info("root user seeded", "username", username, "roles", record.RoleNames())
-	if err := am.persistLocked(); err != nil {
-		delete(am.users, username)
-		return fmt.Errorf("persist seeded root user %q: %w", username, err)
-	}
 	return nil
 }
 
@@ -588,80 +574,6 @@ func (am *AuthManager) deriveWithoutAccount(password string, params Argon2Params
 	}
 }
 
-// LoadUsers reads the persisted store into memory. A missing file returns
-// (false, nil): it is a first start, not a failure.
-func (am *AuthManager) LoadUsers(path string, nodeMaster *NodeMaster) (present bool, err error) {
-	if err := am.refuseInCluster("load users"); err != nil {
-		return false, err
-	}
-	cfg, err := LoadUsersConfig(path, am.keyring, nodeMaster)
-	if errors.Is(err, ErrNoUsersFile) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	removed, err := sweepPlaintextPrev(path)
-	if err != nil {
-		return false, err
-	}
-	if removed {
-		am.logger.Warn("removed an unencrypted users.json.prev left beside the encrypted user store by an interrupted save",
-			"path", path+".prev")
-	}
-	if err := cfg.errRetiredRoles(); err != nil {
-		return false, errRetiredRolesInFile(path, err)
-	}
-	if err := cfg.Validate(); err != nil {
-		return false, fmt.Errorf("invalid users file %s: %w", path, err)
-	}
-	cfg.warnUnusableSalts(am.logger, "users file")
-
-	am.mu.Lock()
-	defer am.mu.Unlock()
-	am.usersPath = path
-	am.installLocked(cfg)
-	if _, planted := am.users[NodeUser]; planted {
-		// Not fatal: no login can use the record (handleClientFirst refuses a client-first
-		// that names NodeUser, and handleAuth refuses every plaintext AUTH that names it),
-		// and refusing to start would turn a naming defect into an outage.
-		am.logger.Warn("users file holds an account named for the node identity; it cannot log in and blurs audit attribution. Drop it with 'drop user \""+NodeUser+"\"'",
-			"user", NodeUser, "path", path)
-	}
-	am.loaded = true
-	am.updateMetricsLocked()
-	return true, nil
-}
-
-// installLocked replaces the in-memory records from a config and returns
-// which accounts lost their logins: dropped, disabled, or given new
-// credentials by the config. Their sessions on this node are ended, as the
-// master ends its own. Caller holds am.mu for writing.
-func (am *AuthManager) installLocked(cfg *usersConfig) []string {
-	var revoked []string
-	incoming := make(map[string]*UserRecord, len(cfg.Users))
-	for i := range cfg.Users {
-		incoming[cfg.Users[i].Username] = &cfg.Users[i]
-	}
-	for name, current := range am.users {
-		next, kept := incoming[name]
-		if !kept || !next.Enabled || !sameLogin(current, next) {
-			am.revokeLoginsLocked(name)
-			revoked = append(revoked, name)
-		}
-	}
-	am.term = cfg.Term
-	am.version = cfg.Version
-	am.dropSeq = max(am.dropSeq+1, int64(cfg.Version))
-	am.master = cfg.Master
-	am.users = make(map[string]*UserRecord, len(cfg.Users))
-	for i := range cfg.Users {
-		record := cfg.Users[i]
-		am.users[record.Username] = &record
-	}
-	return revoked
-}
-
 // sameLogin reports whether a session that logged in to current may go on
 // once the record is next. It may when next is the same account (one
 // CreatedAt) whose logins have not been ended since (one LoginGeneration),
@@ -681,71 +593,6 @@ func sameLogin(current, next *UserRecord) bool {
 		return current.FirstStart && next.FirstStart
 	}
 	return current.LoginGeneration == next.LoginGeneration
-}
-
-// BootstrapUser applies the spec 7.1 precedence: seed only when no file
-// exists, and never overwrite a stored record with a stale environment
-// credential. A mismatch is a warning, not an error: the server must still
-// start, from the stored record.
-func (am *AuthManager) BootstrapUser(username, password string, allowSeed bool) error {
-	return am.BootstrapUserFrom(username, password, allowSeed, "HOARDDB_ROOT_PASSWORD")
-}
-
-// BootstrapUserFrom is BootstrapUser for a password that came from setting
-// (HOARDDB_ROOT_PASSWORD, or HOARDDB_ROOT_PASSWORD_FILE), which the refusal
-// names so the operator changes the setting they actually set (BUG-0504).
-func (am *AuthManager) BootstrapUserFrom(username, password string, allowSeed bool, setting string) error {
-	// A cluster's first administrator is a cluster command, never a record in this node's
-	// memory: Service.BootstrapUsersFrom arms the root task instead (ring user store spec 6.5).
-	if err := am.refuseInCluster("bootstrap the root user"); err != nil {
-		return err
-	}
-	am.mu.RLock()
-	loaded := am.loaded
-	_, exists := am.users[username]
-	am.mu.RUnlock()
-
-	if loaded {
-		if username == "" || password == "" {
-			return nil
-		}
-		if !exists {
-			am.logger.Warn("configured root user is absent from the stored users; keeping the stored users (a stale environment variable must not add an administrator)",
-				"configured_user", username)
-			return nil
-		}
-		if ok, verifyErr := am.VerifyUser(username, password); verifyErr != nil || !ok {
-			reason := "password does not match"
-			if verifyErr != nil {
-				reason = verifyErr.Error()
-			}
-			am.logger.Warn("configured root credential does not match the stored record; keeping the stored record",
-				"user", username, "reason", reason)
-		}
-		return nil
-	}
-
-	if !allowSeed {
-		am.logger.Warn("auth_bootstrap_root is false and no users file exists; not seeding a root user")
-		return nil
-	}
-	if username == "" || password == "" {
-		return nil
-	}
-	// BUG-0504: the seed is the only place the server holds this plaintext, so
-	// it is measured here as create user and reset-password measure theirs.
-	// Counted in characters, as the CLI counts (cli/user_commands.go).
-	if am.passwordMinLength > 0 {
-		if length := utf8.RuneCountInString(password); length < int(am.passwordMinLength) {
-			return fmt.Errorf("the root password in %s is %d characters, below the %d-character minimum set by HOARDDB_PASSWORD_MIN_LENGTH; choose a longer one, or unset %s and start hoarddb-server from a terminal to type one",
-				setting, length, am.passwordMinLength, setting)
-		}
-	}
-	if err := am.SeedRootUser(username, password); err != nil {
-		return err
-	}
-	am.logger.Info("root user bootstrapped into users.json", "username", username, "path", am.usersPath)
-	return nil
 }
 
 // SetPassword replaces a user's password material under the writer lock,
@@ -770,18 +617,9 @@ func (am *AuthManager) SetPassword(username, password string) error {
 	if !ok {
 		return fmt.Errorf("set password for %q: %w", username, ErrUserNotFound)
 	}
-	previousCredentials := record.Credentials
-	previousChanged := record.PasswordChangedAt
-
 	record.Credentials = material
 	record.PasswordChangedAt = time.Now().UTC()
 	record.LoginGeneration++
-	if err := am.persistLocked(); err != nil {
-		record.Credentials = previousCredentials
-		record.LoginGeneration--
-		record.PasswordChangedAt = previousChanged
-		return fmt.Errorf("persist password change for %q: %w", username, err)
-	}
 	am.revokeLoginsLocked(username)
 	return nil
 }
@@ -805,40 +643,6 @@ func NewCredential(password string, params Argon2Params) (CredentialMaterial, er
 	defer clear(salted.StoredKey)
 	defer clear(salted.ServerKey)
 	return ringCredentialMaterial(salted), nil
-}
-
-// persistLocked writes the current records atomically and advances the
-// version. Caller holds am.mu. An empty usersPath is an in-memory-only
-// manager (tests) and is a no-op.
-func (am *AuthManager) persistLocked() error {
-	if am.usersPath == "" {
-		return nil
-	}
-	am.version++
-	cfg := am.configLocked()
-	if err := cfg.Save(am.usersPath, usersSealing{Keyring: am.keyring, NodeMaster: am.nodeMaster, Mode: am.mode}); err != nil {
-		am.version--
-		return err
-	}
-	am.updateMetricsLocked()
-	return nil
-}
-
-// configLocked snapshots the in-memory records, sorted by username so the
-// file is deterministic. Caller holds am.mu.
-func (am *AuthManager) configLocked() *usersConfig {
-	users := make([]UserRecord, 0, len(am.users))
-	for _, record := range am.users {
-		users = append(users, *record)
-	}
-	sort.Slice(users, func(i, j int) bool { return users[i].Username < users[j].Username })
-	return &usersConfig{
-		FormatVersion: usersFormatVersion,
-		Term:          am.term,
-		Version:       am.version,
-		Master:        am.master,
-		Users:         users,
-	}
 }
 
 // copyRecordLocked copies a user record so callers work outside the manager lock. Caller holds

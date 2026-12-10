@@ -88,7 +88,7 @@ func TestAJoinerMoreThanOneReleaseNewerIsToldBothWaysOut(t *testing.T) {
 	text := func(lo, hi uint8, released string) string {
 		return fmt.Sprintf("cannot join n4@n4-host:7000: node n4 runs build 1.5.0, which supports cluster versions %d to %d and is more than one release newer than this cluster, "+
 			"and this cluster runs version 7%s. A cluster moves one release at a time: "+
-			"upgrade every member to the next release and finalize the cluster, one release at a time, until it runs version %d, "+
+			"upgrade every member to the next release and finalize the cluster ('status upgrade', 'finalize to <n>'), one release at a time, until it runs version %d, "+
 			"or start n4 on a build whose state_range includes 7 (hoarddb-server -v prints state_range on each), "+
 			"then run 'join n4@n4-host:7000' again.", lo, hi, released, lo)
 	}

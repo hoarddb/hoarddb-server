@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -39,8 +40,8 @@ var ringReplyFields = []string{"write_outcome", "copies_confirmed", "served_by",
 var ringFieldTable = map[string][]string{
 	"list":  {"database", "bucket", "filter", "fields", "limit", "cursor", "epoch", "local", "expand"},
 	"count": {"database", "bucket", "filter"},
-	"admin": {"cmd", "database", "name", "bucket", "rf", "fields", "aggregates", "add", "drop", "slot", "anyway", "limit", "cursor", "node_id", "data_addr", "witness", "accept_loss",
-		"expect_seq", "expect_drop_seq", "roles", "credential", "enabled", "role", "db", "key_id"},
+	"admin": {"cmd", "database", "name", "bucket", "rf", "fields", "aggregates", "add", "drop", "slot", "anyway", "limit", "cursor", "confirm", "expect_bucket_id", "node_id", "data_addr", "witness", "accept_loss",
+		"expect_seq", "expect_drop_seq", "roles", "credential", "enabled", "role", "db", "key_id", "to", "durability"},
 	"topology":       {"epoch", "state_seq"},
 	"topology reply": {"epoch", "state_seq", "unchanged", "members", "witnesses", "voters", "table", "databases[].name", "databases[].id", "databases[].rf"},
 	"admin reply": {"cmd", "database_id", "rf", "bucket_id", "state", "decl_version", "schema_version_seen", "fields[].id", "fields[].name",
@@ -176,11 +177,16 @@ func (b *ringBuilder) refused(name, notes string, op transport.Opcode, requestFi
 	if _, err := wire.DecodeRingError(payload); err != nil {
 		b.fail("the server's decoder refuses its own error payload: %v", err)
 	}
+	errorFields := ringFieldTable["error"]
+	if failure.WriteOutcome != "" {
+		// Only a row that shows the member lists it, so every older row keeps its bytes and its field list.
+		errorFields = ringErrorOutcomeFields
+	}
 	built := vector{Name: name, Group: ringGroup, Kind: "exchange", Status: "frozen", Notes: notes,
 		Topology: "static", Replay: boolPointer(false),
 		Request:  b.request(op, requestFields, request),
-		Response: b.responseOf(transport.OpError, ringFieldTable["error"], payload),
-		Error:    &vectorError{Code: int(failure.Code), Name: failure.Code.String(), MessageContains: nonNil(contains)}}
+		Response: b.responseOf(transport.OpError, errorFields, payload),
+		Error:    &vectorError{Code: int(failure.Code), Name: failure.Code.String(), WriteOutcome: failure.WriteOutcome, MessageContains: nonNil(contains)}}
 	built.Response.RequestIDHex = built.Request.RequestIDHex
 	b.vectors = append(b.vectors, built)
 }
@@ -193,9 +199,13 @@ func (b *ringBuilder) refusedWhole(name, notes string, op transport.Opcode, requ
 		return
 	}
 	payload := b.must(wire.EncodeRingError(failure))
+	var requestFields []string
+	if op == transport.OpRingAdmin {
+		requestFields = ringFieldTable["admin"] // an admin row lists the members a driver may send
+	}
 	built := vector{Name: name, Group: ringGroup, Kind: "exchange", Status: "frozen", Notes: notes,
 		Topology: "static", Replay: boolPointer(false),
-		Request:  b.requestOf(op, nil, request),
+		Request:  b.requestOf(op, requestFields, request),
 		Response: b.responseOf(transport.OpError, ringFieldTable["error"], payload),
 		Error:    &vectorError{Code: int(failure.Code), Name: failure.Code.String(), MessageContains: nonNil(contains)}}
 	built.Response.RequestIDHex = built.Request.RequestIDHex
@@ -291,6 +301,26 @@ func ringVectors() ([]vector, error) {
 	b.manyVectors(stamp, encID)
 	// The write outcomes the corpus would otherwise lose with the legacy-only rows, after everything else.
 	b.writeOutcomeVectors(stamp, encID)
+	// The remove_node row with accept_loss, after everything else.
+	b.removeLossVectors()
+	// The rolling-upgrade commands, after the remove_node rows, so no earlier request id moves.
+	b.upgradeVectors()
+	// The two drop_bucket confirm refusals, after every row next already has: a refusal row placed inside
+	// adminVectors would move the request id of every row built after it.
+	b.dropConfirmRefusals()
+	// Buffered durability, after every row the corpus already has.
+	b.durabilityVectors()
+	// sync_database and the alter to durable, after the buffered create rows.
+	b.syncVectors()
+	// describe_node on a member that is behind, after every row the corpus already has, so no earlier
+	// request id moves.
+	b.catchUpDescribeVectors()
+	// The rows that show write_outcome on an error frame, after the rows above, so no earlier request id moves.
+	b.errorOutcomeVectors(stamp, encID)
+	// A clean stop's refusal and serving word, after every row the corpus already has.
+	b.stopVectors(encID)
+	// The admin rows of write_outcome, after the rows above, so no earlier request id moves.
+	b.adminOutcomeVectors()
 	if b.err != nil {
 		return nil, b.err
 	}
@@ -520,8 +550,8 @@ func (b *ringBuilder) adminVectors() {
 	b.exchange("ring admin: alter a bucket", "alter_bucket takes add [{name, type}] and drop [name], both always present and one of them non-empty. The reply is the describe_bucket reply of the table now in force: decl_version is one higher, a dropped field is gone from fields and its id is never reused.",
 		transport.OpRingAdmin, fields, alter, replyFields, b.must(wire.EncodeRingAdminReply(wire.RingAdminReply{Cmd: wire.AdminAlterBucket, BucketID: 0x1f4a2c9b7de30015, State: "active",
 			DeclVersion: 2, SchemaVersionSeen: 2, Fields: []wire.RingAdminReplyField{{ID: 1, Name: "_id_", Type: "any"}, {ID: 2, Name: "Name", Type: "string"}, {ID: 4, Name: "Email", Type: "string"}}})))
-	drop := b.must(wire.EncodeRingAdmin(wire.RingAdminRequest{Cmd: wire.AdminDropBucket, Database: "app", Bucket: "User"}))
-	b.exchange("ring admin: drop a bucket", "drop_bucket takes database and bucket and replies with the bucket_id and state \"dropping\" as soon as the bucket is fenced: it stops answering at once, its documents are deleted in the background and the name is free when they are gone.",
+	drop := b.must(wire.EncodeRingAdmin(wire.RingAdminRequest{Cmd: wire.AdminDropBucket, Database: "app", Bucket: "User", Confirm: "User"}))
+	b.exchange("ring admin: drop a bucket", "drop_bucket takes database, bucket and confirm, which repeats the bucket's name byte for byte, and replies with the bucket_id and state \"dropping\" as soon as the bucket is fenced: it stops answering at once, its documents are deleted in the background and the name is free when they are gone.",
 		transport.OpRingAdmin, fields, drop, replyFields, b.must(wire.EncodeRingAdminReply(wire.RingAdminReply{Cmd: wire.AdminDropBucket, BucketID: 0x1f4a2c9b7de30015, State: "dropping"})))
 	b.refused("ring admin: drop a bucket that is not there", "A bucket that does not exist, and a drop that already finished, are both NOT_FOUND with the commands to list or create it.",
 		transport.OpRingAdmin, fields, drop, wire.RingError{Code: hc.CodeNotFound, Message: hc.CodeNotFound.Text(hc.CondBucketNotFound, map[string]string{"bucket": "User", "db": "app"})}, "show buckets in app")
@@ -723,4 +753,29 @@ func (b *ringBuilder) expiredVectors(encID []byte) {
 	b.refused("ring keyed: get of an expired document", "NOT_FOUND carries the detail {expired: true} when the document exists but its expire time has passed: the owner treats it as absent until the sweep removes it. A plain miss has no detail. A driver acts on detail.expired, never on the text, and still treats both as not found.",
 		transport.OpRingKeyed, nil, getRequest, wire.RingError{Code: hc.CodeNotFound, Message: "document \"ada\" is not in app.User. The document expired: its 'expire at' time has passed, so it reads as absent until the sweep removes it",
 			Detail: &hc.Detail{Expired: true}}, "expired")
+}
+
+// dropConfirmRefusals adds the two refusals of a drop_bucket whose confirm is missing or is another
+// name. The text is what the server's own decoder answers, so a driver asserts on the words the
+// server sends. ringVectors calls it last, after every row an earlier tree already has: these rows
+// are new, and a new row built anywhere earlier would move the request id of every row after it.
+func (b *ringBuilder) dropConfirmRefusals() {
+	for _, row := range []struct {
+		name, notes string
+		request     []byte
+		contains    []string
+	}{
+		{"ring admin refused: a drop bucket without its confirm", "A drop_bucket repeats the name it drops as confirm; without it nothing is dropped.",
+			ringDoc("cmd", wire.AdminDropBucket, "database", "app", "bucket", "User"), []string{"confirm is missing", "Nothing was dropped"}},
+		{"ring admin refused: a drop bucket whose confirm is another name", "confirm must equal bucket byte for byte; a typo, another case or a look-alike spelling is refused and nothing is dropped.",
+			ringDoc("cmd", wire.AdminDropBucket, "database", "app", "bucket", "User", "confirm", "Usr"), []string{"and the bucket is", "Nothing was dropped"}},
+	} {
+		_, err := wire.DecodeRingAdmin(row.request)
+		var refusal *hc.Error
+		if !errors.As(err, &refusal) {
+			b.fail("%s: the decoder answered %v, not a refusal", row.name, err)
+			continue
+		}
+		b.refusedWhole(row.name, row.notes, transport.OpRingAdmin, row.request, wire.RingError{Code: refusal.Code, Message: refusal.Message}, row.contains...)
+	}
 }

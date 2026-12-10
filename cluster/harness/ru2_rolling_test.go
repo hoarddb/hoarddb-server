@@ -57,7 +57,7 @@ func ru2AwaitAdvertised(t *testing.T, c *harness.Cluster, target string, want cl
 func TestTheNextReleaseAdvertisesTheClusterVersionThroughARollALeaderChangeAndARollback(t *testing.T) {
 	const persona = "n3"
 	level := cluster.StateLevel
-	this := cluster.StateRange{Min: level, Max: level, Writes: level}
+	this := cluster.BuildStateRange() // the build reads the release before it too: {L-1, L, L}
 	mixed := cluster.StateRange{Min: level, Max: level + 1, Writes: level}
 	c, acked := t3Cluster(t, 2, 24, harness.Options{})
 	before := map[string]rollingMarkers{}
@@ -171,7 +171,7 @@ func TestAJoinerMoreThanOneReleaseNewerIsRefusedAndNothingIsRegistered(t *testin
 	}
 	want := fmt.Sprintf("cannot join %[1]s@%[2]s: node %[1]s runs build devel, which supports cluster versions %[3]d to %[4]d and is more than one release newer than this cluster, "+
 		"and this cluster runs version %[5]d%[6]s. A cluster moves one release at a time: "+
-		"upgrade every member to the next release and finalize the cluster, one release at a time, until it runs version %[3]d, "+
+		"upgrade every member to the next release and finalize the cluster ('status upgrade', 'finalize to <n>'), one release at a time, until it runs version %[3]d, "+
 		"or start %[1]s on a build whose state_range includes %[5]d (hoarddb-server -v prints state_range on each), "+
 		"then run 'join %[1]s@%[2]s' again.", joiner, c.Addr(joiner), level+1, level+2, level, released)
 	if refusal.Message != want {

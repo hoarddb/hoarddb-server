@@ -438,9 +438,9 @@ func (e *legacyLayoutError) Error() string {
 // refuseSealedStoreWithEncryptionOff is nodeStoreDataKey's first refusal on
 // its own, with no side effect: a node whose store is sealed, started with
 // encryption off. NewService asks it before anything reads a sealed file,
-// because users.json is sealed under the same node master, and reading it
-// first answered this start with "node master is nil" — which names neither
-// the store nor the setting to change.
+// because every sealed file the node holds is sealed under the same node
+// master, and reading one first answered this start with "node master is nil" —
+// which names neither the store nor the setting to change.
 func refuseSealedStoreWithEncryptionOff(cfg *config.Config) error {
 	mode := cfg.Encryption.Mode
 	if mode == "on" || mode == "require" {

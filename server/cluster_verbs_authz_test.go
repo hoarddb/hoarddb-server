@@ -1,13 +1,13 @@
 package server
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
+	"github.com/hoarddb/hoarddb-server/cluster/wire"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -30,22 +30,6 @@ var clusterVerbsLowPrivilegeGrants = []UserRole{
 // clusterVerbsUsername names the user holding exactly one grant.
 func clusterVerbsUsername(grant UserRole) string {
 	return "verbs-" + grant.Role + "-" + grant.DB
-}
-
-// clusterVerbsCreateRequest builds a user-create request with a fresh
-// credential: the store refuses a salt it has seen.
-func clusterVerbsCreateRequest(t *testing.T, grant UserRole) *UserCreateRequest {
-	t.Helper()
-	credential, err := legacyTestCredential(clusterVerbsTestPassword)
-	if err != nil {
-		t.Fatalf("NewCredential: %v", err)
-	}
-	return &UserCreateRequest{
-		RequestID:  fmt.Sprintf("create-%s-%d", clusterVerbsUsername(grant), time.Now().UnixNano()),
-		Username:   clusterVerbsUsername(grant),
-		Credential: credential,
-		Roles:      []UserRole{grant},
-	}
 }
 
 // clusterVerbRequest is one operator verb and the payload a low-privilege
@@ -98,16 +82,17 @@ func requireClusterAdminRefusal(t *testing.T, conn *queryConn, verb clusterVerbR
 	}
 }
 
-// TestLowPrivilegeSessionIsRefusedClusterVerbsOnOneNode: a standalone node
+// TestLowPrivilegeSessionIsRefusedClusterVerbsOnOneNode: a one-node cluster
 // with the driver listener refuses add-node, remove-node and migrate from a
 // reader session and from a one-database writer session.
 func TestLowPrivilegeSessionIsRefusedClusterVerbsOnOneNode(t *testing.T) {
-	_, addr := newTCPEnabledServer(t, nil)
+	qs, addr := newTCPEnabledServer(t, nil)
 	root := dialTCPServer(t, addr)
 	root.login()
 	for _, grant := range clusterVerbsLowPrivilegeGrants {
-		var created UserMutationResponse
-		root.call(transport.OpUserCreate, clusterVerbsCreateRequest(t, grant), &created)
+		// A cluster member's users are made over the ring; the legacy create opcode refuses them.
+		u1Do(t, root, u1Create(t, clusterVerbsUsername(grant), clusterVerbsTestPassword, u1DropSeq(t, root), wire.RingUserGrant{Role: grant.Role, DB: grant.DB}))
+		awaitRingUser(t, qs, clusterVerbsUsername(grant), func(UserInfo) bool { return true })
 	}
 
 	for _, grant := range clusterVerbsLowPrivilegeGrants {

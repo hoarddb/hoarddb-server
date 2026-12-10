@@ -93,7 +93,7 @@ func TestAdminRefusesStorageOnOtherCommands(t *testing.T) {
 		{Cmd: AdminShowBuckets, Database: "app"},
 		{Cmd: AdminDescribeDatabase, Database: "app"},
 		{Cmd: AdminShowDatabases},
-		{Cmd: AdminDropBucket, Database: "app", Bucket: "User"},
+		{Cmd: AdminDropBucket, Database: "app", Bucket: "User", Confirm: "User"},
 		{Cmd: AdminDescribeNode},
 		{Cmd: AdminLeave, NodeID: "node-a"},
 	}

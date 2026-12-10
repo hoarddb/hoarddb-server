@@ -238,6 +238,9 @@ type dropRun struct {
 	// reclaim lets the deletes go on past a declaration that is already gone, to free the
 	// reverse document of a bucket the caller knows was being dropped.
 	reclaim bool
+	// steps counts the writes and the bump of this run that committed, across every attempt, so a failure
+	// after the first never says not_applied.
+	steps stepGuard
 }
 
 // drive runs attempts until the drop is done, fails, or gives up, and reports how many it made.
@@ -254,7 +257,7 @@ func (r *dropRun) drive() (done bool, tries int, err error) {
 		r.lostBump = false
 		done, err := r.attempt()
 		if err != nil || done {
-			return done, restarts + lost + 1, err
+			return done, restarts + lost + 1, r.steps.bound(err)
 		}
 		wait := alterBackoff(0, rng)
 		if r.lostBump {
@@ -264,7 +267,7 @@ func (r *dropRun) drive() (done bool, tries int, err error) {
 			wait = alterBackoff(restarts-1, rng)
 		}
 		if err := sleepTimer(r.ctx, wait); err != nil {
-			return false, restarts + lost, err
+			return false, restarts + lost, r.steps.bound(err)
 		}
 	}
 	return false, restarts + lost, nil
@@ -497,6 +500,8 @@ func (r *dropRun) bump(decl machine.Declaration) (moved bool, err error) {
 	if err != nil {
 		return false, fmt.Errorf("committing the schema bump of the drop of bucket %q: %w", r.name, err)
 	}
+	// No committedStep here: reverseDropping counted its write before every bump, so a count of the
+	// bump could not change what the guard says.
 	r.bumped = true
 	return false, nil
 }
@@ -676,23 +681,24 @@ func (r *dropRun) write(slot uint16, what string, op cluster.Op, rewrite func() 
 	}
 	switch {
 	case answer.Held || answer.Forward:
-		return refuse(cluster.CodeUnavailable, "%s of the drop of bucket %q in database %q was not ordered here because %s. Nothing was deleted. Run 'drop bucket %s in %s' again once that has ended: it is safe to repeat, and 'nodes' shows whether a copy the pair waits for is down",
-			what, r.name, r.dbName, answer.notOrderedBecause(), r.name, r.dbName)
+		return notApplied(refuse(cluster.CodeUnavailable, "%s of the drop of bucket %q in database %q was not ordered here because %s. Nothing was deleted. Run 'drop bucket %s in %s' again once that has ended: it is safe to repeat, and 'nodes' shows whether a copy the pair waits for is down",
+			what, r.name, r.dbName, answer.notOrderedBecause(), r.name, r.dbName))
 	case answer.ApplyFailure != nil:
-		return errors.Join(refuse(cluster.CodeUnavailable, "%s of the drop of bucket %q in database %q is durable at %s but applying it failed on this node, so it was not confirmed. Run 'drop bucket %s in %s' again once the pair has recovered: it is safe to repeat",
-			what, r.name, r.dbName, answer.Pos, r.name, r.dbName), answer.ApplyFailure)
+		return unknownOutcome(errors.Join(refuse(cluster.CodeUnavailable, "%s of the drop of bucket %q in database %q is durable at %s but applying it failed on this node, so it was not confirmed. Run 'drop bucket %s in %s' again once the pair has recovered: it is safe to repeat",
+			what, r.name, r.dbName, answer.Pos, r.name, r.dbName), answer.ApplyFailure))
 	case answer.Outcome == machine.OutcomeApplied:
+		r.steps.committedStep()
 		return nil
 	case answer.Outcome == machine.OutcomeAppliedDegraded:
 		rf := 0
 		if row, ok := r.cfg.Topology.Database(r.dbID); ok {
 			rf = row.RF
 		}
-		return &cluster.Error{Code: cluster.CodeUnavailable, Message: cluster.CodeUnavailable.Text(cluster.CondDeclarationWriteFailed, map[string]string{
+		return unknownOutcome(&cluster.Error{Code: cluster.CodeUnavailable, Message: cluster.CodeUnavailable.Text(cluster.CondDeclarationWriteFailed, map[string]string{
 			"op": "drop bucket", "db": r.dbName, "bucket": r.name, "c": strconv.Itoa(int(answer.CopiesConfirmed)),
 			"rf": strconv.Itoa(rf), "slot": strconv.Itoa(int(slot)),
-		})}
+		})})
 	}
-	return refuse(cluster.CodeUnavailable, "%s of the drop of bucket %q in database %q has an unknown outcome. Run 'drop bucket %s in %s' again: it is safe to repeat",
-		what, r.name, r.dbName, r.name, r.dbName)
+	return unknownOutcome(refuse(cluster.CodeUnavailable, "%s of the drop of bucket %q in database %q has an unknown outcome. Run 'drop bucket %s in %s' again: it is safe to repeat",
+		what, r.name, r.dbName, r.name, r.dbName))
 }

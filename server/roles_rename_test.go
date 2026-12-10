@@ -1,11 +1,7 @@
 package server
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -211,75 +207,6 @@ func TestUnknownRoleIsRefusedWithTheValidNames(t *testing.T) {
 	}
 	if len(grantsOf(t, am, "alice")) != 0 {
 		t.Error("alice holds a role after refused changes")
-	}
-}
-
-// oldNamesUsersFile writes a users.json from an earlier development build:
-// root plus one user per retired role name.
-func oldNamesUsersFile(t *testing.T, withRoot bool) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), UsersFileName)
-	cfg := validUsersConfig()
-	var users []UserRecord
-	if withRoot {
-		users = append(users, rootRecord("root"))
-	}
-	for oldName := range oldRoleNames {
-		record := rootRecord("u-" + oldName)
-		record.Credentials.Salt = testSalt(oldName)
-		record.Roles = []Grant{{Role: oldName, DB: "app"}}
-		users = append(users, record)
-	}
-	cfg.Users = users
-	// Save validates, so the fixture is written raw.
-	raw, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	return path
-}
-
-// TestOldNameUsersFileIsRefusedAtLoad: the file is not loaded, not rewritten,
-// and the message names every retired role with its replacement.
-func TestOldNameUsersFileIsRefusedAtLoad(t *testing.T) {
-	for _, withRoot := range []bool{true, false} {
-		path := oldNamesUsersFile(t, withRoot)
-		before, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read: %v", err)
-		}
-		am := newTestAuthManager(t, discardLogger())
-		_, loadErr := am.LoadUsers(path, nil)
-		if loadErr == nil {
-			t.Fatalf("withRoot=%v: a users.json holding retired role names was loaded", withRoot)
-		}
-		for oldName, newName := range oldRoleNames {
-			for _, want := range []string{`"` + oldName + `"`, `"` + newName + `"`} {
-				if !strings.Contains(loadErr.Error(), want) {
-					t.Errorf("withRoot=%v: load error %q does not contain %s", withRoot, loadErr, want)
-				}
-			}
-		}
-		for _, want := range []string{path + " cannot be loaded: it uses role names this release does not have: ",
-			"HOARDDB_ROOT_PASSWORD", "move " + path + " aside", "drops every other account", "recreate them with the role names this release uses"} {
-			if !strings.Contains(loadErr.Error(), want) {
-				t.Errorf("withRoot=%v: load error %q does not give the recovery %q", withRoot, loadErr, want)
-			}
-		}
-		requireNoOtherBuild(t, loadErr.Error())
-		if strings.Contains(loadErr.Error(), "Rename them") {
-			t.Errorf("withRoot=%v: load error %q tells the operator to edit a sealed file", withRoot, loadErr)
-		}
-		after, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read: %v", err)
-		}
-		if !bytes.Equal(before, after) {
-			t.Errorf("withRoot=%v: the refused file was rewritten", withRoot)
-		}
 	}
 }
 

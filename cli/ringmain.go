@@ -56,7 +56,7 @@ func runRingSession(inv Invocation, flags *globalFlags, connection []CLIOption) 
 		stdoutTTY = statErr == nil && info.Mode()&os.ModeCharDevice != 0
 	}
 	_, _ = fmt.Fprintf(inv.Stdout, "Authenticated as %s\nConnected to %s\n", username, addr)
-	options := []RingOption{WithRingTheme(resolveTheme(flags.theme, stdoutTTY)), WithRingPretty(flags.pretty), WithRingExtJSON(flags.extJSON), WithRingInput(inv.Stdin), WithRingIdentity(addr, username)}
+	options := []RingOption{WithRingTheme(resolveTheme(flags.theme, stdoutTTY)), WithRingPretty(flags.pretty), WithRingExtJSON(flags.extJSON), WithRingInput(inv.Stdin), WithRingIdentity(addr, username), WithRingWarnings(inv.Stderr)}
 	if flags.noPager {
 		options = append(options, WithRingNoPager())
 	}

@@ -21,14 +21,13 @@ import (
 const CommandVersion byte = 0x01
 
 // The Raft command kinds (conventions section 13), a different number space
-// from the transport message kinds. 0x08 to 0x0A are withdrawn, 0x11 to 0x16 are the user
+// from the transport message kinds. 0x04 and 0x08 to 0x0A are withdrawn, 0x11 to 0x16 are the user
 // commands (fsm_users.go) and 0x17 to 0x1F are unassigned; an unknown kind is refused
 // INVALID_ARGUMENT.
 const (
 	CommandBootstrap      byte = 0x01
 	CommandSetMemberState byte = 0x02
 	CommandRegisterMember byte = 0x03
-	CommandRemoveMember   byte = 0x04
 	CommandCreateDatabase byte = 0x05
 	CommandAlterDatabase  byte = 0x06
 	CommandDropDatabase   byte = 0x07
@@ -65,7 +64,7 @@ type Result struct {
 
 func knownCommandKind(kind byte) bool {
 	switch kind {
-	case CommandBootstrap, CommandSetMemberState, CommandRegisterMember, CommandRemoveMember,
+	case CommandBootstrap, CommandSetMemberState, CommandRegisterMember,
 		CommandCreateDatabase, CommandAlterDatabase, CommandDropDatabase, CommandSetSetting,
 		CommandSeeded, CommandRetire, CommandBumpSchema, CommandSetVoters, CommandSetClusterVersion:
 		return true
@@ -82,7 +81,7 @@ func checkCommandHeader(version, kind byte) error {
 		return commandRefusal(CodeInvalidArgument, "command version %d is not supported: this build reads version %d", version, CommandVersion)
 	}
 	if !knownCommandKind(kind) {
-		return commandRefusal(CodeInvalidArgument, "command kind 0x%02x is not a command: use 0x01-0x07 or 0x0B-0x16", kind)
+		return commandRefusal(CodeInvalidArgument, "command kind 0x%02x is not a command: use 0x01-0x03, 0x05-0x07 or 0x0B-0x16", kind)
 	}
 	return nil
 }
@@ -542,8 +541,6 @@ func (s *ClusterState) applyKind(kind byte, f *commandFields, levels StateRange)
 		return s.applySetMemberState(f)
 	case CommandRegisterMember:
 		return s.applyRegisterMember(f)
-	case CommandRemoveMember:
-		return s.applyRemoveMember(f)
 	case CommandCreateDatabase:
 		return s.applyCreateDatabase(f)
 	case CommandAlterDatabase:
@@ -723,6 +720,11 @@ func (s *ClusterState) applySetMemberState(f *commandFields) error {
 		if m.State != MemberDown && m.State != MemberDead {
 			return conflict("node %q is %s, and only a member that is down or dead is removed. Run 'nodes' to see its state", id, m.State)
 		}
+		// The removal statement takes the vote first: a removed row that still votes would stay in
+		// every quorum count for good.
+		if slices.Contains(s.Voters, id) {
+			return conflict("node %q still votes, so it is removed only after its vote is taken. Run 'remove-node %s'", id, id)
+		}
 	}
 	// expect_state makes the command a compare-and-set: a replay of it after the member moved
 	// on (a replace, a later activation) finds another state and changes nothing, so a retried
@@ -770,6 +772,16 @@ func (s *ClusterState) applySetMemberState(f *commandFields) error {
 		s.appendLedger(entry)
 		m.Incarnation, m.PublicKey = incarnation, key
 		m.JoinedStateSeq = s.StateSeq + 1
+	}
+	if to == MemberRemoved {
+		// The removal revokes the key in the ledger as well as in the row: the ledger a leader pushes
+		// to a joiner or a restarted member is then longer than the removed member's own, so its key
+		// leaves every table built from the ledger. The row stays as the record of the removal.
+		entry, err := s.signedEntry(f, LedgerEntry{Kind: LedgerRemove, ID: id})
+		if err != nil {
+			return err
+		}
+		s.appendLedger(entry)
 	}
 	m.State = to
 	if clearBits {
@@ -851,6 +863,11 @@ func (s *ClusterState) applyRegisterMember(f *commandFields) error {
 		return nil
 	}
 	m := &s.Members[i]
+	if m.State == MemberRemoved && incarnation <= m.Incarnation {
+		// The removal revoked this key in the ledger; a registration that is no newer life would put
+		// it back there.
+		return conflict("node %q was removed from this cluster at incarnation %d, so a registration at incarnation %d is no new life. Start %s on an empty ring directory, then run 'join %s@<host:port> --key-id <key id>'", id, m.Incarnation, incarnation, id, id)
+	}
 	switch {
 	case incarnation == m.Incarnation && !bytes.Equal(key, m.PublicKey):
 		return conflict("node %q is a member at incarnation %d with key %s, and this registration carries key %s at the same incarnation. A node that comes back with another key comes back under a higher incarnation: run 'replace-node %s --with %s@<host:port>' with its address",
@@ -949,7 +966,15 @@ func (s *ClusterState) applySetClusterVersion(f *commandFields, levels StateRang
 			return conflict("node %s is %s", m.ID, m.State)
 		}
 	}
-	if changed := membersChanged(s.Members, listed); changed != "" {
+	// A removed row is a tombstone that stays for good, and a finalize does not wait on it: the
+	// rows that are not removed are compared with the listed ones that are not a removed row, so a
+	// plan that omits the tombstones and one that lists them both apply.
+	kept := slices.DeleteFunc(slices.Clone(s.Members), func(m Member) bool { return m.State == MemberRemoved })
+	listed = slices.DeleteFunc(listed, func(m Member) bool {
+		i, held := s.memberIndex(m.ID)
+		return held && s.Members[i].State == MemberRemoved
+	})
+	if changed := membersChanged(kept, listed); changed != "" {
 		return conflict("the members changed since finalize checked them (%s)", changed)
 	}
 	s.ClusterVersion = to
@@ -970,27 +995,6 @@ func membersChanged(committed, listed []Member) string {
 		}
 	}
 	return ""
-}
-
-func (s *ClusterState) applyRemoveMember(f *commandFields) error {
-	id, err := f.nonEmpty("id")
-	if err != nil {
-		return err
-	}
-	i, ok := s.memberIndex(id)
-	if !ok {
-		return unknownMember(id)
-	}
-	// A deleted row leaves the ledger too, signed like the admission that made it: a joiner's
-	// replay must end with the members the state holds.
-	entry, err := s.signedEntry(f, LedgerEntry{Kind: LedgerRemove, ID: id})
-	if err != nil {
-		return err
-	}
-	s.appendLedger(entry)
-	s.Members = slices.Delete(s.Members, i, i+1)
-	s.clearSeedBits(id)
-	return nil
 }
 
 // MemoryRFRefusal is the create-time and alter-time refusal of a memory database with more than one copy (memory spec section 2.1). M2-2 deletes it.
@@ -1031,11 +1035,29 @@ func (s *ClusterState) applyCreateDatabase(f *commandFields) error {
 			return err
 		}
 	}
+	durabilityWord, hasDurability, err := f.optStr("durability")
+	if err != nil {
+		return err
+	}
+	durability := DurabilityDurable
+	if hasDurability {
+		if durability, err = ParseDurabilityWord(durabilityWord); err != nil {
+			return err
+		}
+	}
 	if rf < 1 {
 		return commandRefusal(CodeInvalidArgument, "replication factor %d is not a copy count: use 1 or more", rf)
 	}
 	if err := databaseNamePolicy(name); err != nil {
 		return err
+	}
+	// Buffered is refused before the RF_UNSUPPORTED rules: a database of one copy has no voter or
+	// data-member bound to name, and the fix is the same command with one copy.
+	if durability == DurabilityBuffered && storage == StorageMemory {
+		return commandRefusal(CodeInvalidArgument, "%s", BufferedMemoryRefusal(name))
+	}
+	if durability == DurabilityBuffered && rf > 1 {
+		return commandRefusal(CodeInvalidArgument, "%s", BufferedRFRefusal(name, rf))
 	}
 	if storage == StorageMemory && rf > 1 {
 		return commandRefusal(CodeInvalidArgument, "%s", MemoryRFRefusal)
@@ -1066,7 +1088,7 @@ func (s *ClusterState) applyCreateDatabase(f *commandFields) error {
 		return conflict("database %q already exists. Run 'show databases' to list what exists, or pick another name", name)
 	}
 	at, _ := slices.BinarySearchFunc(s.Databases, name, func(d Database, name string) int { return cmp.Compare(d.Name, name) })
-	s.Databases = slices.Insert(s.Databases, at, Database{Name: name, ID: id, RF: rf, SchemaVersion: version, Storage: storage})
+	s.Databases = slices.Insert(s.Databases, at, Database{Name: name, ID: id, RF: rf, SchemaVersion: version, Storage: storage, Durability: durability})
 	s.NextDatabaseID++
 	return nil
 }
@@ -1115,6 +1137,24 @@ func (s *ClusterState) applyAlterDatabase(f *commandFields) error {
 	if err != nil {
 		return err
 	}
+	_, hasRF := f.vals["rf"]
+	durabilityWord, hasDurability, err := f.optStr("durability")
+	if err != nil {
+		return err
+	}
+	if !hasRF && !hasDurability {
+		return commandRefusal(CodeInvalidArgument, "%s", AlterNeitherRefusal)
+	}
+	i, ok := s.databaseByID(id)
+	if !ok {
+		return unknownDatabaseID(id)
+	}
+	if hasRF && hasDurability {
+		return commandRefusal(CodeInvalidArgument, "%s", AlterBothRefusal(s.Databases[i].Name))
+	}
+	if hasDurability {
+		return alterDurability(&s.Databases[i], durabilityWord)
+	}
 	rf, err := f.int32("rf")
 	if err != nil {
 		return err
@@ -1122,16 +1162,31 @@ func (s *ClusterState) applyAlterDatabase(f *commandFields) error {
 	if rf < 1 {
 		return commandRefusal(CodeInvalidArgument, "replication factor %d is not a copy count: use 1 or more", rf)
 	}
-	i, ok := s.databaseByID(id)
-	if !ok {
-		return unknownDatabaseID(id)
-	}
 	// The rule is the state machine's, so a command applied at any state is checked at that state:
 	// a proposer that skips the node's pre-check changes nothing.
 	if err := CheckAlterRF(*s, s.Databases[i], int(rf)); err != nil {
 		return err
 	}
 	s.Databases[i].RF = rf
+	return nil
+}
+
+// alterDurability applies an alter that names durability to database row: only durable is
+// accepted. A buffered row becomes durable, a durable row stays as it is (a retried alter is a
+// no-op), and buffered is refused for either row. It is a function of the row and the word so the
+// purity scan follows it.
+func alterDurability(row *Database, word string) error {
+	want, err := ParseDurabilityWord(word)
+	if err != nil {
+		return err
+	}
+	switch {
+	case want == DurabilityBuffered && row.Durability == DurabilityBuffered:
+		return commandRefusal(CodeInvalidArgument, "%s", AlreadyBufferedRefusal(row.Name))
+	case want == DurabilityBuffered:
+		return commandRefusal(CodeInvalidArgument, "%s", MakeBufferedRefusal(row.Name))
+	}
+	row.Durability = DurabilityDurable
 	return nil
 }
 

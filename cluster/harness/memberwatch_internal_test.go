@@ -143,3 +143,34 @@ func TestTheMemberWatchRecordsEachDownOnceAndNamesAnEpochItNeverRead(t *testing.
 		t.Errorf("the watch named the unread epochs %v, want %v", missed, want)
 	}
 }
+
+// TestADrainedStopExcusesNothing (H10): an owner that stopped cleanly and drained left its tail on every
+// copy, so an acknowledgement it gave before the stop returned is not excused by the down commit that
+// followed: if it is lost, the drain lied. A stop that did not drain keeps the old excuse.
+func TestADrainedStopExcusesNothing(t *testing.T) {
+	at := time.Now()
+	ack := Ack{ID: "held-by-n1", Outcome: machine.OutcomeAppliedDegraded, Copies: 1, RF: 2, Via: "n1", ServedBy: "n1", At: at}
+	for name, tc := range map[string]struct {
+		drained bool
+		excused bool
+	}{
+		"a drained stop":      {drained: true, excused: false},
+		"a stop that gave up": {drained: false, excused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			watch := &MemberWatch{downs: []MemberDown{{Node: "n1", Epoch: 6, At: at.Add(2 * time.Second)}}}
+			watch.NoteStop("n1", at.Add(time.Second), tc.drained)
+			reason, excused := watch.lostWithADownOwner(ack, P1.StopBound(), scheduleSettle)
+			if excused != tc.excused {
+				t.Errorf("after a stop with drained=%v the ack was excused=%v (%q), want %v", tc.drained, excused, reason, tc.excused)
+			}
+		})
+	}
+	later := ack
+	later.ID, later.At = "after-the-stop", at.Add(1500*time.Millisecond)
+	watch := &MemberWatch{downs: []MemberDown{{Node: "n1", Epoch: 6, At: at.Add(2 * time.Second)}}}
+	watch.NoteStop("n1", at.Add(time.Second), true)
+	if _, excused := watch.lostWithADownOwner(later, P1.StopBound(), scheduleSettle); !excused {
+		t.Error("an ack given after the drained stop returned lost its excuse: the drain made no promise about it")
+	}
+}

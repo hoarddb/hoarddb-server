@@ -30,3 +30,24 @@ func (a ringAuthorizer) authorizeUnscoped(ctx context.Context, action Action, op
 	a.server.recordDenial(identity.Username, action, unscopedResource, op, identity.Grants)
 	return &sentencedError{message: fmt.Sprintf("permission denied: user %q has no unscoped grant that allows %q", identity.Username, action.String()), cause: ErrPermissionDenied}
 }
+
+// authorizeRingUnscoped is authorizeUnscoped for a ring class that stands for no legacy opcode
+// ('status upgrade' and 'finalize to <n>' are ring-only statements, so opRules has no row for them
+// and none is added): only an unscoped grant that satisfies action allows it, the database a
+// request names is never asked, and a denial is audited under RING_ADMIN.
+func (a ringAuthorizer) authorizeRingUnscoped(ctx context.Context, action Action) error {
+	identity, err := ringIdentity(ctx)
+	if err != nil {
+		return err
+	}
+	if identityAllows(identity, action, unscopedResource) {
+		return nil
+	}
+	a.server.recordDenial(identity.Username, action, unscopedResource, transport.OpRingAdmin, identity.Grants)
+	return &sentencedError{message: fmt.Sprintf("permission denied: user %q has no unscoped grant that allows %q", identity.Username, action.String()), cause: ErrPermissionDenied}
+}
+
+// authorizeRootOnly is the rule of finalize: ActionClusterFinalize, which only root@* satisfies.
+func (a ringAuthorizer) authorizeRootOnly(ctx context.Context) error {
+	return a.authorizeRingUnscoped(ctx, ActionClusterFinalize)
+}

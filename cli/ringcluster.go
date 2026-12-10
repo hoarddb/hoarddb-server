@@ -9,13 +9,13 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// ringAloneSetupNote closes nodes and status on a node that holds no cluster state: no epoch, no leader. cluster.enabled
-// and cluster.listen are the keys that make it form one, so the text names them at the moment of asking.
-const ringAloneSetupNote = "This node is not in a cluster. Set 'cluster.enabled: true' (or HOARDDB_CLUSTER_ENABLED=1) " +
-	"and 'cluster.listen' to this node's address, then restart it to form one."
+// ringAloneSetupNote closes nodes and status on a node that holds no cluster state: no epoch, no leader. Every node
+// forms a cluster of one on its first start, so this is a node that is still starting or has not yet won its election.
+const ringAloneSetupNote = "This node has no cluster state yet: it is still starting, or has not elected itself. " +
+	"Run 'status' again in a moment; if it stays like this, read the server log."
 
-// ringAloneMemberNote closes nodes and status on a bootstrapped cluster of one: cluster.enabled is already set, so the
-// only fix worth naming is the statement that adds a member.
+// ringAloneMemberNote closes nodes and status on a bootstrapped cluster of one: the only fix worth naming is the
+// statement that adds a member.
 const ringAloneMemberNote = "This node is the only member of its cluster. Add others with 'join <node>@<addr>' (for example 'join node2@node2:4433')."
 
 // ringAloneNote picks the closing line for a node with at most one member. A node that has an epoch or a leader holds
@@ -52,9 +52,8 @@ func (s *RingSession) nodes(ctx context.Context) (RingOutput, error) {
 		return RingOutput{}, err
 	}
 	if len(view.Members) == 0 {
-		return RingOutput{}, ringRefusal("", "this node is not in a cluster, so there are no members to show. "+
-			"Set 'cluster.enabled: true' (or HOARDDB_CLUSTER_ENABLED=1), set 'cluster.listen' to this node's address, "+
-			"then restart it; 'status' shows this node's own view")
+		return RingOutput{}, ringRefusal("", "this node has no cluster state yet, so there are no members to show. "+
+			"It may still be starting: run 'nodes' again in a moment; 'status' shows this node's own view")
 	}
 	rows := make([][3]string, len(view.Members))
 	widths := [3]int{len("NODE"), len("STATE"), len("ADDRESS")}

@@ -91,7 +91,7 @@ func startDumpCluster(t *testing.T, options dumpClusterOptions) []*ringJoinNode 
 			t.Fatalf("%s: %v", node.id, err)
 		}
 		if node.id == "node-a" {
-			if err := service.BootstrapUsersFrom("root", dumpClusterPassword, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
+			if err := service.BootstrapUsers("root", dumpClusterPassword, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
 				t.Fatal(err)
 			}
 		}

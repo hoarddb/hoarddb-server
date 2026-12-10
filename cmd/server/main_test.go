@@ -47,8 +47,10 @@ func (cb *concurrentBuffer) String() string {
 
 // TestNoArgumentStartPathInTempDir checks that, with no
 // arguments and no credential environment, startup must use a data directory
-// relative to the working directory and bootstrap a root credential, so the
-// CLI can authenticate afterwards.
+// relative to the working directory and arm a root credential, so the CLI can
+// authenticate afterwards. Cluster mode is the only layout (A3-cmd): the start
+// is a one-node cluster, so its data directory holds none of the cluster-off
+// files.
 func TestNoArgumentStartPathInTempDir(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("HOARDDB_DATA_DIR", "")
@@ -66,13 +68,17 @@ func TestNoArgumentStartPathInTempDir(t *testing.T) {
 	if cfg.Server.RootUser != "admin" {
 		t.Fatalf("root user = %q, want admin", cfg.Server.RootUser)
 	}
+	// The no-argument start is a one-node cluster (A3-cmd): a data directory of its own, on
+	// loopback, with an identity of its own and no ports fixed here (BUG-0923).
+	clusterModeConfig(cfg)
 
 	// No argument and no credential setting: the operator types the root
 	// password at the terminal, which is the one thing an unattended first
 	// start cannot do for itself.
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var note bytes.Buffer
 	terminal := &scriptedTerminal{interactive: true, answers: []string{startRootPassword, startRootPassword}}
-	srv, err := prepare(cfg, logger, io.Discard, terminal)
+	srv, err := prepare(cfg, logger, &note, terminal)
 	if err != nil {
 		t.Fatalf("prepare (no-argument start path): %v", err)
 	}
@@ -84,10 +90,16 @@ func TestNoArgumentStartPathInTempDir(t *testing.T) {
 	defer func() { _ = srv.Stop() }()
 
 	// The data directory was created relative to the working directory, not
-	// at /data, and the root credential is there as a hash in users.json,
-	// never as a plain-text file.
-	if _, err := os.Stat(server.UsersFilePath("data")); err != nil {
-		t.Fatalf("users.json was not created under ./data: %v", err)
+	// at /data, and the operator was told the root administrator's password is
+	// kept in the cluster's ring directory, never in users.json.
+	if info, err := os.Stat("data"); err != nil || !info.IsDir() {
+		t.Fatalf("./data was not created under the working directory: %v", err)
+	}
+	if !strings.Contains(note.String(), "starts a cluster of one node") {
+		t.Errorf("the first-start note does not say the start is a one-node cluster:\n%s", note.String())
+	}
+	if _, err := os.Stat(server.UsersFilePath("data")); !os.IsNotExist(err) {
+		t.Fatalf("a first start wrote users.json under ./data, and users live in the cluster (stat: %v)", err)
 	}
 	if _, err := os.Stat(filepath.Join("data", "root.password")); !os.IsNotExist(err) {
 		t.Fatalf("a first start wrote root.password under ./data (stat error: %v)", err)
@@ -150,6 +162,9 @@ func TestVersionFlagHasNoSideEffects(t *testing.T) {
 
 // loadStartConfig is config.Load in a fresh working directory with no
 // credential or encryption environment leaking in from the caller's shell.
+// Cluster mode is the only supported layout (cluster-always-on spec 7.3, step
+// A3-cmd): the returned configuration is a one-node cluster, and the cluster-off
+// path (users.json, auth.token.key) is refused by A2a and deleted by A4.
 func loadStartConfig(t *testing.T) *config.Config {
 	t.Helper()
 	t.Chdir(t.TempDir())
@@ -161,12 +176,74 @@ func loadStartConfig(t *testing.T) *config.Config {
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
 	}
-	// Port 0, so a test that starts a server never contends for the default 4433 and 4434
-	// with another process on the host (BUG-0923).
+	clusterModeConfig(cfg)
+	return cfg
+}
+
+// clusterModeConfig makes cfg a one-node cluster on reserved loopback ports: cluster mode is the
+// only layout this release starts (cluster-always-on spec 7.3, step A3-cmd), and port 0 keeps a
+// test off the default 4433 and 4434, which another process on the host may hold (BUG-0923).
+func clusterModeConfig(cfg *config.Config) {
 	cfg.Server.Listen = "127.0.0.1:0"
 	cfg.TCP.Listen = "127.0.0.1:0"
 	cfg.TCP.InternodeListen = "127.0.0.1:0"
-	return cfg
+	// The metrics endpoint is on by default on a fixed loopback port, so every
+	// start in this package would bind the same one; nothing here scrapes it.
+	cfg.Metrics.Enabled = false
+	cfg.Cluster.Enabled = true
+	cfg.Server.NodeID, cfg.Server.NodeIDDefaulted = "node-a", false
+}
+
+// TestACommandPathStartsWithTheDefaultPortsTaken: another process on the host holds 127.0.0.1:4433
+// and 4434, the ports a configuration straight from config.Load would listen on. A start built from
+// loadStartConfigWithRoot must take its own ports and reach the running state all the same
+// (BUG-0923: two guard tests were deleted with the cluster-off reset, so the port-0 fix is
+// otherwise unpinned). A host where this test cannot hold the ports itself skips: the failure
+// this pins is contention for them, and a test that cannot create the contention proves nothing.
+func TestACommandPathStartsWithTheDefaultPortsTaken(t *testing.T) {
+	for _, address := range []string{"127.0.0.1:4433", "127.0.0.1:4434"} {
+		holder, err := net.Listen("tcp", address)
+		if err != nil {
+			t.Skipf("cannot hold %s for this test: %v", address, err)
+		}
+		t.Cleanup(func() { _ = holder.Close() })
+	}
+	cfg := loadStartConfigWithRoot(t)
+	srv, err := prepare(cfg, discardSlog(), io.Discard, noTerminal())
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	startedOnceWithRoot(t, srv, "admin", startRootPassword)
+}
+
+// clusterStartedFile is the path a cluster-mode start creates once the node's ring is open, and
+// therefore the file the tests that used to wait for users.json wait for: users live in the
+// cluster, in the ring directory (cluster-always-on spec 7.3, step A3-cmd).
+func clusterStartedFile(dataDir string) string {
+	return filepath.Join(dataDir, "ring")
+}
+
+// ringFormatFile is a later start signal than clusterStartedFile: the ring FORMAT marker is written
+// durably before the ring's first store or log write (cluster/wire/ringformat.go), so a test that
+// walks the data directory waits for it rather than for the directory the server creates first.
+func ringFormatFile(dataDir string) string {
+	return filepath.Join(dataDir, "ring", "FORMAT")
+}
+
+// TestTheSharedStartConfigIsAClusterNode (cluster-always-on spec 7.3, step A3-cmd): the
+// cluster-off path is refused by A2a and deleted by A4, so no test in this package may build it.
+// loadStartConfig is the configuration every service-building test here starts from, and it must
+// name a cluster node: with cluster mode off prepare builds users.json, auth.token.key and the
+// cluster-off auth manager, which nothing supports after the flip.
+func TestTheSharedStartConfigIsAClusterNode(t *testing.T) {
+	cfg := loadStartConfig(t)
+	if !cfg.Cluster.Enabled {
+		t.Fatal("loadStartConfig returns a cluster-off configuration; this package's tests start one-node clusters (A3-cmd)")
+	}
+	if cfg.Server.NodeID == "" || cfg.Server.NodeIDDefaulted {
+		t.Fatalf("loadStartConfig leaves the node id unset (id %q, defaulted %v): a cluster node names itself",
+			cfg.Server.NodeID, cfg.Server.NodeIDDefaulted)
+	}
 }
 
 // startRootPassword is the root password the tests that need a started
@@ -267,7 +344,9 @@ func TestEncryptionBannerOnFirstEncryptedStart(t *testing.T) {
 }
 
 // TestEncryptionBannerOnlyOnFirstStart: a later start prints no banner, and
-// logs the mode and the kid on one line instead (spec §2.6).
+// logs the mode and the kid on one line instead (spec §2.6). The first start is started, not
+// only prepared: on a one-node cluster the root user and the cluster's state exist once the node
+// has run, so the second prepare is the restart of a node that has one (A3-cmd).
 func TestEncryptionBannerOnlyOnFirstStart(t *testing.T) {
 	cfg := loadStartConfigWithRoot(t)
 	sealWithKeyFile(t, cfg)
@@ -275,9 +354,7 @@ func TestEncryptionBannerOnlyOnFirstStart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare (first start): %v", err)
 	}
-	if err := firstSrv.Stop(); err != nil {
-		t.Fatalf("stop first server: %v", err)
-	}
+	startedOnce(t, firstSrv)
 
 	var banners, logs concurrentBuffer
 	srv, err := prepare(cfg, slog.New(slog.NewTextHandler(&logs, nil)), &banners, noTerminal())
@@ -380,6 +457,12 @@ func TestExportAndImportFlagsAreWired(t *testing.T) {
 		"HOARDDB_ENCRYPTION_KEY_FILE="+kekPath1,
 		"HOARDDB_ENCRYPTION_MODE=on",
 		"HOARDDB_TCP_LISTEN="+tcpAddr,
+		// Cluster mode is the only layout this release starts (A3-cmd); the key flags read the
+		// data directory of a stopped node whatever the layout.
+		"HOARDDB_CLUSTER_ENABLED=true",
+		"HOARDDB_NODE_ID=node-a",
+		"HOARDDB_LISTEN=127.0.0.1:0",
+		"HOARDDB_TCP_INTERNODE_LISTEN=127.0.0.1:0",
 	)
 
 	// Acceptance criterion: export refuses while the server runs.
@@ -436,6 +519,10 @@ func TestExportAndImportFlagsAreWired(t *testing.T) {
 		"HOARDDB_ENCRYPTION_KEY_FILE="+kekPath2,
 		"HOARDDB_ENCRYPTION_MODE=on",
 		"HOARDDB_TCP_LISTEN="+tcpAddr,
+		"HOARDDB_CLUSTER_ENABLED=true",
+		"HOARDDB_NODE_ID=node-a",
+		"HOARDDB_LISTEN=127.0.0.1:0",
+		"HOARDDB_TCP_INTERNODE_LISTEN=127.0.0.1:0",
 	)
 
 	// Acceptance criterion: import refuses over a live wrapped file without
@@ -606,12 +693,17 @@ func TestHelpShowsTheConfigFlagWithAnExample(t *testing.T) {
 // listenEnvironment gives a test server its own ports, so tests never
 // contend for 4433 or 7433. Port 0 lets the server's own bind pick them: a
 // port named here and released before the server binds can be taken in
-// between (BUG-0499).
+// between (BUG-0499). The server is a one-node cluster, the only layout this
+// release starts (cluster-always-on spec 7.3, step A3-cmd), with an identity
+// of its own and its peer listener on a reserved port too.
 func listenEnvironment(t *testing.T) []string {
 	t.Helper()
 	return []string{
 		"HOARDDB_LISTEN=127.0.0.1:0",
 		"HOARDDB_TCP_LISTEN=127.0.0.1:0",
+		"HOARDDB_TCP_INTERNODE_LISTEN=127.0.0.1:0",
+		"HOARDDB_CLUSTER_ENABLED=true",
+		"HOARDDB_NODE_ID=node-a",
 	}
 }
 
@@ -635,7 +727,7 @@ func TestServerReadsTheConfigFileNamedByTheFlag(t *testing.T) {
 	configPath := writeServerConfig(t, "storage:\n  data_dir: "+yamlDataDir+"\n")
 
 	started := startServerBinary(t, binary, workDir, serverEnvironment(listenEnvironment(t)...), "--config", configPath)
-	started.waitForFile(t, server.UsersFilePath(yamlDataDir))
+	started.waitForFile(t, clusterStartedFile(yamlDataDir))
 
 	if _, err := os.Stat(filepath.Join(workDir, "data")); !os.IsNotExist(err) {
 		t.Errorf("the server also created ./data (stat error: %v); the file's data_dir was not the only one used", err)
@@ -651,7 +743,7 @@ func TestServerReadsTheConfigFileNamedByTheEnvironment(t *testing.T) {
 
 	environment := serverEnvironment(append(listenEnvironment(t), "HOARDDB_CONFIG="+configPath)...)
 	started := startServerBinary(t, binary, t.TempDir(), environment)
-	started.waitForFile(t, server.UsersFilePath(yamlDataDir))
+	started.waitForFile(t, clusterStartedFile(yamlDataDir))
 }
 
 // TestConfigFlagBeatsTheConfigEnvironment: when both name a file, the flag wins.
@@ -664,7 +756,7 @@ func TestConfigFlagBeatsTheConfigEnvironment(t *testing.T) {
 
 	environment := serverEnvironment(append(listenEnvironment(t), "HOARDDB_CONFIG="+envConfig)...)
 	started := startServerBinary(t, binary, t.TempDir(), environment, "--config", flagConfig)
-	started.waitForFile(t, server.UsersFilePath(flagDataDir))
+	started.waitForFile(t, clusterStartedFile(flagDataDir))
 	if _, err := os.Stat(envDataDir); !os.IsNotExist(err) {
 		t.Errorf("the HOARDDB_CONFIG file was used although --config was given (stat error: %v)", err)
 	}
@@ -680,7 +772,7 @@ func TestEnvironmentOverridesTheConfigFile(t *testing.T) {
 
 	environment := serverEnvironment(append(listenEnvironment(t), "HOARDDB_DATA_DIR="+envDataDir)...)
 	started := startServerBinary(t, binary, t.TempDir(), environment, "--config", configPath)
-	started.waitForFile(t, server.UsersFilePath(envDataDir))
+	started.waitForFile(t, clusterStartedFile(envDataDir))
 	if _, err := os.Stat(fileDataDir); !os.IsNotExist(err) {
 		t.Errorf("the file's data_dir was used although HOARDDB_DATA_DIR was set (stat error: %v)", err)
 	}
@@ -695,7 +787,7 @@ func TestNoConfigFileStillStarts(t *testing.T) {
 
 	environment := serverEnvironment(append(listenEnvironment(t), "HOARDDB_ROOT_PASSWORD="+startRootPassword)...)
 	started := startServerBinary(t, binary, workDir, environment)
-	started.waitForFile(t, server.UsersFilePath(filepath.Join(workDir, "data")))
+	started.waitForFile(t, clusterStartedFile(filepath.Join(workDir, "data")))
 }
 
 // TestUnknownConfigKeyStopsTheServer: a key the server does not define stops
@@ -848,6 +940,11 @@ func TestRefusedLegacyStartWritesNothing(t *testing.T) {
 		t.Fatalf("config.Load: %v", err)
 	}
 	cfg.Storage.DataDir = dataDir
+	// Cluster mode is the only layout (A3-cmd), and the layout refusal comes before any cluster
+	// file is written.
+	cfg.Cluster.Enabled = true
+	cfg.Server.NodeID, cfg.Server.NodeIDDefaulted = "node-a", false
+	cfg.Server.Listen, cfg.TCP.Listen, cfg.TCP.InternodeListen = "127.0.0.1:0", "127.0.0.1:0", "127.0.0.1:0"
 
 	_, err = prepare(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), io.Discard, noTerminal())
 	if err == nil || !strings.Contains(err.Error(), "per-bucket storage layout") {
@@ -879,7 +976,9 @@ func TestVersionLineNamesTheStateLevelAndRange(t *testing.T) {
 // not print a range that starts at level 1.
 func TestVersionLinePrintsTheRangeThisBuildOpens(t *testing.T) {
 	line := versionLine("hoarddb-server")
-	if want := "state_range=7-7"; !strings.Contains(line, want) {
+	// 7 is the level v1.3 shipped at, 8 this build's (the removal rules), so the range names
+	// both and no level of the v1.1 line is in it.
+	if want := "state_range=7-8"; !strings.Contains(line, want) {
 		t.Fatalf("-v prints %q, want it to contain %q", line, want)
 	}
 }

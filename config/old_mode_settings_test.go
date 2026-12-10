@@ -7,51 +7,6 @@ import (
 	"testing"
 )
 
-// TestValidateRefusesTheOldModeSettingsInACodeBuiltConfig: a configuration that selected the
-// earlier replicated mode is refused by Validate, which is the check Load, cmd/server and
-// server.newService all run, so a caller that builds a Config in code is told the setting and
-// the ring fix rather than building the mode. Break: drop the refusal from Validate.
-func TestValidateRefusesTheOldModeSettingsInACodeBuiltConfig(t *testing.T) {
-	cases := []struct {
-		header  string
-		edit    func(*Config)
-		setting string
-	}{
-		{
-			header:  "a replication factor above one",
-			edit:    func(cfg *Config) { cfg.Server.ReplicationFactor = 2 },
-			setting: "HOARDDB_REPLICATION_FACTOR=2",
-		},
-		{
-			header:  "a seed list",
-			edit:    func(cfg *Config) { cfg.HashRing.SeedNodes = []string{"node-b@127.0.0.1:4433"} },
-			setting: "HOARDDB_SEED_NODES",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.header, func(t *testing.T) {
-			cfg := DefaultConfig()
-			cfg.Storage.DataDir = t.TempDir()
-			tc.edit(cfg)
-
-			err := cfg.Validate()
-			if err == nil {
-				t.Fatalf("Validate accepted %s, which selected the old replicated mode", tc.setting)
-			}
-			for _, want := range []string{
-				tc.setting,
-				"old replicated mode",
-				"HOARDDB_CLUSTER_ENABLED=true",
-				"create database <name> { replication_factor:",
-			} {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("refusal %q does not contain %q", err, want)
-				}
-			}
-		})
-	}
-}
-
 // TestValidateRefusesARingNodeWithAReplicationFactorAboveOne: in ring mode the factor is a
 // database option, so a factor above one is refused rather than silently keeping one copy.
 func TestValidateRefusesARingNodeWithAReplicationFactorAboveOne(t *testing.T) {
@@ -93,12 +48,7 @@ func TestTheRemovedModeSettingsAreRefusedFromTheEnvironment(t *testing.T) {
 		{
 			env:   "HOARDDB_REPLICATION_FACTOR",
 			value: "2",
-			want:  []string{"HOARDDB_REPLICATION_FACTOR=2", "old replicated mode", "HOARDDB_CLUSTER_ENABLED=true"},
-		},
-		{
-			env:   "HOARDDB_SEED_NODES",
-			value: "node-b@127.0.0.1:4433",
-			want:  []string{"HOARDDB_SEED_NODES", "old replicated mode", "HOARDDB_CLUSTER_ENABLED=true"},
+			want:  []string{"HOARDDB_REPLICATION_FACTOR=2", "create database <name> { replication_factor: 2 }"},
 		},
 		{
 			env:   "HOARDDB_SEED_FINGERPRINTS",

@@ -9,20 +9,20 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// ringAdminUser creates a user with the given grants and returns a connection logged in as it.
+// ringAdminUser creates a user with the given grants over the ring (a cluster member's users live in
+// the replicated table, and the plain auth-manager path refuses them) and returns a connection logged
+// in as it.
 func ringAdminUser(t *testing.T, qs *Service, name string, grants ...Grant) *tcpServerClient {
 	t.Helper()
-	credential, err := NewCredential("pw-for-"+name, DefaultArgon2Params())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := qs.core.auth.CreateUser(name, credential, nil, true); err != nil {
-		t.Fatal(err)
-	}
+	root := dialTCPServer(t, qs.tcpListener.Addr().String())
+	root.login()
+	ringGrants := make([]wire.RingUserGrant, 0, len(grants))
 	for _, grant := range grants {
-		if _, err := qs.core.auth.GrantRole(name, grant); err != nil {
-			t.Fatal(err)
-		}
+		ringGrants = append(ringGrants, wire.RingUserGrant{Role: grant.Role, DB: grant.DB})
+	}
+	u1Do(t, root, u1Create(t, name, "pw-for-"+name, u1DropSeq(t, root), ringGrants...))
+	if err := root.conn.Close(); err != nil {
+		t.Fatalf("closing the root connection: %v", err)
 	}
 	c := dialTCPServer(t, qs.tcpListener.Addr().String())
 	c.loginAs(name, "pw-for-"+name)

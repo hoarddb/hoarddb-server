@@ -50,6 +50,7 @@ var specCodes = []specCode{
 	{CodeCorruptKey, "CORRUPT_KEY", 0x29, 2},
 	{CodeSeedHeld, "SEED_HELD", 0x2A, 8},
 	{CodeUserExists, "USER_EXISTS", 0x2B, 2},
+	{CodeStopping, "STOPPING", 0x2C, 8},
 }
 
 // specCondition is one text of conventions "Errors" (and the six queries
@@ -121,8 +122,11 @@ var specConditions = []specCondition{
 	{CodeSeedHeld, CondSeedHeld, KindCLI},
 	{CodeSeedHeld, CondSeedHeldOnlyCopy, KindCLI},
 	{CodeUserExists, CondUserExists, KindCLI},
+	{CodeStopping, CondNodeStopping, KindCLI},
 	{CodeUnavailable, CondForwardWriteUnreachable, KindCLI},
 	{CodeUnavailable, CondForwardReadUnreachable, KindCLI},
+	{CodeUnavailable, CondForwardWriteTimedOut, KindCLI},
+	{CodeUnavailable, CondForwardReadTimedOut, KindCLI},
 	{CodeRFUnsupported, CondRFUnsupportedCreateVoters, KindCLI},
 	{CodeRFUnsupported, CondRFUnsupportedCreateData, KindCLI},
 	{CodeUnavailable, CondPairReplaying, KindCLI},

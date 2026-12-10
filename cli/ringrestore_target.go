@@ -280,9 +280,17 @@ func firstOrEmpty(names []string) string {
 // checkRestoreDatabase decides one database of the dump against the target.
 func checkRestoreDatabase(ctx context.Context, flags *ringRestoreFlags, source restoreTargetSource, record *dumpDB) error {
 	target := flags.restoreTargetName(record.Name)
+	if flags.buffered && record.RF > 1 {
+		return restoreRefusal("--buffered keeps one copy of each database in this release, and database %q in the dump has replication_factor %d. Nothing was written. Restore it with %d copies, durable from the first write: hoarddb restore %s --db %s",
+			terminalSafeText(record.Name), record.RF, record.RF, flags.file, terminalSafeText(record.Name))
+	}
 	state, description, err := readTargetState(ctx, source, target)
 	if err != nil {
 		return err
+	}
+	if flags.buffered && state.exists && description.Durability != ringwire.AdminDurabilityBuffered {
+		return restoreRefusal("--buffered: database %q already exists and is durable, so this restore cannot make it buffered. Nothing was written. Restore under a new name: hoarddb restore %s --db %s --as %s --buffered",
+			terminalSafeText(target), flags.file, terminalSafeText(record.Name), terminalSafeText(target+"_restored"))
 	}
 	if !state.exists {
 		if capacity, ok := source.(restoreCopiesChecker); ok {
@@ -291,6 +299,9 @@ func checkRestoreDatabase(ctx context.Context, flags *ringRestoreFlags, source r
 		return nil
 	}
 	renameCommand := fmt.Sprintf("hoarddb restore %s --db %s --as %s", flags.file, terminalSafeText(record.Name), terminalSafeText(target+"_restored"))
+	if flags.buffered {
+		renameCommand += " --buffered"
+	}
 	if description.RF != record.RF || storageWord(description.Storage) != storageWord(record.Storage) {
 		return restoreRefusal("Database %q exists with replication factor %d and storage %s; the dump has replication factor %d and storage %s. Nothing was written. Restore into a new name: %s",
 			terminalSafeText(target), description.RF, storageWord(description.Storage), record.RF, storageWord(record.Storage), renameCommand)
@@ -438,7 +449,7 @@ func (r *ringRestoreRun) renameAdvice(flags *ringRestoreFlags, dumpDatabase, tar
 	if r.links != nil && r.links.group[dumpDatabase] {
 		return "Databases that link into each other can only be restored together: drop what the restore made in each of them, wait until 'show buckets' lists nothing, and run the same restore again."
 	}
-	return fmt.Sprintf("Restore into a new name: hoarddb restore %s --db %s --as %s", flags.file, terminalSafeText(dumpDatabase), terminalSafeText(target+"_restored"))
+	return fmt.Sprintf("Restore into a new name: hoarddb restore %s --db %s --as %s%s", flags.file, terminalSafeText(dumpDatabase), terminalSafeText(target+"_restored"), r.retryFlag())
 }
 
 // checkGroupDatabaseUntouched refuses a database of the group that holds more buckets than the

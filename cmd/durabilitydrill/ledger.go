@@ -94,20 +94,21 @@ func (row ledgerRow) record() []string {
 
 // writeLedger writes rows as CSV, with the header first when header is set.
 func writeLedger(out io.Writer, rows []ledgerRow, header bool) error {
-	writer := csv.NewWriter(out)
+	records := [][]string{}
 	if header {
-		if err := writer.Write(strings.Split(ledgerHeader, ",")); err != nil {
-			return fmt.Errorf("writing the ledger header: %w", err)
-		}
+		records = append(records, strings.Split(ledgerHeader, ","))
 	}
 	for _, row := range rows {
-		if err := writer.Write(row.record()); err != nil {
-			return fmt.Errorf("writing ledger row %s: %w", row.ID, err)
-		}
+		records = append(records, row.record())
 	}
-	writer.Flush()
-	if err := writer.Error(); err != nil {
-		return fmt.Errorf("flushing the ledger: %w", err)
+	return writeRecords(out, records, "the ledger")
+}
+
+// writeRecords writes records as CSV and flushes them; what names the file in an error.
+func writeRecords(out io.Writer, records [][]string, what string) error {
+	writer := csv.NewWriter(out)
+	if err := writer.WriteAll(records); err != nil {
+		return fmt.Errorf("writing %s: %w", what, err)
 	}
 	return nil
 }

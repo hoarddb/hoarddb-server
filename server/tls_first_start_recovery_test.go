@@ -41,25 +41,16 @@ func firstStartTouch(t *testing.T, path string, contents string) {
 }
 
 // TestStartRegeneratesKeysAfterUnfinishedFirstStart: empty key and certificate
-// beside only the files a first start writes before the TLS identity is a
-// first start that never completed, so a new identity is made.
+// beside nothing else is a first start that never completed, so a new identity is made.
 func TestStartRegeneratesKeysAfterUnfinishedFirstStart(t *testing.T) {
 	dataDir := t.TempDir()
 	firstStartDamagedKeys(t, dataDir)
-	firstStartTouch(t, filepath.Join(dataDir, "cluster.token"), "{}")
-	firstStartTouch(t, filepath.Join(dataDir, "auth.token.key"), "x")
-	firstStartTouch(t, filepath.Join(dataDir, "users.json"), "{}")
 
 	if err := recoverUnfinishedFirstStart(dataDir, firstStartLogger()); err != nil {
 		t.Fatalf("recoverUnfinishedFirstStart: %v", err)
 	}
 	if _, fingerprint, err := (CredentialKeys{}).loadNodeTLS(dataDir); err != nil || fingerprint == "" {
 		t.Fatalf("loadNodeTLS after recovery = %q, %v; want a new identity", fingerprint, err)
-	}
-	for _, name := range []string{"cluster.token", "auth.token.key", "users.json"} {
-		if _, err := os.Stat(filepath.Join(dataDir, name)); err != nil {
-			t.Errorf("recovery touched %s: %v", name, err)
-		}
 	}
 }
 
@@ -158,6 +149,10 @@ func firstStartKeyfileConfig(t *testing.T, dataDir string) *config.Config {
 func TestNewServiceStartsAfterAPowerCutInTheFirstSeconds(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Storage.DataDir = t.TempDir()
+	cfg.Server.NodeID = "first-start"
+	// Every start is a one-node cluster now. Nothing listens here: the recovery happens
+	// as NewService opens the node.
+	cfg.Cluster.Enabled = true
 	cfg.Metrics.Enabled, cfg.Audit.Enabled = false, false
 	firstStartDamagedKeys(t, cfg.Storage.DataDir)
 

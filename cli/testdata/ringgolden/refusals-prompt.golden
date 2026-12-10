@@ -1,8 +1,6 @@
 [h]oardDB [app]> promote node-b
-Error: INVALID_ARGUMENT: membership changes are not available on this node yet:
-       set cluster.enabled: true and restart; the join, promote, leave,
-       remove-node and replace-node commands arrive with the cluster membership
-       work
+Error: NOT_FOUND: Node "node-b" has not joined this cluster.
+       Fix:   Run 'join node-b@<host:port>' on the leader first, then promote it
 [h]oardDB [app]> alter database app { replication_factor: 2 }
 Error: RF_UNSUPPORTED: replication factor 2 needs at least 3 voters, and this
        cluster has 1. Nothing was changed.
@@ -66,6 +64,6 @@ Error: PARSE_ERROR: cannot read the statement at character 26: found the end of
 [h]oardDB [app]> help fifo
 Error: no help for "fifo". Topics: create, alter, drop, show, describe, db, get,
        list, count, insert, upsert, update, delete, grant, revoke, user, join,
-       promote, replace-node, nodes, status, seeding, use, set, help, push, pop,
-       peek, sum, nearest, take, put, inc, claim, ack, release, extend, types,
-       all. Try 'help types' for the stores.
+       promote, replace-node, nodes, status, finalize, seeding, use, set, help,
+       push, pop, peek, sum, nearest, take, put, inc, claim, ack, release,
+       extend, types, all. Try 'help types' for the stores.

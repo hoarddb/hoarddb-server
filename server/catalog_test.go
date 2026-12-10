@@ -37,9 +37,9 @@ func (cs *catalogServer) stop(t *testing.T) {
 	cs.stopped = true
 }
 
-// startCatalogServerAt builds a core server over a caller-chosen data
-// directory. newTestServer always allocates a fresh temp dir, which makes it
-// impossible to open the same data twice the way a restart does.
+// startCatalogServerAt builds a cluster-mode core server over a caller-chosen
+// data directory. newTestServer always allocates a fresh temp dir, which makes
+// it impossible to open the same data twice the way a restart does.
 func startCatalogServerAt(t *testing.T, dataDir string) *catalogServer {
 	t.Helper()
 
@@ -49,6 +49,7 @@ func startCatalogServerAt(t *testing.T, dataDir string) *catalogServer {
 	}
 	cfg.Storage.DataDir = dataDir
 	cfg.Server.ReplicationFactor = 1
+	enableClusterForTest(t, cfg)
 
 	qs, err := NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
@@ -484,7 +485,7 @@ func TestEveryCatalogEntryWriterKeepsTheFactor(t *testing.T) {
 	}
 	for _, writer := range writers {
 		t.Run(writer.name, func(t *testing.T) {
-			s := newTestServer(t)
+			s := newTestServerWith(t, func(cfg *config.Config) { enableClusterForTest(t, cfg) })
 			if resp, err := s.CreateDatabase("app"); err != nil || !resp.Success {
 				t.Fatalf("CreateDatabase = %+v, %v", resp, err)
 			}
@@ -509,7 +510,7 @@ func TestEveryCatalogEntryWriterKeepsTheFactor(t *testing.T) {
 // copies is malformed, not policy, so it is refused at every depth — unlike
 // "more copies than members", which a replay must still accept.
 func TestCreateBucketRefusesANegativeReplicationFactor(t *testing.T) {
-	s := newTestServer(t)
+	s := newTestServerWith(t, func(cfg *config.Config) { enableClusterForTest(t, cfg) })
 	if resp, err := s.CreateDatabase("app"); err != nil || !resp.Success {
 		t.Fatalf("CreateDatabase = %+v, %v", resp, err)
 	}
@@ -560,7 +561,7 @@ func TestAttachedBucketTakesItsFactorFromTheCatalogEntry(t *testing.T) {
 // the bucket's must not read as if it had applied it (rule 10: never change or
 // ignore a user's setting silently).
 func TestCreateOfAnExistingBucketThatNamesAnotherFactorSaysWhatItKept(t *testing.T) {
-	s := newTestServer(t)
+	s := newTestServerWith(t, func(cfg *config.Config) { enableClusterForTest(t, cfg) })
 	if resp, err := s.CreateDatabase("app"); err != nil || !resp.Success {
 		t.Fatalf("CreateDatabase = %+v, %v", resp, err)
 	}

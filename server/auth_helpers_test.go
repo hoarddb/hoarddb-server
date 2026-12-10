@@ -11,9 +11,9 @@ func newKeyedAuthManager(t *testing.T, keyring *Keyring) *AuthManager {
 	t.Helper()
 	if keyring == nil {
 		var err error
-		keyring, err = BuildKeyring(t.TempDir(), discardLogger())
+		keyring, err = buildTestKeyring(t.TempDir(), discardLogger())
 		if err != nil {
-			t.Fatalf("BuildKeyring: %v", err)
+			t.Fatalf("buildTestKeyring: %v", err)
 		}
 	}
 	return NewAuthManager(AuthOptions{Keyring: keyring}, discardLogger())

@@ -195,7 +195,14 @@ type RetireSweep struct {
 	// (slot, db) order; the next tick resumes after it. Only the loop goroutine touches it.
 	dedupeAfter sweepPair
 	dedupeBegun bool
+	// otherFrom, guarded by mu, is where otherBucketRecords resumes for each bucket it is
+	// still asking about: the key of the last other record it found. Entries go when the
+	// last record of the bucket is swept, so the map holds only buckets mid-drop.
+	otherFrom map[bucketScope][]byte
 }
+
+// bucketScope names a bucket across the node's records.
+type bucketScope struct{ dbID, bucketID uint64 }
 
 type queuedNote struct {
 	dbID uint64
@@ -523,6 +530,10 @@ func (s *RetireSweep) lap(ctx context.Context) (int, error) {
 				return worked, errors.Join(first, err)
 			}
 			for _, key := range page {
+				// A closing sweep must not wait for the backlog of a drop (BUG-1093).
+				if err := ctx.Err(); err != nil {
+					return worked, errors.Join(first, fmt.Errorf("sweeping stopped: %w", err))
+				}
 				after = key
 				worked++
 				s.tickBetweenRecords(ctx)
@@ -581,6 +592,12 @@ func (s *RetireSweep) recordPage(kind byte, after []byte) ([][]byte, error) {
 	if after != nil {
 		lower = append(slices.Clone(after), 0x00)
 	}
+	return s.recordPageFrom(kind, lower)
+}
+
+// recordPageFrom reads up to recordPage record keys of kind at or after lower.
+func (s *RetireSweep) recordPageFrom(kind byte, lower []byte) ([][]byte, error) {
+	prefix := storage.NodeKey(storage.NSReclaim, []byte{kind})
 	snap := s.deps.KV.NewSnapshot()
 	defer snap.Discard()
 	it := snap.NewIterator(storage.IterOptions{Lower: lower, Upper: storage.PrefixEnd(prefix)})
@@ -961,23 +978,47 @@ func (s *RetireSweep) recordSweeps(dbID, bucketID uint64, slots []uint16) (wrote
 }
 
 // otherBucketRecords reports whether a 'b' record other than rec names the same bucket.
-func (s *RetireSweep) otherBucketRecords(rec BucketRecord) (bool, error) {
-	var after []byte
+//
+// The read resumes at the record the last read found for this bucket: that read saw no record of
+// the bucket before it, and the records the loop has swept since are delete markers a scan from the
+// head of the range would walk again for every record, which on a one-node cluster (one record per
+// slot) took minutes (BUG-1093). A record written before that point after the read is for a slot
+// already swept, so freeing the name without waiting for it loses nothing; the loop still works it.
+func (s *RetireSweep) otherBucketRecords(ctx context.Context, rec BucketRecord) (bool, error) {
+	scope := bucketScope{dbID: rec.DBID, bucketID: rec.BucketID}
+	s.mu.Lock()
+	lower := s.otherFrom[scope]
+	s.mu.Unlock()
+	if lower == nil {
+		lower = storage.NodeKey(storage.NSReclaim, []byte{reclaimBucketKind})
+	}
 	for {
-		page, err := s.recordPage(reclaimBucketKind, after)
+		if err := ctx.Err(); err != nil {
+			return false, fmt.Errorf("looking for other sweep records of bucket %016x: %w", rec.BucketID, err)
+		}
+		page, err := s.recordPageFrom(reclaimBucketKind, lower)
 		if err != nil {
 			return false, err
 		}
 		for _, key := range page {
-			after = key
 			other, err := DecodeBucketKey(key)
 			if err == nil && other != rec && other.DBID == rec.DBID && other.BucketID == rec.BucketID {
+				s.mu.Lock()
+				if s.otherFrom == nil {
+					s.otherFrom = make(map[bucketScope][]byte)
+				}
+				s.otherFrom[scope] = key
+				s.mu.Unlock()
 				return true, nil
 			}
 		}
 		if len(page) < recordPage {
+			s.mu.Lock()
+			delete(s.otherFrom, scope)
+			s.mu.Unlock()
 			return false, nil
 		}
+		lower = append(slices.Clone(page[len(page)-1]), 0x00)
 	}
 }
 
@@ -1024,7 +1065,15 @@ func (s *RetireSweep) judgeDropped(ctx context.Context, rec BucketRecord) error 
 
 // sweepBucketRecord runs one 'b' record to completion: every key under the bucket's scope in
 // the pair, a bounded batch per hold of the pair's lock.
-func (s *RetireSweep) sweepBucketRecord(ctx context.Context, rec BucketRecord) error {
+func (s *RetireSweep) sweepBucketRecord(ctx context.Context, rec BucketRecord) (err error) {
+	// A record that fails stays, and the resume point of the read for its bucket may already be
+	// past it: the next read starts from the head so the last record cannot free the name
+	// while this one is unswept.
+	defer func() {
+		if err != nil {
+			s.forgetOther(rec)
+		}
+	}()
 	if err := s.judgeDropped(ctx, rec); err != nil {
 		return err
 	}
@@ -1049,14 +1098,22 @@ func (s *RetireSweep) sweepBucketRecord(ctx context.Context, rec BucketRecord) e
 	}
 }
 
+// forgetOther drops the resume point of otherBucketRecords for rec's bucket.
+func (s *RetireSweep) forgetOther(rec BucketRecord) {
+	s.mu.Lock()
+	delete(s.otherFrom, bucketScope{dbID: rec.DBID, bucketID: rec.BucketID})
+	s.mu.Unlock()
+}
+
 // bucketSwept is the end of a 'b' record. With a hook set the step left the record in place;
 // the last record of the bucket runs the hook first, so a crash or a failure in freeing the
 // name leaves the record and the loop does it again.
 func (s *RetireSweep) bucketSwept(ctx context.Context, rec BucketRecord, out stepOutcome) error {
 	if out.recordGone {
+		s.forgetOther(rec)
 		return nil
 	}
-	others, err := s.otherBucketRecords(rec)
+	others, err := s.otherBucketRecords(ctx, rec)
 	if err != nil {
 		return err
 	}

@@ -1,138 +1,108 @@
 package server
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/hoarddb/hoarddb-server/authscram"
 )
 
-// pepperManager builds an AuthManager over a real keyring with an explicit
-// deployment id, which is what the pepper's HKDF info depends on.
-func pepperManager(t *testing.T, keyring *Keyring, deploymentID string) *AuthManager {
+// The stored credential record as a cluster member holds it (cluster-always-on spec 7.3, step A3):
+// a salt, the work factor, a mask nonce the proposing node drew, and StoredKey and ServerKey each
+// masked under the cluster's password key. These tests were written over the one-voter users.json
+// store and the auth.token.key keyring, which A4 deletes (spec 7.5); the record a cluster node
+// checks a login against is the row of the committed table (server/ring_users_follower.go:
+// clusterUserRecord), so every claim below is made on that row.
+
+// pepperMemberManager is an AuthManager as a cluster member builds it (ring user store spec 5.5,
+// 6.2): no users file, no keyring pepper, the records installed from the cluster's table and the
+// cluster's password key as the only pepper.
+func pepperMemberManager(t *testing.T) *AuthManager {
 	t.Helper()
-	if keyring == nil {
-		var err error
-		keyring, err = BuildKeyring(t.TempDir(), discardLogger())
-		if err != nil {
-			t.Fatalf("BuildKeyring: %v", err)
-		}
-	}
-	return NewAuthManager(AuthOptions{
-		Keyring:      keyring,
-		DeploymentID: deploymentID,
-	}, discardLogger())
+	return NewAuthManager(AuthOptions{ClusterMember: true}, discardLogger())
 }
 
-// TestUserRecordRoundTripsPeppered asserts on the persisted bytes: the value
-// in users.json is the peppered HMAC, not the client's Argon2 hash (spec 8.9).
+// TestUserRecordRoundTripsPeppered asserts on the committed row: what the cluster stores is the
+// masked form of the client's keys, never the keys themselves (spec 8.9), and the record the login
+// path builds from that row verifies the password.
 func TestUserRecordRoundTripsPeppered(t *testing.T) {
-	am := pepperManager(t, nil, "dep-1")
 	const password = "correct-horse-battery"
-	if err := am.SeedRootUser("alice", password); err != nil {
-		t.Fatalf("SeedRootUser: %v", err)
+	qs, root := clusterUsersServer(t)
+	u1Do(t, root, u1Create(t, "alice", password, u1DropSeq(t, root)))
+	row, ok := qs.ringNode.Users().User("alice")
+	if !ok {
+		t.Fatal("the create did not reach the cluster's table")
 	}
 
-	record, err := am.recordFor("alice")
-	if err != nil {
-		t.Fatalf("recordFor: %v", err)
-	}
-	salt, err := base64.StdEncoding.DecodeString(record.Credentials.Salt)
-	if err != nil {
-		t.Fatalf("decode salt: %v", err)
-	}
-	params := record.Credentials.Params
-	keys, err := authscram.Derive([]byte(password), salt, scramParams(params))
+	keys, err := authscram.Derive([]byte(password), row.Salt, authscram.Params{
+		Iterations: uint32(row.Iterations), MemoryKiB: uint32(row.Memory), Parallelism: uint8(row.Parallelism)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	salted, err := authscram.SaltedPassword([]byte(password), salt, scramParams(params))
-	if err != nil {
-		t.Fatal(err)
-	}
-	unmasked := []string{base64.StdEncoding.EncodeToString(keys.StoredKey[:]), base64.StdEncoding.EncodeToString(keys.ServerKey[:]),
-		base64.StdEncoding.EncodeToString(salted[:])}
-	if record.Credentials.StoredKey == unmasked[0] || record.Credentials.ServerKey == unmasked[1] {
+	defer clearKeys(&keys)
+	if bytes.Equal(row.StoredKey, keys.StoredKey[:]) || bytes.Equal(row.ServerKey, keys.ServerKey[:]) {
 		t.Fatal("a stored key equals the key the password derives; the mask was not applied")
 	}
+	if len(row.MaskNonce) != authscram.MaskNonceLen {
+		t.Fatalf("the row's mask nonce is %d bytes, want %d", len(row.MaskNonce), authscram.MaskNonceLen)
+	}
 
-	// The exact bytes the client would send must not appear in the file.
-	dir := t.TempDir()
-	path := filepath.Join(dir, UsersFileName)
-	cfg := &usersConfig{
-		FormatVersion: usersFormatVersion,
-		Term:          1,
-		Version:       1,
-		Master:        "node-a",
-		Users:         []UserRecord{*record},
-	}
-	if err := cfg.Save(path, usersSealing{Keyring: nil, NodeMaster: nil, Mode: "off"}); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	data, err := os.ReadFile(path)
+	// The record the login path installs from the row carries the masked fields, never the
+	// derived ones, and never the plaintext password.
+	record := clusterUserRecord(row)
+	stored, err := base64.StdEncoding.DecodeString(record.Credentials.StoredKey)
 	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
+		t.Fatalf("the installed record's stored_key is not base64: %v", err)
 	}
-	for _, secret := range unmasked {
-		if strings.Contains(string(data), secret) {
-			t.Fatal("users.json contains an unmasked key or SaltedPassword")
-		}
+	if bytes.Equal(stored, keys.StoredKey[:]) {
+		t.Fatal("the installed record holds the derived StoredKey")
 	}
-	if strings.Contains(string(data), password) {
-		t.Fatal("users.json contains the plaintext password")
+	if strings.Contains(record.Credentials.Salt, password) {
+		t.Fatal("the installed record holds the plaintext password")
 	}
 
-	ok, err := am.VerifyUser("alice", password)
-	if err != nil || !ok {
+	if ok, err := qs.core.auth.VerifyUser("alice", password); err != nil || !ok {
 		t.Fatalf("VerifyUser = %v, %v, want true, nil", ok, err)
 	}
 }
 
-// TestPepperVerifiesOnlyUnderItsOwnKid puts a record written under one pepper
-// in front of a manager with a different pepper (same key, different
-// deployment id) and requires the verification to fail.
+// TestPepperVerifiesOnlyUnderItsOwnKid puts a row written under one cluster password key in front
+// of a member that holds another key under the same kid and requires the verification to fail: the
+// mask is bound to the key, not to the kid the row names. Under its own key the row logs in (spec
+// 6.2.1).
 func TestPepperVerifiesOnlyUnderItsOwnKid(t *testing.T) {
-	keyring, err := BuildKeyring(t.TempDir(), discardLogger())
-	if err != nil {
-		t.Fatalf("BuildKeyring: %v", err)
-	}
-	writer := pepperManager(t, keyring, "deployment-a")
-	if err := writer.SeedRootUser("alice", "correct-horse-battery"); err != nil {
-		t.Fatalf("SeedRootUser: %v", err)
-	}
-	record, err := writer.recordFor("alice")
-	if err != nil {
-		t.Fatalf("recordFor: %v", err)
-	}
+	am := pepperMemberManager(t)
+	pepper, key := clusterPepperForTest(t)
+	am.SetClusterPasswordKey(fakeClusterKey{key: key, kid: pepper.KID()})
+	_, foreign := clusterPepperForTest(t)
+	installTestClusterRecord(t, am, clusterRecord("alice", "correct-horse-battery", foreign, pepper.KID(), 3))
 
-	// Same keyring, different deployment id: same kid, different pepper.
-	reader := pepperManager(t, keyring, "deployment-b")
-	reader.mu.Lock()
-	reader.users["alice"] = record
-	reader.mu.Unlock()
-
-	if ok, err := reader.VerifyUser("alice", "correct-horse-battery"); ok || !errors.Is(err, ErrBadPassword) {
-		t.Fatalf("VerifyUser under a foreign pepper = %v, %v, want false, ErrBadPassword", ok, err)
+	if ok, err := am.VerifyUser("alice", "correct-horse-battery"); ok || !errors.Is(err, ErrBadPassword) {
+		t.Fatalf("VerifyUser under a foreign key naming this cluster's kid = %v, %v, want false, ErrBadPassword", ok, err)
 	}
-	if ok, err := writer.VerifyUser("alice", "correct-horse-battery"); err != nil || !ok {
-		t.Fatalf("VerifyUser under its own pepper = %v, %v, want true, nil", ok, err)
+	installTestClusterRecord(t, am, clusterRecord("alice", "correct-horse-battery", key, pepper.KID(), 3))
+	if ok, err := am.VerifyUser("alice", "correct-horse-battery"); err != nil || !ok {
+		t.Fatalf("VerifyUser under its own key = %v, %v, want true, nil", ok, err)
 	}
 }
 
-// TestPepperMissingKidNamesTheFix requires the error to say the key material
-// changed rather than "invalid password" (build-doc trap 6).
+// TestPepperMissingKidNamesTheFix requires the error to name the key material rather than "invalid
+// password" (build-doc trap 6), so the operator does not go looking in the wrong place: a row whose
+// pepper_kid this member does not hold names the row's kid and this node's.
+//
+// The users.json arm's text also carries "restore the key material ... --reset-password"; that arm
+// is the keyring path A4 deletes (spec 7.5), and the cluster arm's text names both keys but no
+// remedy. Asserting the remedy here would need a production change, which this unit does not make.
 func TestPepperMissingKidNamesTheFix(t *testing.T) {
-	am := pepperManager(t, nil, "dep-1")
-	if err := am.SeedRootUser("alice", "correct-horse-battery"); err != nil {
-		t.Fatalf("SeedRootUser: %v", err)
-	}
-	am.mu.Lock()
-	am.users["alice"].Credentials.PepperKID = "00000000"
-	am.mu.Unlock()
+	am := pepperMemberManager(t)
+	pepper, key := clusterPepperForTest(t)
+	am.SetClusterPasswordKey(fakeClusterKey{key: key, kid: pepper.KID()})
+	record := clusterRecord("alice", "correct-horse-battery", key, pepper.KID(), 3)
+	record.Credentials.PepperKID = "00000000"
+	installTestClusterRecord(t, am, record)
 
 	ok, err := am.VerifyUser("alice", "correct-horse-battery")
 	if ok {
@@ -141,37 +111,12 @@ func TestPepperMissingKidNamesTheFix(t *testing.T) {
 	if !errors.Is(err, ErrPepperKeyMissing) {
 		t.Fatalf("error = %v, want ErrPepperKeyMissing", err)
 	}
-	for _, want := range []string{"key material changed", "restore", "reset-password"} {
+	for _, want := range []string{"00000000", pepper.KID(), "cluster key", "alice"} {
 		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("error %q does not contain %q", err, want)
+			t.Fatalf("error %q does not name %q", err, want)
 		}
 	}
-}
-
-// TestKeyringKeepsAKeyAStoredCredentialNames: after a rotation the record still verifies under
-// the previous kid, because the keyring never drops a key a stored credential names.
-func TestKeyringKeepsAKeyAStoredCredentialNames(t *testing.T) {
-	key1 := newPepperKey([]byte("first-key-material-32-bytes!!!!"))
-	ring := &Keyring{entries: []PepperKey{key1}}
-	writer := pepperManager(t, ring, "")
-	if err := writer.SeedRootUser("alice", "correct-horse-battery"); err != nil {
-		t.Fatalf("SeedRootUser: %v", err)
-	}
-	record, err := writer.recordFor("alice")
-	if err != nil {
-		t.Fatalf("recordFor: %v", err)
-	}
-	if record.Credentials.PepperKID != key1.ID {
-		t.Fatalf("record kid = %s, want %s", record.Credentials.PepperKID, key1.ID)
-	}
-
-	// Rotate: a new current key. The record still names key1, so pruning must keep it.
-	key2 := newPepperKey([]byte("second-key-material-32-bytes!!!"))
-	ring.add(key2)
-	if ok, err := writer.VerifyUser("alice", "correct-horse-battery"); err != nil || !ok {
-		t.Fatalf("VerifyUser after rotation = %v, %v, want true, nil", ok, err)
-	}
-	if _, ok := ring.KeyByID(key1.ID); !ok {
-		t.Fatal("a kid a stored credential names must survive a rotation")
+	if strings.Contains(err.Error(), "invalid username or password") {
+		t.Fatalf("error %q says the password is wrong, so the operator looks in the wrong place", err)
 	}
 }

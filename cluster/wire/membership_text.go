@@ -74,18 +74,28 @@ func identityClientAddrRefused(id, addr, client string, cause error) error {
 func identityUnreachable(id, addr string, cause error) error {
 	var refusal *transport.WireError
 	if errors.As(cause, &refusal) && strings.Contains(refusal.Message, errStarting.Error()) {
-		return filled(cluster.CodeUnavailable,
+		return &unreachableError{cause: cause, err: filled(cluster.CodeUnavailable,
 			"cannot join <node>@<addr>: <node> is still starting and cannot answer yet. Nothing was changed. "+
 				"Wait a few seconds, then run 'join <node>@<addr>' again",
-			"<node>", id, "<addr>", addr)
+			"<node>", id, "<addr>", addr)}
 	}
-	return filled(cluster.CodeUnavailable,
+	return &unreachableError{cause: cause, err: filled(cluster.CodeUnavailable,
 		"cannot join <node>@<addr>: <addr> did not answer the identity request (<cause>). Nothing was changed. "+
 			"Check that <node> is running with cluster.enabled: true and that <addr> is reachable from this node. "+
 			"If it is running, it may belong to another cluster (a node answers only the cluster it joined, or the one its --cluster-identity names), "+
 			"and then it refuses this node's connection before it can answer: start <node> on a fresh data directory, then retry 'join <node>@<addr>'",
-		"<node>", id, "<addr>", addr, "<cause>", fmt.Sprint(cause))
+		"<node>", id, "<addr>", addr, "<cause>", fmt.Sprint(cause))}
 }
+
+// unreachableError is identityUnreachable's refusal with the cause that made it, so a readiness
+// check can say in a few words why a member did not answer.
+type unreachableError struct {
+	err   error
+	cause error
+}
+
+func (e *unreachableError) Error() string { return e.err.Error() }
+func (e *unreachableError) Unwrap() error { return e.err }
 
 // joinStateRangeRefused is the leader's refusal of a joiner that cannot act at the cluster's version
 // (mixed-build spec 9.3). Nothing has been registered when it is returned. Before the committed
@@ -137,9 +147,7 @@ func joinRangeText(r joinRefusal) error {
 	var fix string
 	switch {
 	case moreThanOneNewer:
-		// No quoted finalize statement yet: v1.3 has none (RU-4 adds it to this text and to the
-		// grammar test), so the step is named without a command.
-		fix = fmt.Sprintf("A cluster moves one release at a time: upgrade every member to the next release and finalize the cluster, one release at a time, until it runs version %d, "+
+		fix = fmt.Sprintf("A cluster moves one release at a time: upgrade every member to the next release and finalize the cluster ('status upgrade', 'finalize to <n>'), one release at a time, until it runs version %d, "+
 			"or start <node> on a build whose state_range includes %d (hoarddb-server -v prints state_range on each), ", joiner.Min, version) + retry
 	case release != "":
 		fix = "Upgrade <node> to " + release + " or later, " + retry

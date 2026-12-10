@@ -1,0 +1,1324 @@
+{
+  "tool": "hoarddb",
+  "version": "<VERSION>",
+  "schema": 1,
+  "statements": [
+    {
+      "id": "form.alter-bucket",
+      "verb": "alter bucket",
+      "group": "Schema",
+      "syntax": "alter bucket <name> [in <db>] { add <Field> <type> | drop <Field>, … }",
+      "arguments": [
+        {
+          "name": "bucket",
+          "kind": "bucket",
+          "show": "<name>",
+          "optional": false
+        },
+        {
+          "name": "database",
+          "kind": "database",
+          "show": "<db>",
+          "optional": true
+        },
+        {
+          "name": "changes",
+          "kind": "field_changes",
+          "show": "{ add <Field> <type> | drop <Field>, … }",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "alter bucket User { add Email string, drop Age }",
+        "alter bucket User in app { add Notes hashStore }"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "form.alter-database",
+      "verb": "alter database",
+      "group": "Schema",
+      "syntax": "alter database <name> { <options> }",
+      "arguments": [
+        {
+          "name": "database",
+          "kind": "database",
+          "show": "<name>",
+          "optional": false
+        },
+        {
+          "name": "options",
+          "kind": "database_options",
+          "show": "{ <options> }",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "alter database app { replication_factor: 2 }",
+        "alter database app { durability: durable }"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.alter-user",
+      "verb": "alter user",
+      "group": "Users",
+      "syntax": "alter user <name> disable|enable|password",
+      "arguments": [
+        {
+          "name": "user",
+          "kind": "user",
+          "show": "<name>",
+          "optional": false
+        },
+        {
+          "name": "action",
+          "kind": "choice",
+          "show": "disable|enable|password",
+          "optional": false,
+          "choices": [
+            "disable",
+            "enable",
+            "password"
+          ]
+        }
+      ],
+      "examples": [
+        "alter user ada disable",
+        "alter user ada enable",
+        "alter user ada password"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.alter-user-roles",
+      "verb": "alter user roles",
+      "group": "Users",
+      "syntax": "alter user <name> roles [<role>@<db>, …]",
+      "arguments": [
+        {
+          "name": "user",
+          "kind": "user",
+          "show": "<name>",
+          "optional": false
+        },
+        {
+          "name": "roles",
+          "kind": "roles",
+          "show": "[<role>@<db>, …]",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "alter user ada roles [writer@app, reader@logs]"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.count",
+      "verb": "count",
+      "group": "Read",
+      "syntax": "db.<bucket>.count([{…}])",
+      "arguments": [
+        {
+          "name": "bucket",
+          "kind": "bucket",
+          "show": "<bucket>",
+          "optional": false
+        },
+        {
+          "name": "doc",
+          "kind": "document",
+          "show": "{…}",
+          "optional": true
+        }
+      ],
+      "examples": [
+        "db.User.count()",
+        "db.User.count({filter: {Name: \"Ada\"}})"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "form.create-bucket",
+      "verb": "create bucket",
+      "group": "Schema",
+      "syntax": "create bucket <name> [in <db>] { <Field> <type>, … }",
+      "arguments": [
+        {
+          "name": "bucket",
+          "kind": "new_name",
+          "show": "<name>",
+          "optional": false
+        },
+        {
+          "name": "database",
+          "kind": "database",
+          "show": "<db>",
+          "optional": true
+        },
+        {
+          "name": "fields",
+          "kind": "field_declarations",
+          "show": "{ <Field> <type>, … }",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "create bucket User { Name string, Purchases fifoStore }",
+        "create bucket Order in shop { Total double, Lines fifoStore, Notes hashStore }"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "form.create-database",
+      "verb": "create database",
+      "group": "Schema",
+      "syntax": "create database <name> [{ <options> }]",
+      "arguments": [
+        {
+          "name": "database",
+          "kind": "new_name",
+          "show": "<name>",
+          "optional": false
+        },
+        {
+          "name": "options",
+          "kind": "database_options",
+          "show": "{ <options> }",
+          "optional": true
+        }
+      ],
+      "examples": [
+        "create database app",
+        "create database app { replication_factor: 1, durability: buffered }"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.create-user",
+      "verb": "create user",
+      "group": "Users",
+      "syntax": "create user <name> [roles [<role>@<db>, …]]",
+      "arguments": [
+        {
+          "name": "user",
+          "kind": "user",
+          "show": "<name>",
+          "optional": false
+        },
+        {
+          "name": "roles",
+          "kind": "roles",
+          "show": "[<role>@<db>, …]",
+          "optional": true
+        }
+      ],
+      "examples": [
+        "create user ada roles [reader@app]",
+        "create user ada",
+        "create user ada roles [writer@app, reader@logs]"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.delete",
+      "verb": "delete",
+      "group": "Write",
+      "syntax": "db.<bucket>.delete({…})",
+      "arguments": [
+        {
+          "name": "bucket",
+          "kind": "bucket",
+          "show": "<bucket>",
+          "optional": false
+        },
+        {
+          "name": "doc",
+          "kind": "document",
+          "show": "{…}",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "db.User.delete({_id_: \"ada\"})",
+        "db.User.delete({_id_: \"ada\", if: {Name: \"Ada\"}})"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "form.describe-bucket",
+      "verb": "describe bucket",
+      "group": "Read",
+      "syntax": "describe bucket <name> [in <db>]",
+      "arguments": [
+        {
+          "name": "bucket",
+          "kind": "bucket",
+          "show": "<name>",
+          "optional": false
+        },
+        {
+          "name": "database",
+          "kind": "database",
+          "show": "<db>",
+          "optional": true
+        }
+      ],
+      "examples": [
+        "describe bucket User in app",
+        "describe bucket User"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "form.describe-database",
+      "verb": "describe database",
+      "group": "Read",
+      "syntax": "describe database <name> [limit <n>] [cursor <hex>]",
+      "arguments": [
+        {
+          "name": "database",
+          "kind": "database",
+          "show": "<name>",
+          "optional": false
+        },
+        {
+          "name": "limit",
+          "kind": "integer",
+          "show": "<n>",
+          "optional": true
+        },
+        {
+          "name": "cursor",
+          "kind": "hex",
+          "show": "<hex>",
+          "optional": true
+        }
+      ],
+      "examples": [
+        "describe database app",
+        "describe database app limit 10"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.drop-bucket",
+      "verb": "drop bucket",
+      "group": "Schema",
+      "syntax": "drop bucket <name> [in <db>]",
+      "arguments": [
+        {
+          "name": "bucket",
+          "kind": "bucket",
+          "show": "<name>",
+          "optional": false
+        },
+        {
+          "name": "database",
+          "kind": "database",
+          "show": "<db>",
+          "optional": true
+        }
+      ],
+      "examples": [
+        "drop bucket User",
+        "drop bucket User in app"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "form.drop-database",
+      "verb": "drop database",
+      "group": "Schema",
+      "syntax": "drop database <name>",
+      "arguments": [
+        {
+          "name": "database",
+          "kind": "database",
+          "show": "<name>",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "drop database app"
+      ],
+      "needs_database": false,
+      "unavailable": {
+        "reason": "Not available yet."
+      }
+    },
+    {
+      "id": "form.drop-user",
+      "verb": "drop user",
+      "group": "Users",
+      "syntax": "drop user <name>",
+      "arguments": [
+        {
+          "name": "user",
+          "kind": "user",
+          "show": "<name>",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "drop user ada"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.field",
+      "verb": "field",
+      "group": "Store",
+      "syntax": "db.<bucket>[\"<id>\"].<storeField>.<verb>([…])",
+      "arguments": [
+        {
+          "name": "bucket",
+          "kind": "bucket",
+          "show": "<bucket>",
+          "optional": false
+        },
+        {
+          "name": "id",
+          "kind": "quoted_id",
+          "show": "\"<id>\"",
+          "optional": false
+        },
+        {
+          "name": "field",
+          "kind": "store_field",
+          "show": "<storeField>",
+          "optional": false
+        },
+        {
+          "name": "verb",
+          "kind": "choice",
+          "show": "<verb>",
+          "optional": false,
+          "choices": [
+            "push",
+            "pop",
+            "peek",
+            "list",
+            "count",
+            "sum",
+            "describe",
+            "nearest",
+            "take",
+            "put",
+            "inc",
+            "claim",
+            "ack",
+            "release",
+            "extend",
+            "get"
+          ]
+        },
+        {
+          "name": "values",
+          "kind": "values",
+          "show": "…",
+          "optional": true
+        }
+      ],
+      "examples": [
+        "db.User[\"ada\"].Purchases.push({Item: \"coffee\"})",
+        "db.User[\"ada\"].Purchases.pop()",
+        "db.User[\"ada\"].Purchases.peek()",
+        "db.User[\"ada\"].Purchases.list({limit: 10})",
+        "db.User[\"ada\"].Purchases.count()",
+        "db.User[\"ada\"].Recipes.sum(\"Minutes\")",
+        "db.User[\"ada\"].Recipes.describe()",
+        "db.User[\"ada\"].Friends.nearest({vector: {\"$binary\": {\"base64\": \"AACAPwAAAAA=\", \"subType\": \"00\"}}, k: 3})",
+        "db.User[\"ada\"].Friends.take(\"grace\")",
+        "db.User[\"ada\"].Friends.put(\"grace\", {since: 2024})",
+        "db.User[\"ada\"].Friends.inc(\"grace\", {visits: 1})",
+        "db.User[\"ada\"].Purchases.claim(1)",
+        "db.User[\"ada\"].Purchases.ack(\"9f2c4e1ab7d34c1e8a0b5d6c7e8f9012\")",
+        "db.User[\"ada\"].Purchases.release(\"9f2c4e1ab7d34c1e8a0b5d6c7e8f9012\")",
+        "db.User[\"ada\"].Purchases.extend(\"9f2c4e1ab7d34c1e8a0b5d6c7e8f9012\", 60000)",
+        "db.User[\"ada\"].Friends.get(\"grace\")"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "form.finalize-to",
+      "verb": "finalize to",
+      "group": "Cluster",
+      "syntax": "finalize to <n>",
+      "arguments": [
+        {
+          "name": "version",
+          "kind": "integer",
+          "show": "<n>",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "finalize to 8"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.get",
+      "verb": "get",
+      "group": "Read",
+      "syntax": "db.<bucket>[\"<id>\"].get([{…}])",
+      "arguments": [
+        {
+          "name": "bucket",
+          "kind": "bucket",
+          "show": "<bucket>",
+          "optional": false
+        },
+        {
+          "name": "id",
+          "kind": "quoted_id",
+          "show": "\"<id>\"",
+          "optional": false
+        },
+        {
+          "name": "doc",
+          "kind": "document",
+          "show": "{…}",
+          "optional": true
+        }
+      ],
+      "examples": [
+        "db.User[\"ada\"].get()",
+        "db.User[\"ada\"].get({fields: [\"Name\"]})"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "form.grant-role",
+      "verb": "grant role",
+      "group": "Users",
+      "syntax": "grant role <role>@<db> to <user>",
+      "arguments": [
+        {
+          "name": "role",
+          "kind": "role",
+          "show": "<role>@<db>",
+          "optional": false
+        },
+        {
+          "name": "user",
+          "kind": "user",
+          "show": "<user>",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "grant role db-manager@app to ada",
+        "grant role reader@* to ada"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.help",
+      "verb": "help",
+      "group": "Session",
+      "syntax": "help [<topic>]",
+      "arguments": [
+        {
+          "name": "topic",
+          "kind": "topic",
+          "show": "<topic>",
+          "optional": true
+        }
+      ],
+      "examples": [
+        "help",
+        "help create bucket"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.insert",
+      "verb": "insert",
+      "group": "Write",
+      "syntax": "db.<bucket>.insert({…})",
+      "arguments": [
+        {
+          "name": "bucket",
+          "kind": "bucket",
+          "show": "<bucket>",
+          "optional": false
+        },
+        {
+          "name": "doc",
+          "kind": "document",
+          "show": "{…}",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "db.User.insert({_id_: \"ada\", Name: \"Ada\"})"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "form.join",
+      "verb": "join",
+      "group": "Cluster",
+      "syntax": "join <node>@<host:port> [--key-id <key id>]",
+      "arguments": [
+        {
+          "name": "node",
+          "kind": "new_node",
+          "show": "<node>",
+          "optional": false
+        },
+        {
+          "name": "addr",
+          "kind": "address",
+          "show": "<host:port>",
+          "optional": false
+        },
+        {
+          "name": "key_id",
+          "kind": "key_id",
+          "show": "<key id>",
+          "optional": true
+        }
+      ],
+      "examples": [
+        "join node-b@127.0.0.1:4443 --key-id SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.leave",
+      "verb": "leave",
+      "group": "Cluster",
+      "syntax": "leave <node>",
+      "arguments": [
+        {
+          "name": "node",
+          "kind": "member",
+          "show": "<node>",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "leave node-b"
+      ],
+      "needs_database": false,
+      "unavailable": {
+        "reason": "Not available yet."
+      }
+    },
+    {
+      "id": "form.list",
+      "verb": "list",
+      "group": "Read",
+      "syntax": "db.<bucket>.list([{…}])",
+      "arguments": [
+        {
+          "name": "bucket",
+          "kind": "bucket",
+          "show": "<bucket>",
+          "optional": false
+        },
+        {
+          "name": "doc",
+          "kind": "document",
+          "show": "{…}",
+          "optional": true
+        }
+      ],
+      "examples": [
+        "db.User.list()",
+        "db.User.list({limit: 10})",
+        "db.User.list({filter: {Name: \"Ada\"}, limit: 10})",
+        "db.User.list({fields: [\"Name\", \"Age\"], limit: 10})"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "form.nodes",
+      "verb": "nodes",
+      "group": "Cluster",
+      "syntax": "nodes",
+      "arguments": [],
+      "examples": [
+        "nodes"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.promote",
+      "verb": "promote",
+      "group": "Cluster",
+      "syntax": "promote <node>",
+      "arguments": [
+        {
+          "name": "node",
+          "kind": "member",
+          "show": "<node>",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "promote node-b"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.remove-node",
+      "verb": "remove-node",
+      "group": "Cluster",
+      "syntax": "remove-node <node>",
+      "arguments": [
+        {
+          "name": "node",
+          "kind": "member",
+          "show": "<node>",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "remove-node node-b"
+      ],
+      "needs_database": false,
+      "unavailable": {
+        "reason": "Not available yet."
+      }
+    },
+    {
+      "id": "form.replace-node",
+      "verb": "replace-node",
+      "group": "Cluster",
+      "syntax": "replace-node <node> --with <node>@<addr> [--key-id <key id>] [--accept-loss]",
+      "arguments": [
+        {
+          "name": "node",
+          "kind": "member",
+          "show": "<node>",
+          "optional": false
+        },
+        {
+          "name": "with",
+          "kind": "new_node",
+          "show": "<node>",
+          "optional": false
+        },
+        {
+          "name": "addr",
+          "kind": "address",
+          "show": "<addr>",
+          "optional": false
+        },
+        {
+          "name": "key_id",
+          "kind": "key_id",
+          "show": "<key id>",
+          "optional": true
+        },
+        {
+          "name": "accept_loss",
+          "kind": "flag",
+          "show": "--accept-loss",
+          "optional": true
+        }
+      ],
+      "examples": [
+        "replace-node node-b --with node-b@127.0.0.1:4443 --key-id SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a",
+        "replace-node node-b --with node-b@127.0.0.1:4443 --key-id SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a --accept-loss"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.revoke-role",
+      "verb": "revoke role",
+      "group": "Users",
+      "syntax": "revoke role <role>@<db> from <user>",
+      "arguments": [
+        {
+          "name": "role",
+          "kind": "role",
+          "show": "<role>@<db>",
+          "optional": false
+        },
+        {
+          "name": "user",
+          "kind": "user",
+          "show": "<user>",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "revoke role writer@app from ada"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.seeding-forget",
+      "verb": "seeding forget",
+      "group": "Cluster",
+      "syntax": "seeding forget <db> <slot> [anyway]",
+      "arguments": [
+        {
+          "name": "database",
+          "kind": "database",
+          "show": "<db>",
+          "optional": false
+        },
+        {
+          "name": "slot",
+          "kind": "slot",
+          "show": "<slot>",
+          "optional": false
+        },
+        {
+          "name": "anyway",
+          "kind": "flag",
+          "show": "anyway",
+          "optional": true
+        }
+      ],
+      "examples": [
+        "seeding forget app 5",
+        "seeding forget app 5 anyway"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.seeding-retry",
+      "verb": "seeding retry",
+      "group": "Cluster",
+      "syntax": "seeding retry <db> <slot>",
+      "arguments": [
+        {
+          "name": "database",
+          "kind": "database",
+          "show": "<db>",
+          "optional": false
+        },
+        {
+          "name": "slot",
+          "kind": "slot",
+          "show": "<slot>",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "seeding retry app 5",
+        "seeding retry app 0x0a4e"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.set",
+      "verb": "set",
+      "group": "Session",
+      "syntax": "set <setting> [on|off]",
+      "arguments": [
+        {
+          "name": "setting",
+          "kind": "choice",
+          "show": "<setting>",
+          "optional": false,
+          "choices": [
+            "pretty",
+            "extjson",
+            "pager"
+          ]
+        },
+        {
+          "name": "value",
+          "kind": "choice",
+          "show": "on|off",
+          "optional": true,
+          "choices": [
+            "on",
+            "off"
+          ]
+        }
+      ],
+      "examples": [
+        "set pretty on",
+        "set extjson",
+        "set pager off"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.show-banner",
+      "verb": "show banner",
+      "group": "Session",
+      "syntax": "show banner",
+      "arguments": [],
+      "examples": [
+        "show banner"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.show-buckets",
+      "verb": "show buckets",
+      "group": "Read",
+      "syntax": "show buckets [in <db>] [limit <n>] [cursor <hex>]",
+      "arguments": [
+        {
+          "name": "database",
+          "kind": "database",
+          "show": "<db>",
+          "optional": true
+        },
+        {
+          "name": "limit",
+          "kind": "integer",
+          "show": "<n>",
+          "optional": true
+        },
+        {
+          "name": "cursor",
+          "kind": "hex",
+          "show": "<hex>",
+          "optional": true
+        }
+      ],
+      "examples": [
+        "show buckets in app",
+        "show buckets",
+        "show buckets in app limit 10"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "form.show-databases",
+      "verb": "show databases",
+      "group": "Read",
+      "syntax": "show databases [limit <n>] [cursor <hex>]",
+      "arguments": [
+        {
+          "name": "limit",
+          "kind": "integer",
+          "show": "<n>",
+          "optional": true
+        },
+        {
+          "name": "cursor",
+          "kind": "hex",
+          "show": "<hex>",
+          "optional": true
+        }
+      ],
+      "examples": [
+        "show databases",
+        "show databases limit 10"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.show-placement",
+      "verb": "show placement",
+      "group": "Cluster",
+      "syntax": "show placement for <id> in <db>.<bucket>",
+      "arguments": [
+        {
+          "name": "id",
+          "kind": "document_id",
+          "show": "<id>",
+          "optional": false
+        },
+        {
+          "name": "database",
+          "kind": "database",
+          "show": "<db>",
+          "optional": false
+        },
+        {
+          "name": "bucket",
+          "kind": "bucket",
+          "show": "<bucket>",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "show placement for ada in app.User"
+      ],
+      "needs_database": false,
+      "unavailable": {
+        "reason": "Not available yet."
+      }
+    },
+    {
+      "id": "form.show-replication",
+      "verb": "show replication",
+      "group": "Cluster",
+      "syntax": "show replication for <db>.<bucket> slot <n>",
+      "arguments": [
+        {
+          "name": "database",
+          "kind": "database",
+          "show": "<db>",
+          "optional": false
+        },
+        {
+          "name": "bucket",
+          "kind": "bucket",
+          "show": "<bucket>",
+          "optional": false
+        },
+        {
+          "name": "slot",
+          "kind": "integer",
+          "show": "<n>",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "show replication for app.User slot 5"
+      ],
+      "needs_database": false,
+      "unavailable": {
+        "reason": "Not available yet."
+      }
+    },
+    {
+      "id": "form.show-users",
+      "verb": "show users",
+      "group": "Users",
+      "syntax": "show users",
+      "arguments": [],
+      "examples": [
+        "show users"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.status",
+      "verb": "status",
+      "group": "Cluster",
+      "syntax": "status",
+      "arguments": [],
+      "examples": [
+        "status"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.status-seeding",
+      "verb": "status seeding",
+      "group": "Cluster",
+      "syntax": "status seeding [<db> [<slot>]]",
+      "arguments": [
+        {
+          "name": "database",
+          "kind": "database",
+          "show": "<db>",
+          "optional": true
+        },
+        {
+          "name": "slot",
+          "kind": "slot",
+          "show": "<slot>",
+          "optional": true
+        }
+      ],
+      "examples": [
+        "status seeding",
+        "status seeding app",
+        "status seeding app 5"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.status-upgrade",
+      "verb": "status upgrade",
+      "group": "Cluster",
+      "syntax": "status upgrade",
+      "arguments": [],
+      "examples": [
+        "status upgrade"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.update",
+      "verb": "update",
+      "group": "Write",
+      "syntax": "db.<bucket>.update({…})",
+      "arguments": [
+        {
+          "name": "bucket",
+          "kind": "bucket",
+          "show": "<bucket>",
+          "optional": false
+        },
+        {
+          "name": "doc",
+          "kind": "document",
+          "show": "{…}",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "db.User.update({_id_: \"ada\", $set: {Name: \"Ada King\"}})",
+        "db.User.update({_id_: \"ada\", $set: {Name: \"Ada King\"}, $inc: {Age: 1}})",
+        "db.User.update({_id_: \"ada\", if: {Name: \"Ada\"}, $set: {Name: \"Ada King\"}, return: \"after\"})",
+        "db.User.update({_id_: \"ada\", $inc: {Age: 1}, return: \"before\"})"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "form.upsert",
+      "verb": "upsert",
+      "group": "Write",
+      "syntax": "db.<bucket>.upsert({…})",
+      "arguments": [
+        {
+          "name": "bucket",
+          "kind": "bucket",
+          "show": "<bucket>",
+          "optional": false
+        },
+        {
+          "name": "doc",
+          "kind": "document",
+          "show": "{…}",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "db.User.upsert({_id_: \"ada\", Name: \"Ada Lovelace\"})"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "form.use",
+      "verb": "use",
+      "group": "Session",
+      "syntax": "use <database>",
+      "arguments": [
+        {
+          "name": "database",
+          "kind": "database",
+          "show": "<database>",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "use app"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.user-describe",
+      "verb": "user describe",
+      "group": "Users",
+      "syntax": "user describe <name>",
+      "arguments": [
+        {
+          "name": "user",
+          "kind": "user",
+          "show": "<name>",
+          "optional": false
+        }
+      ],
+      "examples": [
+        "user describe ada"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "form.user-list",
+      "verb": "user list",
+      "group": "Users",
+      "syntax": "user list",
+      "arguments": [],
+      "examples": [
+        "user list"
+      ],
+      "needs_database": false
+    },
+    {
+      "id": "store.ack",
+      "verb": "ack",
+      "group": "Store",
+      "syntax": "db.<bucket>[\"<id>\"].<storeField>.ack(\"<lease>\")",
+      "arguments": [],
+      "examples": [
+        "db.User[\"ada\"].Purchases.ack(\"9f2c4e1ab7d34c1e8a0b5d6c7e8f9012\")"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "store.claim",
+      "verb": "claim",
+      "group": "Store",
+      "syntax": "db.<bucket>[\"<id>\"].<storeField>.claim([<n>])",
+      "arguments": [],
+      "examples": [
+        "db.User[\"ada\"].Purchases.claim(1)"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "store.count",
+      "verb": "count",
+      "group": "Store",
+      "syntax": "db.<bucket>[\"<id>\"].<storeField>.count([{by: \"<Field>\"}])",
+      "arguments": [],
+      "examples": [
+        "db.User[\"ada\"].Purchases.count()"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "store.describe",
+      "verb": "describe",
+      "group": "Store",
+      "syntax": "db.<bucket>[\"<id>\"].<storeField>.describe()",
+      "arguments": [],
+      "examples": [
+        "db.User[\"ada\"].Recipes.describe()"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "store.extend",
+      "verb": "extend",
+      "group": "Store",
+      "syntax": "db.<bucket>[\"<id>\"].<storeField>.extend(\"<lease>\", <ms>)",
+      "arguments": [],
+      "examples": [
+        "db.User[\"ada\"].Purchases.extend(\"9f2c4e1ab7d34c1e8a0b5d6c7e8f9012\", 60000)"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "store.get",
+      "verb": "get",
+      "group": "Store",
+      "syntax": "db.<bucket>[\"<id>\"].<storeField>.get(\"<key>\")",
+      "arguments": [],
+      "examples": [
+        "db.User[\"ada\"].Friends.get(\"grace\")"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "store.inc",
+      "verb": "inc",
+      "group": "Store",
+      "syntax": "db.<bucket>[\"<id>\"].<storeField>.inc(\"<k>\", {<p>: <n>}[, {return: \"after\"}])",
+      "arguments": [],
+      "examples": [
+        "db.User[\"ada\"].Friends.inc(\"grace\", {visits: 1})"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "store.list",
+      "verb": "list",
+      "group": "Store",
+      "syntax": "db.<bucket>[\"<id>\"].<storeField>.list([{limit: <n>, cursor: \"<hex>\"}])",
+      "arguments": [],
+      "examples": [
+        "db.User[\"ada\"].Purchases.list({limit: 10})"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "store.nearest",
+      "verb": "nearest",
+      "group": "Store",
+      "syntax": "db.<bucket>[\"<id>\"].<storeField>.nearest({vector: <binary>, k: <n>, ...})",
+      "arguments": [],
+      "examples": [
+        "db.User[\"ada\"].Friends.nearest({vector: {\"$binary\": {\"base64\": \"AACAPwAAAAA=\", \"subType\": \"00\"}}, k: 3})"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "store.peek",
+      "verb": "peek",
+      "group": "Store",
+      "syntax": "db.<bucket>[\"<id>\"].<storeField>.peek([<n>])",
+      "arguments": [],
+      "examples": [
+        "db.User[\"ada\"].Purchases.peek()"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "store.pop",
+      "verb": "pop",
+      "group": "Store",
+      "syntax": "db.<bucket>[\"<id>\"].<storeField>.pop([<n>])",
+      "arguments": [],
+      "examples": [
+        "db.User[\"ada\"].Purchases.pop()"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "store.push",
+      "verb": "push",
+      "group": "Store",
+      "syntax": "db.<bucket>[\"<id>\"].<storeField>.push({…})",
+      "arguments": [],
+      "examples": [
+        "db.User[\"ada\"].Purchases.push({Item: \"coffee\"})"
+      ],
+      "needs_database": true,
+      "unavailable_on": [
+        "heapStore"
+      ]
+    },
+    {
+      "id": "store.put",
+      "verb": "put",
+      "group": "Store",
+      "syntax": "db.<bucket>[\"<id>\"].<storeField>.put(\"<key>\", {…})",
+      "arguments": [],
+      "examples": [
+        "db.User[\"ada\"].Friends.put(\"grace\", {since: 2024})"
+      ],
+      "needs_database": true,
+      "unavailable_on": [
+        "blobStore"
+      ]
+    },
+    {
+      "id": "store.release",
+      "verb": "release",
+      "group": "Store",
+      "syntax": "db.<bucket>[\"<id>\"].<storeField>.release(\"<lease>\")",
+      "arguments": [],
+      "examples": [
+        "db.User[\"ada\"].Purchases.release(\"9f2c4e1ab7d34c1e8a0b5d6c7e8f9012\")"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "store.sum",
+      "verb": "sum",
+      "group": "Store",
+      "syntax": "db.<bucket>[\"<id>\"].<storeField>.sum(\"<Field>\"[, {by: \"<Field>\"}])",
+      "arguments": [],
+      "examples": [
+        "db.User[\"ada\"].Recipes.sum(\"Minutes\")"
+      ],
+      "needs_database": true
+    },
+    {
+      "id": "store.take",
+      "verb": "take",
+      "group": "Store",
+      "syntax": "db.<bucket>[\"<id>\"].<storeField>.take(\"<key>\")",
+      "arguments": [],
+      "examples": [
+        "db.User[\"ada\"].Friends.take(\"grace\")"
+      ],
+      "needs_database": true,
+      "unavailable_on": [
+        "heapStore"
+      ]
+    }
+  ]
+}

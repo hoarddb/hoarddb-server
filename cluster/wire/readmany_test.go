@@ -73,8 +73,8 @@ func TestReadManyReturnsAResultPerKeyAndNeverCancelsSiblings(t *testing.T) {
 	}
 }
 
-// TestReadManyBoundsReadsInFlightPerOwnerAndPerFrame: [GUARD at most 16 reads in flight per owner,
-// and with a frame bound at most that many in the whole call].
+// TestReadManyBoundsReadsInFlightPerOwnerAndPerFrame: [GUARD at most the per-owner bound of reads
+// in flight on one owner, and with a frame bound at most that many in the whole call].
 func TestReadManyBoundsReadsInFlightPerOwnerAndPerFrame(t *testing.T) {
 	world := newExpandWorld(t, u70AllowAll{})
 	refs := readManyRefs(t, world.near, 200)

@@ -32,9 +32,12 @@ func ledgerMatchesState(t *testing.T, st ClusterState, after string) {
 	if err != nil {
 		t.Fatalf("after %s the committed ledger does not replay: %v", after, err)
 	}
-	rows := make([]TrustRow, len(st.Members))
-	for i, m := range st.Members {
-		rows[i] = m.TrustRow()
+	// A removed row is the record of a revocation: the ledger no longer holds its key.
+	var rows []TrustRow
+	for _, m := range st.Members {
+		if m.State != MemberRemoved {
+			rows = append(rows, m.TrustRow())
+		}
 	}
 	if !slices.EqualFunc(table.Members, rows, TrustRow.equal) {
 		t.Fatalf("after %s the ledger replays to members %+v and the state holds %+v", after, table.Members, rows)
@@ -67,9 +70,10 @@ func TestTheLedgerReplaysToTheStateItWasCommittedWith(t *testing.T) {
 		{"n4 going down", CommandSetMemberState, fsmSetMemberStateBody("n4", "down")},
 		{"n4 dead", CommandSetMemberState, fsmSetMemberStateBody("n4", "dead")},
 		{"n4 returning from dead", CommandRegisterMember, fsmRegisterBody("n4", 5, "n4:9", false)},
-		{"n4 deleted", CommandRemoveMember, fsmDoc(fsmStr("id", "n4"))},
-		{"n4 registered afresh", CommandRegisterMember, fsmRegisterBody("n4", 1, "n4:1", false)},
+		{"n4 going down again", CommandSetMemberState, fsmSetMemberStateBody("n4", "down")},
+		{"n4 removed", CommandSetMemberState, fsmSetMemberStateBody("n4", "removed")},
 		{"n2 going down", CommandSetMemberState, fsmSetMemberStateBody("n2", "down")},
+		{"n2 demoted", CommandSetVoters, fsmVotersBody("n2", false)},
 		{"n2 removed", CommandSetMemberState, fsmSetMemberStateBody("n2", "removed")},
 		{"n2 returning after its removal", CommandRegisterMember, fsmRegisterBody("n2", 2, "n2:1", false)},
 	}
@@ -77,7 +81,7 @@ func TestTheLedgerReplaysToTheStateItWasCommittedWith(t *testing.T) {
 		entries := len(st.Ledger)
 		fsmApply(t, &st, step.kind, step.body)
 		ledgerMatchesState(t, st, step.name)
-		if strings.Contains(step.name, "retried") || strings.Contains(step.name, "again") || strings.Contains(step.name, "going down") || strings.Contains(step.name, "dead") && step.kind == CommandSetMemberState || step.name == "n2 removed" {
+		if strings.Contains(step.name, "retried") || strings.Contains(step.name, "again") || strings.Contains(step.name, "going down") || strings.Contains(step.name, "dead") && step.kind == CommandSetMemberState {
 			if len(st.Ledger) != entries {
 				t.Errorf("%s added %d ledger entries: only a change to a key, an address, an incarnation, a voter or a deleted row is entered", step.name, len(st.Ledger)-entries)
 			}
@@ -131,8 +135,6 @@ func TestAMembershipCommandNeedsAVotersSignature(t *testing.T) {
 		{"a voter change with no signature", CommandSetVoters, fsmDoc(fsmStr("id", "n4"), fsmBool("voting", true)), `missing the field "sigs"`},
 		{"a voter change signed for the opposite change", CommandSetVoters, fsmDoc(fsmStr("id", "n3"), fsmBool("voting", false), signedBy("n1", next, LedgerEntry{Kind: LedgerVoter, ID: "n3", Voting: true})), "does not verify"},
 		{"a member voting itself in while it is no leader's choice to make for another", CommandSetVoters, fsmDoc(fsmStr("id", "n4"), fsmBool("voting", true), signedBy("n3", next, LedgerEntry{Kind: LedgerVoter, ID: "n4", Voting: true})), ""},
-		{"a removal with no signature", CommandRemoveMember, fsmDoc(fsmStr("id", "n4")), `missing the field "sigs"`},
-		{"a removal signed for another member", CommandRemoveMember, fsmDoc(fsmStr("id", "n4"), signedBy("n1", next, LedgerEntry{Kind: LedgerRemove, ID: "n3"})), "does not verify"},
 		{"a returning identity with no key", CommandSetMemberState, fsmReplaceBody("n3", 2, true), `missing the field "public_key"`},
 		{"a returning identity whose key nobody signed", CommandSetMemberState,
 			fsmDoc(fsmStr("id", "n3"), fsmStr("state", "joining"), fsmI64("incarnation", 2), fsmBin("public_key", trustPublic("intruder")), signedBy("n1", next, LedgerEntry{Kind: LedgerAdmit, Row: TrustRow{ID: "n3", PublicKey: trustPublic("n3"), Incarnation: 2, DataAddr: "n3:1"}})), "does not verify"},

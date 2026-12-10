@@ -8,7 +8,7 @@
 # an earlier session — collide. The symptom is not a clean failure: the freshly
 # built binary exits on "bind: address already in use" while the CLI connects to
 # the OLD process and dies authenticating against the new data dir's root user,
-# whose password is only a hash in users.json. One verification lost
+# whose password the old process never had. One verification lost
 # 20 minutes to exactly that, and reported it as a product failure.
 #
 # Usage:

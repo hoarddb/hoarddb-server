@@ -185,6 +185,36 @@ type pullEntry struct {
 	bytes, entries int64
 	started        time.Time
 	lastChunk      time.Time
+	// closing is the seed a finished drain still owes its closing SEED_ACK to: the retry of a
+	// finish that failed has no accept of its own (BUG-1097).
+	closing *owedClose
+}
+
+// owedClose is what the closing SEED_ACK of a seed needs once the attempt that registered it
+// has ended.
+type owedClose struct {
+	source string
+	accept transport.SeedAccept
+	window uint32
+}
+
+// owe remembers that the seed accepted from source must be closed when the pair is ready.
+func (p *Puller) owe(key reconcileKey, source string, accept transport.SeedAccept, window uint32) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if entry := p.entries[key]; entry != nil {
+		entry.closing = &owedClose{source: source, accept: accept, window: window}
+	}
+}
+
+// owed returns the seed the pair owes a closing SEED_ACK for, if it is the record's own.
+func (p *Puller) owed(key reconcileKey, seedID [16]byte) *owedClose {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if entry := p.entries[key]; entry != nil && entry.closing != nil && entry.closing.accept.SeedID == seedID {
+		return entry.closing
+	}
+	return nil
 }
 
 // anchor is where the idle clock starts: the last applied chunk, else the pickup.
@@ -587,6 +617,9 @@ func (p *Puller) attempt(ctx context.Context, key reconcileKey) pullWait {
 		// store (another pair's ready record, a reconcile pass) vouched it. The range is
 		// complete, so there is nothing to register and no source to ask: finishSeed's synced
 		// ready commit alone makes the pair ready (machine seed.go, contract 2).
+		if due := p.owed(key, record.SeedID); due != nil {
+			return p.finishSeed(ctx, key, due.source, &due.accept, due.window)
+		}
 		return p.finishSeed(ctx, key, record.Source, nil, 0)
 	}
 	if detail, paused := p.diskPaused(key); paused {
@@ -1179,6 +1212,9 @@ func (p *Puller) complete(ctx context.Context, key reconcileKey, source string, 
 	if out.Restart != 0 {
 		return pullWait{}
 	}
+	// A finish that fails is retried from the drained record, which has no accept; the source's
+	// pin is past its final chunk and so held for the whole resume hold unless it is closed.
+	p.owe(key, source, accept, window)
 	return p.finishSeed(ctx, key, source, &accept, window)
 }
 

@@ -17,26 +17,74 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// ringClusterPorts returns a loopback address whose port and the next one are both free, so a
-// test can name server.listen with its legacy internode listener at port+1.
-func ringClusterPorts(t *testing.T) string {
+// ringPeerPort is a peer listen address with the listener already bound on it: the port stays
+// bound from the moment a test reserves it until the node binds it, so no other process on the
+// host can take it in the gap. A test hands listener to the service (Service.peerListener).
+type ringPeerPort struct {
+	addr     string
+	listener net.Listener
+}
+
+// ringClusterPeerPort reserves a loopback address for the peer listener and keeps it bound, with
+// the next port free: that is the internode listener the node derives from this address. A test
+// hands the listener to the service, which serves on it instead of binding the address again.
+func ringClusterPeerPort(t *testing.T) ringPeerPort {
 	t.Helper()
 	for range 50 {
-		first, err := net.Listen("tcp", "127.0.0.1:0")
+		peer, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
 		}
-		addr := first.Addr().(*net.TCPAddr)
+		addr, ok := peer.Addr().(*net.TCPAddr)
+		if !ok {
+			t.Fatalf("peer listener address %T is not a TCP address", peer.Addr())
+		}
 		next, nextErr := net.Listen("tcp", net.JoinHostPort("127.0.0.1", itoa(addr.Port+1)))
-		_ = first.Close()
 		if nextErr != nil {
+			_ = peer.Close()
 			continue
 		}
 		_ = next.Close()
-		return addr.String()
+		t.Cleanup(func() { _ = peer.Close() })
+		return ringPeerPort{addr: addr.String(), listener: peer}
 	}
 	t.Fatal("no two adjacent free loopback ports")
-	return ""
+	return ringPeerPort{}
+}
+
+// TestRingClusterPeerPortStaysHeldUntilTheServerStarts: the peer port a cluster test reserves is
+// still bound when the helper returns it, so nothing else on the host can take it before the node
+// binds it; the node then starts on that held listener. Red with a reserve-then-close helper: the
+// second listener binds the port, and a node started without the hand-over finds it taken.
+func TestRingClusterPeerPortStaysHeldUntilTheServerStarts(t *testing.T) {
+	peer := ringClusterPeerPort(t)
+	second, err := net.Listen("tcp", peer.addr)
+	if err == nil {
+		_ = second.Close()
+		t.Fatalf("the peer port %s was free when the helper returned it: another process can take it before the node binds it", peer.addr)
+	}
+	qs := ringClusterService(t, peer, nil, nil)
+	ringClusterStart(t, qs)
+	if members := qs.ringNode.State().Members; len(members) != 1 || members[0].DataAddr != peer.addr {
+		t.Fatalf("committed members %+v, want node-a alone at the held peer port %s", members, peer.addr)
+	}
+}
+
+// ringClusterWildcardPeerPort is ringClusterPeerPort on every interface, for a test that
+// advertises a machine name: config.refuseAdvertiseBeyondListener refuses a loopback listener
+// with that pairing, and a real node that advertises its machine address binds every interface.
+func ringClusterWildcardPeerPort(t *testing.T) ringPeerPort {
+	t.Helper()
+	peer, err := net.Listen("tcp", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = peer.Close() })
+	addr, ok := peer.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("peer listener address %T is not a TCP address", peer.Addr())
+	}
+	return ringPeerPort{addr: net.JoinHostPort("0.0.0.0", itoa(addr.Port)), listener: peer}
 }
 
 func itoa(n int) string {
@@ -65,39 +113,43 @@ func (b *ringClusterBuffer) String() string {
 	return b.buf.String()
 }
 
-// ringClusterService builds a cluster-mode service on listen, with edit applied last.
-func ringClusterService(t *testing.T, listen string, logs io.Writer, edit func(*config.Config)) *Service {
+// ringClusterService builds a cluster-mode service on peer, with edit applied last; the service
+// serves on peer's held listener instead of binding the address again.
+func ringClusterService(t *testing.T, peer ringPeerPort, logs io.Writer, edit func(*config.Config)) *Service {
 	t.Helper()
 	var logger *slog.Logger
 	if logs != nil {
 		logger = slog.New(slog.NewTextHandler(logs, nil))
 	}
-	return newCapacityService(t, func(cfg *config.Config) {
+	qs := newCapacityService(t, func(cfg *config.Config) {
 		cfg.Server.NodeID = "node-a"
-		cfg.Server.Listen = listen
+		cfg.Server.Listen = peer.addr
 		cfg.TCP.Listen = "127.0.0.1:0"
 		cfg.Cluster.Enabled = true
 		if edit != nil {
 			edit(cfg)
 		}
 	}, logger)
+	qs.peerListener = peer.listener
+	return qs
 }
 
-// ringMemberWithRoot starts a one-voter cluster-mode node on dir and listen, and returns it with a
+// ringMemberWithRoot starts a one-voter cluster-mode node on dir and peer, and returns it with a
 // connection logged in as the bootstrap root. first seeds that root; a restart on the same dir and
-// listen passes false and finds the root in the replicated state. The caller stops it.
-func ringMemberWithRoot(t *testing.T, dir, listen string, first bool) (*Service, *tcpServerClient) {
+// address passes false and finds the root in the replicated state. The caller stops it.
+func ringMemberWithRoot(t *testing.T, dir string, peer ringPeerPort, first bool) (*Service, *tcpServerClient) {
 	t.Helper()
 	qs := newCapacityService(t, func(cfg *config.Config) {
 		cfg.Storage.DataDir = dir
 		cfg.Server.NodeID = "node-a"
-		cfg.Server.Listen = listen
+		cfg.Server.Listen = peer.addr
 		cfg.TCP.Listen = "127.0.0.1:0"
 		cfg.Cluster.Enabled = true
 	}, discardLogger())
+	qs.peerListener = peer.listener
 	if first {
-		if err := qs.BootstrapUsersFrom("root", rootTestPassword, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
-			t.Fatalf("BootstrapUsersFrom: %v", err)
+		if err := qs.BootstrapUsers("root", rootTestPassword, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
+			t.Fatalf("BootstrapUsers: %v", err)
 		}
 	}
 	if err := qs.Start(); err != nil {
@@ -143,53 +195,42 @@ func ringClusterTimeout(err error) bool {
 	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
-// TestRingClusterZeroConfigBindsNoPeerListener: [GUARD cluster.enabled false opens the node
-// exactly as before: server.listen is not bound by the ring node].
-func TestRingClusterZeroConfigBindsNoPeerListener(t *testing.T) {
-	listen := ringClusterPorts(t)
-	qs := ringClusterService(t, listen, nil, func(cfg *config.Config) { cfg.Cluster.Enabled = false })
-	ringClusterStart(t, qs)
-	if conn, err := net.DialTimeout("tcp", listen, time.Second); err == nil {
-		_ = conn.Close()
-		t.Fatalf("server.listen %s is bound with cluster.enabled false: the peer listener must not exist by default", listen)
-	}
-	if qs.ringNode == nil {
-		t.Fatal("the one-voter ring node did not open")
-	}
-	if got := qs.ringNode.Identity().DataAddr; got != "" {
-		t.Fatalf("a one-voter node reports data address %q; it has no peer address", got)
-	}
-}
+// The two cluster-off guards this file used to carry were deleted with their subject: A2a refuses
+// cluster.enabled false (cluster-always-on spec section 6) and A4 deletes the cluster-off start, so
+// neither TestRingClusterZeroConfigBindsNoPeerListener (server.listen unbound) nor
+// TestRingNodeWarnsThatTCPAdvertiseWaitsForACluster (tcp.advertise unused without a cluster) can be
+// built from a configuration this release starts. The peer listener a one-node cluster binds at
+// server.listen is pinned by TestRingClusterEnabledBindsTheDefaultPeerAddress below.
 
 // TestRingClusterEnabledBindsTheDefaultPeerAddress: [GUARD cluster.listen empty binds
 // server.listen: a key no member holds is refused once the node has founded its cluster, its own
 // key is not; the legacy internode listener stays at port+1; Stop closes the peer listener].
 func TestRingClusterEnabledBindsTheDefaultPeerAddress(t *testing.T) {
-	listen := ringClusterPorts(t)
-	qs := ringClusterService(t, listen, nil, nil)
+	peer := ringClusterPeerPort(t)
+	qs := ringClusterService(t, peer, nil, nil)
 	ringClusterStart(t, qs)
 	state := qs.ringNode.State()
-	if len(state.Members) != 1 || state.Members[0].ID != "node-a" || state.Members[0].DataAddr != listen {
-		t.Fatalf("committed members %+v, want node-a at %s", state.Members, listen)
+	if len(state.Members) != 1 || state.Members[0].ID != "node-a" || state.Members[0].DataAddr != peer.addr {
+		t.Fatalf("committed members %+v, want node-a at %s", state.Members, peer.addr)
 	}
 	if len(state.Voters) != 1 {
 		t.Fatalf("voters %v, want node-a alone", state.Voters)
 	}
-	if err := ringClusterRead(t, listen, filepath.Join(qs.config.Storage.DataDir, "keys")); !ringClusterTimeout(err) {
+	if err := ringClusterRead(t, peer.addr, filepath.Join(qs.config.Storage.DataDir, "keys")); !ringClusterTimeout(err) {
 		t.Fatalf("the node's own key was refused at its own peer listener (a node must admit itself): %v", err)
 	}
-	if err := ringClusterRead(t, listen, filepath.Join(t.TempDir(), "stranger")); ringClusterTimeout(err) || err == nil {
+	if err := ringClusterRead(t, peer.addr, filepath.Join(t.TempDir(), "stranger")); ringClusterTimeout(err) || err == nil {
 		t.Fatalf("a key no member holds got past the peer listener (read error %v)", err)
 	}
 	internode := qs.internodeTCPLn.Addr().String()
-	host, port, _ := net.SplitHostPort(listen)
+	host, port, _ := net.SplitHostPort(peer.addr)
 	if want := net.JoinHostPort(host, itoa(atoiPort(port)+1)); internode != want {
 		t.Fatalf("the legacy internode listener moved to %s, want %s", internode, want)
 	}
 	if err := qs.Stop(); err != nil {
 		t.Fatal(err)
 	}
-	if conn, err := net.DialTimeout("tcp", listen, time.Second); err == nil {
+	if conn, err := net.DialTimeout("tcp", peer.addr, time.Second); err == nil {
 		_ = conn.Close()
 		t.Fatal("the peer listener outlived Stop")
 	}
@@ -206,8 +247,8 @@ func atoiPort(port string) int {
 // TestRingClusterAdvertisesTheConfiguredAddress: [GUARD the committed data address is
 // cluster.advertise, not the bound address].
 func TestRingClusterAdvertisesTheConfiguredAddress(t *testing.T) {
-	listen := ringClusterPorts(t)
-	qs := ringClusterService(t, listen, nil, func(cfg *config.Config) { cfg.Cluster.Advertise = "node-a.example.test:4433" })
+	peer := ringClusterWildcardPeerPort(t)
+	qs := ringClusterService(t, peer, nil, func(cfg *config.Config) { cfg.Cluster.Advertise = "node-a.example.test:4433" })
 	ringClusterStart(t, qs)
 	if got := qs.ringNode.Identity().DataAddr; got != "node-a.example.test:4433" {
 		t.Fatalf("identity data address %q, want the advertised one", got)
@@ -232,9 +273,9 @@ func TestRingClusterStartupLine(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			listen := ringClusterPorts(t)
+			peer := ringClusterPeerPort(t)
 			var logs ringClusterBuffer
-			qs := ringClusterService(t, listen, &logs, func(cfg *config.Config) { tc.edit(t, cfg) })
+			qs := ringClusterService(t, peer, &logs, func(cfg *config.Config) { tc.edit(t, cfg) })
 			ringClusterStart(t, qs)
 			var line string
 			for _, candidate := range strings.Split(logs.String(), "\n") {
@@ -245,7 +286,7 @@ func TestRingClusterStartupLine(t *testing.T) {
 			if joined := strings.Contains(tc.mode, "join"); joined != (len(qs.ringNode.State().Members) == 0) {
 				t.Errorf("mode %s but the node committed members %+v: only a joining node waits with none", tc.mode, qs.ringNode.State().Members)
 			}
-			for _, want := range []string{"id=node-a", "data_addr=" + listen, tc.mode, "key_id=SHA256:", tc.identity} {
+			for _, want := range []string{"id=node-a", "data_addr=" + peer.addr, tc.mode, "key_id=SHA256:", tc.identity} {
 				if !strings.Contains(line, want) {
 					t.Errorf("start-up line %q does not contain %q", line, want)
 				}
@@ -269,10 +310,6 @@ func TestRingNodeConfigCarriesTheClusterKeys(t *testing.T) {
 	}
 	if got.DedupeWindow != 77 || !got.Witness || got.Advertise != "node-a.example.test:4433" {
 		t.Fatalf("ring node config %+v", got)
-	}
-	cfg.Cluster.Enabled = false
-	if got := ringNodeConfig(cfg); got.Witness || got.Advertise != "" {
-		t.Fatalf("a node outside cluster mode took the cluster keys: %+v", got)
 	}
 }
 
@@ -315,7 +352,7 @@ func TestRingStartNoticeSaysOnlyWhatIsTrue(t *testing.T) {
 // TestRingClusterPublishesTheClientAddress: [GUARD a cluster node started with tcp.advertise commits it as its client
 // address, on the host of its cluster.advertise; with tcp.advertise unset and a loopback tcp.listen it commits none].
 func TestRingClusterPublishesTheClientAddress(t *testing.T) {
-	qs := ringClusterService(t, ringClusterPorts(t), nil, func(cfg *config.Config) {
+	qs := ringClusterService(t, ringClusterWildcardPeerPort(t), nil, func(cfg *config.Config) {
 		cfg.Cluster.Advertise = "node-a.example.test:4433"
 		cfg.TCP.Advertise = "node-a.example.test:7433"
 	})
@@ -324,7 +361,7 @@ func TestRingClusterPublishesTheClientAddress(t *testing.T) {
 	if row.ClientAddr != "node-a.example.test:7433" || row.DataAddr != "node-a.example.test:4433" {
 		t.Fatalf("committed member %+v, want client node-a.example.test:7433 beside data node-a.example.test:4433", row)
 	}
-	plain := ringClusterService(t, ringClusterPorts(t), nil, nil)
+	plain := ringClusterService(t, ringClusterPeerPort(t), nil, nil)
 	ringClusterStart(t, plain)
 	if got := plain.ringNode.State().Members[0].ClientAddr; got != "" {
 		t.Fatalf("a loopback tcp.listen with no tcp.advertise committed client address %q", got)
@@ -334,7 +371,10 @@ func TestRingClusterPublishesTheClientAddress(t *testing.T) {
 // TestRingClusterRefusesAnAdvertiseOnAnotherHost: [GUARD tcp.advertise on a different host than cluster.advertise stops
 // the start and the message names tcp.advertise and the host rule].
 func TestRingClusterRefusesAnAdvertiseOnAnotherHost(t *testing.T) {
-	qs := ringClusterService(t, ringClusterPorts(t), nil, func(cfg *config.Config) {
+	// The listener binds every interface so the start reaches the host rule below: on a loopback
+	// listener the A1a advertise refusal (BUG-1092) answers first, and this test would assert a
+	// refusal it was not written for.
+	qs := ringClusterService(t, ringClusterWildcardPeerPort(t), nil, func(cfg *config.Config) {
 		cfg.Cluster.Advertise = "node-a.example.test:4433"
 		cfg.TCP.Advertise = "elsewhere.example.test:7433"
 	})
@@ -347,30 +387,6 @@ func TestRingClusterRefusesAnAdvertiseOnAnotherHost(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal %q does not mention %q", err, want)
 		}
-	}
-}
-
-// TestRingNodeWarnsThatTCPAdvertiseWaitsForACluster: [GUARD tcp.advertise on a node that is not in a ring cluster logs a
-// WARN saying it takes effect once cluster.enabled is on, and a cluster node logs none].
-func TestRingNodeWarnsThatTCPAdvertiseWaitsForACluster(t *testing.T) {
-	var logs ringClusterBuffer
-	alone := ringClusterService(t, ringClusterPorts(t), &logs, func(cfg *config.Config) {
-		cfg.Cluster.Enabled = false
-		cfg.TCP.Advertise = "db1.example.test:7433"
-	})
-	ringClusterStart(t, alone)
-	text := logs.String()
-	if !strings.Contains(text, "tcp.advertise") || !strings.Contains(text, "cluster.enabled") || !strings.Contains(text, "level=WARN") {
-		t.Fatalf("no warning that tcp.advertise is unused:\n%s", text)
-	}
-	var clusterLogs ringClusterBuffer
-	member := ringClusterService(t, ringClusterPorts(t), &clusterLogs, func(cfg *config.Config) {
-		cfg.Cluster.Advertise = "node-a.example.test:4433"
-		cfg.TCP.Advertise = "node-a.example.test:7433"
-	})
-	ringClusterStart(t, member)
-	if strings.Contains(clusterLogs.String(), "tcp.advertise") {
-		t.Fatalf("a cluster node warned about tcp.advertise:\n%s", clusterLogs.String())
 	}
 }
 

@@ -30,9 +30,10 @@ hoardDB Query Language (HQL) — Every Statement
 
 Schema Management:
   create database <name> [{ <options> }]        Make a database.
-  alter database <name> { <options> }           Change its replication factor.
+  alter database <name> { <options> }           Change its copies or durability.
   create bucket <name> [in <db>] { <Field> <type>, … }  Declare a bucket.
-  alter bucket <name> [in <db>] { add <Field> <type>, … }  Add or drop fields.
+  alter bucket <name> [in <db>] { add <Field> <type> | drop <Field>, … }
+                                                Add or drop fields.
   drop bucket <name> [in <db>]                  Drop a bucket.
 
 Read Operations:
@@ -73,6 +74,8 @@ Cluster Management:
                                                 Reseed a node that lost data.
   nodes                                         List the members.
   status seeding [<db> [<slot>]]                Slot pulls in progress.
+  status upgrade                                What each member can run.
+  finalize to <n>                               Turn on a cluster version.
   status                                        Epoch, leader and lease.
   seeding retry <db> <slot>                     Restart one slot's pull.
   seeding forget <db> <slot> [anyway]           Drop a retired slot's record.
@@ -93,12 +96,14 @@ create — make a database or a bucket
 Create a database:
   create database <name> [{ <options> }]
 
-  create database app                            One copy (this node's default).
-  create database app { replication_factor: 1 }  Say how many copies.
+  create database app
+  create database app { replication_factor: 1, durability: buffered }
 
-  Options: { replication_factor: <n>, storage: disk }. More than one copy
-  needs that many data nodes: a factor the cluster cannot hold is refused
-  before anything is written. Every database is kept on disk in this build.
+  Options: { replication_factor: <n>, storage: disk, durability: durable }.
+  More than one copy needs that many data nodes: a factor the cluster cannot
+  hold is refused before anything is written. Every database is kept on disk
+  in this build. durability: buffered answers a write before it is on disk
+  and keeps one copy: a crash can lose the last second.
 
 Create a bucket:
   create bucket <name> [in <db>] { <Field> <type>, … }
@@ -158,4 +163,4 @@ set — change how results print
   (dates as {"$date": ...}) or pager (a screen at a time). 'set pretty' on
   its own says what it is.
 [h]oardDB> help nothing
-Error: no help for "nothing". Topics: create, alter, drop, show, describe, db, get, list, count, insert, upsert, update, delete, grant, revoke, user, join, promote, replace-node, nodes, status, seeding, use, set, help, push, pop, peek, sum, nearest, take, put, inc, claim, ack, release, extend, types, all. Run 'help' for the first five minutes, or 'help all' for every statement.
+Error: no help for "nothing". Topics: create, alter, drop, show, describe, db, get, list, count, insert, upsert, update, delete, grant, revoke, user, join, promote, replace-node, nodes, status, finalize, seeding, use, set, help, push, pop, peek, sum, nearest, take, put, inc, claim, ack, release, extend, types, all. Run 'help' for the first five minutes, or 'help all' for every statement.

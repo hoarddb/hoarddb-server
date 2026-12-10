@@ -33,8 +33,8 @@ var filesThatNameTheRetiredFlag = map[string]bool{
 // so any such code sends a frame the server refuses as EXCHANGE.
 func TestNoTokenSymbolsRemain(t *testing.T) {
 	for _, root := range []string{".", "../bench", "../edgewrite", "../cmd"} {
-		// The public tree carries no bench tree; that root is walked only where it exists.
-		if _, statErr := os.Stat(root); root == "../bench" && errors.Is(statErr, fs.ErrNotExist) {
+		// The bench tree is not published; every other root must exist wherever this runs.
+		if _, err := os.Stat(root); errors.Is(err, fs.ErrNotExist) && root == "../bench" {
 			continue
 		}
 		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {

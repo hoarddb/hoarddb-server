@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/server"
@@ -45,32 +46,74 @@ func (terminal *scriptedTerminal) ReadPassword(prompt string) (string, error) {
 func noTerminal() firstStartTerminal { return &scriptedTerminal{} }
 
 // reloadConfig reads the configuration again for a restart in the same
-// working directory, as a second process would.
+// working directory, as a second process would, and makes it a one-node cluster
+// again: cluster mode is the only layout this release starts (A3-cmd).
 func reloadConfig(t *testing.T) *config.Config {
 	t.Helper()
 	cfg, err := config.Load("")
 	if err != nil {
 		t.Fatalf("config.Load (restart): %v", err)
 	}
+	clusterModeConfig(cfg)
 	return cfg
 }
 
 // requireRootAuthenticates starts the server again on cfg's data directory and
-// checks the root user's password against what users.json holds.
+// checks the root user's password against the cluster's replicated user table.
 func requireRootAuthenticates(t *testing.T, cfg *config.Config, password string) {
 	t.Helper()
 	srv, err := prepare(cfg, discardSlog(), io.Discard, noTerminal())
 	if err != nil {
 		t.Fatalf("prepare (restart): %v", err)
 	}
-	defer func() {
+	assertRootAuthenticates(t, srv, cfg.Server.RootUser, password)
+}
+
+// assertRootAuthenticates starts srv and fails unless username logs in with password. A one-node
+// cluster keeps its users in its own log, so they are readable only from a started node, and the
+// first administrator is committed just after the start: the check polls instead of racing the
+// root task (cluster-always-on spec 7.3, step A3-cmd).
+func assertRootAuthenticates(t *testing.T, srv *server.Service, username, password string) {
+	t.Helper()
+	if err := srv.Start(); err != nil {
+		t.Fatalf("starting the server: %v", err)
+	}
+	t.Cleanup(func() {
 		if err := srv.Stop(); err != nil {
-			t.Errorf("stop restarted server: %v", err)
+			t.Errorf("stopping the server: %v", err)
 		}
-	}()
-	ok, err := srv.Auth().VerifyUser(cfg.Server.RootUser, password)
-	if err != nil || !ok {
-		t.Fatalf("root %q does not authenticate with its password after a restart: ok=%v err=%v", cfg.Server.RootUser, ok, err)
+	})
+	awaitRootLogin(t, srv, username, password)
+}
+
+// awaitRootLogin waits until username logs in with password, for the length a first start needs to
+// commit the cluster's first administrator through its own log.
+func awaitRootLogin(t *testing.T, srv *server.Service, username, password string) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		ok, err := srv.Auth().VerifyUser(username, password)
+		if err == nil && ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%q does not authenticate with its password: ok=%v err=%v", username, ok, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// startedOnceWithRoot runs srv until the cluster's first administrator logs in, then stops it. A
+// stop right after Start can leave a one-node cluster with no users yet, and the restart a test
+// then prepares would create its administrator from whatever password it was given.
+func startedOnceWithRoot(t *testing.T, srv *server.Service, username, password string) {
+	t.Helper()
+	if err := srv.Start(); err != nil {
+		t.Fatalf("starting the server: %v", err)
+	}
+	awaitRootLogin(t, srv, username, password)
+	if err := srv.Stop(); err != nil {
+		t.Fatalf("stopping the server: %v", err)
 	}
 }
 
@@ -99,63 +142,6 @@ func filesHolding(t *testing.T, dir, secret string) []string {
 		t.Fatalf("walk %s: %v", dir, walkErr)
 	}
 	return holding
-}
-
-// a data directory written by an older version holds root.password.
-// The upgrade start authenticates with that password and deletes the file,
-// whether the earlier first start finished (users.json exists) or was
-// interrupted before it seeded users.json.
-func TestUpgradeConvertsTheRootPasswordFile(t *testing.T) {
-	const legacyPassword = "legacy-root-password-0459"
-
-	t.Run("users.json exists", func(t *testing.T) {
-		t.Setenv("HOARDDB_ROOT_PASSWORD", legacyPassword)
-		cfg := loadStartConfigKeepingPassword(t)
-		srv, err := prepare(cfg, discardSlog(), io.Discard, noTerminal())
-		if err != nil {
-			t.Fatalf("prepare (seed users.json): %v", err)
-		}
-		if err := srv.Stop(); err != nil {
-			t.Fatalf("stop seeding server: %v", err)
-		}
-		legacyFile := filepath.Join(cfg.Storage.DataDir, "root.password")
-		if err := os.WriteFile(legacyFile, []byte(legacyPassword+"\n"), 0o600); err != nil {
-			t.Fatalf("write the older version's root.password: %v", err)
-		}
-
-		t.Setenv("HOARDDB_ROOT_PASSWORD", "")
-		requireRootAuthenticates(t, reloadConfig(t), legacyPassword)
-		if _, err := os.Stat(legacyFile); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("root.password is still in the data directory after the upgrade start (stat: %v)", err)
-		}
-	})
-
-	t.Run("users.json missing", func(t *testing.T) {
-		cfg := loadStartConfig(t)
-		if err := os.MkdirAll(cfg.Storage.DataDir, 0o700); err != nil {
-			t.Fatalf("create data directory: %v", err)
-		}
-		legacyFile := filepath.Join(cfg.Storage.DataDir, "root.password")
-		if err := os.WriteFile(legacyFile, []byte(legacyPassword+"\n"), 0o600); err != nil {
-			t.Fatalf("write the older version's root.password: %v", err)
-		}
-
-		var banner bytes.Buffer
-		srv, err := prepare(cfg, discardSlog(), &banner, noTerminal())
-		if err != nil {
-			t.Fatalf("prepare (upgrade, no users.json): %v", err)
-		}
-		if err := srv.Stop(); err != nil {
-			t.Fatalf("stop upgraded server: %v", err)
-		}
-		if strings.Contains(banner.String(), legacyPassword) {
-			t.Errorf("the upgrade start printed the existing root password again:\n%s", banner.String())
-		}
-		if _, err := os.Stat(legacyFile); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("root.password is still in the data directory after the upgrade start (stat: %v)", err)
-		}
-		requireRootAuthenticates(t, reloadConfig(t), legacyPassword)
-	})
 }
 
 // with require_root_password on, a first start with no supplied
@@ -224,9 +210,10 @@ func TestInteractiveFirstStartPromptsTwice(t *testing.T) {
 		if err != nil {
 			t.Fatalf("prepare (interactive first start): %v", err)
 		}
-		if err := srv.Stop(); err != nil {
-			t.Fatalf("stop server: %v", err)
-		}
+		// The node runs once, until its administrator exists, so the restart below is the
+		// restart of a node that has a cluster state; a prepared but never started node has
+		// none (A3-cmd).
+		startedOnceWithRoot(t, srv, "admin", chosen)
 		if len(terminal.prompts) != 2 {
 			t.Fatalf("the interactive first start prompted %d times (%q), want 2", len(terminal.prompts), terminal.prompts)
 		}
@@ -254,8 +241,8 @@ func TestInteractiveFirstStartPromptsTwice(t *testing.T) {
 		if len(terminal.prompts) != 2 {
 			t.Errorf("prompted %d times, want 2", len(terminal.prompts))
 		}
-		if _, statErr := os.Stat(server.UsersFilePath(cfg.Storage.DataDir)); !errors.Is(statErr, fs.ErrNotExist) {
-			t.Errorf("a refused prompt still wrote users.json (stat: %v)", statErr)
+		if _, statErr := os.Stat(cfg.Storage.DataDir); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Errorf("a refused prompt wrote %s (stat: %v), and the refusal comes before the data directory is created", cfg.Storage.DataDir, statErr)
 		}
 	})
 }

@@ -197,6 +197,13 @@ func (v *nodeSeedingView) Retry(ctx context.Context, database string, slot int) 
 	if !named {
 		return SeedNotHeld(database, slot, "absent")
 	}
+	// A slot with no record is absent, and answering here is what keeps that answer: the machine
+	// would refuse it too, but a pair with no record yet is the pair the boot sweep is writing,
+	// and Feed refuses a busy pair with ErrPairBusy, which the wire can only turn into
+	// UNAVAILABLE ("whether it took effect is not known") for a command that changed nothing.
+	if _, held := v.deps.Record(uint16(slot), id); !held {
+		return SeedNotHeld(database, slot, "absent")
+	}
 	action, err := v.deps.FeedRetry(uint16(slot), id)
 	if err != nil {
 		return fmt.Errorf("restarting slot %d of database %q: %w", slot, database, err)

@@ -245,10 +245,6 @@ func (am *AuthManager) CreateUserWith(spec CreateSpec) error {
 		CreatedAt:         now,
 		PasswordChangedAt: now,
 	}
-	if err := am.persistLocked(); err != nil {
-		delete(am.users, username)
-		return fmt.Errorf("create user %q: %w", username, err)
-	}
 	return nil
 }
 
@@ -361,30 +357,14 @@ func (am *AuthManager) AlterUser(spec AlterSpec) (uint64, error) {
 	justDisabled := record.Enabled && !newEnabled
 	endsLogins := credentialsReplaced || justDisabled
 
-	previousRoles := record.Roles
-	previousEnabled := record.Enabled
-	previousCredentials := record.Credentials
-	previousChanged := record.PasswordChangedAt
-
 	record.Roles = newRoles
 	record.Enabled = newEnabled
 	if credentialsReplaced {
 		record.Credentials = *peppered
 		record.PasswordChangedAt = time.Now().UTC()
 	}
-	previousGeneration := record.LoginGeneration
 	if endsLogins {
 		record.LoginGeneration++
-	}
-	if err := am.persistLocked(); err != nil {
-		record.Roles = previousRoles
-		record.Enabled = previousEnabled
-		record.LoginGeneration = previousGeneration
-		record.Credentials = previousCredentials
-		record.PasswordChangedAt = previousChanged
-		return 0, fmt.Errorf("alter user %q: %w", username, err)
-	}
-	if endsLogins {
 		am.revokeLoginsLocked(username)
 	}
 	return am.version, nil
@@ -416,10 +396,6 @@ func (am *AuthManager) DropUserAs(grantor *Grantor, username string) error {
 	}
 
 	delete(am.users, username)
-	if err := am.persistLocked(); err != nil {
-		am.users[username] = record
-		return fmt.Errorf("drop user %q: %w", username, err)
-	}
 	am.dropSeq = max(am.dropSeq+1, int64(am.version))
 	am.revokeLoginsLocked(username)
 	return nil
@@ -489,10 +465,6 @@ func (am *AuthManager) GrantRoleAs(grantor *Grantor, username string, grant Gran
 		return 0, err
 	}
 	record.Roles = append(record.Roles, grant)
-	if err := am.persistLocked(); err != nil {
-		record.Roles = record.Roles[:len(record.Roles)-1]
-		return 0, fmt.Errorf("grant role %s@%s to %q: %w", grant.Role, grant.DB, username, err)
-	}
 	return am.version, nil
 }
 
@@ -537,12 +509,7 @@ func (am *AuthManager) RevokeRoleAs(grantor *Grantor, username string, grant Gra
 		return 0, lastAdminRefusal(fmt.Sprintf("revoke role %s@%s from %q", grant.Role, grant.DB, username))
 	}
 
-	previousRoles := record.Roles
 	record.Roles = remaining
-	if err := am.persistLocked(); err != nil {
-		record.Roles = previousRoles
-		return 0, fmt.Errorf("revoke role %s@%s from %q: %w", grant.Role, grant.DB, username, err)
-	}
 	return am.version, nil
 }
 

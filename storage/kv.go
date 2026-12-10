@@ -332,6 +332,14 @@ type KVIterator interface {
 	// key starts at the bound the direction begins from. With
 	// IncludeDeleted, "live" reads "stored, live or not".
 	Seek(key []byte)
+	// SeekWithin is Seek with a second end for the walk that follows: Valid
+	// turns false at the first stored key past end, live or not, so the walk
+	// passes no delete marker beyond it. end is exclusive going forward and
+	// inclusive in reverse; it narrows the iterator's bounds and never widens
+	// them, nil adds no end, and the next Seek or SeekWithin replaces it. A
+	// caller that reads many short ranges moves one iterator with it instead of
+	// opening a bounded iterator for each.
+	SeekWithin(key, end []byte)
 	// Valid reports whether the iterator is positioned at a key.
 	Valid() bool
 	// Key returns the current key. It is valid until the next Seek or Next.

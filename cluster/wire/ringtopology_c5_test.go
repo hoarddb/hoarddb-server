@@ -277,8 +277,8 @@ func TestC5ClientAddrForNeverCommitsAnAddressNobodyElseCanReach(t *testing.T) {
 		{"", "", ""},
 	}
 	for _, c := range cases {
-		if got := ClientAddrFor(c.advertise, c.listen); got != c.want {
-			t.Errorf("ClientAddrFor(%q, %q) = %q, want %q", c.advertise, c.listen, got, c.want)
+		if got := ClientAddrFor(c.advertise, c.listen, "192.0.2.9:5433"); got != c.want {
+			t.Errorf("ClientAddrFor(%q, %q, routable cluster) = %q, want %q", c.advertise, c.listen, got, c.want)
 		}
 	}
 }

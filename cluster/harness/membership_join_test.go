@@ -252,7 +252,7 @@ func TestPromoteAtTheCapIsRefusedNamingLeave(t *testing.T) {
 	_, err := c.Membership("n1").Promote(askCtx(t), "n4")
 	var refusal *cluster.Error
 	if !errors.As(err, &refusal) || refusal.Code != cluster.CodeInvalidArgument ||
-		!strings.Contains(refusal.Message, "promote n4 would make 4 voters and cluster.voters is 3") || !strings.Contains(refusal.Message, "'leave <voter>'") {
+		!strings.Contains(refusal.Message, "promote n4 would make 4 voters and cluster.voters is 3") || !strings.Contains(refusal.Message, "'remove-node <node>'") {
 		t.Fatalf("a promotion past the cap: %v", err)
 	}
 }

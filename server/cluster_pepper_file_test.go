@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-server/authscram"
 	"github.com/hoarddb/hoarddb-server/clusterpepper"
 	"github.com/hoarddb/hoarddb-server/sealed"
 )
@@ -116,43 +115,6 @@ func TestAPepperFileIsMovedAsideNotDeleted(t *testing.T) {
 	}
 	if _, err := file.Load(); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("after the move the pepper file answered %v", err)
-	}
-}
-
-// TestTheClusterPepperIsNotTheAuthTokenKey (spec 5.1; regression: clusterpepper.Generate takes
-// no input): the cluster pepper and its key are neither the node's auth.token.key nor the per-node
-// pepper derived from it, so tokens stay per node and a hash made with the cluster pepper does not
-// verify under a node's own key.
-func TestTheClusterPepperIsNotTheAuthTokenKey(t *testing.T) {
-	dataDir := t.TempDir()
-	keyBytes, err := CredentialKeys{}.loadOrCreateAuthKey(dataDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signing := newPepperKey(keyBytes)
-	pepper, err := clusterpepper.Generate()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var clusterID [16]byte
-	clusterID[0] = 7
-	salt, nonce := bytes.Repeat([]byte{0x41}, 16), [authscram.MaskNonceLen]byte{0x41}
-	nodePepper := PepperForKey(signing, "deployment")
-	clusterMask, err := pepper.Key(clusterID).Mask(authscram.LabelStoredKey, nonce, salt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	nodeMask, err := authscram.Mask(nodePepper, authscram.LabelStoredKey, nonce, salt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	switch {
-	case bytes.Equal(pepper.Bytes(), keyBytes):
-		t.Fatal("the cluster pepper is the node's auth.token.key")
-	case bytes.Equal(pepper.Bytes(), nodePepper):
-		t.Fatal("the cluster pepper is the node's own pepper")
-	case clusterMask == nodeMask:
-		t.Fatal("a mask made with the cluster pepper equals one made with the node's own pepper")
 	}
 }
 

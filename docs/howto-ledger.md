@@ -12,7 +12,7 @@ account at a time.
 | --- | --- | --- |
 | Record an expense on an account | constantly | one keyed write, time then id |
 | Read an account's expenses for a date range | every statement view | a key range of one account |
-| Sum an account's expenses over that range | every statement view | the amounts of that range, added |
+| Sum an account's expenses over that range | every statement view | the store's maintained sum |
 | Record an invoice | occasionally | a keyed write by invoice number |
 | Look up an invoice by number | on demand | one key on one account |
 | List the accounts in one currency | admin screens | the accounts whose currency is this one |
@@ -45,10 +45,13 @@ set done in the client.
 ## The hoardDB layout
 
 ```
-create bucket Account in ledger { Name string, Currency string, Expenses btreeStore, Invoices hashStore }
+create bucket Account in ledger { Name string, Currency string,
+    Expenses btreeStore with (sum amount, sum amount by category, count by category),
+    Invoices hashStore with (sum amount) }
 ```
 
-One bucket. An account carries its own expenses and its own invoices.
+One bucket. An account carries its own expenses and its own invoices, and keeps
+the sums people ask for.
 
 **Why `Expenses` is a btree on the account.** A btree keeps its elements in key
 order. The key is the time, then the id: `1700003090-0000`, with the time padded
@@ -61,10 +64,22 @@ to the account, no other account's expenses are in the way.
 up by its number. A hash gives `put` and `get` by key on one account. There is no
 read that wants invoices in order, so no order is paid for.
 
-**Why the sum is read and added in the application.** The application lists the
-account's expenses and adds the amounts. That is correct for the few thousand
-expenses an account holds in a period. A total maintained by the engine, so the
-sum is one read instead of a scan, is not available yet.
+**Why the sum is declared on the store.** `with (sum amount)` makes the engine keep
+the total current as expenses are added and removed, so the sum is one read and
+never a scan:
+
+```
+db.Account["a17"].Expenses.sum("amount")
+db.Account["a17"].Expenses.sum("amount", {by: "category"})
+db.Account["a17"].Expenses.count({by: "category"})
+db.Account["a17"].Expenses.describe()
+```
+
+`sum("amount", {by: "category"})` answers one line per category. The declaration is
+part of the bucket: a store that was created without it refuses `sum` and names the
+aggregates it does keep. Adding or removing an expense updates the sum in the same
+write, and every element must carry a number at the summed field: a decimal there
+is refused, so keep money in integer minor units, such as cents.
 
 **Why `Currency` is a plain field.** "The accounts in this currency" is the one
 read that crosses the kind. `list` with an equality filter on a declared scalar
@@ -74,20 +89,21 @@ serves it, and it is the right tool for a read that runs on an admin screen.
 
 - An expense is one `put` whose key starts with its time. There is no expenses
   table to index and no second write.
-- A statement is a read of one account's expenses, and the sum is the amounts
-  added together by the code that shows it. The application stops at the end of
-  its date range.
+- A statement view is a read of one account's expenses for its range, and one
+  `sum("amount")` for the total. The date range is applied to the list; the sum
+  covers the whole store.
 - An invoice is a `put` and a `get` by number, with a missing number answered by a
   typed not-found error that names the statement to list what exists.
-- The application keeps no running total of its own unless it wants one; if it
-  does, it must keep it equal to the expenses itself.
+- The application keeps no running total of its own: the store's sum is the total,
+  and it is maintained for every write.
 
 ## Cost and limits
 
 **What a document costs.** An account with its expenses and invoices is one
 document with two stores: a few keys in the node's one shared store, no file, no
 descriptor and no goroutine of its own. The cost of recording an expense does not
-grow with the number of accounts.
+grow with the number of accounts. Each declared aggregate adds a key per account
+and one per `by` value, updated in the same write as the element.
 
 **What this layout does not serve.**
 
@@ -95,16 +111,14 @@ grow with the number of accounts.
   account, so that is one read per account, added by the application.
 - "All expenses over 1000 across all accounts". The same scan of every account;
   there is no index across the kind.
-- A sum kept by the engine. The sum is computed on read today; a maintained sum is
-  not available yet.
-- A bounded read of a date range written as one statement in this walkthrough. The
-  page below lists the account's expenses in key order, and the application stops
-  at the date it wants.
-- An account whose expenses are so many that listing them for a sum is too slow.
-  That account needs a total kept by the application.
+- A sum of a date range as one statement. `sum` covers the whole store; a range
+  total is the listed elements of the range, added by the application.
+- An account whose expenses are so many that listing them for a range total is too
+  slow. Give that account a sum per period as another field, written by the
+  application.
 
-If one of those is on your hot path, this is not the layout for it, and the
-[Limitations](limitations.md) page is the honest next read.
+If one of those is on your hot path, this is not the layout for it; the
+[Limitations](limitations.md) page lists what the layout does around it.
 
 ## Try it
 
@@ -143,9 +157,14 @@ OK  put "1700500000-0040": Expenses now holds 101 elements
 101
 ```
 
-The sum is the application's: it lists the account's expenses and adds the
-`amount` of each. With a `limit` of 100 the whole account came back in one page
-here, 41 elements, and the amounts add up to 1014537. The list is not shown in full.
+The account's total is the store's sum, which the write above has already moved.
+`describe` lists the aggregates the store keeps and their values.
+
+```
+[h]oardDB [scenarios_ledger]> db.Account["a17"].Expenses.sum("amount")
+[h]oardDB [scenarios_ledger]> db.Account["a17"].Expenses.sum("amount", {by: "category"})
+[h]oardDB [scenarios_ledger]> db.Account["a17"].Expenses.describe()
+```
 
 Invoices, by number, with a deliberate miss.
 

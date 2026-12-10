@@ -21,7 +21,7 @@ import (
 // dial the older client, and the server logs it.
 func TestTheRestoreAndIngestWriteThroughTheGoDriver(t *testing.T) {
 	log := &ringLoginLog{}
-	sourceAddr, _ := startRingTestServiceLogged(t, slog.New(log))
+	sourceAddr, _ := startRingTestServiceWith(t, reserveLoopbackPort, slog.New(log))
 	seeder := ringDriverDial(t, sourceAddr, "root", "live-test-password", 30*time.Second)
 	defer func() { _ = seeder.Close() }()
 	dumpTestDatabase(t, seeder, "app")
@@ -31,7 +31,7 @@ func TestTheRestoreAndIngestWriteThroughTheGoDriver(t *testing.T) {
 		t.Fatalf("dump: exit %d, want %d\nstdout: %s\nstderr: %s", code, ExitOK, stdout, stderr)
 	}
 
-	targetAddr, _ := startRingTestServiceLogged(t, slog.New(log))
+	targetAddr, _ := startRingTestServiceWith(t, reserveLoopbackPort, slog.New(log))
 	// The seeding and dumping clients logged in too, and they are not the runs under test.
 	log.reset()
 

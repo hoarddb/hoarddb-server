@@ -16,7 +16,7 @@ import (
 // The ring directory's format marker (storage-format spec §5.1): one line in
 // <data_dir>/ring/FORMAT, written durably before the first Badger or log write and read
 // first at every open. A directory that holds a store and no marker is format 1 by
-// definition. The first release (1.1) wrote format 9 and 1.2 format 14; 1.3 reads format 15 only (a 1.2 directory is
+// definition. The first release (1.1) wrote format 9 and 1.2 format 14; 1.3 reads formats 15 and 16 (a 1.2 directory is
 // a RingFormatV12Refusal), and a 1.1 directory was taken
 // across to 1.2 with dump and restore. From 1.2 on, a build reads the format of every level in the
 // state range it declares (RU-1 rule M1), marks a fresh directory with the format of its lowest
@@ -24,10 +24,10 @@ import (
 // so a directory of the release before opens in place. The format moves with every state level
 // (TestEveryStateLevelBumpBumpsTheRingFormat).
 const (
-	ringFormat       = 15
+	ringFormat       = 16
 	ringFormatFile   = "FORMAT"
 	ringFormatPrefix = "hoarddb ring format "
-	ringFormatLine   = ringFormatPrefix + "15\n"
+	ringFormatLine   = ringFormatPrefix + "16\n"
 )
 
 // ringFormatOfLevel is the ring FORMAT number of each state level (contract appendix A, step 3).
@@ -45,6 +45,7 @@ var ringFormatOfLevel = map[uint8]int{
 	5: 13,
 	6: 14,
 	7: 15,
+	8: 16,
 }
 
 // RingFormatOfLevel returns the ring format the build's table records for level, and whether it
@@ -233,9 +234,9 @@ func ringFormatLineOf(format int) string {
 // cluster version's text (4.4), unless its FORMAT marker names an older or unreadable format: that
 // directory keeps OpenNode's format refusal, which decides everything else
 // (TestAFormat8DirectoryIsRefusedForItsFormatWhateverClusterVersionItHolds), and the start reaches
-// it as before. The one exception is a 1.2 marker, refused here: the server reads users.json before
-// it opens the ring node, and a format-1 users file's advice is to start again on the same
-// directory, which the ring then refuses (BUG-1056). A directory that does not exist, or holds no
+// it as before. The one exception is a 1.2 marker, refused here: a 1.2 directory's start used to
+// read a format-1 users file first, whose advice was to start again on the same directory, which
+// the ring then refused (BUG-1056). A directory that does not exist, or holds no
 // marker, is judged by the cluster version alone. The start runs the build's own range, so the
 // rule is the build's.
 func RefuseFinalizedRingDir(dir string) error {

@@ -17,7 +17,6 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 	"github.com/hoarddb/hoarddb-server/clusterpepper"
-	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -30,14 +29,7 @@ import (
 // (the root task, armed as cmd/server arms it), and a session logged in as that root.
 func clusterUsersServer(t *testing.T) (*Service, *tcpServerClient) {
 	t.Helper()
-	listen := ringClusterPorts(t)
-	qs, addr := newTCPEnabledServer(t, func(cfg *config.Config) {
-		cfg.Server.NodeID = "node-a"
-		cfg.Server.Listen = listen
-		cfg.Cluster.Enabled = true
-		// The root task measures the root password as a first start does; the host's is short.
-		cfg.Auth.PasswordMinLength = 0
-	})
+	qs, addr := newTCPEnabledServer(t, nil)
 	root := dialTCPServer(t, addr)
 	root.login()
 	return qs, root
@@ -349,6 +341,9 @@ func TestAUserChangeWithNoLeaderKnownAnswersNothingChanged(t *testing.T) {
 	if refusal.Message != want {
 		t.Fatalf("answered %q\nwant     %q", refusal.Message, want)
 	}
+	if word, tagged := wire.WriteOutcomeOf(err); !tagged || word != "not_applied" {
+		t.Fatalf("the no-leader ending carries write_outcome %q (tagged %v), want not_applied", word, tagged)
+	}
 }
 
 // TestAUserChangeCutAfterTheSendAnswersMayHaveBeenApplied (B3): an ending after an attempt whose
@@ -363,6 +358,9 @@ func TestAUserChangeCutAfterTheSendAnswersMayHaveBeenApplied(t *testing.T) {
 	var refusal *cluster.Error
 	if !errors.As(err, &refusal) || refusal.Code != cluster.CodeUnavailable || refusal.Message != want {
 		t.Fatalf("answered %v\nwant UNAVAILABLE %q", err, want)
+	}
+	if word, tagged := wire.WriteOutcomeOf(err); !tagged || word != "unknown" {
+		t.Fatalf("the undecided ending carries write_outcome %q (tagged %v), want unknown", word, tagged)
 	}
 }
 

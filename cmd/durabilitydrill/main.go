@@ -11,8 +11,8 @@
 // A write is acknowledged only when the node answered "applied"; a lost connection, a passed
 // deadline, a refusal and every other answer are recorded as unknown, never as acknowledged.
 // judge reaches no server and exits 0 only when every acknowledged write was read back, none
-// twice, and the bucket holds nothing the ledger does not. The command imports ringclient
-// and cluster, never clients/.
+// twice, and the bucket holds nothing the ledger does not. The command is a client of the
+// published driver (hoarddb-go/ring), never of hoardDB/ringclient or clients/.
 package main
 
 import (

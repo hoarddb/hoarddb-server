@@ -1,27 +1,27 @@
 # Let hoardDB suggest a design: `hoarddb plan`
 
-`hoarddb plan` reads what your application stores and how it reads it, and prints a
-design you can read, edit and run: `create bucket` statements, the evidence for each,
-what each design costs, and a scorecard that says how well the application fits
-hoardDB at all. It creates nothing, and it connects to a server only when you pass
-`--from`. **You pick the
-structure; the command never applies its own suggestion.**
+`hoarddb plan` reads what your application stores and how it reads it, and prints a design
+you can read, edit and run: `create bucket` statements, the evidence for each, what each
+design costs, and a scorecard that says how well the application fits hoardDB at all. It
+creates nothing, and it connects to a server only when you pass `--from`.
+
+**You pick the structure; the command never applies its own suggestion.**
 
 It takes one of four inputs:
 
-- **a sample of your data**: BSON files or JSON Lines files, read the way
-  [`hoarddb ingest`](ingest.md) reads them, at most 10,000 documents per file;
-- **a model file**: a small JSON description of your kinds, their fields and what
-  refers to what. You, a script or an AI agent can write one. A single file ending in `.json` is read as a model
-  when its first object has `version` and `kinds`; otherwise it is read as a JSON Lines dump;
+- **a sample of your data**: BSON or JSON Lines files, read the way
+  [`hoarddb ingest`](ingest.md) reads them, up to 10,000 documents per file.
+- **a model file**: a small JSON description of your kinds, their fields and what refers to
+  what. You, a script or an AI agent can write one. A single file ending in `.json` is read as a
+  model when its first object has `version` and `kinds`; otherwise as a JSON Lines dump.
 - **a running database**: `--from <database>` reads the declarations of a database you
-  already created (see [Plan from a database that is running](#plan-from-a-database-that-is-running));
+  already created (see [Plan from a database that is running](#plan-from-a-database-that-is-running)).
 - **a SQL schema**: the file a schema-only dump writes (see
   [Plan from a SQL schema](#plan-from-a-sql-schema)).
 
-Either input can come with an **access trace**: one line per thing your application
-does ("list comments by post, oldest first"). The data cannot tell a queue from a
-stack; the trace can.
+Any input can come with an **access trace**: one line per thing your application does
+("list comments by post, oldest first"). The data cannot tell a queue from a stack; the
+trace can.
 
 ## Try it in two minutes
 
@@ -289,11 +289,10 @@ is; the statement then carries a note naming the field and the name it was given
 field in the file before you load it, because ingest refuses a field the bucket does not
 declare.
 
-Lines that start with `--` under a statement are notes, not part of it. `-- not available yet:` marks
-something hoardDB does not accept today, such as a unique field or an index; keep the line
-as a reminder.
-`-- cannot be written on this build:` marks a store that a build cannot write to yet,
-with the alternative that works today.
+Lines that start with `--` under a statement are notes, not part of it. `-- not available yet:`
+marks something hoardDB does not accept yet, such as a unique field or an index. Keep the
+line as a reminder: it names what would remove the note. `-- cannot be written on this
+build:` marks a store this build cannot write to yet, with the alternative that works.
 
 ## Plan from a SQL schema
 
@@ -397,20 +396,21 @@ What to know about the result:
   `--force`.
 - **Loading is not one command.** `hoarddb ingest` reads BSON and JSON Lines, and refuses a
   document with no `_id` or with a field the bucket did not declare. So the plan's Next part
-  prints, for each bucket, the command that exports its table as JSON Lines with the key as
-  `_id` and the columns under the declared field names, then the ingest line. A table placed
-  as a store field is marked not loadable by ingest today: your application or a driver
-  writes it.
+  prints, for each bucket, the command that exports its table as JSON Lines (key as `_id`,
+  columns under the declared field names), then the ingest line. A table placed as a store
+  field is marked not loadable by ingest: your application or a driver writes it.
 - **The export commands are written to run against a real server.** Every table and column
   name is quoted, so a column called `user` or a table called `groups` exports its own
-  values; dates are written as UTC with their fractions, decimals, money and uuids as the
-  extended JSON `hoarddb ingest` reads, and a key of two or more columns is joined with
-  `:` into `_id` (check that no key column can hold a `:`). Numbered tables that become one
-  bucket have their own ids, so each `_id` is written as `<table>:<id>`. Binary columns are
-  not exported: add them from your application. A column of `bigint unsigned` can hold a
-  value an int cannot, and the plan lists those columns. A table that sits outside the
-  dump's default schema is read from its own schema, and two tables of one name in two
-  schemas are refused: plan one schema at a time with `pg_dump --schema-only -n <schema>`.
+  values. Dates are written as UTC with their fractions, decimals, money and uuids as the
+  extended JSON `hoarddb ingest` reads. A key of two or more columns is joined with `:` into
+  `_id` (check that no key column can hold a `:`), and numbered tables that become one bucket
+  write each id as `<table>:<id>`.
+
+  Some columns need your help: binary columns are not exported, so add them from your
+  application, and a `bigint unsigned` column can hold a value an int cannot (the plan lists
+  those columns). A table outside the dump's default schema is read from its own schema, and
+  two tables of one name in two schemas are refused: plan one schema at a time with `pg_dump
+  --schema-only -n <schema>`.
 - A file that is not a schema is refused with the command that makes one, a dump that holds
   no `CREATE TABLE` is refused, and so is a compressed file (run `gunzip -k` first), a dump
   that is cut off, UTF-16 text (convert it with `iconv -f UTF-16 -t UTF-8`) and a `pg_dump`
@@ -483,8 +483,7 @@ What the plan does with it:
   plus the reads that will not port are 50 % or more of the understood executions, the
   reason says so (for example `94.8 % of statement executions in the log have no hoardDB
   read that serves them`). This is the one place where how often a statement runs decides
-  the verdict, because only a log measures it. The constant is printed by `--thresholds`
-  and is not yet ratified.
+  the verdict, because only a log measures it. `--thresholds` prints the constant.
 - **A source map says where each decision came from.** After the kinds, each bucket lists
   its tables and, for each store field and each read, the statement shape behind it (cut at
   160 bytes) and how many times it ran.

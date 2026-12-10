@@ -22,6 +22,15 @@ type ringIngestTarget interface {
 	// CreateDatabase creates the database with the server's defaults. A database that
 	// appeared since DatabaseExists answered is not an error.
 	CreateDatabase(ctx context.Context, database string) error
+	// CreateBufferedDatabase creates the database buffered with one copy. A database that appeared
+	// since DatabaseExists answered is not an error when it is buffered, and is errTargetDatabaseDurable
+	// when it is not.
+	CreateBufferedDatabase(ctx context.Context, database string) error
+	// DatabaseIsBuffered reads whether an existing database is buffered.
+	DatabaseIsBuffered(ctx context.Context, database string) (bool, error)
+	// SyncDatabase makes every write answered to the database so far durable on every member and
+	// returns how many members confirmed.
+	SyncDatabase(ctx context.Context, database string) (int32, error)
 	// DescribeBucket returns the declaration in force, with found false for a missing bucket.
 	DescribeBucket(ctx context.Context, database, bucket string) (info ring.BucketInfo, found bool, err error)
 	// CreateBucket declares the bucket.
@@ -61,6 +70,48 @@ func (t ringClientTarget) CreateDatabase(ctx context.Context, database string) e
 	return nil
 }
 
+// errTargetDatabaseDurable says a database a buffered ingest expected to create, or to find
+// buffered, is durable.
+var errTargetDatabaseDurable = errors.New("the database is durable")
+
+// CreateBufferedDatabase implements ringIngestTarget. One copy is asked for, not the server's
+// default factor, because a buffered database keeps one.
+func (t ringClientTarget) CreateBufferedDatabase(ctx context.Context, database string) error {
+	_, err := t.client.CreateDatabaseBuffered(ctx, database, 1, "")
+	if code, isRefusal := ringRefusalCodeOf(err); isRefusal && code == ringwire.CodeConflict {
+		buffered, describeErr := t.DatabaseIsBuffered(ctx, database)
+		if describeErr != nil {
+			return describeErr
+		}
+		if !buffered {
+			return errTargetDatabaseDurable
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("creating database %q: %w", database, err)
+	}
+	return nil
+}
+
+// DatabaseIsBuffered implements ringIngestTarget.
+func (t ringClientTarget) DatabaseIsBuffered(ctx context.Context, database string) (bool, error) {
+	described, err := t.client.DescribeDatabase(ctx, database, ring.PageRequest{Limit: 1})
+	if err != nil {
+		return false, fmt.Errorf("reading the durability of database %q: %w", database, err)
+	}
+	return described.Durability == ringwire.AdminDurabilityBuffered, nil
+}
+
+// SyncDatabase implements ringIngestTarget.
+func (t ringClientTarget) SyncDatabase(ctx context.Context, database string) (int32, error) {
+	synced, err := t.client.SyncDatabase(ctx, database)
+	if err != nil {
+		return 0, err
+	}
+	return synced.SyncedNodes, nil
+}
+
 // DescribeBucket implements ringIngestTarget.
 func (t ringClientTarget) DescribeBucket(ctx context.Context, database, bucket string) (ring.BucketInfo, bool, error) {
 	info, err := t.client.DescribeBucket(ctx, database, bucket)
@@ -88,6 +139,8 @@ type ringIngestParams struct {
 	File     string
 	NoCreate bool
 	DryRun   bool
+	// Buffered is --buffered: create the database buffered, and accept only a buffered one.
+	Buffered bool
 }
 
 // preparedTarget says where the file will go and what the run did or would do to get there.
@@ -103,6 +156,9 @@ type preparedTarget struct {
 	Existing                               bool
 	CreatedDatabase, CreatedBucket         bool
 	WouldCreateDatabase, WouldCreateBucket bool
+	// Buffered says the target database is buffered, whether this run created it so or found it so.
+	// CreatedBuffered says this run created it buffered.
+	Buffered, CreatedBuffered bool
 }
 
 // prepareTarget decides where the file goes before any document is written. A missing
@@ -123,6 +179,12 @@ func prepareTarget(ctx context.Context, target ringIngestTarget, params ringInge
 			return prepared, err
 		}
 	} else {
+		if prepared.Buffered, err = target.DatabaseIsBuffered(ctx, params.Database); err != nil {
+			return prepared, err
+		}
+		if params.Buffered && !prepared.Buffered {
+			return prepared, ringDurableTargetRefusal(params)
+		}
 		info, found, err := target.DescribeBucket(ctx, params.Database, params.Bucket)
 		if err != nil {
 			return prepared, err
@@ -144,10 +206,30 @@ func prepareTarget(ctx context.Context, target ringIngestTarget, params ringInge
 	return prepared, ringCreatesBucket(ctx, target, params, scan, &prepared)
 }
 
-// ringCreatesDatabase creates the database, or notes that a dry run would.
+// ringDurableTargetRefusal is R15: --buffered cannot make an existing durable database buffered, and
+// the refusal names both ways out. The new database name is the target's with _buffered added, so
+// the command can be run as printed.
+func ringDurableTargetRefusal(params ringIngestParams) *ingestRefusal {
+	return &ingestRefusal{Message: fmt.Sprintf("--buffered: database %q already exists and is durable, so this ingest cannot make it buffered. Nothing was written. "+
+		"Load it durable: hoarddb ingest %s --into %s.%s, or load into a new database: hoarddb ingest %s --into %s_buffered.%s --buffered",
+		params.Database, params.File, params.Database, params.Bucket, params.File, params.Database, params.Bucket)}
+}
+
+// ringCreatesDatabase creates the database, or notes that a dry run would. With --buffered the
+// database is created buffered.
 func ringCreatesDatabase(ctx context.Context, target ringIngestTarget, params ringIngestParams, prepared *preparedTarget) error {
 	if params.DryRun {
 		prepared.WouldCreateDatabase = true
+		return nil
+	}
+	if params.Buffered {
+		if err := target.CreateBufferedDatabase(ctx, params.Database); err != nil {
+			if errors.Is(err, errTargetDatabaseDurable) {
+				return ringDurableTargetRefusal(params)
+			}
+			return err
+		}
+		prepared.CreatedDatabase, prepared.CreatedBuffered, prepared.Buffered = true, true, true
 		return nil
 	}
 	if err := target.CreateDatabase(ctx, params.Database); err != nil {

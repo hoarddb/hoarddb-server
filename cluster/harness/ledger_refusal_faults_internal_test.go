@@ -35,3 +35,30 @@ func TestARefusalRowIsTimedFromTheLastFaultNotTheFirstRefusal(t *testing.T) {
 		t.Fatalf("two refusals 3.4 s apart with no fault between them were judged OK, want the bound to hold")
 	}
 }
+
+// TestARunOfSTOPPINGIsBoundedByTheDrainNotByTheDefault: a node that drains before a clean stop refuses new
+// writes for up to stop_drain_ms, longer than the 3 s any other refusal may last. A run of STOPPING of
+// 5 s passes under an 8 s drain and fails under a 1 s one, and the same run of UNAVAILABLE fails under
+// both. [BREAK: checkRefusals applies one bound to every code]
+func TestARunOfSTOPPINGIsBoundedByTheDrainNotByTheDefault(t *testing.T) {
+	began := time.Unix(1_800_000_000, 0)
+	run := func(code cluster.Code, stopDrain time.Duration) Verdict {
+		refusal := func(at time.Duration) obsRec {
+			return obsRec{Obs: Obs{Client: "ada", ID: "x", Seq: -1, Via: "n1", Code: code, ViaRunning: true, At: began.Add(at)}, order: int(at)}
+		}
+		snap := ledgerSnapshot{
+			obs:    []obsRec{refusal(0), refusal(5 * time.Second)},
+			events: []Event{{At: began.Add(-time.Second), What: "stop n1"}},
+		}
+		return snap.withStopDrain(stopDrain).checkRefusals(3 * time.Second)
+	}
+	if verdict := run(cluster.CodeStopping, 8*time.Second); !verdict.OK {
+		t.Errorf("5 s of STOPPING under an 8 s drain was judged %+v, want OK", verdict)
+	}
+	if verdict := run(cluster.CodeStopping, time.Second); verdict.OK {
+		t.Error("5 s of STOPPING under a 1 s drain was judged OK, want the drain plus 0.9 s to bound it")
+	}
+	if verdict := run(cluster.CodeUnavailable, 8*time.Second); verdict.OK {
+		t.Error("5 s of UNAVAILABLE under an 8 s drain was judged OK, want the 3 s bound")
+	}
+}

@@ -38,9 +38,11 @@ func ledgerSetupN(t *testing.T, nodes, rf int, opts harness.Options) *harness.Cl
 	// A DDL fills the Raft log, and on a disk where each append costs a sync the lease rounds
 	// that follow can run late, so the next write is refused NO_QUORUM or LEASE_LAPSED by a
 	// healthy cluster (BUG-0899). The bucket's declaration insert is such a write, and it can
-	// also come back UNAVAILABLE with an outcome the refusal itself calls safe to repeat. The
-	// tests that start here are not about either, so the bucket is created on a servable
-	// cluster and sent again on those answers, and the tests start on a servable cluster.
+	// also come back UNAVAILABLE with an outcome the refusal itself calls safe to repeat, or
+	// DECL_UNAVAILABLE while a member has not yet applied the latest membership change
+	// (BUG-1105). The tests that start here are not about any of those, so the bucket is
+	// created on a servable cluster and sent again on those answers, and the tests start on a
+	// servable cluster.
 	c.AwaitLeases(30 * time.Second)
 	if err := ledgerRetrySetup(c, func() error {
 		_, createErr := leader.CreateBucket(proofCtx(t), proofDB, ledgerBucket, wire.Field{Name: "name", Type: "string"}, wire.Field{Name: "seq", Type: "int"})
@@ -56,19 +58,42 @@ func ledgerSetupN(t *testing.T, nodes, rf int, opts harness.Options) *harness.Cl
 }
 
 // ledgerRetrySetup is proofRetryTransient for a setup step that is safe to repeat: it also
-// sends again on UNAVAILABLE, which a declaration insert answers when its outcome is unknown.
+// sends again on UNAVAILABLE, which a declaration insert answers when its outcome is unknown,
+// and on DECL_UNAVAILABLE, which a node answers with nothing done while it has not yet applied
+// the latest membership change (BUG-1105).
 func ledgerRetrySetup(c *harness.Cluster, send func() error) error {
 	var last error
 	for range 20 {
 		last = send()
 		var refusal *cluster.Error
-		unknown := errors.As(last, &refusal) && refusal.Code == cluster.CodeUnavailable
-		if last == nil || !unknown && !harness.IsTransientRefusal(last) {
+		safeToRepeat := errors.As(last, &refusal) && (refusal.Code == cluster.CodeUnavailable || refusal.Code == cluster.CodeDeclUnavailable)
+		if last == nil || !safeToRepeat && !harness.IsTransientRefusal(last) {
 			return last
 		}
 		c.AwaitLeases(30 * time.Second)
 	}
 	return last
+}
+
+// TestLedgerRetrySetupRepeatsADeclUnavailableRefusal: BUG-1105. A node that has not yet
+// applied the latest membership change refuses a create bucket DECL_UNAVAILABLE and says
+// nothing was done and to retry, so setup sends again rather than failing the test.
+func TestLedgerRetrySetupRepeatsADeclUnavailableRefusal(t *testing.T) {
+	c := harness.NewCluster(t, 1, harness.Options{})
+	sends := 0
+	err := ledgerRetrySetup(c, func() error {
+		sends++
+		if sends == 1 {
+			return &cluster.Error{Code: cluster.CodeDeclUnavailable, Message: "declaration unavailable, retry"}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("setup returned %v after a DECL_UNAVAILABLE refusal that asked for a retry, want nil", err)
+	}
+	if sends != 2 {
+		t.Fatalf("setup sent %d times, want 2: the refusal once, then success", sends)
+	}
 }
 
 // recordingTB is a test whose failures and log lines are kept instead of failing the run,

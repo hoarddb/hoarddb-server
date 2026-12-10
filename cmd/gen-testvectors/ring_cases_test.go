@@ -46,8 +46,12 @@ func refusalOpcode(name string) transport.Opcode {
 	return transport.OpRingTopology
 }
 
-// keyedRefusedWhole names the RING_KEYED exchanges whose request the server's decoder refuses: a list over the bound.
-var keyedRefusedWhole = map[string]bool{"ring store: push many refused, more than 1000 elements": true}
+// refusedWholeRows names the exchanges whose request the server's decoder refuses whole: a RING_KEYED list over the bound, and the RING_ADMIN drops refused for a missing confirm or another name.
+var refusedWholeRows = map[string]bool{
+	"ring store: push many refused, more than 1000 elements":          true,
+	"ring admin refused: a drop bucket without its confirm":           true,
+	"ring admin refused: a drop bucket whose confirm is another name": true,
+}
 
 // TestRingVectorsReplayThroughTheServersDecoders: [GUARD every committed ring request and reply is read by the
 // server's own strict decoder, every refusal vector is refused by it, and every ring opcode has a
@@ -78,9 +82,9 @@ func TestRingVectorsReplayThroughTheServersDecoders(t *testing.T) {
 			// every other exchange answers a request the decoder accepts.
 			// The one RING_KEYED frame the edge refuses whole is a push many over the element bound: the edge
 			// reads the list before it routes, so the request never decodes. Every other RING_KEYED row decodes.
-			refusedWhole := (op == transport.OpRingBatch || op == transport.OpRingGetMany || keyedRefusedWhole[v.Name]) && v.Error != nil && v.Error.Code == int(hc.CodeInvalidArgument)
+			refusedWhole := (op == transport.OpRingBatch || op == transport.OpRingGetMany || refusedWholeRows[v.Name]) && v.Error != nil && v.Error.Code == int(hc.CodeInvalidArgument)
 			if err := decoder.request(ringVectorBytes(t, v.Name, v.Request.PayloadHex)); (err != nil) != refusedWhole {
-				t.Errorf("vector %q: the request decodes with error %v, want it refused only for a RING_BATCH, a RING_GET_MANY or a row of keyedRefusedWhole answered INVALID_ARGUMENT", v.Name, err)
+				t.Errorf("vector %q: the request decodes with error %v, want it refused only for a RING_BATCH, a RING_GET_MANY or a row of refusedWholeRows answered INVALID_ARGUMENT", v.Name, err)
 			}
 			if v.Response.RequestIDHex != v.Request.RequestIDHex {
 				t.Errorf("vector %q: the answer carries another request id", v.Name)

@@ -28,6 +28,8 @@ type target struct {
 	fingerprint string
 	insecure    bool
 	timeout     time.Duration
+	// buffered makes the drill's database a buffered one (the write acknowledges before its fsync).
+	buffered bool
 }
 
 // register adds the flags every subcommand that reaches a node shares.
@@ -37,6 +39,7 @@ func (t *target) register(flags *flag.FlagSet) {
 	flags.StringVar(&t.bucket, "bucket", "Writes", "bucket name")
 	flags.StringVar(&t.fingerprint, "fingerprint", "", "pin the node's certificate fingerprint (SHA256:...)")
 	flags.BoolVar(&t.insecure, "insecure", false, "skip certificate verification (a node you started yourself on loopback)")
+	flags.BoolVar(&t.buffered, "buffered", false, "the drill's database is buffered: create it so (write --create) and judge per-writer prefix survival instead of every acknowledged write")
 	flags.DurationVar(&t.timeout, "timeout", 5*time.Second, "deadline of one request")
 }
 
@@ -189,7 +192,11 @@ func createBucket(ctx context.Context, node *target) error {
 	defer func() { _ = client.Close() }() // the create answers were already read
 	requestCtx, cancel := context.WithTimeout(ctx, 6*node.timeout)
 	defer cancel()
-	if _, err := client.CreateDatabase(requestCtx, node.database, 0); err != nil && !isConflict(err) {
+	if node.buffered {
+		if err := createBufferedDatabase(requestCtx, client, node.database); err != nil {
+			return err
+		}
+	} else if _, err := client.CreateDatabase(requestCtx, node.database, 0); err != nil && !isConflict(err) {
 		return fmt.Errorf("creating database %q: %w", node.database, err)
 	}
 	fields := []ring.FieldDecl{
@@ -198,6 +205,15 @@ func createBucket(ctx context.Context, node *target) error {
 	}
 	if _, err := client.CreateBucket(requestCtx, node.database, node.bucket, fields); err != nil && !isConflict(err) {
 		return fmt.Errorf("creating bucket %q in %q: %w", node.bucket, node.database, err)
+	}
+	return nil
+}
+
+// createBufferedDatabase creates the drill's database with replication factor 1 and buffered
+// durability; a database that already exists is not an error.
+func createBufferedDatabase(ctx context.Context, client *ring.Client, database string) error {
+	if _, err := client.CreateDatabaseBuffered(ctx, database, 1, ""); err != nil && !isConflict(err) {
+		return fmt.Errorf("creating buffered database %q: %w", database, err)
 	}
 	return nil
 }
@@ -219,6 +235,8 @@ func runWrite(args []string, out io.Writer) error {
 	writers := flags.Int("writers", 4, "concurrent writers, each with its own connection")
 	padBytes := flags.Int("pad", 256, "bytes of padding in each document")
 	create := flags.Bool("create", false, "create the database and the bucket first if absent")
+	syncEvery := flags.Duration("sync-every", 0, "call sync_database on the drill's database this often and record each call in --syncs (0 = never)")
+	syncsPath := flags.String("syncs", "", "sync ledger file to append to (required with --sync-every)")
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("parsing write flags: %w", err)
 	}
@@ -230,6 +248,8 @@ func runWrite(args []string, out io.Writer) error {
 		return errors.New("write needs --ledger FILE, the file every sent write is recorded in")
 	case *writers < 1 || *round < 1 || *padBytes < 0:
 		return errors.New("--writers and --round must be at least 1 and --pad at least 0")
+	case *syncEvery < 0 || (*syncEvery > 0 && *syncsPath == ""):
+		return errors.New("--sync-every needs a positive duration and --syncs FILE, the file every sync_database call is recorded in, for example: --sync-every 1s --syncs syncs.csv")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -248,11 +268,18 @@ func runWrite(args []string, out io.Writer) error {
 		acked int
 		sent  int
 	)
+	load := writeLoad{round: *round, padBytes: *padBytes, marks: newAckMarks(*writers)}
+	syncCtx, stopSyncer := context.WithCancel(ctx)
+	defer stopSyncer()
+	syncRows := make(chan []syncRow, 1)
+	if *syncEvery > 0 {
+		go func() { syncRows <- runSyncer(syncCtx, &node, *round, *syncEvery, load.marks) }()
+	}
 	for writer := 0; writer < *writers; writer++ {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			rows := writeUntilLost(ctx, &node, *round, writer, *padBytes)
+			rows := writeUntilLost(ctx, &node, load, writer)
 			lock.Lock()
 			defer lock.Unlock()
 			for _, row := range rows {
@@ -267,13 +294,39 @@ func runWrite(args []string, out io.Writer) error {
 		}()
 	}
 	wait.Wait()
+	stopSyncer()
+	var syncSummary string
+	if *syncEvery > 0 {
+		recorded := <-syncRows
+		if syncErr := appendSyncs(*syncsPath, recorded); syncErr != nil && err == nil {
+			err = syncErr
+		}
+		sentSyncs, confirmed, failed := syncCounts(recorded)
+		syncSummary = fmt.Sprintf("; syncs: %d issued, %d confirmed, %d failed", sentSyncs, confirmed, failed)
+	}
 	if closeErr := ledger.Close(); closeErr != nil && err == nil {
 		err = fmt.Errorf("closing the ledger %s: %w", *ledgerPath, closeErr)
 	}
 	if err != nil {
 		return err
 	}
-	return say(out, "round %d: sent %d, acknowledged %d, unknown %d\n", *round, sent, acked, sent-acked)
+	return say(out, "round %d: sent %d, acknowledged %d, unknown %d%s\n", *round, sent, acked, sent-acked, syncSummary)
+}
+
+// appendSyncs adds rows to the sync ledger, writing the header into a new file.
+func appendSyncs(path string, rows []syncRow) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return fmt.Errorf("opening the sync ledger: %w", err)
+	}
+	stat, err := file.Stat()
+	if err != nil {
+		return errors.Join(fmt.Errorf("reading the size of the sync ledger %s: %w", path, err), file.Close())
+	}
+	if err := errors.Join(writeSyncs(file, rows, stat.Size() == 0), file.Close()); err != nil {
+		return fmt.Errorf("writing the sync ledger %s: %w", path, err)
+	}
+	return nil
 }
 
 // openLedger opens the ledger for append and writes the header into a new one.
@@ -296,9 +349,17 @@ func openLedger(path string) (*os.File, error) {
 // running, and the drill should say so instead of spinning.
 const maxRefusalsInARow = 200
 
+// writeLoad is what every writer of one round shares: the round, the size of a document, and the
+// marks of acknowledged seqs a syncer reads.
+type writeLoad struct {
+	round    int
+	padBytes int
+	marks    *ackMarks
+}
+
 // writeUntilLost inserts one document after another on its own connection and returns a row
 // for each. It stops when the connection is lost or the context ends.
-func writeUntilLost(ctx context.Context, node *target, round, writer, padBytes int) []ledgerRow {
+func writeUntilLost(ctx context.Context, node *target, load writeLoad, writer int) []ledgerRow {
 	client, err := node.dial(ctx)
 	if err != nil {
 		return nil // nothing was sent, so there is nothing to record
@@ -308,12 +369,15 @@ func writeUntilLost(ctx context.Context, node *target, round, writer, padBytes i
 	var rows []ledgerRow
 	refused := 0
 	for seq := int64(0); ctx.Err() == nil; seq++ {
-		id := drillID(round, writer, seq)
+		id := drillID(load.round, writer, seq)
 		requestCtx, cancel := context.WithTimeout(ctx, node.timeout)
-		answer, err := bucket.Insert(requestCtx, id, drillBody(round, writer, seq, id, padBytes))
+		answer, err := bucket.Insert(requestCtx, id, drillBody(load.round, writer, seq, id, load.padBytes))
 		cancel()
 		outcome, detail := classifyWrite(answer, err)
-		rows = append(rows, ledgerRow{Round: round, Writer: writer, Seq: seq, ID: id, Outcome: outcome, Detail: detail})
+		if outcome == outcomeAcked {
+			load.marks.record(writer, seq)
+		}
+		rows = append(rows, ledgerRow{Round: load.round, Writer: writer, Seq: seq, ID: id, Outcome: outcome, Detail: detail})
 		switch {
 		case err == nil:
 			refused = 0
@@ -490,6 +554,8 @@ func runJudge(args []string, out io.Writer) error {
 	seenPath := flags.String("observations", "", "the file durabilitydrill read wrote (required)")
 	database := flags.String("db", "drilldb", "database the drill wrote to, for the commands a failure prints")
 	bucket := flags.String("bucket", "Writes", "bucket the drill wrote to, for the commands a failure prints")
+	buffered := flags.Bool("buffered", false, "the database is buffered: an acknowledged write may be lost, but each writer's surviving writes must be a prefix of what it sent")
+	syncsPath := flags.String("syncs", "", "the sync ledger durabilitydrill write --syncs appended to: every write acknowledged before a confirmed sync must be present (needs --buffered)")
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("parsing judge flags: %w", err)
 	}
@@ -509,6 +575,22 @@ func runJudge(args []string, out io.Writer) error {
 		return err
 	}
 	found.Database, found.Bucket = *database, *bucket
+	if *buffered {
+		found.Buffered = true
+		found.Gaps = prefixGaps(rows, seen)
+	}
+	if *syncsPath != "" {
+		if !*buffered {
+			return errors.New("judge --syncs needs --buffered: sync_database is the buffered database's promise")
+		}
+		syncs, err := loadSyncs(*syncsPath)
+		if err != nil {
+			return err
+		}
+		if err := applySyncs(&found, rows, syncs, seen); err != nil {
+			return err
+		}
+	}
 	if err := found.print(out); err != nil {
 		return err
 	}
@@ -528,6 +610,7 @@ func runDelete(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("delete-acknowledged", flag.ContinueOnError)
 	node.register(flags)
 	ledgerPath := flags.String("ledger", "", "the ledger to take the first acknowledged id from (required)")
+	syncsPath := flags.String("syncs", "", "the sync ledger: take the first acknowledged id a confirmed sync covers, so the sync judge must fail")
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("parsing delete-acknowledged flags: %w", err)
 	}
@@ -541,15 +624,9 @@ func runDelete(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	victim := ""
-	for _, row := range rows {
-		if row.Outcome == outcomeAcked {
-			victim = row.ID
-			break
-		}
-	}
-	if victim == "" {
-		return errors.New("the ledger holds no acknowledged write to delete")
+	victim, err := pickVictim(rows, *syncsPath)
+	if err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*node.timeout)
 	defer cancel()
@@ -562,4 +639,31 @@ func runDelete(args []string, out io.Writer) error {
 		return fmt.Errorf("deleting %s: %w", victim, err)
 	}
 	return say(out, "deleted %s\n", victim)
+}
+
+// pickVictim is the first acknowledged id of the ledger, or with a sync ledger the first one a
+// confirmed sync covers.
+func pickVictim(rows []ledgerRow, syncsPath string) (string, error) {
+	if syncsPath == "" {
+		for _, row := range rows {
+			if row.Outcome == outcomeAcked {
+				return row.ID, nil
+			}
+		}
+		return "", errors.New("the ledger holds no acknowledged write to delete")
+	}
+	syncs, err := loadSyncs(syncsPath)
+	if err != nil {
+		return "", err
+	}
+	covered, err := coveredWrites(rows, syncs)
+	if err != nil {
+		return "", err
+	}
+	for _, row := range rows {
+		if covered[row.ID] {
+			return row.ID, nil
+		}
+	}
+	return "", errors.New("no write is covered by a confirmed sync, so there is none to delete. Run the round longer, or lower --sync-every")
 }

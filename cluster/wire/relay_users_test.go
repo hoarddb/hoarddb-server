@@ -164,7 +164,7 @@ func TestUserKindsAreRelayedOnlyFromLiveMembers(t *testing.T) {
 			t.Fatalf("data2 %s relaying USER_CREATE: %v, want PERMISSION_DENIED naming the state", state, err)
 		}
 	}
-	ut.propose(cluster.CommandRemoveMember, bsonDoc(bsonStr("id", "data2")))
+	ut.propose(cluster.CommandSetMemberState, bsonDoc(bsonStr("id", "data2"), bsonStr("state", "removed")))
 	before := ut.raft.StateSeq()
 	reply := ut.node.serveRelay(ctx, transport.Handshake{NodeID: "data2"}, transport.RelayProposal{RequestID: [transport.RelayRequestIDLen]byte{0x42}, Kind: cluster.CommandUserCreate, Body: ut.createBody("removed").Encode()})
 	if reply.Status != transport.RelayRefused || ut.raft.StateSeq() != before {

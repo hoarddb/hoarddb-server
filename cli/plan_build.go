@@ -202,13 +202,13 @@ func planReductions(model *PlanModel, signals []PlanSignal, kinds []PlanKind, th
 			source = fmt.Sprintf("join %s to %s on %s", line.Coll, line.Join.To, line.Join.On)
 			switch {
 			case line.Join.Kind == "pk":
-				reductions = append(reductions, PlanReduction{shape, source, `keep the id; db.<Bucket>["<id>"].<Field>.list({expand: true})`, "keyed batch", "F6 (not available yet)", lines})
+				reductions = append(reductions, PlanReduction{shape, source, planExpandReplacement(kinds, line), "keyed batch", "", lines})
 			case planNonReducibleJoin(model, line, th), planNonReducibleVisibility(model, line, th):
 				wont = append(wont, fmt.Sprintf("%s (%s, trace line %d): no reduction; serve it in the application or an external engine", source, shape, line.Ordinal))
 			case line.Join.Kind == "aggregate":
-				reductions = append(reductions, PlanReduction{shape, source, "a maintained count or sum on the owning document", "seek", "F2 (not available yet)", lines})
+				reductions = append(reductions, PlanReduction{shape, source, "keep the total on the owning document: declare its store with `with (sum <Field>)`, such as `Lines hashStore with (sum Total)`, and read it from the document", "seek", "", lines})
 			default:
-				reductions = append(reductions, PlanReduction{shape, source, "start at the principal: owned reads, then expand", "merge", "F6 (not available yet)", lines})
+				reductions = append(reductions, PlanReduction{shape, source, "start at the principal: keep the ids it can see in one of its own hashStore or btreeStore fields, declared like `Members hashStore of Room`, and read it with `.list({expand: true})`", "merge", "", lines})
 			}
 			continue
 		}
@@ -225,6 +225,27 @@ func planReductions(model *PlanModel, signals []PlanSignal, kinds []PlanKind, th
 	}
 	slices.SortStableFunc(reductions, func(a, b PlanReduction) int { return slices.Compare(a.Lines, b.Lines) })
 	return reductions, wont
+}
+
+// planExpandReplacement words the primary-key join as a read the shell accepts. A source that is
+// a bucket expands its declared reference field; a source the plan places as a hash or btree
+// store field of an owner expands that store, whose elements are the ids it points at; any other
+// source (a fifo, lifo or heap store, or a table the plan does not place) keeps the id and reads
+// it with the owner's own store read. The note after two spaces is not part of the read
+// (TestPlanPrintedCommandsParse strips it).
+func planExpandReplacement(kinds []PlanKind, line TraceLine) string {
+	target := planSafeName(line.Join.To)
+	if bucket := planBucketFor(kinds, line.Join.To); bucket != nil {
+		target = bucket.Name
+	}
+	field := planSafeName(line.Join.On)
+	if bucket := planBucketFor(kinds, line.Coll); bucket != nil {
+		return fmt.Sprintf("db.%s.list({expand: {%s: true}})  (declare the field as: %s string of %s)", bucket.Name, field, field, target)
+	}
+	if owner, store := planStoreFor(kinds, line.Coll); owner != nil && (store.Store == "hashStore" || store.Store == "btreeStore") {
+		return fmt.Sprintf(`db.%s["<id>"].%s.list({expand: "%s"})  (the store holds the ids of %s)`, owner.Name, store.Name, target, target)
+	}
+	return `keep the id; db.<Bucket>["<id>"].<Field>.list({expand: true})`
 }
 
 // planLineReductions turns one traced read into its reduction row, using the
@@ -265,11 +286,11 @@ func planLineReductions(line TraceLine, source string, signals []PlanSignal, kin
 		case "T6":
 			bucket := planBucketFor(kinds, line.Coll)
 			if bucket == nil {
-				rows = append(rows, PlanReduction{"read across owners", source, "not served by the store field; choose the bucket design", "scan", "indexes (not available yet)", lines})
+				rows = append(rows, PlanReduction{"read across owners", source, "not served by the store field; choose the bucket design", "scan", planUnavailableEntry(planUnavailableIndex).Pending(), lines})
 				continue
 			}
 			rows = append(rows, PlanReduction{"read across owners", source,
-				fmt.Sprintf(`db.%s.list({filter: {%s: "<value>"}})`, bucket.Name, planSafeName(signal.Field)), "scan", "indexes (not available yet)", lines})
+				fmt.Sprintf(`db.%s.list({filter: {%s: "<value>"}})`, bucket.Name, planSafeName(signal.Field)), "scan", planUnavailableEntry(planUnavailableIndex).Pending(), lines})
 		}
 	}
 	return rows
@@ -511,7 +532,7 @@ func planStatement(req planStatementRequest) PlanStatement {
 			marks = append(marks, fmt.Sprintf("-- field %q is declared as %s because a field name is letters, digits and underscores; rename it in the file before 'hoarddb ingest', which refuses a field the bucket does not declare", field.Source, field.Name))
 		}
 		if field.Planned != "" {
-			marks = append(marks, fmt.Sprintf("-- not available yet: %s %s (a unique field cannot be declared at create)", field.Planned, planSafeName(field.Name)))
+			marks = append(marks, planUnavailableEntry(field.Planned).Mark(planSafeName(field.Name)))
 		}
 	}
 	for index, store := range kind.StoreFields {
@@ -531,7 +552,7 @@ func planStatement(req planStatementRequest) PlanStatement {
 	}
 	for _, signal := range signals {
 		if signal.Detector == "T6" && slices.Contains(kind.Sources, signal.Kind) && signal.Field != "" {
-			marks = append(marks, fmt.Sprintf("-- not available yet: index %s.%s (list filters scan)", planSafeName(bucket), planSafeName(signal.Field)))
+			marks = append(marks, planUnavailableEntry(planUnavailableIndex).Mark(planSafeName(bucket), planSafeName(signal.Field)))
 		}
 	}
 	slices.Sort(marks)

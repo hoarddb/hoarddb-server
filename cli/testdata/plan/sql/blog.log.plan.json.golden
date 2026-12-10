@@ -129,7 +129,6 @@
       "source": "join post_tags to tags on tag_id",
       "replacement": "keep the id; db.<Bucket>[\"<id>\"].<Field>.list({expand: true})",
       "cost_class": "keyed batch",
-      "needs": "F6 (not available yet)",
       "lines": [
         7
       ]

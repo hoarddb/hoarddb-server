@@ -7,7 +7,7 @@ package cluster
 // goldens under testdata/. Level 0 is a build from before this check. The numbering restarted at 1
 // in the first release (1.1): the development levels before it are not supported, and a release's
 // level is recorded in stateVersions and testdata/state-releases.txt.
-const StateLevel uint8 = 7
+const StateLevel uint8 = 8
 
 // StateRange is the levels one build can act at: Min is the lowest it applies and writes, Max
 // the highest it can apply, Writes what it emits now. v1.2 declares Min == Max == Writes ==

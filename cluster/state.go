@@ -123,6 +123,51 @@ type Database struct {
 	RF            int32
 	SchemaVersion int64
 	Storage       byte // StorageDisk or StorageMemory; fixed at create
+	// Durability is DurabilityDurable or DurabilityBuffered; set at create, and a buffered row can
+	// only become durable (buffered-durability spec 3.0).
+	Durability byte
+}
+
+const (
+	// DurabilityDurable is the default: every acknowledged write is on the fsynced log.
+	DurabilityDurable byte = 0
+	// DurabilityBuffered acknowledges before the log fsync; a database of one copy only.
+	DurabilityBuffered byte = 1
+	// DurabilityWordDurable is the word a developer writes and the wire carries for DurabilityDurable.
+	DurabilityWordDurable = "durable"
+	// DurabilityWordBuffered is the word a developer writes and the wire carries for DurabilityBuffered.
+	DurabilityWordBuffered = "buffered"
+)
+
+// DurabilityWord is "durable" or "buffered".
+func (d Database) DurabilityWord() string {
+	if d.Durability == DurabilityBuffered {
+		return DurabilityWordBuffered
+	}
+	return DurabilityWordDurable
+}
+
+// durabilityWord pairs a durability word with its byte.
+type durabilityWord struct {
+	word       string
+	durability byte
+}
+
+// durabilityWordTable is every word ParseDurabilityWord accepts. It is the only place a word is
+// added, and the vocabulary golden records it, so a new word cannot ship without a StateLevel bump.
+func durabilityWordTable() []durabilityWord {
+	return []durabilityWord{{DurabilityWordDurable, DurabilityDurable}, {DurabilityWordBuffered, DurabilityBuffered}}
+}
+
+// ParseDurabilityWord returns the byte for "durable" or "buffered"; any other word is an
+// INVALID_ARGUMENT error (R7 of the buffered-durability spec).
+func ParseDurabilityWord(word string) (byte, error) {
+	for _, accepted := range durabilityWordTable() {
+		if accepted.word == word {
+			return accepted.durability, nil
+		}
+	}
+	return 0, &Error{Code: CodeInvalidArgument, Message: fmt.Sprintf("create_database: durability is %q and a durability is durable or buffered. Leave durability out for durable.", word)}
 }
 
 const (
@@ -516,6 +561,15 @@ func encodeClusterStateWriting(st ClusterState, at *snapshotVocabulary) []byte {
 		} else {
 			row = bsoncore.AppendStringElement(row, "storage", d.StorageWord())
 		}
+		// Written only for a buffered row, so a state with no buffered database is the bytes of the
+		// level before: a durable row is the decoder's default for an absent element.
+		if d.Durability != DurabilityDurable {
+			if feature, below := at.gated("snapshot.databases[].durability"); below {
+				at.refuse(feature)
+			} else {
+				row = bsoncore.AppendStringElement(row, "durability", d.DurabilityWord())
+			}
+		}
 		databases[i] = bsoncore.AppendDocumentElement(nil, strconv.Itoa(i), bsoncore.BuildDocument(nil, row))
 	}
 	body = bsoncore.AppendArrayElement(body, "databases", bsoncore.BuildDocument(nil, bytes.Join(databases, nil)))
@@ -702,6 +756,25 @@ func (f *stateFields) gatedStorage() (byte, error) {
 		return storage, err
 	}
 	return StorageDisk, RequireFeature(f.version, feature)
+}
+
+// gatedDurability reads the optional durability element of a database row: absent is durable (the
+// writer leaves it out for a durable row), and a buffered word is refused by the item's name when the
+// document's version does not carry it.
+func (f *stateFields) gatedDurability() (byte, error) {
+	if !f.atNext("durability") {
+		return DurabilityDurable, nil
+	}
+	feature, carried := f.gated("durability")
+	word, err := f.str("durability")
+	if err != nil {
+		return 0, err
+	}
+	durability, err := ParseDurabilityWord(word)
+	if err != nil || carried || durability == DurabilityDurable {
+		return durability, err
+	}
+	return DurabilityDurable, RequireFeature(f.version, feature)
 }
 
 func (f *stateFields) take(key string, want bsontype.Type) (bsoncore.Value, error) {
@@ -1137,6 +1210,9 @@ func decodeStateDatabase(raw []byte, version uint8) (Database, error) {
 		return d, err
 	}
 	if d.Storage, err = f.gatedStorage(); err != nil {
+		return d, err
+	}
+	if d.Durability, err = f.gatedDurability(); err != nil {
 		return d, err
 	}
 	return d, f.finish()

@@ -7,9 +7,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/hoarddb/hoarddb-server/config"
-	"github.com/hoarddb/hoarddb-server/server"
 )
 
 // These are C2's live acceptance tests: they read what the server logged about the dump's own
@@ -83,38 +80,12 @@ func (l *ringLoginLog) hasLogin() bool {
 	return len(l.connects) > 0
 }
 
-// startRingTestServiceLogged is startRingTestService with the service's logger taken from the
-// caller, which is how these tests read what a run made connect.
-func startRingTestServiceLogged(t *testing.T, logger *slog.Logger) (string, *server.Service) {
-	t.Helper()
-	addr, err := reserveLoopbackPort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := config.DefaultConfig()
-	cfg.Storage.DataDir = t.TempDir()
-	cfg.Server.Listen = "127.0.0.1:0"
-	cfg.TCP.Listen = addr
-	service, err := server.NewService(cfg, logger)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := service.SeedRootUser("root", "live-test-password"); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.Start(); err != nil {
-		t.Fatalf("starting the ring test host at %s: %v", addr, err)
-	}
-	t.Cleanup(func() { _ = service.Stop() })
-	return addr, service
-}
-
 // TestTheDumpReadsThroughTheGoDriver: one node, one dump, and every connection the run opened
 // logs in as github.com/hoarddb/hoarddb-go/ring. Fails today: the dump dials ringclient, and the
 // server logs client=ring.
 func TestTheDumpReadsThroughTheGoDriver(t *testing.T) {
 	log := &ringLoginLog{}
-	addr, _ := startRingTestServiceLogged(t, slog.New(log))
+	addr, _ := startRingTestServiceWith(t, reserveLoopbackPort, slog.New(log))
 
 	seeder := ringDriverDial(t, addr, "root", "live-test-password", 30*time.Second)
 	defer func() { _ = seeder.Close() }()

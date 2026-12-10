@@ -56,6 +56,7 @@ func newServiceAt(t *testing.T, dataDir string) (*Service, error) {
 	}
 	cfg.Storage.DataDir = dataDir
 	cfg.Server.ReplicationFactor = 1
+	enableClusterForTest(t, cfg)
 	qs, err := NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		return nil, err
@@ -279,7 +280,7 @@ func TestLegacyCatalogJSONRefusesStart(t *testing.T) {
 // TestBucketNotFoundIsASentinel: a find on a missing bucket is ErrBucketNotFound
 // in Go and transport.ErrNotFound on the wire.
 func TestBucketNotFoundIsASentinel(t *testing.T) {
-	s := newTestServer(t)
+	s := newTestServerWith(t, func(cfg *config.Config) { enableClusterForTest(t, cfg) })
 	if resp, err := s.CreateDatabase("app"); err != nil || !resp.Success {
 		t.Fatalf("CreateDatabase = %+v, %v", resp, err)
 	}

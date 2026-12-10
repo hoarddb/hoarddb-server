@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"crypto/ed25519"
+	"slices"
 
 	vendorbson "go.mongodb.org/mongo-driver/bson"
 	vendorbsoncore "go.mongodb.org/mongo-driver/x/bsonx/bsoncore"
@@ -131,12 +132,13 @@ func trustSigned(st ClusterState, kind byte, body []byte) []byte {
 			return body
 		}
 		return with(trustSigsFor(st, LedgerEntry{Kind: LedgerVoter, ID: id, Voting: voting.Boolean()}))
-	case CommandRemoveMember:
-		if has("sigs") {
-			return body
-		}
-		return with(trustSigsFor(st, LedgerEntry{Kind: LedgerRemove, ID: id}))
 	case CommandSetMemberState:
+		if text(doc, "state") == MemberRemoved.String() {
+			if has("sigs") {
+				return body
+			}
+			return with(trustSigsFor(st, LedgerEntry{Kind: LedgerRemove, ID: id}))
+		}
 		at, known := st.memberIndex(id)
 		if !known || !has("incarnation") || has("public_key") || number(doc, "incarnation") == st.Members[at].Incarnation {
 			return body
@@ -147,11 +149,28 @@ func trustSigned(st ClusterState, kind byte, body []byte) []byte {
 	return body
 }
 
-// proposeRemoval commits REMOVE_MEMBER for id, signed by r as the leader.
+// proposeRemoval commits the removal of id as the statement does, minus the Raft library
+// configuration: the vote off if it has one, down if it is not yet, then removed. The row stays.
 func proposeRemoval(r *Raft, id string) (Result, error) {
-	return r.proposeSigned(CommandRemoveMember, LedgerEntry{Kind: LedgerRemove, ID: id}, func(sigs []LedgerSignature) []byte {
-		return RemoveMemberBody(id, sigs)
-	})
+	var res Result
+	propose := func(kind byte, body []byte) error {
+		var err error
+		res, err = r.Propose(Command{Version: CommandVersion, Kind: kind, BaseSeq: uint64(r.State().StateSeq), Body: trustSigned(r.State(), kind, body)})
+		return err
+	}
+	if slices.Contains(r.State().Voters, id) {
+		if err := propose(CommandSetVoters, SetVotersBody(id, false, nil)); err != nil {
+			return res, err
+		}
+	}
+	st := r.State()
+	if at, ok := st.memberIndex(id); ok && st.Members[at].State == MemberActive {
+		if err := propose(CommandSetMemberState, fsmSetMemberStateBody(id, "down")); err != nil {
+			return res, err
+		}
+	}
+	err := propose(CommandSetMemberState, fsmSetMemberStateBody(id, "removed"))
+	return res, err
 }
 
 // proposeCompleted is Raft.propose for a hand-built membership body, completed by trustSigned

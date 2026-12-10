@@ -47,6 +47,8 @@ type RingSession struct {
 	// address and user are the connection's own facts, shown in the banner; clock is time.Now except in tests.
 	address, user string
 	clock         func() time.Time
+	// warnings is where the deprecation line of a statement goes (stderr in the CLI); nil prints none.
+	warnings io.Writer
 }
 
 // RingOption sets up a session at construction.
@@ -63,6 +65,12 @@ func WithRingNoPager() RingOption { return func(s *RingSession) { s.noPager = tr
 
 // WithRingTheme gives the session the prompt theme and error label of v1.0.
 func WithRingTheme(theme *Theme) RingOption { return func(s *RingSession) { s.theme = theme } }
+
+// WithRingWarnings names the writer that gets the one-line warning when a statement the deprecation table
+// lists is used. The statement still runs, and the line never enters its result.
+func WithRingWarnings(warnings io.Writer) RingOption {
+	return func(s *RingSession) { s.warnings = warnings }
+}
 
 // WithRingInput names the terminal input the pager takes its keys from.
 func WithRingInput(input io.Reader) RingOption { return func(s *RingSession) { s.input = input } }
@@ -110,6 +118,7 @@ func (s *RingSession) Execute(ctx context.Context, line string) (RingOutput, err
 		}
 		return RingOutput{}, ringParseFailure(line, err)
 	}
+	s.warnIfDeprecated(statement)
 	out, err := s.run(ctx, statement)
 	if err != nil {
 		if errors.Is(err, errSessionEnded) {
@@ -219,6 +228,10 @@ func (s *RingSession) run(ctx context.Context, st Statement) (RingOutput, error)
 		return s.clusterStatus(ctx)
 	case "describe database":
 		return s.describeDatabase(ctx, st)
+	case "status upgrade":
+		return s.statusUpgrade(ctx)
+	case "finalize to":
+		return s.finalize(ctx, st)
 	case "status seeding":
 		return s.statusSeeding(ctx, st)
 	case "seeding retry", "seeding forget":
@@ -312,6 +325,9 @@ func (s *RingSession) createDatabase(ctx context.Context, st Statement) (RingOut
 	if ringText(st, "storage") == "memory" {
 		return RingOutput{}, ringRefusal("INVALID_ARGUMENT", "%s", cluster.MemoryStorageRefusal(name))
 	}
+	if ringText(st, "durability") == cluster.DurabilityWordBuffered {
+		return s.createBufferedDatabase(ctx, name, factor, ringText(st, "storage"))
+	}
 	info, err := s.api.CreateDatabaseWithStorage(ctx, name, factor, ringText(st, "storage"))
 	if err != nil {
 		return RingOutput{}, err
@@ -327,6 +343,43 @@ func (s *RingSession) createDatabase(ctx context.Context, st Statement) (RingOut
 		"Then: create bucket <name> { Name string, Purchases fifoStore }   (declare every field)"), nil
 }
 
+// createBufferedDatabase creates a database that answers a write before its fsync and says what that
+// costs and which statement ends it, because a developer who reads only the first line should still
+// learn that a crash can lose the last second of writes.
+func (s *RingSession) createBufferedDatabase(ctx context.Context, name string, factor int32, storage string) (RingOutput, error) {
+	info, err := s.api.CreateDatabaseBuffered(ctx, name, factor, storage)
+	if err != nil {
+		return RingOutput{}, err
+	}
+	lines := []string{fmt.Sprintf("OK  created database %s (replication factor %d, durability: %s)", name, info.RF, info.Durability)}
+	if info.Durability == cluster.DurabilityWordBuffered {
+		lines = append(lines, fmt.Sprintf("Writes are answered before they reach disk: a crash can lose up to about 1 s of them. When the load is done run 'alter database %s { durability: durable }'", name))
+	}
+	return ringLines(append(lines,
+		"Next: use "+name,
+		"Then: create bucket <name> { Name string, Purchases fifoStore }   (declare every field)")...), nil
+}
+
+// alterDatabaseDurable makes a buffered database durable. Making a durable database buffered is
+// refused here, because no alter sends it, and an alter that sets a factor as well is refused, because
+// one alter changes one of the two.
+func (s *RingSession) alterDatabaseDurable(ctx context.Context, database string, st Statement) (RingOutput, error) {
+	if _, factor := st.Arg("rf"); factor {
+		return RingOutput{}, ringRefusal("INVALID_ARGUMENT", `Database "%s": this alter sets both replication_factor and durability, and one alter changes one of them. `+
+			`Nothing was changed. Run 'alter database %s { durability: durable }' first, then 'alter database %s { replication_factor: <n> }'`, database, database, database)
+	}
+	if ringText(st, "durability") == cluster.DurabilityWordBuffered {
+		return RingOutput{}, ringRefusal("INVALID_ARGUMENT", `Database "%s" keeps every acknowledged write durable, and making it buffered is not supported in this release. `+
+			`Nothing was changed. Create a new database with 'create database <name> { replication_factor: 1, durability: buffered }' and load it with the restore or ingest command's --buffered flag`, database)
+	}
+	synced, err := s.api.AlterDatabaseDurable(ctx, database)
+	if err != nil {
+		return RingOutput{}, err
+	}
+	return ringLines(fmt.Sprintf("OK  database %s is durable: writes answered while it was buffered are on disk on %d nodes, and every later write is on disk before it is answered",
+		database, synced.SyncedNodes)), nil
+}
+
 // alterDatabase raises a database's replication factor and prints what the build doc words: the OK
 // line with the factor before it, then how much copying is left and where to follow it. A storage
 // member is refused first, because a database keeps the store it was created with; a factor outside
@@ -336,6 +389,9 @@ func (s *RingSession) alterDatabase(ctx context.Context, st Statement) (RingOutp
 	database := ringText(st, "database")
 	if _, storage := st.Arg("storage"); storage {
 		return RingOutput{}, ringRefusal("", "%s", alterStorageRefusal(database))
+	}
+	if _, durability := st.Arg("durability"); durability {
+		return s.alterDatabaseDurable(ctx, database, st)
 	}
 	// The grammar requires the braces and refuses them empty, so a statement that reaches here names
 	// a factor; a 0 would read as "omit" on the wire and take the server's default instead.
@@ -485,10 +541,11 @@ func (s *RingSession) alterBucket(ctx context.Context, st Statement) (RingOutput
 // node deletes the documents in the background and the name is free when that is done. It asks nothing first, as the drop bucket of v1.0
 // does not: no prompt, no --yes, the same for a terminal and a pipe. The server refuses a bucket
 // that is not there with the commands to list or create it, and a drop cut short is finished by
-// running the same statement again.
+// running the same statement again. The name the statement carries is sent as the confirmation the
+// server requires, so a typed statement and a piped one confirm alike.
 func (s *RingSession) dropBucket(ctx context.Context, st Statement) (RingOutput, error) {
 	database, name := ringText(st, "database"), ringText(st, "bucket")
-	if err := s.api.DropBucket(ctx, database, name); err != nil {
+	if err := s.api.DropBucket(ctx, database, name, name); err != nil {
 		return RingOutput{}, err
 	}
 	return ringLines(fmt.Sprintf("OK  dropping bucket %s.%s; its documents are deleted in the background", terminalSafe(database), terminalSafe(name))), nil

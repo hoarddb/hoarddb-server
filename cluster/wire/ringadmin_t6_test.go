@@ -701,7 +701,7 @@ func TestAdminRefusesAnywayOnOtherCommands(t *testing.T) {
 		{Cmd: AdminShowBuckets, Database: "app"},
 		{Cmd: AdminDescribeDatabase, Database: "app"},
 		{Cmd: AdminShowDatabases},
-		{Cmd: AdminDropBucket, Database: "app", Bucket: "User"},
+		{Cmd: AdminDropBucket, Database: "app", Bucket: "User", Confirm: "User"},
 		{Cmd: AdminSeedingRetry, Database: "app", Slot: slot},
 		{Cmd: AdminSeedingStatus, Database: "app"},
 	}

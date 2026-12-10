@@ -117,3 +117,14 @@ func TestRingNodeStillServesRingAndHandshakeAfterLegacyRefusal(t *testing.T) {
 		t.Fatalf("user list was refused as a legacy opcode: %q", frame.Payload)
 	}
 }
+
+// TestTheOldClusterRefusalNamesRemoveNodeNotLeave: [remove-node note D12: the refusal of an old
+// cluster opcode no longer names 'leave <node>' as the way to remove a node, because leave is
+// refused in ring mode; it names 'remove-node <node>', which works for a node that is down or
+// dead]. Red: the text still says 'leave <node>' to remove one. BREAK: keep the old sentence.
+func TestTheOldClusterRefusalNamesRemoveNodeNotLeave(t *testing.T) {
+	text := ErrOldClusterOpcode.Error()
+	if !strings.Contains(text, "'remove-node <node>'") || strings.Contains(text, "'leave <node>'") {
+		t.Fatalf("the refusal is %q, want it to name 'remove-node <node>' and not 'leave <node>'", text)
+	}
+}

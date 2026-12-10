@@ -115,6 +115,9 @@ slot 17 of database "app" is active on this node, and a forget removes only a re
 == USER_EXISTS 0x2B exit=2
 create user "V_user" was not applied: a user named "V_user" already exists, so nothing was changed. Run 'user describe V_user' to see it, or choose another name
 
+== STOPPING 0x2C exit=8
+node n2 is stopping and orders no new writes while its copies catch up with what it has already acknowledged (stop_drain_ms V_ms). This attempt was not written. Send the write again with the same request id, which is safe: n2 answers again after it restarts, and the cluster moves its slots to another copy once it is committed down. Run 'nodes' to see where n2 stands
+
 == INVALID_ARGUMENT (document too large) 0x04 exit=2
 document "u-1" in bucket "users" in database "app" is V_size, and the largest document a cluster member can forward or replicate is V_limit. Nothing was written. Keep the file on your own storage and store a pointer document that says where it is (see Large file stores in the user guide)
 
@@ -129,4 +132,10 @@ this node forwarded the write to n1, which owns its slot, and could not reach n1
 
 == UNAVAILABLE (forwarded read, owner unreachable) 0x06 exit=8
 this node forwarded the read to n1, which owns its slot, and could not reach n1 (the connection failed, or n1 is in backoff after a recent failure). Nothing was changed. Run 'nodes' to see n1, then retry in a few seconds
+
+== UNAVAILABLE (forwarded write, timed out) 0x06 exit=8
+this node forwarded the write to n1, which owns its slot, and the forward timed out: the request's time ran out before n1 answered. Whether the write was applied is UNKNOWN: n1 may have applied it, or may still apply it. Run 'nodes' to see n1, then read the document back, or retry with the same request id, which is safe
+
+== UNAVAILABLE (forwarded read, timed out) 0x06 exit=8
+this node forwarded the read to n1, which owns its slot, and the forward timed out: the request's time ran out before n1 answered. Nothing was changed. Run 'nodes' to see n1, then retry in a few seconds
 

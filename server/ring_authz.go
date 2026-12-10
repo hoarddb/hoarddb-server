@@ -132,6 +132,12 @@ func (a ringAuthorizer) Authorize(ctx context.Context, access wire.RingAccess) e
 	if access.Class == wire.RingClassDescribeNode {
 		return authorizeIdentity(ctx)
 	}
+	if access.Class == wire.RingClassUpgradeStatus {
+		return a.authorizeRingUnscoped(ctx, ActionClusterAdmin)
+	}
+	if access.Class == wire.RingClassFinalize {
+		return a.authorizeRootOnly(ctx)
+	}
 	if op, seeding := ringSeedingOpcode(access.Class); seeding {
 		return a.authorizeUnscoped(ctx, ActionClusterAdmin, op)
 	}

@@ -339,3 +339,38 @@ func TestNoApplierSignsOrMintsAKey(t *testing.T) {
 		}
 	}
 }
+
+// TestReplayTakesASameIncarnationAdmissionOnlyForTheSameKeyAtANewAddress pins the three conditions
+// of the arm of TrustTable.fold that follows a member's own address change. Every entry is signed
+// correctly by the founder, so the signature rule never answers for the fold: (a) another key at the
+// same incarnation is refused, (b) the same row again is refused, (c) the same key at a new address
+// is taken and the row follows.
+func TestReplayTakesASameIncarnationAdmissionOnlyForTheSameKeyAtANewAddress(t *testing.T) {
+	moved := func(edit func(*TrustRow)) *ledgerBuilder {
+		row := trustRow("n1", 1)
+		edit(&row)
+		return newLedgerBuilder(t, "n1").add(LedgerEntry{Kind: LedgerAdmit, Row: row}, "n1")
+	}
+	t.Run("another key at the same incarnation is refused", func(t *testing.T) {
+		b := moved(func(r *TrustRow) { r.PublicKey, r.DataAddr = trustPublic("intruder"), "n1:2" })
+		if _, err := ReplayLedger(b.ledger, anchorKeyID()); err == nil || !strings.Contains(err.Error(), "higher incarnation") {
+			t.Fatalf("replay gave %v, want the higher-incarnation refusal", err)
+		}
+	})
+	t.Run("the same row again is refused", func(t *testing.T) {
+		b := moved(func(*TrustRow) {})
+		if _, err := ReplayLedger(b.ledger, anchorKeyID()); err == nil || !strings.Contains(err.Error(), "higher incarnation") {
+			t.Fatalf("replay gave %v, want the higher-incarnation refusal", err)
+		}
+	})
+	t.Run("the same key at a new address is taken", func(t *testing.T) {
+		b := moved(func(r *TrustRow) { r.DataAddr = "n1:2" })
+		table, err := ReplayLedger(b.ledger, anchorKeyID())
+		if err != nil {
+			t.Fatalf("replay: %v", err)
+		}
+		if row, ok := table.Member("n1"); !ok || row.DataAddr != "n1:2" || row.Incarnation != 1 {
+			t.Fatalf("row is %+v (found %v), want n1 at n1:2, incarnation 1", row, ok)
+		}
+	})
+}

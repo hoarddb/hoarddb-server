@@ -260,3 +260,39 @@ func TestDocumentBodyIsCheckedAgainstItsID(t *testing.T) {
 		t.Fatal("a changed pad must not match")
 	}
 }
+
+// TestABufferedJudgeAllowsALostSuffixAndRefusesAGap is the buffered drill's verdict: a buffered
+// database may lose the last acknowledged writes of a writer, never one in the middle.
+func TestABufferedJudgeAllowsALostSuffixAndRefusesAGap(t *testing.T) {
+	rows := []ledgerRow{
+		{Round: 1, Writer: 0, Seq: 0, ID: "r1-w0-0", Outcome: outcomeAcked},
+		{Round: 1, Writer: 0, Seq: 1, ID: "r1-w0-1", Outcome: outcomeAcked},
+		{Round: 1, Writer: 0, Seq: 2, ID: "r1-w0-2", Outcome: outcomeAcked},
+	}
+	seen := func(states ...string) observations {
+		observed := observations{Gets: map[string]string{}, Listed: map[string]int{}, ServerCount: -1}
+		for i, state := range states {
+			id := rows[i].ID
+			observed.Gets[id] = state
+			if state == statePresent {
+				observed.Listed[id] = 1
+			}
+		}
+		return observed
+	}
+	check := func(name string, observed observations, wantFail bool) {
+		t.Helper()
+		found, err := judge(rows, observed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found.Buffered = true
+		found.Gaps = prefixGaps(rows, observed)
+		if got := len(found.failures()) > 0; got != wantFail {
+			t.Errorf("%s: failed = %v, want %v:\n%s", name, got, wantFail, found.text())
+		}
+	}
+	check("a lost suffix", seen(statePresent, stateAbsent, stateAbsent), false)
+	check("everything kept", seen(statePresent, statePresent, statePresent), false)
+	check("a gap in the middle", seen(statePresent, stateAbsent, statePresent), true)
+}

@@ -43,8 +43,12 @@ func ValidateClientAddr(clientAddr, dataAddr string) error {
 }
 
 // sameHost compares two hosts as addresses when both parse (a 4-in-6 form equals its IPv4), and as
-// names otherwise, ignoring case and one trailing dot.
+// names otherwise, ignoring case and one trailing dot. localhost and every loopback address are one
+// host: each names this machine only, so a driver told either reaches the same node (BUG-1126).
 func sameHost(a, b string) bool {
+	if isLoopbackHost(a) && isLoopbackHost(b) {
+		return true
+	}
 	left, leftErr := netip.ParseAddr(a)
 	right, rightErr := netip.ParseAddr(b)
 	if leftErr == nil && rightErr == nil {
@@ -54,4 +58,13 @@ func sameHost(a, b string) bool {
 		return false
 	}
 	return strings.EqualFold(strings.TrimSuffix(a, "."), strings.TrimSuffix(b, "."))
+}
+
+// isLoopbackHost reports whether host is localhost or a loopback address.
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Unmap().IsLoopback()
 }

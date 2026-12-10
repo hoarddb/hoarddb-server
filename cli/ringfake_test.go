@@ -20,6 +20,8 @@ type u52Fake struct {
 	order     []string // "db.bucket" in creation order
 	failures  map[string]error
 	calls     []string
+	// dropConfirms records each DropBucket as "db.bucket confirm=<what was sent>".
+	dropConfirms []string
 	// node is what DescribeNode answers; the zero value is a healthy one-node cluster.
 	node ring.NodeDescription
 	// seeding is what SeedingStatus answers; seedingQueries and seedingActions record what it was sent.
@@ -28,12 +30,20 @@ type u52Fake struct {
 	seedingActions []string
 	// seedingStuck makes SeedingStatus answer more with no rows, as a broken server could.
 	seedingStuck bool
+	// upgrade is what UpgradeStatus answers and finalized what Finalize answers.
+	upgrade   ring.UpgradeReport
+	finalized ring.MembershipResult
 	// membership is what Join and Promote answer; the calls are recorded in calls.
 	membership ring.MembershipResult
 	// view is what ClusterView answers; nil is a one-member view of the default node.
 	view *ring.Topology
 	// storages is each database's storage word; memoryUsed and memoryCap are what the node's memory store reports.
 	storages map[string]string
+	// durabilities is each database's durability word, "" for durable; syncedNodes is how many nodes a sync or an alter to durable reports.
+	durabilities map[string]string
+	syncedNodes  int32
+	// createBufferedAnswers, when set, is the durability word CreateDatabaseBuffered answers with.
+	createBufferedAnswers string
 	// copies is each database's ready and total slot copies as describe database reports them; absent means no progress.
 	copies     map[string][2]int32
 	memoryUsed int64
@@ -58,7 +68,7 @@ type u52Bucket struct {
 }
 
 func newU52Fake() *u52Fake {
-	return &u52Fake{databases: map[string]int32{}, buckets: map[string]*u52Bucket{}, failures: map[string]error{}, storages: map[string]string{}}
+	return &u52Fake{databases: map[string]int32{}, buckets: map[string]*u52Bucket{}, failures: map[string]error{}, storages: map[string]string{}, durabilities: map[string]string{}, syncedNodes: 3}
 }
 
 func (f *u52Fake) fail(method string) error {
@@ -72,6 +82,49 @@ func (f *u52Fake) CreateDatabaseWithStorage(_ context.Context, name string, rf i
 		return ring.DatabaseInfo{}, err
 	}
 	return f.createDatabase(name, rf, storage)
+}
+
+// CreateDatabaseBuffered is the request a buffered create makes; like the server it keeps one copy.
+func (f *u52Fake) CreateDatabaseBuffered(_ context.Context, name string, rf int32, storage string) (ring.DatabaseInfo, error) {
+	if err := f.fail("CreateDatabaseBuffered"); err != nil {
+		return ring.DatabaseInfo{}, err
+	}
+	if rf > 1 {
+		return ring.DatabaseInfo{}, &ring.Error{Code: ringwire.CodeInvalidArgument, Message: fmt.Sprintf("Database %q: durability: buffered keeps one copy in this release", name)}
+	}
+	info, err := f.createDatabase(name, rf, storage)
+	if err != nil {
+		return info, err
+	}
+	f.durabilities[name] = "buffered"
+	info.Durability = "buffered"
+	if f.createBufferedAnswers != "" {
+		info.Durability = f.createBufferedAnswers
+	}
+	return info, nil
+}
+
+// SyncDatabase confirms every member's log, on a durable database too.
+func (f *u52Fake) SyncDatabase(_ context.Context, database string) (ring.DatabaseSync, error) {
+	if err := f.fail("SyncDatabase"); err != nil {
+		return ring.DatabaseSync{}, err
+	}
+	if _, ok := f.databases[database]; !ok {
+		return ring.DatabaseSync{}, &ring.Error{Code: ringwire.CodeNotFound, Message: fmt.Sprintf("database %q not found", database)}
+	}
+	return ring.DatabaseSync{ID: 0x10, SyncedNodes: f.syncedNodes}, nil
+}
+
+// AlterDatabaseDurable makes a buffered database durable and confirms, and confirms again on a durable one.
+func (f *u52Fake) AlterDatabaseDurable(_ context.Context, database string) (ring.DatabaseSync, error) {
+	if err := f.fail("AlterDatabaseDurable"); err != nil {
+		return ring.DatabaseSync{}, err
+	}
+	if _, ok := f.databases[database]; !ok {
+		return ring.DatabaseSync{}, &ring.Error{Code: ringwire.CodeNotFound, Message: fmt.Sprintf("database %q not found", database)}
+	}
+	delete(f.durabilities, database)
+	return ring.DatabaseSync{ID: 0x10, SyncedNodes: f.syncedNodes}, nil
 }
 
 // createDatabase keeps the fake's rules: an empty storage word is disk, and a database name is taken once.
@@ -183,10 +236,11 @@ func (f *u52Fake) AlterBucket(_ context.Context, database, name string, change r
 }
 
 // DropBucket forgets the bucket; one that is not there is NOT_FOUND, as a finished drop is on the server.
-func (f *u52Fake) DropBucket(_ context.Context, database, name string) error {
+func (f *u52Fake) DropBucket(_ context.Context, database, name, confirm string) error {
 	if err := f.fail("DropBucket"); err != nil {
 		return err
 	}
+	f.dropConfirms = append(f.dropConfirms, database+"."+name+" confirm="+confirm)
 	if _, err := f.bucketOf(database, name); err != nil {
 		return err
 	}
@@ -314,7 +368,7 @@ func (f *u52Fake) DescribeDatabase(ctx context.Context, database string, page ri
 	if err != nil {
 		return ring.DatabaseDescription{}, err
 	}
-	return ring.DatabaseDescription{Name: database, ID: 0x10, RF: factor, Storage: f.storages[database],
+	return ring.DatabaseDescription{Name: database, ID: 0x10, RF: factor, Storage: f.storages[database], Durability: f.durabilities[database],
 		MemoryBytes: f.memoryUsed, MemoryCapBytes: f.memoryCap, CopiesReady: f.copies[database][0], CopiesTotal: f.copies[database][1],
 		Buckets: buckets.Buckets, More: buckets.More, Cursor: buckets.Cursor}, nil
 }

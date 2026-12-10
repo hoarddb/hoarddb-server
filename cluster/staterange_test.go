@@ -320,7 +320,9 @@ func TestTheRangeRefusalDropsTheFirstReleaseSentenceAfterIt(t *testing.T) {
 // version, so the node starts on a build whose state_range includes it, or its data is moved with
 // dump and restore (a v1.2 build opens no v1.1 directory).
 func TestAV11NodeIsRefusedWithTheFixInTheText(t *testing.T) {
-	own := BuildStateRange()
+	// A build that declares two levels drops the single-version sentence, so the test names the
+	// node that runs one level only.
+	own := StateRange{Min: StateLevel, Max: StateLevel, Writes: StateLevel}
 	v11 := StateRange{Min: 1, Max: 1, Writes: 1}
 	if own.Overlaps(v11) {
 		t.Fatalf("%+v overlaps a v1.1 node %+v", own, v11)

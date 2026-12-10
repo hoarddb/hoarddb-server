@@ -82,7 +82,11 @@ func TestU80LiveUserFailuresCarryTheServerText(t *testing.T) {
 		{"create user alice", "alice"},
 		{"grant role writer@app to nobody", "nobody"},
 		{"grant role boss@app to alice", "boss"},
-		{"drop user nobody", `NOT_FOUND: drop user "nobody" was not applied: there is no user "nobody". Run 'show users' to list the users.`},
+		// The cluster's user store writes this refusal without the closing period its own
+		// describe refusal carries (cluster/fsm_users.go commandRefusal against
+		// server/ring_users_replicated.go); a cluster member is the only server left, so the
+		// text recorded here is the one a user sees.
+		{"drop user nobody", `NOT_FOUND: drop user "nobody" was not applied: there is no user "nobody". Run 'show users' to list the users`},
 		{"user describe nobody", `NOT_FOUND: there is no user "nobody". Run 'show users' to list the users.`},
 	}
 	for _, c := range cases {

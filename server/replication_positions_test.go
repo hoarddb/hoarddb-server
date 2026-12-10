@@ -20,6 +20,46 @@ import (
 // requireLegacyFixturePositionsStored does, because nothing loads them into
 // memory any more.
 
+// requireLegacyFixturePositionsStored reads the three positions the legacy
+// fixture holds straight out of the node store. Nothing loads them into memory,
+// so the store records are the only evidence that the start imported them.
+func requireLegacyFixturePositionsStored(t *testing.T, kv storage.KV, when string) {
+	t.Helper()
+	snapshot := kv.NewSnapshot()
+	defer snapshot.Discard()
+	stored, err := snapshot.Get(positionKey(legacyFixtureApplied))
+	if err != nil {
+		t.Fatalf("%s: the store holds no position for %s: %v", when, legacyFixtureApplied, err)
+	}
+	var position positionRecord
+	if err := bson.Unmarshal(stored, &position); err != nil {
+		t.Fatalf("%s: decoding the stored position of %s: %v", when, legacyFixtureApplied, err)
+	}
+	if position.AppliedThrough != 41 {
+		t.Errorf("%s: the store's applied position of %s is %d, want the file's 41", when, legacyFixtureApplied, position.AppliedThrough)
+	}
+	for _, floor := range []struct {
+		when  string
+		key   []byte
+		value uint64
+	}{
+		{when: "db1/users", key: seededKey(legacyFixtureSeeded, "db1", "users"), value: 30},
+		{when: "logs by bare name", key: legacySeededKey(legacyFixtureBare, "logs"), value: 12},
+	} {
+		stored, err := snapshot.Get(floor.key)
+		if err != nil {
+			t.Fatalf("%s: the store holds no snapshot position for %s: %v", when, floor.when, err)
+		}
+		got, err := decodeFloor(stored)
+		if err != nil {
+			t.Fatalf("%s: decoding the stored snapshot position of %s: %v", when, floor.when, err)
+		}
+		if got != floor.value {
+			t.Errorf("%s: the store's snapshot position of %s is %d, want the file's %d", when, floor.when, got, floor.value)
+		}
+	}
+}
+
 // legacyStateFixture is the replication_state.bson the starting tree wrote, for
 // these positions; server/testdata/replication_state_before_positions.generator.txt
 // says how it was made.

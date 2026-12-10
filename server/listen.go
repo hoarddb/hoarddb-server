@@ -23,23 +23,19 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// legacyRingOn is whether the earlier hash ring runs: it does when replication_factor is above
-// one or seeds are listed, and never in cluster mode, where hash_ring.seed_nodes drives the
-// entry-ring cluster only and the earlier ring's log, gossip and cluster token are not built.
-func legacyRingOn(cfg *config.Config) bool {
-	return !cfg.Cluster.Enabled && (cfg.Server.ReplicationFactor > 1 || len(cfg.HashRing.SeedNodes) > 0)
-}
-
 // Service wraps the core Server and its TCP transport layer: a driver
 // listener for clients and an internode listener for node-to-node traffic.
 type Service struct {
-	core           *Server
-	handler        transport.RequestHandler
-	logger         *slog.Logger
-	config         *config.Config
-	tlsCfg         *tls.Config
-	limiter        *transport.ConnLimiter
-	tcpListener    *transport.TCPListener
+	core        *Server
+	handler     transport.RequestHandler
+	logger      *slog.Logger
+	config      *config.Config
+	tlsCfg      *tls.Config
+	limiter     *transport.ConnLimiter
+	tcpListener *transport.TCPListener
+	// afterDrain runs in Stop between the node's drain and the first listener close; a test sets it to
+	// look at what is still open while the drain has already run.
+	afterDrain     func()
 	internodeTCPLn *transport.TCPListener
 
 	// driverListener and internodeListener, when non-nil, are listeners the
@@ -49,6 +45,12 @@ type Service struct {
 	// binds the configured addresses. Set before Start; Stop closes them.
 	driverListener    net.Listener
 	internodeListener net.Listener
+	// peerListener, when non-nil, is the cluster peer listener the caller already
+	// bound on cluster.listen (else server.listen) and handed over, on the same
+	// terms as driverListener and internodeListener: the port stays bound from
+	// reservation to serve. Start uses it once and a restart binds the address
+	// again. Production leaves it nil. Set before Start.
+	peerListener net.Listener
 
 	// ringNode is the entry-ring node Start opens on <data dir>/ring, nil until then
 	// and when encryption at rest is on (see openRingNode).
@@ -119,6 +121,14 @@ func refuseBeforeWriting(cfg *config.Config) error {
 		return err
 	}
 
+	// A ring this release cannot open is refused first, by its own text and exit
+	// status: the cluster-off check in newService also matches a v1.2 member's
+	// users.json and auth.token.key, and only the ring's text names the release
+	// that can read it (BUG-1128). Read-only.
+	if err := RefuseFinalizedRing(cfg); err != nil {
+		return err
+	}
+
 	// Refuse a data directory in the per-bucket layout before anything is
 	// written beside it: the refusal promises the old directory is as it was,
 	// and the keys and tokens created below would break that promise.
@@ -154,7 +164,7 @@ func OpenNodeKeys(cfg *config.Config) (*NodeKeys, error) {
 	if ks != nil {
 		keys.nodeMaster, err = LoadOrCreateNodeMaster(cfg.Storage.DataDir, ks)
 		if err != nil {
-			return nil, &KeyUnwrapFailure{Class: "node-master", err: fmt.Errorf("loading node master: %w", adviseRingMember(err, cfg.Cluster.Enabled))}
+			return nil, &KeyUnwrapFailure{Class: "node-master", err: fmt.Errorf("loading node master: %w", adviseRingMember(err, ringAdviser(cfg)))}
 		}
 		keys.unwrappedAt = time.Now().UTC()
 	}
@@ -167,14 +177,6 @@ func OpenNodeKeys(cfg *config.Config) (*NodeKeys, error) {
 
 // newService builds the service on keys already opened.
 func newService(cfg *config.Config, logger *slog.Logger, keys *NodeKeys) (*Service, error) {
-	// The earlier replicated mode is not supported. Refuse it here, before the first key, the WAL or
-	// the data directory is created, so a caller that builds the config in code is told the setting
-	// that selected it and the ring fix instead of failing later on whichever file the mode wanted
-	// next. The text is config.Validate's: one refusal for the operator's start and for this caller.
-	if legacyRingOn(cfg) {
-		return nil, cfg.Validate()
-	}
-
 	// The node master is the root of all node-level encryption; the keystore
 	// and the node master are nil when keystore=off.
 	ks, nm, keyUnwrappedAt := keys.keystore, keys.nodeMaster, keys.unwrappedAt
@@ -188,9 +190,9 @@ func newService(cfg *config.Config, logger *slog.Logger, keys *NodeKeys) (*Servi
 	}
 
 	// Decide the node's encryption state before anything reads a sealed file:
-	// users.json is sealed under the node master, so a sealed node started
-	// with encryption off must be refused by the store's own diagnosis here,
-	// not by users.json's.
+	// a sealed node started with encryption off must be refused by the store's
+	// own diagnosis here, so the refusal names the store and the setting to
+	// change rather than whichever sealed file is read first.
 	if err := refuseSealedStoreWithEncryptionOff(cfg); err != nil {
 		return nil, err
 	}
@@ -213,48 +215,24 @@ func newService(cfg *config.Config, logger *slog.Logger, keys *NodeKeys) (*Servi
 		return nil, fmt.Errorf("make server TLS config: %w", err)
 	}
 
-	// Create auth manager. A one-voter node masks and seals its users under a pepper key
-	// kept in auth.token.key; a cluster member
-	// checks passwords under the cluster's password key and has no use for one, so none is
-	// built or created on it.
-	var keyring *Keyring
-	usersPath := UsersFilePath(cfg.Storage.DataDir)
-	if cfg.Cluster.Enabled {
-		// A cluster member's users are the cluster's replicated table (ring user store spec 6.3):
-		// it neither reads nor writes users.json, and refuses to start beside one (7.3).
-		if err := refuseUsersFileInCluster(usersPath); err != nil {
-			return nil, err
-		}
-		usersPath = ""
-	} else {
-		keyring, err = buildKeyring(keyringRequest{dataDir: cfg.Storage.DataDir, credentials: credentials, logger: logger})
-		if err != nil {
-			return nil, fmt.Errorf("build the password pepper keyring: %w", err)
-		}
+	// A member's users are the cluster's replicated table: it neither reads nor writes a user
+	// file, and a directory a node without a cluster wrote is refused here.
+	leftover, err := RefuseClusterOffDirectory(cfg.Storage.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	if leftover != "" {
+		logger.Info(leftover+" is not read by this release and may be deleted: this directory is a cluster member's", "path", filepath.Join(cfg.Storage.DataDir, leftover))
 	}
 	authMgr := NewAuthManager(AuthOptions{
-		Keyring:        keyring,
 		DeploymentID:   cfg.Auth.AuthDeploymentID,
-		UsersPath:      usersPath,
 		Master:         cfg.Server.NodeID,
 		MaxDerivations: cfg.Auth.AuthMaxDerivations,
 		// config clamps the setting to 1..1024, so it fits an int32.
 		PasswordMinLength: int32(cfg.Auth.PasswordMinLength),
-		ClusterMember:     cfg.Cluster.Enabled,
+		ClusterMember:     true,
 	}, logger)
 
-	// Set the encryption config on the AuthManager so it can save with the correct sealing.
-	authMgr.nodeMaster = nm
-	authMgr.mode = cfg.Encryption.Mode
-
-	// Load the persisted users before anything can serve AUTH. A missing file
-	// leaves the manager empty for BootstrapUsers to seed; a corrupt or
-	// logically-wrong file is a startup error, never "start fresh".
-	if !cfg.Cluster.Enabled {
-		if _, err := authMgr.LoadUsers(usersPath, nm); err != nil {
-			return nil, fmt.Errorf("load users file %s: %w", usersPath, err)
-		}
-	}
 	// Create the core server (no gRPC).
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -410,26 +388,10 @@ func closeNodeStoreOnFailure(kv storage.KV) error {
 	return nil
 }
 
-// SeedRootUser creates a root admin user if credentials are provided. A cluster member refuses
-// it: its first administrator comes from the root task (BootstrapUsersFrom).
-func (qs *Service) SeedRootUser(username, password string) error {
-	return qs.core.SeedRootUser(username, password)
-}
-
-// BootstrapUsers applies the spec 7.1 root-bootstrap precedence against the
-// already-loaded user store. It is the only path that seeds root.
-func (qs *Service) BootstrapUsers(username, password string, allowSeed bool) error {
-	return qs.BootstrapUsersFrom(username, password, allowSeed, "HOARDDB_ROOT_PASSWORD")
-}
-
-// BootstrapUsersFrom is BootstrapUsers for a password read from setting, so a
-// refusal names that setting (BUG-0504). On a cluster member it arms the root task, which
-// creates the cluster's first administrator through the cluster (ring user store spec 6.5).
-func (qs *Service) BootstrapUsersFrom(username, password string, allowSeed bool, setting string) error {
-	if qs.config.Cluster.Enabled {
-		return qs.armClusterRoot(username, password, allowSeed, setting)
-	}
-	return qs.core.auth.BootstrapUserFrom(username, password, allowSeed, setting)
+// BootstrapUsers arms the root task, which creates the cluster's first administrator through the
+// cluster once the ring node is open. password was read from setting, so a refusal names it.
+func (qs *Service) BootstrapUsers(username, password string, allowSeed bool, setting string) error {
+	return qs.armClusterRoot(username, password, allowSeed, setting)
 }
 
 // CheckServerStopped refuses an offline operation (a password reset, a key
@@ -495,6 +457,11 @@ func (qs *Service) Start() (err error) {
 	driverHandler = qs.gateDriverHandler(driverHandler)
 	defer func() {
 		if err != nil {
+			// A later listener failing to bind must not leave the driver listener accepting.
+			if qs.tcpListener != nil {
+				err = errors.Join(err, qs.tcpListener.Close())
+				qs.tcpListener = nil
+			}
 			err = errors.Join(err, qs.closeRingNode())
 		}
 	}()
@@ -537,7 +504,7 @@ func (qs *Service) Start() (err error) {
 	if driverLn == nil {
 		bound, err := net.Listen("tcp", tcpCfg.Listen)
 		if err != nil {
-			return fmt.Errorf("start TCP driver listener on %s: %w", tcpCfg.Listen, err)
+			return listenBindError("driver listener", tcpCfg.Listen, "tcp.listen", "HOARDDB_TCP_LISTEN", err)
 		}
 		driverLn = bound
 	}
@@ -581,7 +548,7 @@ func (qs *Service) Start() (err error) {
 		}
 		bound, err := net.Listen("tcp", internodeAddr)
 		if err != nil {
-			return fmt.Errorf("start internode TCP listener on %s: %w", internodeAddr, err)
+			return listenBindError("internode listener", internodeAddr, "tcp.internode_listen", "HOARDDB_TCP_INTERNODE_LISTEN", err)
 		}
 		internodeBound = bound
 	}
@@ -622,6 +589,15 @@ func (qs *Service) Start() (err error) {
 // Stop gracefully stops the server and closes all storage instances.
 func (qs *Service) Stop() error {
 	qs.logger.Info("shutting down server")
+
+	// Before any listener closes, so a driver that writes meanwhile is answered STOPPING on its open
+	// connection, and its copies can catch up while the peer network is still up.
+	if qs.ringNode != nil {
+		qs.ringNode.BeginStop()
+	}
+	if qs.afterDrain != nil {
+		qs.afterDrain()
+	}
 
 	// Close the TCP listeners first: stop accepting new driver and
 	// internode connections, then drain the ones already admitted (and any

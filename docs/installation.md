@@ -1,15 +1,20 @@
 # Installation
 
-Build hoardDB from source, and you get a server answering on port `7433` and a CLI
-that can log in to it, and [Getting started](getting-started.md) takes it from there.
-
-hoardDB is two programs:
+hoardDB is two programs. Build them from a clone of the source, or build the Docker
+image from the same clone; the server then answers on port `7433`, and
+[Getting started](getting-started.md) takes it from there. There is no install
+script and no download to unpack: a clone, `make build` and, for Docker, one
+`docker build` are the whole install. For the fastest start from a bare machine,
+follow the [Quickstart](quickstart.md).
 
 | Program | What it is |
 | --- | --- |
-| `hoarddb-server` | The database. With no arguments it starts a single node and needs no configuration file. |
+| `hoarddb-server` | The database. With no arguments it starts a cluster of one and needs no configuration file. |
 | `hoarddb` | The client: an interactive session, a script on standard input, and the `dump`, `restore` and `ingest` commands. |
 
+There is a third program, `hoarddb-mcp`, which serves the ring to an MCP host such as
+Claude Code or Cursor through four read-only tools. It is built from the same checkout;
+[Use hoardDB from an editor](mcp.md) covers it.
 
 ## Supported platforms
 
@@ -17,55 +22,32 @@ hoardDB is two programs:
 | --- | --- | --- | --- |
 | Linux | amd64 (x86-64) | yes | yes |
 | Linux | arm64 | yes | yes |
+| macOS | amd64 (Intel) | yes | yes |
+| macOS | arm64 (Apple silicon) | yes | yes |
+
+The binaries are built with cgo off, so they have no C library dependency and a
+Linux binary runs on any distribution of the matching architecture.
 
 Windows is supported through WSL2, using the Linux binaries. The server and the
 CLI do not build for native Windows: `GOOS=windows go build ./cmd/server` stops
-with `undefined: syscall.O_NOFOLLOW`, because both open key and dump files with
-a flag Windows does not have, so there is no `.exe`. macOS is not
-supported natively in this release: on a Mac, run the Docker image (the
-`linux/arm64` image runs on Apple silicon and the `linux/amd64` image on Intel).
-Native macOS binaries are not available. The binaries
-are built with cgo off, so they
-have no C library dependency and a Linux binary runs on any distribution of the
-matching architecture.
+with `undefined: syscall.O_NOFOLLOW`, because the code opens key, dump and
+known-server files with a flag Windows does not have, so there is no `.exe`.
 
-FreeBSD 15.x on amd64 also builds from source. `GOOS=freebsd go build ./cmd/server`
-and `GOOS=freebsd go build ./cmd/cli` build there, and the port's builder ran the session in
+FreeBSD 15.x on amd64 also builds from source: `GOOS=freebsd go build ./cmd/server`
+and `GOOS=freebsd go build ./cmd/cli`, and the port's builder ran the session in
 [Getting started](getting-started.md) on FreeBSD 15.x on 2026-11-18. We do not
-run FreeBSD in CI. It is not a
-released platform, so there is nothing to download, and its interactive session
-is plainer: no line editing, no pager, a password typed at a prompt is echoed,
-and `-password` with no value is refused, so set `HOARDDB_ROOT_PASSWORD` or pass
-`-password=VALUE` instead. `status` reports its file-descriptor, mapping and
-memory ceilings as unavailable there, and the memtable takes its 128 MiB default
-because no memory limit can be read.
-
-## Release binaries
-
-Release downloads are not available yet. Build the binaries
-yourself; the next section shows how.
-
-<!-- TODO(owner): replace this section with the release URL and a download
-     command once the first tagged release is cut. Keep the artifact names and
-     the checksum command below: they are what the build already produces. -->
-
-A release carries one server and one CLI per platform, named
-`hoarddb-server-<os>-<arch>` and `hoarddb-<os>-<arch>`, plus a
-`checksums.txt` of their SHA-256 sums. After downloading, check them before you
-run anything:
-
-```bash
-sha256sum -c checksums.txt
-```
-
-Each line should end in `OK`. The checksum file lists every platform's files,
-so `sha256sum` reports the ones you did not download as missing; add
-`--ignore-missing` to skip them.
+run FreeBSD in CI. Its interactive session is plainer: no line editing, no pager,
+a password typed at a prompt is echoed, and `-password` with no value is refused,
+so set `HOARDDB_ROOT_PASSWORD` or pass `-password=VALUE` instead. `status` reports
+its file-descriptor, mapping and memory ceilings as unavailable there, and the
+memtable takes its 128 MiB default because no memory limit can be read.
 
 ## Build from source
 
-You need Go 1.26.9 or newer (the `go` line in `go.mod`). If your Go is
-older but recent enough to manage toolchains (Go 1.21 or later), the `go`
+You need `git`, `make` and Go at the version on the `go` line of `go.mod`, or newer.
+[Quickstart, step 1](quickstart.md#1-install-the-tools) shows the commands for a
+stock Debian or Ubuntu machine, including the official go.dev download line. If your
+Go is older but recent enough to manage toolchains (Go 1.21 or later), the `go`
 command downloads the right one the first time you build; it needs network
 access once to do so.
 
@@ -93,7 +75,7 @@ Check what you built:
 ```
 
 ```text
-hoarddb-server version=8f479df commit=8f479df build_date=2026-10-03T11:47:07Z protocol=1
+hoarddb-server version=8f479df commit=8f479df build_date=2026-10-03T11:47:07Z protocol=1 state_level=8 state_range=7-8
 hoardDB version=8f479df commit=8f479df build_date=2026-10-03T11:47:07Z protocol=1
 ```
 
@@ -116,10 +98,9 @@ GOOS=linux GOARCH=arm64 go build -o hoarddb-server ./cmd/server
 GOOS=linux GOARCH=arm64 go build -o hoarddb ./cmd/cli
 ```
 
-The two release targets are `linux/amd64` and `linux/arm64`. The source also
-cross-compiles for macOS (`GOOS=darwin`), but those builds are not released or
-supported. It does not compile for native Windows (see above): use
-WSL2.
+The four release targets are `linux/amd64`, `linux/arm64`, `darwin/amd64` and
+`darwin/arm64`; `GOOS=darwin GOARCH=arm64` builds the macOS one the same way. It
+does not compile for native Windows (see above): use WSL2.
 
 ## Start it
 
@@ -130,8 +111,8 @@ WSL2.
 With no configuration it creates `./data` in the working directory, generates a
 self-signed certificate, creates the root user (asking for its password twice on a
 terminal; only the hash is stored), and
-listens on `127.0.0.1:7433` for
-clients and `127.0.0.1:4434` for other nodes. That is this machine only: nothing
+listens on `127.0.0.1:7433` for clients, `127.0.0.1:4433` for its peers and
+`127.0.0.1:4434` for node-to-node traffic. That is this machine only: nothing
 on the network can reach it. To accept clients from other machines set
 `HOARDDB_TCP_LISTEN=0.0.0.0:7433`; to run a cluster across machines set
 `HOARDDB_LISTEN` to each node's own address ([Security](security.md#opening-a-node-to-other-machines)).
@@ -156,18 +137,68 @@ yourself on the same machine. [Security](security.md) shows the other way.
 ## Run it in Docker
 
 The image runs as an unprivileged user (uid 1000) on a supported, minimal base
-and refuses its first start without a root password. No release image is
-published yet and the repository does not carry the Dockerfile, so there is no
-`hoarddb` image to pull; use [Build from source](#build-from-source) until one is
-published. Once you have an image tagged `hoarddb`, this is how it runs:
+and refuses its first start without a root password. No image is published to a
+registry: you build it yourself, from a clone, in the directory that holds the
+Dockerfile (the root of the checkout):
 
+<!-- first-five: run docker-build -->
+<!-- first-five: sub "docker build -t hoarddb" => "docker build --pull --no-cache -t ${FIRST_FIVE_IMAGE}" -->
 ```bash
-docker run -e HOARDDB_ROOT_PASSWORD='<your password, at least 12 characters>' -p 127.0.0.1:7433:7433 hoarddb
+docker build -t hoarddb .
 ```
+
+The first build pulls the Go and Alpine base images and compiles both programs;
+allow a minute or two.
+
+Start it in the background, with a name, a volume for the data and the client port
+published on this machine only:
+
+<!-- first-five: run docker-run -->
+<!-- first-five: sub "--name hoarddb" => "--name ${FIRST_FIVE_CONTAINER}" -->
+<!-- first-five: sub "'<your password, at least 12 characters>'" => "\"${FIRST_FIVE_PASSWORD}\"" -->
+<!-- first-five: sub "hoarddb-data:/data" => "${FIRST_FIVE_VOLUME}:/data" -->
+<!-- first-five: sub "7433:7433 hoarddb" => "7433:7433 ${FIRST_FIVE_IMAGE}" -->
+```bash
+docker run -d --name hoarddb -e HOARDDB_ROOT_PASSWORD='<your password, at least 12 characters>' -v hoarddb-data:/data -p 127.0.0.1:7433:7433 hoarddb
+```
+
+The volume keeps `/data` when the container is removed. The image carries the
+`hoarddb` client, so connect from inside the container; type the root password at
+the prompt:
+
+<!-- first-five: run docker-connect -->
+<!-- first-five: sub "-it hoarddb hoarddb" => "-it ${FIRST_FIVE_CONTAINER} hoarddb" -->
+<!-- first-five: expect "Authenticated as admin" -->
+```bash
+docker exec -it hoarddb hoarddb -insecure -user admin -password
+```
+
+From the prompt, [Quickstart step 6](quickstart.md#6-create-a-database-a-bucket-and-a-document)
+onwards applies unchanged. `docker stop hoarddb` stops the server and
+`docker rm hoarddb` removes the container; add `docker volume rm hoarddb-data` to
+delete the data as well.
 
 Only `7433`, the client port, needs publishing. The ports other nodes use (`4433`
 for the cluster listener, `4434` for the node-to-node port) stay unpublished unless a node outside your Docker network must reach this
 one; then publish the one you use on an address you choose.
+
+**The image serves metrics, on every interface inside its own namespace.** A
+binary started with no arguments listens on `127.0.0.1:9433`, which a
+container's `-p` cannot reach, so the image sets
+`HOARDDB_METRICS_LISTEN=0.0.0.0:9433`. The image does not `EXPOSE` that port.
+Nothing outside the container reaches it until you publish the port, and the
+endpoint has no authentication (see
+[Metrics exposure](security.md#metrics-exposure)):
+
+```bash
+# only this machine's loopback can scrape it
+docker run -e HOARDDB_ROOT_PASSWORD='<your password>' -p 127.0.0.1:7433:7433 -p 127.0.0.1:9433:9433 hoarddb
+# or turn the endpoint off
+docker run -e HOARDDB_ROOT_PASSWORD='<your password>' -e HOARDDB_METRICS_ENABLED=false -p 127.0.0.1:7433:7433 hoarddb
+```
+
+Publishing `-p 9433:9433` instead exposes the unauthenticated endpoint on every
+interface of this host.
 
 The example three-node `docker-compose.yml` starts a ring: `node1` starts the
 cluster, `node2` and `node3` wait to be joined, and every node's key is created before
@@ -189,13 +220,49 @@ per-address limits (the failed-login lockout and the 64-connection cap) are
 shared by everyone using it. Connect to the node ports directly when more than a
 few clients share the cluster.
 
+### How much memory and CPU to give a container
+
+Start each node, alone or in a cluster, with **1 GiB of memory and 1 CPU**:
+
+```bash
+docker run -d --name hoarddb --memory 1g --cpus 1 -e HOARDDB_ROOT_PASSWORD='<your password, at least 12 characters>' -v hoarddb-data:/data -p 127.0.0.1:7433:7433 hoarddb
+```
+
+The example `docker-compose.yml` sets the same limit on each of its three nodes.
+
+- **Memory runs out before CPU does.** The server reads the container's memory
+  limit at start and sizes itself from it: the Go runtime's soft limit (75% of
+  it, logged as `go_memory_limit`; set `GOMEMLIMIT` to choose another), the
+  write buffer and the block cache ([Limits](limits.md#the-memtable)). A node
+  idles at about 200 MiB, half of which is the write-ahead log's mapped file.
+- **The floor.** A lone node got by on 384 MiB with four clients loading at
+  once, and a cluster member on 512 MiB. At 256 MiB, four clients loading at once got the
+  node killed by the kernel; at 192 MiB, one did. Use the floor to try hoardDB on a
+  small device, not for data you need.
+- **Half a CPU works**, more slowly. The heavy work of a load is writing to disk.
+
+Signs a node has outgrown its size, in the order they usually show up:
+
+- the metric `hoarddb_node_capacity_ratio{resource="memory"}` stays near 0.8 or
+  above ([Configuration](configuration.md), metrics table), and `docker stats` shows
+  the container's memory at its limit;
+- the server's CPU climbs while the work it does stays the same: the Go garbage
+  collector is running almost continuously to stay under the limit;
+- `docker inspect --format '{{.State.OOMKilled}}' hoarddb` prints `true`, or
+  `docker ps -a` shows the container exited with code 137.
+
+Give it more memory first (2 GiB, then 4 GiB). The write buffer is chosen once,
+when a node's store is created, so only a new node given 3.5 GiB or more starts
+with a larger one ([Limits](limits.md#the-memtable)). Restart the container after changing its limit:
+the server reads the limit only when it starts.
+
 ## Upgrading
 
 Read [Compatibility and versions](compatibility.md) before you upgrade a
 node that holds data you care about. In short: back up the whole data
 directory first, stop and upgrade every node of a cluster together (upgrading one
 node at a time is not available), and do not expect to roll back
-by starting the old build on the new data.
+by starting the old build on the new data. Once every node runs the new build, [Upgrade a cluster and turn on a new version](cluster-upgrade.md) turns its features on.
 
 ## If it does not start
 

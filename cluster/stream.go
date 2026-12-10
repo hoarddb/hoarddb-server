@@ -221,7 +221,7 @@ type trackedConn struct {
 	layer   *streamLayer
 	inbound bool
 	// dialed is the address this node dialled; empty on a connection it accepted. It is set
-	// before the library sees the connection and read under the layer's lock.
+	// before the library sees the connection, under the layer's lock, which is also how it is read.
 	dialed hraft.ServerAddress
 	once   sync.Once
 }
@@ -358,7 +358,10 @@ func (s *streamLayer) Dial(address hraft.ServerAddress, timeout time.Duration) (
 	if err != nil {
 		return nil, fmt.Errorf("dial raft peer %s: %w", address, err)
 	}
+	// track already put the connection in s.live, where endOutbound reads dialed under s.mu.
+	s.mu.Lock()
 	conn.dialed = address
+	s.mu.Unlock()
 	local := s.hooks.local()
 	raw, err := local.Range.Stamp(transport.Handshake{
 		Channel: transport.HandshakeChannelRaft, ClusterID: local.ClusterID, Epoch: local.Epoch,

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/hoarddb/hoarddb-server/storage"
 )
@@ -133,20 +132,4 @@ func TestWALKeySourceNilNodeMasterReturnsNil(t *testing.T) {
 // TestWALKeySourceImplementsInterface tests that walKeySource implements storage.WALKeySource.
 func TestWALKeySourceImplementsInterface(t *testing.T) {
 	var _ storage.WALKeySource = (*walKeySource)(nil)
-}
-
-// newClusteredTestDataDir is a data directory a clustered NewService will
-// accept: the WAL only exists where replication can happen, and a replicating
-// node needs its cluster token before NewCluster will build.
-func newClusteredTestDataDir(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	if err := SaveClusterToken(dir, ClusterToken{
-		Token:     "wal-wiring-test-cluster-token",
-		CreatedAt: time.Now(),
-		ExpiresAt: time.Now().Add(time.Hour),
-	}); err != nil {
-		t.Fatalf("save cluster token: %v", err)
-	}
-	return dir
 }

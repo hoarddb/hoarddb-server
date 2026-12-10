@@ -11,15 +11,24 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
+// diskUsedReader is how this node reads the fill of its data disk: the reader the options carry
+// when one is set (a test pins it so a full host disk does not decide the run), the data
+// directory's filesystem otherwise. The seed source and the puller must read through the same
+// function, or one node answers its two sides from two disks (BUG-1096).
+func (n *Node) diskUsedReader() func() (int, error) {
+	if read := n.cl.opts.Seed.DiskUsedPct; read != nil {
+		return read
+	}
+	return func() (int, error) { return diskUsedPct(n.cfg.Dir) }
+}
+
 // newSeedSource builds the node's seed source over its committed topology, pair set and
 // Badger. slots is the node's own record state, which decides whether it may be a source.
 func (n *Node) newSeedSource(slots recordSlots) *SeedSource {
 	opt := n.cl.opts.Seed
-	if opt.DiskUsedPct == nil {
-		opt.DiskUsedPct = func() (int, error) { return diskUsedPct(n.cfg.Dir) }
-	}
+	opt.DiskUsedPct = n.diskUsedReader()
 	return NewSeedSource(SeedSourceConfig{
-		Self: n.cfg.NodeID, Options: opt, Pairs: n.pairs, KV: n.kv,
+		Self: n.cfg.NodeID, Options: opt, Pairs: n.pairs, KV: n.kv, LogBarrier: func() error { return n.buffered.barrier() },
 		Committed: func() uint64 { return n.topology.Committed() },
 		StateSeq:  func() uint64 { return uint64(n.raft.StateSeq()) },
 		Database: func(db uint64) bool {

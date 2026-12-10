@@ -63,7 +63,7 @@ func stateRangeRefusalAt(channel, node string, cluster StateRange, version uint8
 	if peer.Min > clusterLevel {
 		return fmt.Sprintf("refused %s connection from node %q: it speaks state versions %d-%d (writes %d), and its oldest version, %d, is above this cluster's version %d: "+
 			"it is more than one release newer, and a cluster moves one release at a time. "+
-			"Upgrade every member to the next release and finalize the cluster, one release at a time, until it runs version %d, "+
+			"Upgrade every member to the next release and finalize the cluster ('status upgrade', 'finalize to <n>'), one release at a time, until it runs version %d, "+
 			"or start %s on a build whose state_range includes %d. hoarddb-server -v prints state_range on each.",
 			channel, node, peer.Min, peer.Max, peer.Writes, peer.Min, clusterLevel, peer.Min, node, clusterLevel)
 	}

@@ -65,7 +65,7 @@ func applyMask(mask credentialMasker, label string, nonce [authscram.MaskNonceLe
 	return key, nil
 }
 
-// storedMaterial is the users.json form of a credential masked under the kid's pepper.
+// storedMaterial is the stored form of a credential masked under the pepper key the kid names.
 func storedMaterial(mask credentialMasker, kid string, salt []byte, params Argon2Params, keys authscram.Keys) (CredentialMaterial, error) {
 	masked, err := maskKeys(mask, salt, keys)
 	if err != nil {

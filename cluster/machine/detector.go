@@ -87,6 +87,13 @@ type DownApplied struct {
 // member's next incarnation dead (BUG-0936).
 type DownCleared struct{ Subject string }
 
+// SubjectRenewed says Subject is a new life of that id: the committed state now shows a newer
+// incarnation than the one this node's failure run was counted against (a dead or removed id
+// that joined again). The old life's failures, report flag and observers say nothing about
+// the new one (BUG-1089).
+type SubjectRenewed struct{ Subject string }
+
+func (SubjectRenewed) isDetectorEvent() {}
 func (DownCleared) isDetectorEvent()    {}
 func (ProbeTick) isDetectorEvent()      {}
 func (ProbeResult) isDetectorEvent()    {}
@@ -148,8 +155,19 @@ func (d *DetectorState) Apply(ev DetectorEvent, cfg DetectorConfig) DetectorActi
 		d.downSince[e.Subject] = e.At
 	case DownCleared:
 		delete(d.downSince, e.Subject)
+	case SubjectRenewed:
+		d.forgetRun(e.Subject)
 	}
 	return DetectorAction{}
+}
+
+// forgetRun ends subject's failure run without touching the stage-2 timer, which belongs to a
+// committed down row (DownCleared ends that one).
+func (d *DetectorState) forgetRun(subject string) {
+	delete(d.fails, subject)
+	delete(d.firstFailAt, subject)
+	delete(d.reported, subject)
+	delete(d.observers, subject)
 }
 
 func (d *DetectorState) ensureMaps() {
@@ -168,7 +186,9 @@ func (d *DetectorState) ensureMaps() {
 // proposes dead for every member that has been down for Dead.
 func (d *DetectorState) onTick(e ProbeTick, cfg DetectorConfig) DetectorAction {
 	var act DetectorAction
-	for _, subject := range cfg.probeTargets() {
+	targets := cfg.probeTargets()
+	d.forgetUnprobed(targets)
+	for _, subject := range targets {
 		// start to start (membership section 5): the cadence counts from when
 		// the last probe began, so a slow probe never delays the next one.
 		if began, probed := d.probeStart[subject]; probed && e.At-began < cfg.ProbeInterval {
@@ -188,6 +208,31 @@ func (d *DetectorState) onTick(e ProbeTick, cfg DetectorConfig) DetectorAction {
 		act.ProposeDead = append(act.ProposeDead, subject)
 	}
 	return act
+}
+
+// forgetUnprobed ends the failure run of every subject that is no longer probed (dead, removed,
+// still joining, or gone): only an answered probe ended it before, and a subject that is not
+// probed cannot answer, so its next life inherited the last one's count and report flag and was
+// never reported again (BUG-1089). The map sizes are bounded by the member count.
+// Narrow window: a leader whose applied state lags a follower's can still see the subject as
+// unprobed when that follower's report arrives, and discards it; the follower reports once per run,
+// so that report is only made again after a leader change (the ledger resends) or an answered probe.
+func (d *DetectorState) forgetUnprobed(targets []string) {
+	probed := make(map[string]bool, len(targets))
+	for _, subject := range targets {
+		probed[subject] = true
+	}
+	// Deleting during range is defined in Go; reported and firstFailAt only exist with fails.
+	for subject := range d.fails {
+		if !probed[subject] {
+			d.forgetRun(subject)
+		}
+	}
+	for subject := range d.observers {
+		if !probed[subject] {
+			d.forgetRun(subject)
+		}
+	}
 }
 
 func (d *DetectorState) sortedDownSubjects() []string {

@@ -99,15 +99,21 @@ func (s *Seeder) refused(what string, err error) {
 	_, _ = fmt.Fprintf(s.Log, "REFUSED %s.%s: %s\n", s.Database, what, text)
 }
 
-// retry runs one write again while the cluster answers that it has no quorum or its lease
-// lapsed: a cluster that just formed, or a loaded host, refuses for a moment, and such a
-// refusal applied nothing, so the write is safe to send again.
+// retryableRefusal reports whether err is a refusal decided before the write took effect: no quorum,
+// a lapsed lease, or a node that drains before it stops.
+func retryableRefusal(err error) bool {
+	var refusal *ringclient.Error
+	return errors.As(err, &refusal) && (refusal.Code == cluster.CodeNoQuorum || refusal.Code == cluster.CodeLeaseLapsed || refusal.Code == cluster.CodeStopping)
+}
+
+// retry runs one write again while the cluster refuses it before it took effect: a cluster that
+// just formed, or a loaded host, refuses for a moment, and such a refusal applied nothing, so the
+// write is safe to send again.
 func (s *Seeder) retry(ctx context.Context, write func() error) error {
 	deadline := time.Now().Add(2 * time.Minute)
 	for {
 		err := write()
-		var refusal *ringclient.Error
-		if err == nil || !errors.As(err, &refusal) || (refusal.Code != cluster.CodeNoQuorum && refusal.Code != cluster.CodeLeaseLapsed) || time.Now().After(deadline) {
+		if err == nil || !retryableRefusal(err) || time.Now().After(deadline) {
 			return err
 		}
 		time.Sleep(500 * time.Millisecond)

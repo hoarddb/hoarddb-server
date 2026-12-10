@@ -30,10 +30,22 @@ type ringTranscriptRow struct {
 	// seed writes documents the statement grammar cannot spell (a datetime).
 	seed       func(t *testing.T, ctx context.Context, client *ring.Client)
 	statements []string
+	// settleAfter is the index of a statement that leaves work to a background pass, and
+	// settle waits for that pass before the next statement is recorded. Without it a
+	// recorded line would carry whatever point the pass had reached on that run.
+	settleAfter int
+	settle      func(t *testing.T, ctx context.Context, session *RingSession)
 }
 
 var ringTranscriptRows = []ringTranscriptRow{
-	{slug: "schema", statements: []string{
+	// The database's slot copies are made by a background pass after the bucket that needs
+	// them, and describe database reports the pass's progress: recorded too early, the two
+	// describes after the bucket say 0 of 8192 and whether they do depends on the host. Wait
+	// for the pass first. The describe before any bucket needs no wait: a one-copy database no
+	// member has reported yet is shown with every copy ready.
+	{slug: "schema", settleAfter: 8, settle: func(t *testing.T, ctx context.Context, session *RingSession) {
+		ringWaitForSlotCopies(t, ctx, session, "app")
+	}, statements: []string{
 		"show databases", "create database app", "create database shop { replication_factor: 1 }", "show databases", "show databases limit 1",
 		"use app", "show buckets", "describe database app",
 		"create bucket User { Name string, Age int, Joined datetime, Purchases fifoStore, Friends hashStore }",
@@ -81,6 +93,8 @@ var ringTranscriptRows = []ringTranscriptRow{
 	{slug: "help", statements: []string{
 		"help", "help all", "help create", "help db", "help set", "help nothing",
 	}},
+	// 'seeding retry app 5' names a slot this node holds no record of, so it is refused as
+	// SEED_NOT_HELD with the 'status seeding' fix, not answered with a vague UNAVAILABLE.
 	{slug: "seeding", setup: []string{"create database app"}, statements: []string{
 		"status seeding", "status seeding app", "status seeding app 5", "status seeding nobody", "seeding retry app 5", "seeding retry app 0x0a4e", "seeding forget app 5",
 		"seeding retry app", "seeding retry app 9000", "seeding forget", "status seeding app 5 6", "help seeding", "help status",
@@ -125,6 +139,29 @@ func ringNormalise(transcript, addr string) string {
 // ringRecord runs statements as the interactive session does and returns the
 // transcript: the prompt and the statement, then what it printed, or
 // 'Error: <text>' for a failure.
+// ringWaitForSlotCopies waits until database has no slot copy still being made, so the
+// describes after its bucket record the settled state instead of the sweep's progress. The
+// deadline is generous because the sweep competes with every other test on the host.
+func ringWaitForSlotCopies(t *testing.T, ctx context.Context, session *RingSession, database string) {
+	t.Helper()
+	statement := "describe database " + database
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		output, err := session.Execute(ctx, statement)
+		if err != nil {
+			t.Fatalf("waiting for the slot copies: %v", err)
+		}
+		text := strings.Join(output.Lines, "\n")
+		if !strings.Contains(text, "slot copies ready (copying") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the database still reports slot copies being made after a minute:\n%s", text)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
 func ringRecord(ctx context.Context, session *RingSession, statements []string) string {
 	var out strings.Builder
 	for _, statement := range statements {
@@ -165,7 +202,14 @@ func TestRingREPLTranscript(t *testing.T) {
 			if row.seed != nil {
 				row.seed(t, ctx, client)
 			}
-			assertRingGolden(t, row.slug, ringNormalise(ringRecord(ctx, session, row.statements), addr))
+			var transcript strings.Builder
+			for index, statement := range row.statements {
+				transcript.WriteString(ringRecord(ctx, session, []string{statement}))
+				if row.settle != nil && index == row.settleAfter {
+					row.settle(t, ctx, session)
+				}
+			}
+			assertRingGolden(t, row.slug, ringNormalise(transcript.String(), addr))
 		})
 	}
 }

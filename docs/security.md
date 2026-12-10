@@ -14,12 +14,12 @@ With no configuration, `hoarddb-server`:
 - creates the root user the first time it starts: it asks for the password on a
   terminal, and with no terminal it refuses until you set `HOARDDB_ROOT_USER` and
   `HOARDDB_ROOT_PASSWORD`. It never makes a password up or prints one.
-  Only a salted record derived from the password is kept, in `<data dir>/users.json`;
-  the password is never written to disk, so a copy or backup of the data directory
-  does not carry it, and nothing in that record can log in by itself;
+  Only a salted record derived from the password is kept, in the cluster's state under
+  `<data dir>/ring`; the password is never written to disk, so a copy or backup of the
+  data directory does not carry it, and nothing in that record can log in by itself;
 - creates its own private keys with mode 0600, in the data directory;
-- stores no password and no value that can log in, and leaves the audit log, the metrics
-  endpoint and the profiling endpoint **off**.
+- stores no password and no value that can log in, leaves the audit log and the
+  profiling endpoint **off**, and serves its metrics on loopback only.
 
 It does **not** encrypt the data on disk until you ask it to, and it listens on
 loopback only until you change `HOARDDB_TCP_LISTEN`. Both are covered below.
@@ -36,7 +36,7 @@ The server prints its fingerprint every time it starts, in the line that says it
 is listening:
 
 ```text
-{"level":"INFO","msg":"TCP driver listener listening","address":"[::]:7433","fingerprint":"SHA256:d8aa96c0…","alpn":"hoarddb/1"}
+{"level":"INFO","msg":"TCP driver listener listening","address":"[::]:7433","fingerprint":"SHA256:d8aa96c0…","node_id":"node1","alpn":"hoarddb/1"}
 ```
 
 ### Trusting a server from the CLI
@@ -85,23 +85,24 @@ Both sides prove who they are with those keys. A node that opens a connection to
 another member checks that member's certificate against the key the cluster
 recorded under its node id. A node that accepts a connection asks for the caller's
 certificate. A member that its cluster has reached refuses, at the TLS handshake, a
-key the cluster did not record. Three kinds of node take any key at the TLS handshake
-instead: a node waiting to be joined, a member that restarted and has not yet been
-reached by its leader, and any node whose cluster state is still opening. For those,
-what refuses an unknown key is the node's admission after the handshake. Every channel
-but the identity channel closes the connection without an answer. On the identity
-channel, while the node is still opening, a caller whose request does not carry a
-ledger of the node's cluster naming it under the key it presented is disconnected with
-no answer, and one whose request does is told only that the node is still opening.
-Once the node has opened (but its cluster has not joined or reached it yet), the
-identity channel answers such a caller with a refusal that says why: the node does not
-know its key, or the ledger it sent does not verify, names it under another key, or
-belongs to another cluster than the one the node is bound to.
-This release has no cluster token: members trust each other by the keys the
-cluster recorded. Whoever holds a
-member's TLS private key (`<data dir>/keys/server.key`) can act as that member,
-so keep that file on its node only, and keep the node-to-node ports on a private
-network.
+key the cluster did not record.
+
+Three kinds of node take any key at the TLS handshake instead: a node waiting to be
+joined, a member that restarted and has not yet been reached by its leader, and any
+node whose cluster state is still opening. For those, what refuses an unknown key is
+the node's admission after the handshake. Every channel but the identity channel
+closes the connection without an answer. On the identity channel, while the node is
+still opening, a caller is disconnected unless its request carries a ledger of the
+node's cluster naming it under the key it presented, and a caller that does is told
+only that the node is still opening. Once the node has opened (but its cluster has
+not joined or reached it yet), the identity channel answers with a refusal that says
+why: the node does not know its key, or the ledger does not verify, names it under
+another key, or belongs to another cluster than the one the node is bound to.
+
+There is no cluster token: members trust each other by the keys the cluster
+recorded. Whoever holds a member's TLS private key (`<data dir>/keys/server.key`)
+can act as that member, so keep that file on its node only, and keep the
+node-to-node ports on a private network.
 
 When a node copies a bucket in from another node, it sets its own limit on how
 much it holds. It refuses a copy announced as larger than half of its memory
@@ -110,13 +111,13 @@ piece size when it arrives.
 
 ### Your own certificate
 
-You cannot substitute your own certificate in this version. A node started with
+You cannot substitute your own certificate. A node started with
 `HOARDDB_TLS_MODE=custom`, or with `HOARDDB_TLS_CERT`, `HOARDDB_TLS_KEY` or
 `HOARDDB_TLS_CA` set, refuses to start: it exits with an error that names the
 setting, rather than quietly serving the certificate it generated. Unset the
-setting and use the generated certificate, which clients trust by its fingerprint. Operator-supplied
-certificates come after the first release. There is no certificate authority check to
-configure; the fingerprint is the identity.
+setting and use the generated certificate, which clients trust by its fingerprint.
+There is no certificate authority check to configure; the fingerprint is the
+identity.
 
 ## Users and authentication
 
@@ -225,46 +226,30 @@ the root user already exists, and nothing is asked for.
 
 ### Rotating the root password
 
-Stop the server and run:
+Log in as another administrator (or as root) and run:
 
-```bash
-hoarddb-server -reset-password admin
+```text
+[h]oardDB> alter user root password
 ```
 
 It asks for the new password twice, without echo, and writes only a salted record that cannot log in by itself. The
 new password has to meet the minimum length above.
 
-On a node with encryption at rest, run it with the same encryption settings as
-the server (the same configuration file or `HOARDDB_ENCRYPTION_*` variables): it
-opens the sealed `users.json` and the credential files under the node key, never
-creates one, and writes `users.json` back sealed. Without them it cannot open the
-sealed files and refuses, telling you to run it with the encryption settings the
-data directory was created with. Under `systemd-creds` the key is
-handed to a unit, so run it through `systemd-run`
-([Configuration](configuration.md#encryption-at-rest)).
-
-On a node with `cluster.enabled` it refuses before it asks for anything and
-writes nothing: a cluster's users live in the cluster's replicated state, which a
-stopped node cannot change. Log in on any node as another administrator and run
-`alter user <name> password`; keep two administrators (see "Keep two
-administrators" in [User management](user-management.md)). A node without a
-cluster whose `users.json` names another node as its
-master is refused once: run `hoarddb-server -reset-password admin -force` on it.
-The next user change records the node itself and the refusal does not come back.
+`hoarddb-server -reset-password` works only on a cluster whose single voter is the node it runs on,
+with the server stopped: it changes the password through the cluster's own log, and it refuses on
+a cluster with two or more voters, where a stopped node cannot change the replicated state. Keep two
+administrators (see "Keep two administrators" in [User management](user-management.md)).
 
 ### A node's own keys
 
-A node without a cluster masks the values it stores for each user under a
-password key it keeps beside the users (`<data dir>/auth.token.key`; the file
-keeps its name). A cluster member uses the cluster's password key instead
+A node masks the values it stores for each user under the cluster's password key
 (`auth.cluster.pepper`, see
 [The cluster's password key](cluster-add-a-node.md#the-clusters-password-key)).
 Without that key a copy of the user store yields neither value, so keep the file with
 the node's backups, and know that with encryption at rest off it sits in the same
 data directory, so a copy of the whole directory carries it. A proof is good for the one
 connection it was made for, so a recorded login cannot be replayed. When you decommission a node, delete its data directory: it holds the
-password key, the TLS key and the node's copy of the users (`users.json` on a node
-without a cluster, the `ring` directory on a cluster member).
+password key, the TLS key and the node's copy of the users (the `ring` directory).
 
 ## What a query can cost
 
@@ -320,7 +305,7 @@ the same one.
 3. Start it. The log says so on every start:
 
    ```
-   level=INFO msg="ring store and log encrypted at rest (node master kid a26783e7)"
+   {"level":"INFO","msg":"ring store and log encrypted at rest (node master kid a26783e7)"}
    ```
 
    A node with encryption off says `ring store and log are not encrypted
@@ -369,7 +354,7 @@ changes nothing in `ring/`; the message names the file or the setting and the fi
 ### Every node of a cluster: the same setting
 
 **Set encryption the same way on every node of a cluster. The cluster does not check
-it.** A mixed-setting cluster is not checked in this release. Each node seals what it stores under its own key. Records travel between nodes
+it.** Each node seals what it stores under its own key. Records travel between nodes
 decoded, over the nodes' mutually verified TLS connections, and each receiving node seals what it
 stores if, and only if, it runs with encryption on. So a node started with encryption
 off, or a node whose `ring/` was moved aside and that came back with encryption off,
@@ -384,15 +369,15 @@ and one key open only that node's copy: its own records and the replicas it hold
 
 #### Check every node of a cluster
 
-Ask each node, after every join and after any node's `ring/` was moved aside. With
-metrics on (`HOARDDB_METRICS_ENABLED=true`; the listener is on loopback by default),
-`/metrics` carries the node's configured mode and whether its store's files are
-sealed:
+Ask each node, after every join and after any node's `ring/` was moved aside. Metrics
+are on by default (`HOARDDB_METRICS_ENABLED=false` turns them off) and the listener is on
+`127.0.0.1:9433`; `/metrics` carries the node's configured mode and whether its store's
+files are sealed:
 
 ```bash
 for node in node-a node-b node-c; do
   printf '%s: ' "$node"
-  ssh "$node" curl -s 127.0.0.1:9090/metrics | grep -e '^hoarddb_node_encryption_info' -e '^hoarddb_node_encryption_sealed' | tr '\n' ' '
+  ssh "$node" curl -s 127.0.0.1:9433/metrics | grep -e '^hoarddb_node_encryption_info' -e '^hoarddb_node_encryption_sealed' | tr '\n' ' '
   echo
 done
 ```
@@ -412,7 +397,7 @@ A node does not switch between sealed and plaintext in place, and a node that ho
 data cannot be given new keys (there is no re-key). To change a node's mode:
 
 - **A single node:** stop it, move `<data_dir>/ring` aside (keep it: it is the only
-  copy of the node's data) and also the node store this build keeps beside it,
+  copy of the node's data) and also the node store it keeps beside it,
   `<data_dir>/store` and `<data_dir>/keys/store.wrapped`. Keep
   `encryption.keystore` set, so the node's credential files still open, and start it
   in the other mode. It starts empty; load the data into it again.
@@ -437,9 +422,8 @@ does not work, keep `ring/` and report it.
 ### The node's credentials
 
 With encryption on, the node also seals the credential files it keeps in its data
-directory under the node master: `users.json`, a
-standalone node's password key (`auth.token.key`), the TLS private key
-(`keys/server.key`) and, on a data node of a cluster, the cluster's password key
+directory under the node master: the TLS private key
+(`keys/server.key`) and, on a data node, the cluster's password key
 (`auth.cluster.pepper`). A copy of the data directory alone cannot unmask the stored
 users, join the cluster or impersonate the node. A node that finds these files in plaintext seals
 them in place on its next start, keeping the same keys and certificate
@@ -467,7 +451,7 @@ from `on` to `off`, keep `encryption.keystore` set: these files stay sealed.
 - **Structure**: file sizes and names, entry lengths and expiry times in the store's
   files, the log's segment headers, `ring/FORMAT`, `ring/incarnation` and the store's
   sync marker (the file `VOUCHED` beside the store, two counters). No names, keys or values.
-- **Files this build writes beside the ring:**
+- **Files the server writes beside the ring:**
   `membership.json`, `wal/incarnation.bson` and its blob payload file names.
 - **Tampering.** The ring log is authenticated, so a changed entry is detected; the
   store's encryption is not authenticated, so a changed byte there is not.
@@ -496,17 +480,14 @@ the network can reach it until you say so.
 | What | Default (binary) | Setting |
 | --- | --- | --- |
 | Client port (TCP+TLS) | `127.0.0.1:7433` | `HOARDDB_TCP_LISTEN` |
-| Node-to-node port | `127.0.0.1:4434` | `HOARDDB_LISTEN` (the node address; the port is its port plus one), or `HOARDDB_TCP_INTERNODE_LISTEN` to set it directly |
-| Metrics | **off**; when on, `127.0.0.1:9090` | `HOARDDB_METRICS_ENABLED`, `HOARDDB_METRICS_LISTEN` |
+| Cluster peer port | `127.0.0.1:4433` | `HOARDDB_LISTEN` (the node address), or `HOARDDB_CLUSTER_LISTEN` |
+| Node-to-node port | `127.0.0.1:4434` | `HOARDDB_LISTEN` plus one, or `HOARDDB_TCP_INTERNODE_LISTEN` |
+| Metrics | **on**, `127.0.0.1:9433` | `HOARDDB_METRICS_ENABLED`, `HOARDDB_METRICS_LISTEN` |
 | Profiling | **off**; when on, `127.0.0.1:6060` | `HOARDDB_PPROF_ENABLED` |
 | Audit log | **off** | `HOARDDB_AUDIT_ENABLED`, `HOARDDB_AUDIT_OUTPUT` |
 
 The start-up log says where the node listens, and when it is on loopback it
 names the settings that open it up.
-
-The start-up log shows the node's address in the ring, which is `HOARDDB_LISTEN`.
-Its default, `127.0.0.1:4433` for `HOARDDB_LISTEN`, is the name other nodes use
-for it, not a port the node opens.
 
 ### Opening a node to other machines
 
@@ -517,14 +498,14 @@ for it, not a port the node opens.
   HOARDDB_TCP_LISTEN=0.0.0.0:7433 hoarddb-server
   ```
 
-- **A cluster across machines.** Start every node with `HOARDDB_CLUSTER_ENABLED=true` and
-  set `HOARDDB_LISTEN` to the address the other nodes reach it on. The first node lists no
+- **A cluster across machines.** Start every node with
+  `HOARDDB_LISTEN` set to the address the other nodes reach it on. The first node lists no
   seeds; each later node lists the nodes already in the cluster as `<node-id>@<host:port>`.
   The second node, which a member then admits with `join node-b@192.0.2.2:4433 --key-id <key id>`,
   using the key id node-b prints at start-up:
 
   ```bash
-  HOARDDB_CLUSTER_ENABLED=true HOARDDB_NODE_ID=node-b HOARDDB_LISTEN=192.0.2.2:4433 \
+  HOARDDB_NODE_ID=node-b HOARDDB_LISTEN=192.0.2.2:4433 \
     HOARDDB_SEED_NODES=node-a@192.0.2.1:4433 ...
   ```
 
@@ -546,21 +527,29 @@ Two things follow:
 
 ### Metrics exposure
 
-When you enable metrics, `/metrics` is served over plain HTTP with **no
+Metrics are on by default, and `/metrics` is served over plain HTTP with **no
 authentication**. It reports counts, durations and capacity readings for the
 node and carries no document content, and it keeps no series per bucket. It is
-still information about your system. It listens on the loopback interface by
-default, so a scraper on the same machine needs nothing more; to let a
-monitoring host reach it, bind to the address of your monitoring network (not
-`0.0.0.0` on a host that faces the internet):
+still information about your system. It listens on `127.0.0.1:9433` — the
+loopback interface only — so a scraper on the same machine needs nothing more;
+to let a monitoring host reach it, bind to the address of your monitoring
+network (not `0.0.0.0` on a host that faces the internet):
 
 ```bash
-HOARDDB_METRICS_ENABLED=true HOARDDB_METRICS_LISTEN=192.0.2.5:9090 hoarddb-server
+HOARDDB_METRICS_LISTEN=192.0.2.5:9433 hoarddb-server
 ```
 
-With metrics off, the node's capacity warnings still go to its log and to
+To turn the endpoint off, start with `HOARDDB_METRICS_ENABLED=false`. With
+metrics off, the node's capacity warnings still go to its log and to
 `hoardDB status`. The profiling endpoint
 is also unauthenticated and plain; leave it off on a server.
+
+A container is the one place the address is not loopback: the image binds
+`0.0.0.0:9433` inside its own namespace, so publishing that port with
+`-p 9433:9433` exposes the endpoint on every interface of the host. Publish it on
+loopback only (`-p 127.0.0.1:9433:9433`) or turn it off
+([Monitoring](monitoring.md#in-a-container)). What each series carries and how to
+alert on it is on [Monitoring](monitoring.md).
 
 ## What is not protected
 
@@ -573,9 +562,11 @@ A short list, so that you do not assume otherwise:
   already open on it lasts until it rejoins and applies the change.
 - **Revocation is per user.** A password change, a disable or a drop ends all of
   that user's connections; there is no way to end one connection's login alone.
-- **A cluster has no offline password reset.** `hoarddb-server -reset-password`
-  refuses on a node with `cluster.enabled`, so keep at least two administrators.
-  If no administrator can log in, the cluster's users cannot be recovered: the
+- **Only a one-voter cluster has an offline password reset.**
+  `hoarddb-server -reset-password` works on the stopped node of a cluster whose
+  only voter it is, and refuses on a cluster with two or more voters, so keep at
+  least two administrators. If no administrator can log in on such a cluster, the
+  cluster's users cannot be recovered: the
   cluster is rebuilt on new, empty data directories and the data is loaded
   again from a dump taken earlier
   ([Keep two administrators](user-management.md#keep-two-administrators)).
@@ -588,13 +579,13 @@ A short list, so that you do not assume otherwise:
   login and statement; connect to a data node.
 - **Anyone who holds a node's key files** can act as it: the TLS private key
   (`keys/server.key`) lets its holder connect as that member. The password key
-  (`auth.token.key` on a node without a cluster, `auth.cluster.pepper` on a member)
+  (`auth.cluster.pepper` on a data node)
   lets its holder, together with a copy of the users, check password guesses offline
   at one Argon2id per guess, so choose long passwords.
 - **Anyone who can read the data directory** can read a plaintext node's data
   and its credentials: the password key and the TLS private
-  key are plaintext files there. The only file sealed on a node without
-  encryption at rest is `users.json`, and its key sits in the same directory.
+  key are plaintext files there. With encryption at rest off nothing
+  is sealed, and the password key sits in the same directory as the users.
   If a copy of such a directory is lost, rotate the root password and give the
   node a new TLS identity.
 - **Plaintext credentials sealed on an upgrade leave their old disk blocks

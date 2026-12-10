@@ -3,9 +3,11 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"math"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -63,7 +65,10 @@ type ServerConfig struct {
 	// NodeIDDefaulted is set by Load when no node id was configured and NodeID
 	// holds the hostname. Cloned hosts share a hostname, so a defaulted id is
 	// never matched against the seed list by id alone (BUG-0598).
-	NodeIDDefaulted   bool   `yaml:"-" env:"-"`
+	NodeIDDefaulted bool `yaml:"-" env:"-"`
+	// NodeIDHostname is set by Load when the node kept the id recorded in its data directory
+	// (NodeIDFileName) because this machine's host name has changed since: the host name now.
+	NodeIDHostname    string `yaml:"-" env:"-"`
 	MaxConns          int    `yaml:"max_conns" env:"HOARDDB_MAX_CONNS"`
 	RootUser          string `yaml:"-" env:"HOARDDB_ROOT_USER"`
 	RootPassword      string `yaml:"-" env:"HOARDDB_ROOT_PASSWORD"`
@@ -449,7 +454,7 @@ func DefaultConfig() *Config {
 			AuthBootstrapRoot:  true,
 		},
 		Logging: LoggingConfig{Level: "info", Format: "json", Output: "stdout"},
-		Metrics: MetricsConfig{Listen: "127.0.0.1:9090"},
+		Metrics: MetricsConfig{Enabled: true, Listen: "127.0.0.1:9433"},
 		Audit:   AuditConfig{Output: "/var/log/hoarddb/audit.jsonl"},
 		Storage: StorageConfig{DataDir: "./data", MaxBlobBytes: DefaultMaxBlobBytes, MaxDocumentBytes: DefaultMaxDocumentBytes, BadgerTableSync: TableSyncMsync, WALPreallocate: WALPreallocateAuto},
 		Encryption: EncryptionConfig{
@@ -457,6 +462,25 @@ func DefaultConfig() *Config {
 			Mode:     "off",
 		},
 	}
+}
+
+// hostnameFunc reads this machine's host name; a test replaces it.
+var hostnameFunc = os.Hostname
+
+// NodeIDFileName is the file in the data directory that records the node's id at its first
+// cluster start, so a host name that changes later does not strand the node's cluster state.
+const NodeIDFileName = "node.id"
+
+// readRecordedNodeID returns the id the data directory records, or "" when it records none.
+func readRecordedNodeID(dataDir string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(dataDir, NodeIDFileName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the node id recorded in %s: %w. Make the file readable by the user this server runs as, or delete it to name the node again with HOARDDB_NODE_ID", filepath.Join(dataDir, NodeIDFileName), err)
+	}
+	return strings.TrimSpace(string(raw)), nil
 }
 
 // Load builds the configuration in three layers, lowest first: the built-in
@@ -495,10 +519,28 @@ func Load(yamlPath string) (*Config, error) {
 		return nil, err
 	}
 	clampAuthConfig(cfg)
-	if cfg.Server.NodeID == "" {
-		hostname, _ := os.Hostname()
+	recorded, err := readRecordedNodeID(cfg.Storage.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case cfg.Server.NodeID == "":
+		hostname, hostErr := hostnameFunc()
+		if hostErr != nil || hostname == "" {
+			return nil, fmt.Errorf("this machine's host name could not be read (%v), and server.node_id is not set, so the node has no name. "+
+				"Set 'server.node_id: <unique name>' in the configuration file, or HOARDDB_NODE_ID=<unique name>, then restart this node", hostErr)
+		}
+		if recorded != "" && recorded != hostname {
+			// The cluster state is keyed by the id, so a renamed machine keeps the old one.
+			cfg.Server.NodeID, cfg.Server.NodeIDHostname = recorded, hostname
+			break
+		}
 		cfg.Server.NodeID = hostname
 		cfg.Server.NodeIDDefaulted = true
+	case recorded != "" && recorded != cfg.Server.NodeID:
+		return nil, fmt.Errorf("this node's data directory %s belongs to node %q, but server.node_id is %q: its cluster state is keyed by the id it was created with, "+
+			"so under another id the node would start with no members. Set HOARDDB_NODE_ID=%s (or 'server.node_id: %s') and restart this node",
+			cfg.Storage.DataDir, recorded, cfg.Server.NodeID, recorded, recorded)
 	}
 	if env := os.Getenv("HOARDDB_SEED_NODES"); env != "" {
 		cfg.HashRing.SeedNodes = strings.Split(env, ",")
@@ -519,10 +561,17 @@ func Load(yamlPath string) (*Config, error) {
 	if err := cfg.ValidateRetentionCheck(); err != nil {
 		return nil, err
 	}
+	if err := cfg.ValidateStopDrain(); err != nil {
+		return nil, err
+	}
 	// Last, because Validate reads every layer: the file, the environment and the defaults. It
 	// refuses a setting that selected the earlier replicated mode before it refuses the seed list's
 	// own problems, so the fix an operator is given is the ring.
 	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	// After Validate, so only a start that goes on is told the line can be deleted.
+	if err := noteRetiredClusterEnabled(yamlData); err != nil {
 		return nil, err
 	}
 	return cfg, nil
@@ -551,6 +600,9 @@ func walPreallocateInFile(yamlData []byte) bool {
 // seed list. Single-node configurations — no seed nodes — are unaffected by
 // the seed checks.
 func (c *Config) Validate() error {
+	if err := c.refuseClusterEnabledFalse(); err != nil {
+		return err
+	}
 	if err := c.refuseOldReplicatedMode(); err != nil {
 		return err
 	}

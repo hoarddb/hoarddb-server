@@ -67,7 +67,7 @@ func TestRingClusterBootstrapsOnlyWithNoOtherSeed(t *testing.T) {
 // TestRingClusterBootstrapAndJoinLeaveDifferentState: [GUARD the decision reaches the node: a
 // bootstrapping node commits a cluster of one, a joining node commits nothing and waits].
 func TestRingClusterBootstrapAndJoinLeaveDifferentState(t *testing.T) {
-	bootstrapped := ringClusterService(t, ringClusterPorts(t), nil, nil)
+	bootstrapped := ringClusterService(t, ringClusterPeerPort(t), nil, nil)
 	ringClusterStart(t, bootstrapped)
 	if members := bootstrapped.ringNode.State().Members; len(members) != 1 {
 		t.Fatalf("a node with no seeds committed members %+v, want itself", members)
@@ -75,7 +75,7 @@ func TestRingClusterBootstrapAndJoinLeaveDifferentState(t *testing.T) {
 	if notice, _ := ringStartNotice(false, 1, bootstrapped.ringNode.State().StateSeq, "node-a", ringPlanSelf); notice == "" {
 		t.Fatalf("a freshly minted cluster (state_seq %d) gets no notice", bootstrapped.ringNode.State().StateSeq)
 	}
-	joining := ringClusterService(t, ringClusterPorts(t), nil, func(cfg *config.Config) {
+	joining := ringClusterService(t, ringClusterPeerPort(t), nil, func(cfg *config.Config) {
 		cfg.HashRing.SeedNodes = []string{"node-b@127.0.0.1:1"}
 	})
 	ringClusterStart(t, joining)
@@ -159,16 +159,16 @@ func TestRingClusterModeRunsNoLegacyRing(t *testing.T) {
 	}
 
 	t.Run("a seed list naming another node, built", func(t *testing.T) {
-		qs := ringClusterService(t, ringClusterPorts(t), nil, func(cfg *config.Config) {
+		qs := ringClusterService(t, ringClusterPeerPort(t), nil, func(cfg *config.Config) {
 			cfg.HashRing.SeedNodes = []string{"node-b@127.0.0.1:1"}
 		})
 		assertNoEarlierRing(t, qs)
 	})
 	t.Run("a seed list naming itself, started", func(t *testing.T) {
-		listen := ringClusterPorts(t)
+		peer := ringClusterPeerPort(t)
 		logs := &ringClusterBuffer{}
-		qs := ringClusterService(t, listen, logs, func(cfg *config.Config) {
-			cfg.HashRing.SeedNodes = []string{"node-a@" + listen}
+		qs := ringClusterService(t, peer, logs, func(cfg *config.Config) {
+			cfg.HashRing.SeedNodes = []string{"node-a@" + peer.addr}
 		})
 		ringClusterStart(t, qs)
 		assertNoEarlierRing(t, qs)
@@ -189,9 +189,9 @@ func TestRingClusterModeRunsNoLegacyRing(t *testing.T) {
 // TestRingClusterSeedListNamingOnlyItselfBootstraps: [GUARD the headline rule through Start: a
 // seed list that names only this node starts a cluster of one, it does not wait to be joined].
 func TestRingClusterSeedListNamingOnlyItselfBootstraps(t *testing.T) {
-	listen := ringClusterPorts(t)
-	qs := ringClusterService(t, listen, nil, func(cfg *config.Config) {
-		cfg.HashRing.SeedNodes = []string{"node-a@" + listen}
+	peer := ringClusterPeerPort(t)
+	qs := ringClusterService(t, peer, nil, func(cfg *config.Config) {
+		cfg.HashRing.SeedNodes = []string{"node-a@" + peer.addr}
 	})
 	ringClusterStart(t, qs)
 	if members := qs.ringNode.State().Members; len(members) != 1 {

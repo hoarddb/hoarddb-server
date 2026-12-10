@@ -69,7 +69,7 @@ type Key struct{ b func() *[Len]byte }
 func hold(a *[Len]byte) func() *[Len]byte { return func() *[Len]byte { return a } }
 
 // Generate draws a new pepper from crypto/rand. It takes no input: a pepper is not derived from
-// any node's auth.token.key or anything else on the node.
+// any other key or file on the node.
 func Generate() (Pepper, error) {
 	drawn := new([Len]byte)
 	if _, err := rand.Read(drawn[:]); err != nil {

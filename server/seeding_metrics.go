@@ -27,6 +27,12 @@ type logCountSource interface {
 	LogRetention() (wire.LogRetentionReport, error)
 }
 
+// replicationStatsSource is the optional fourth face of a seedCountSource: a node reports its
+// replication in three node-wide gauges, read at scrape time, with no label at all.
+type replicationStatsSource interface {
+	ReplicationStats() wire.ReplicationStats
+}
+
 // seedingCollector exports the seeding counts at scrape time from one
 // SeedCounts snapshot. Every series is node-wide with no labels: a slot, a
 // database or a bucket must never become a label.
@@ -52,6 +58,14 @@ type seedingCollector struct {
 	logBytes            *prometheus.Desc
 	logSegments         *prometheus.Desc
 	logReclaimableBytes *prometheus.Desc
+
+	// The pair series exist only when the source reports its replication. A scrape reads the
+	// replicator's pairs and their copies in one pass under its lock: O(pairs x copies) at any
+	// bucket count, and no label at all on any of the three.
+	replication     replicationStatsSource
+	pairsShipping   *prometheus.Desc
+	pairsCatchingUp *prometheus.Desc
+	pairsBehind     *prometheus.Desc
 }
 
 // newSeedingMetrics builds the seeding registry, one per server so in-process
@@ -80,6 +94,12 @@ func newSeedingMetrics(source seedCountSource) (*prometheus.Registry, error) {
 		collector.logSegments = desc("hoarddb_node_log_segments", "Segment files the node's write-ahead log holds. One series per node.")
 		collector.logReclaimableBytes = desc("hoarddb_node_log_reclaimable_bytes", "Bytes of the log below the lowest position this node's own slots and catch-ups still need. It leaves out what other copies of the buckets need, and this version removes none by itself. One series per node.")
 	}
+	if replication, ok := source.(replicationStatsSource); ok {
+		collector.replication = replication
+		collector.pairsShipping = desc("hoarddb_ring_pairs_shipping", "Pairs this node has queued a write for and is shipping to their copies, counted as the owner of each pair. A pair it holds but has written nothing to is not one of them. One series per node.")
+		collector.pairsCatchingUp = desc("hoarddb_ring_pairs_catching_up", "Catch-ups this node is running, one per pair, counted as a copy pulling the pair or as the new owner of a pair it is taking over; the copy-side view, where the shipping and behind gauges are the owner-side one. One series per node.")
+		collector.pairsBehind = desc("hoarddb_ring_pairs_behind", "Pairs being shipped one of whose copies has not acknowledged the pair's newest write: the copy answered not applied or refused, or its acknowledgement is older. One series per node.")
+	}
 	if err := registry.Register(collector); err != nil {
 		return nil, fmt.Errorf("registering the seeding collector: %w", err)
 	}
@@ -101,6 +121,11 @@ func (c *seedingCollector) Describe(descs chan<- *prometheus.Desc) {
 		descs <- c.logSegments
 		descs <- c.logReclaimableBytes
 	}
+	if c.replication != nil {
+		descs <- c.pairsShipping
+		descs <- c.pairsCatchingUp
+		descs <- c.pairsBehind
+	}
 }
 
 // collectLog sends the three log gauges, or none when the log cannot be read: an unreadable log
@@ -120,6 +145,18 @@ func (c *seedingCollector) collectLog(metrics chan<- prometheus.Metric) {
 	metrics <- prometheus.MustNewConstMetric(c.logReclaimableBytes, prometheus.GaugeValue, float64(report.ReclaimableBytes))
 }
 
+// collectReplication sends the three pair gauges, read from the replicator at scrape time so the
+// figures are the node's now and not the ones it had when the collector was built.
+func (c *seedingCollector) collectReplication(metrics chan<- prometheus.Metric) {
+	if c.replication == nil {
+		return
+	}
+	stats := c.replication.ReplicationStats()
+	metrics <- prometheus.MustNewConstMetric(c.pairsShipping, prometheus.GaugeValue, float64(stats.Shipping))
+	metrics <- prometheus.MustNewConstMetric(c.pairsCatchingUp, prometheus.GaugeValue, float64(stats.CatchingUp))
+	metrics <- prometheus.MustNewConstMetric(c.pairsBehind, prometheus.GaugeValue, float64(stats.Behind))
+}
+
 // Collect reads one snapshot of the seeding counts and sends the five series.
 func (c *seedingCollector) Collect(metrics chan<- prometheus.Metric) {
 	counts := c.source.SeedCounts()
@@ -129,6 +166,7 @@ func (c *seedingCollector) Collect(metrics chan<- prometheus.Metric) {
 	metrics <- prometheus.MustNewConstMetric(c.bytesTotal, prometheus.CounterValue, float64(counts.BytesTotal))
 	metrics <- prometheus.MustNewConstMetric(c.retriesTotal, prometheus.CounterValue, float64(counts.RetriesTotal))
 	c.collectLog(metrics)
+	c.collectReplication(metrics)
 	if c.expiry == nil {
 		return
 	}

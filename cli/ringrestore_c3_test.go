@@ -14,6 +14,7 @@ import (
 	"github.com/hoarddb/hoarddb-go/hoarddbwire"
 	"github.com/hoarddb/hoarddb-go/ring"
 	ringwire "github.com/hoarddb/hoarddb-wire"
+	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -290,6 +291,19 @@ func (s *createSourceStub) CreateDatabaseWithStorage(context.Context, string, in
 	return ring.DatabaseInfo{}, s.createErr
 }
 
+func (s *createSourceStub) CreateDatabaseBuffered(context.Context, string, int32, string) (ring.DatabaseInfo, error) {
+	s.creates++
+	return ring.DatabaseInfo{}, s.createErr
+}
+
+func (s *createSourceStub) SyncDatabase(context.Context, string) (ring.DatabaseSync, error) {
+	return ring.DatabaseSync{}, s.createErr
+}
+
+func (s *createSourceStub) AlterDatabaseDurable(context.Context, string) (ring.DatabaseSync, error) {
+	return ring.DatabaseSync{}, s.createErr
+}
+
 func (s *createSourceStub) CreateBucketExpiring(context.Context, string, string, string, []ring.FieldDecl) (ring.BucketInfo, error) {
 	s.creates++
 	return ring.BucketInfo{}, s.createErr
@@ -505,7 +519,7 @@ func TestC3RestoreAnUnknownCreateIsReadBackNotSentAgain(t *testing.T) {
 			Name: "app", RF: 3, Storage: "disk",
 		}}
 		record := &dumpDB{Name: "app", RF: 3}
-		if err := restoreCreateDatabase(context.Background(), source, record, "app"); err != nil {
+		if err := restoreCreateDatabase(context.Background(), source, record, "app", false); err != nil {
 			t.Errorf("a record that asks for the default storage was not adopted against the disk row the server made: %v", err)
 		}
 		requireOneReadBack(t, source)
@@ -516,7 +530,7 @@ func TestC3RestoreAnUnknownCreateIsReadBackNotSentAgain(t *testing.T) {
 			Name: "app", RF: 1, Storage: "disk",
 		}}
 		record := &dumpDB{Name: "app", RF: 3, Storage: "disk"}
-		err := restoreCreateDatabase(context.Background(), source, record, "app")
+		err := restoreCreateDatabase(context.Background(), source, record, "app", false)
 		if err == nil {
 			t.Fatal("a database that exists with another replication factor was adopted, so the restore would write into somebody else's layout")
 		}
@@ -532,7 +546,7 @@ func TestC3RestoreAnUnknownCreateIsReadBackNotSentAgain(t *testing.T) {
 		source := &createSourceStub{createErr: sentinel, describeErr: fmt.Errorf("describe_database: %w",
 			&ring.Error{Code: ringwire.CodeNotFound, Message: `there is no database "app"`})}
 		record := &dumpDB{Name: "app", RF: 3, Storage: "disk"}
-		err := restoreCreateDatabase(context.Background(), source, record, "app")
+		err := restoreCreateDatabase(context.Background(), source, record, "app", false)
 		if err == nil {
 			t.Fatal("a create that ended unknown and a row that is not there was read as success")
 		}
@@ -1017,5 +1031,15 @@ func TestC3IngestTheOutcomeConversionCarriesTheOwnersWord(t *testing.T) {
 	}
 	if sender.stats.Applied != 0 || sender.stats.Deduped != 0 {
 		t.Errorf("the run counted %d applied and %d deduped, want 0 and 0: an unknown outcome is neither", sender.stats.Applied, sender.stats.Deduped)
+	}
+}
+
+// TestC3RestoreRetriesAWriteAStoppingNodeRefused: a node that drains before it stops answers STOPPING
+// without writing anything, so the frame goes again whole under the same request id, to the node
+// that serves the slot after the restart. [BREAK: drop CodeStopping from ringWriteTransient]
+func TestC3RestoreRetriesAWriteAStoppingNodeRefused(t *testing.T) {
+	stopping := &ring.Error{Code: ringwire.Code(cluster.CodeStopping), Message: "node n2 is stopping and orders no new writes"}
+	if !ringWriteTransient(stopping) {
+		t.Error("a write refused STOPPING was not read as transient, so a restore through a rolling restart stops at the first refusal")
 	}
 }

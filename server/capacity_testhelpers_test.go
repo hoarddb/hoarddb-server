@@ -74,16 +74,37 @@ func newIdleSampler(t testing.TB, s *Server) *capacitySampler {
 	return cs
 }
 
-// newCapacityService builds a server through NewService on a default config
-// (never config.Load, which reads HOARDDB_* from the environment). edit, when
-// non-nil, changes the config before NewService reads it; logger, when
-// non-nil, is the server's logger. The caller stops the service.
+// TestNewCapacityServiceBuildsAOneNodeCluster: the capacity fixtures' builder must build a cluster
+// by default (a node without a cluster is not a supported layout), on addresses its own reservation holds. Red while it starts
+// from a cluster-off default config on the fixed default ports.
+func TestNewCapacityServiceBuildsAOneNodeCluster(t *testing.T) {
+	qs := newCapacityService(t, nil, nil)
+	stopService(t, qs)
+	if !qs.config.Cluster.Enabled {
+		t.Fatal("newCapacityService built a node with cluster mode off; every node is a cluster member")
+	}
+	if qs.config.Server.NodeID == "" {
+		t.Fatal("newCapacityService left the node id unset; a cluster node names itself")
+	}
+	if qs.config.Server.Listen == "" || qs.config.Server.Listen == "127.0.0.1:4433" {
+		t.Fatalf("newCapacityService kept the fixed default peer address %q; two tests on it collide", qs.config.Server.Listen)
+	}
+}
+
+// newCapacityService builds a server through NewService on a one-node cluster (the only supported
+// layout, AGENTS.md rule 12; A2a refuses cluster.enabled false): a default config, a temporary data
+// directory and a reserved pair of loopback listeners. The listeners are handed to the service
+// before Start, so no other process can take a port in the gap; an edit that names an address of
+// its own is bound from the configuration instead, which is what the ring cluster tests assert.
+// edit, when non-nil, changes the config before NewService reads it; logger, when non-nil, is the
+// server's logger. The caller stops the service.
 func newCapacityService(t testing.TB, edit func(*config.Config), logger *slog.Logger) *Service {
 	t.Helper()
 	cfg := config.DefaultConfig()
 	cfg.Storage.DataDir = t.TempDir()
 	cfg.Metrics.Enabled = false
 	cfg.Audit.Enabled = false
+	ports := enableClusterForTest(t, cfg)
 	if edit != nil {
 		edit(cfg)
 	}
@@ -93,6 +114,12 @@ func newCapacityService(t testing.TB, edit func(*config.Config), logger *slog.Lo
 	qs, err := NewService(cfg, logger)
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
+	}
+	if cfg.TCP.Listen == ports.driverAddr {
+		qs.driverListener = ports.driver
+	}
+	if cfg.Server.Listen == ports.ringAddr {
+		qs.internodeListener = ports.internode
 	}
 	return qs
 }

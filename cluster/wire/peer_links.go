@@ -235,8 +235,23 @@ func (e *unreachableForward) Unwrap() []error { return []error{e.coded, e.cause}
 // the owner would teach the client to retry a size it can never send.
 func unreachableOwner(ctx context.Context, cond cluster.Condition, owner string, cause error) error {
 	var coded *cluster.Error
-	if errors.As(cause, &coded) || ctx.Err() != nil {
+	if errors.As(cause, &coded) {
 		return cause
+	}
+	if ctx.Err() != nil {
+		// The caller's own deadline passing is still a refusal the client must read with a code;
+		// only a caller that cancelled is gone and gets its own cancellation back.
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return cause
+		}
+		timedOut := cluster.CondForwardReadTimedOut
+		if cond == cluster.CondForwardWriteUnreachable {
+			timedOut = cluster.CondForwardWriteTimedOut
+		}
+		return &unreachableForward{
+			coded: &cluster.Error{Code: cluster.CodeUnavailable, Message: cluster.CodeUnavailable.Text(timedOut, map[string]string{"owner": owner})},
+			cause: cause,
+		}
 	}
 	if errors.Is(cause, peer.ErrTooLarge) {
 		return &unreachableForward{coded: messageTooLarge().(*cluster.Error), cause: cause}
@@ -275,7 +290,8 @@ func (l *peerLinks) ForwardWrite(ctx context.Context, owner string, req WriteReq
 	}
 	reply, err := l.call(ctx, owner, peer.LaneForward, l.envelope(transport.KindForwardWrite, l.hello().Epoch, req.Slot, req.DBID), body, transport.KindForwardWriteReply)
 	if err != nil {
-		return WriteAnswer{}, unreachableOwner(ctx, cluster.CondForwardWriteUnreachable, owner, fmt.Errorf("forwarding the write to %s: %w", owner, err))
+		// The owner may have applied the write before the connection broke.
+		return WriteAnswer{}, unknownOutcome(unreachableOwner(ctx, cluster.CondForwardWriteUnreachable, owner, fmt.Errorf("forwarding the write to %s: %w", owner, err)))
 	}
 	answer, err := DecodeForwardWriteReply(reply.Body)
 	return answer, clientFacing(err, owner)

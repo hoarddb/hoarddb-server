@@ -36,7 +36,7 @@ func TestFormat5DirectoryIsRefused(t *testing.T) {
 	mustWrite(t, filepath.Join(markedByNext, "wal", "000001.seg"), "a log of a build of next")
 	mustWrite(t, filepath.Join(markedByNext, ringFormatFile), "hoarddb ring format 6\n")
 
-	previous := strconv.Itoa(ringFormat - 2)
+	previous := strconv.Itoa(olderRingFormat)
 	markedByPrevious := filepath.Join(t.TempDir(), "ring")
 	mustMkdir(t, filepath.Join(markedByPrevious, "badger"))
 	mustMkdir(t, filepath.Join(markedByPrevious, "wal"))
@@ -93,8 +93,8 @@ func TestFormat5DirectoryIsRefused(t *testing.T) {
 	}
 	t.Cleanup(func() { beforeStoreOpen = nil })
 	node := u30iOpen(t, fresh)
-	if markerAtStoreOpen != ringFormatLine {
-		t.Fatalf("when the store opened the marker read %q, want %q", markerAtStoreOpen, ringFormatLine)
+	if markerAtStoreOpen != freshRingFormatLine() {
+		t.Fatalf("when the store opened the marker read %q, want %q", markerAtStoreOpen, freshRingFormatLine())
 	}
 	if err := node.Close(); err != nil {
 		t.Fatal(err)

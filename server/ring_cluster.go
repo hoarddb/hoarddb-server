@@ -131,12 +131,22 @@ func (plan *ringPeerPlan) readSeeds(cfg *config.Config) (int, error) {
 }
 
 // clusterOptions binds the peer listener and returns the options the node opens with. The
-// listener is bound last, after every refusal that can be known without it.
-func (plan *ringPeerPlan) clusterOptions(cfg *config.Config, onError func(error)) (*wire.ClusterOptions, net.Listener, error) {
-	listener, err := net.Listen("tcp", plan.listen)
-	if err != nil {
-		return nil, nil, fmt.Errorf("bind the peer listener on %s (cluster.listen, else server.listen): %w. "+
-			"Free that port or set cluster.listen to another address, then restart", plan.listen, err)
+// listener is bound last, after every refusal that can be known without it. held, when non-nil,
+// is a listener the caller already bound on that address (Service.peerListener): it is used
+// instead of a bind, so a test harness can keep the port from reservation to serve. Production
+// passes nil and the address is bound here.
+func (plan *ringPeerPlan) clusterOptions(cfg *config.Config, held net.Listener, onError func(error)) (*wire.ClusterOptions, net.Listener, error) {
+	listener := held
+	if listener == nil {
+		bound, err := net.Listen("tcp", plan.listen)
+		if err != nil {
+			key, env := "server.listen", "HOARDDB_LISTEN"
+			if cfg.Cluster.Listen != "" {
+				key, env = "cluster.listen", "HOARDDB_CLUSTER_LISTEN"
+			}
+			return nil, nil, listenBindError("peer listener", plan.listen, key, env, err)
+		}
+		listener = bound
 	}
 	return &wire.ClusterOptions{
 		Listener: plan.trust.Listener(listener),
@@ -150,7 +160,13 @@ func (plan *ringPeerPlan) clusterOptions(cfg *config.Config, onError func(error)
 		// cluster.allow_membership false locks every membership statement on this node.
 		MembershipLocked: !cfg.Cluster.MembershipAllowed(),
 		WCTimeout:        time.Duration(cfg.Replication.WCTimeoutMS) * time.Millisecond,
-		OnError:          onError,
+		StopDrain:        time.Duration(cfg.Replication.StopDrainMS) * time.Millisecond,
+		// cluster.raft_*_ms are the cluster's own three timers: a node that sets none keeps the
+		// 200/200/100 ms the cluster has always run.
+		RaftHeartbeat: time.Duration(cfg.Cluster.RaftHeartbeatMS) * time.Millisecond,
+		RaftElection:  time.Duration(cfg.Cluster.RaftElectionMS) * time.Millisecond,
+		RaftLease:     time.Duration(cfg.Cluster.RaftLeaderLeaseMS) * time.Millisecond,
+		OnError:       onError,
 		Seed: wire.SeedOptions{
 			WindowBytes: cfg.Replication.SeedWindowBytes, ChunkBytes: cfg.Replication.SeedChunkBytes,
 			ChunkEntries:     cfg.Replication.SeedChunkEntries,

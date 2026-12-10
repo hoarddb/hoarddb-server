@@ -75,8 +75,11 @@ var errtableCondition = map[string]struct {
 	"CORRUPT_KEY":                                 {CodeCorruptKey, CondCorruptKey},
 	"SEED_HELD":                                   {CodeSeedHeld, CondSeedHeld},
 	"USER_EXISTS":                                 {CodeUserExists, CondUserExists},
+	"STOPPING":                                    {CodeStopping, CondNodeStopping},
 	"UNAVAILABLE (forwarded write, owner unreachable)":         {CodeUnavailable, CondForwardWriteUnreachable},
 	"UNAVAILABLE (forwarded read, owner unreachable)":          {CodeUnavailable, CondForwardReadUnreachable},
+	"UNAVAILABLE (forwarded write, timed out)":                 {CodeUnavailable, CondForwardWriteTimedOut},
+	"UNAVAILABLE (forwarded read, timed out)":                  {CodeUnavailable, CondForwardReadTimedOut},
 	"RF_UNSUPPORTED (alter, voters)":                           {CodeRFUnsupported, CondRFUnsupportedAlterVoters},
 	"INVALID_ARGUMENT (document too large)":                    {CodeInvalidArgument, CondDocumentTooLarge},
 	"INVALID_ARGUMENT (message too large)":                     {CodeInvalidArgument, CondMessageTooLarge},
@@ -166,8 +169,8 @@ func errtableParse(t *testing.T) []errtableRow {
 		}
 		rows = append(rows, row)
 	}
-	if len(rows) != 47 {
-		t.Fatalf("parsed %d Errors rows from %s, want 47; the table moved or changed shape", len(rows), path)
+	if len(rows) != 50 {
+		t.Fatalf("parsed %d Errors rows from %s, want 50; the table moved or changed shape", len(rows), path)
 	}
 	return rows
 }

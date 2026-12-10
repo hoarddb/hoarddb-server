@@ -315,15 +315,21 @@ func TestASnapshotFieldTheClusterVersionCarriesIsWritten(t *testing.T) {
 	}
 }
 
-// TestThisReleaseGatesNoVocabularyAboveItsOwnLevel is the guard on the production tables: this
-// release's members all run its own version, so an item above it cannot exist and a row in the
-// build's table would either never fire or gate an item no command of this build writes. Against: a
-// builder "testing" the gate by adding a row to the table the build ships.
+// TestThisReleaseGatesNoVocabularyAboveItsOwnLevel is the guard on the production tables: a row
+// belongs to a level the build can run below its own, and no row is above the build's level, where it
+// would gate an item no command of this build writes. Against: a builder "testing" the gate by adding
+// a row to the table the build ships.
 func TestThisReleaseGatesNoVocabularyAboveItsOwnLevel(t *testing.T) {
-	if got := MinStateLevel(); got != StateLevel {
-		t.Fatalf("this build runs cluster versions from %d, so a member can be at a version below the build's own %d; the vocabulary table may not be assumed empty", got, StateLevel)
-	}
+	// A build that runs cluster versions below its own level gates the items between them: every row
+	// is above the lowest version it runs (a row at or below it would never fire) and no row is above
+	// the build's own level (nothing of this build writes it).
+	// On purpose: the level-8 removal refusals (a removed row refusing a registration at or below its own
+	// incarnation, the voter guard, the version gate of remove-node) are applier or statement refusals,
+	// and the removal's ledger entry is a kind a build without it already refuses as a whole, so none of
+	// them has a vocabulary row.
 	for item, feature := range vocabularyLevels {
-		t.Errorf("the build's vocabulary table carries %+v at version %d: this release ships no item above level %d, so the row belongs in the commit that adds it and bumps the level", item, feature.Level, StateLevel)
+		if feature.Level <= MinStateLevel() || feature.Level > StateLevel {
+			t.Errorf("the build's vocabulary table carries %+v at version %d: a row must be above the lowest version this build runs (%d) and at most its own level %d", item, feature.Level, MinStateLevel(), StateLevel)
+		}
 	}
 }

@@ -61,16 +61,28 @@ func (r *runner) takeDown(id string, graceful bool) {
 		what = "stop " + id
 	}
 	r.l.FaultStopping(what, id)
+	r.stopMember(id, graceful)
+}
+
+// stopMember is takeDown without the ledger record, for a step that recorded its own. A graceful stop
+// tells the member watch how the drain ended, at the time Stop returned and not the time it began:
+// an acknowledgement in flight during the drain is later than the start, and with that time it would
+// be judged after the stop and keep the excuse a drained stop removes.
+func (r *runner) stopMember(id string, graceful bool) {
 	r.setAvailable(id, false)
 	r.mu.Lock()
 	r.kills = append(r.kills, killRecord{node: id, at: time.Now()})
 	r.killedNow[id] = true
 	r.mu.Unlock()
-	if graceful {
-		r.c.Stop(id)
+	if !graceful {
+		r.c.Kill(id)
 		return
 	}
-	r.c.Kill(id)
+	r.c.Stop(id)
+	result := r.c.StopDrainResult(id)
+	if r.watch != nil {
+		r.watch.NoteStop(id, result.Returned, result.Drained)
+	}
 }
 
 func (r *runner) markRunning(id string) {

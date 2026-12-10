@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -71,7 +72,13 @@ type supervisor struct {
 	// activeSeen is the active members of the last committed state, nil before the first;
 	// guarded by mu.
 	activeSeen map[string]bool
-	wg         sync.WaitGroup
+	// incarnations is the incarnation each member had in the last committed state, one entry
+	// per member; a change means a new life of that id (BUG-1089). Guarded by mu.
+	incarnations map[string]int64
+	// selfDead paces the ERROR line about this node's own dead committed row (BUG-1115);
+	// guarded by mu.
+	selfDead selfDeadLine
+	wg       sync.WaitGroup
 }
 
 func newSupervisor(n *Node) *supervisor {
@@ -160,7 +167,7 @@ func (s *supervisor) step(ctx context.Context) {
 	s.spawnPromotionRetry(ctx)
 	n.askActivation(ctx)
 	s.mu.Lock()
-	members := len(s.state.Members)
+	members := leaseMemberCount(s.state)
 	s.mu.Unlock()
 	if members > 1 {
 		s.detect(ctx)
@@ -173,6 +180,7 @@ func (s *supervisor) step(ctx context.Context) {
 			// down had no lane and returns without a seed, and a joiner was sent nothing after its
 			// seed (BUG-0834).
 			s.tailsShipped = n.shipOwnedTails(ctx)
+			n.cl.tailsChecked.Store(s.tailsShipped)
 		}
 	}
 	if err := n.handoff.Tick(ctx); err != nil && ctx.Err() == nil {
@@ -187,18 +195,47 @@ func (s *supervisor) seenSeqLocked() int64 {
 }
 
 // onState records a new committed state: the lease and detector configurations follow it,
-// and a member that is down starts its stage-2 clock.
+// and a member that is down starts its stage-2 clock. Every node closes its connections to a
+// member in the state in which its row first reads removed, outbound and inbound, so none keeps a
+// socket to or from an address a new process may reuse; nothing pools a connection to a removed
+// member after that, because it is ranked nowhere.
 func (s *supervisor) onState(state cluster.ClusterState) {
+	for _, id := range s.noteState(state) {
+		s.n.cl.net.ForgetInbound(id)
+		if err := s.n.cl.ctrl.Forget(id); err != nil {
+			s.n.cl.report(fmt.Errorf("closing the control connection to removed member %s: %w", id, err))
+		}
+		if err := s.n.cl.net.Forget(id); err != nil {
+			s.n.cl.report(fmt.Errorf("closing the connections to removed member %s: %w", id, err))
+		}
+	}
+	// This node's own row is read here too: a row committed dead leaves it serving nothing with
+	// no way forward until replace-node, and the refusal that says so is written on other members
+	// (BUG-1115).
+	s.saySelfDead(state)
+}
+
+// noteState is onState under the supervisor's lock; it returns the members whose row reads removed
+// in state and did not in the state before.
+func (s *supervisor) noteState(state cluster.ClusterState) (newlyRemoved []string) {
 	n := s.n
 	cfg := machine.LeaseConfig{
 		Heartbeat: time.Duration(state.Settings.HeartbeatMs) * time.Millisecond,
 		StepDown:  time.Duration(state.Settings.StepDownMs) * time.Millisecond,
-		Members:   len(state.Members), WallClock: true,
+		Members:   leaseMemberCount(state), WallClock: true,
 	}
 	n.cl.leaseCfg.Store(&cfg)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	before := s.state
+	for _, member := range state.Members {
+		if member.State != cluster.MemberRemoved {
+			continue
+		}
+		if was, ok := reconcileMember(before, member.ID); !ok || was.State != cluster.MemberRemoved {
+			newlyRemoved = append(newlyRemoved, member.ID)
+		}
+	}
 	s.state, s.seenSeq = state, state.StateSeq
 	// The trigger is in memory: a node that starts inside a replace sees it only as joining, so
 	// its first state starts the repair too.
@@ -207,6 +244,7 @@ func (s *supervisor) onState(state cluster.ClusterState) {
 	}
 	s.ledger.noteState(state)
 	s.ledger.forgetDown(state)
+	s.renewLocked(state)
 	det := machine.DetectorConfig{
 		SelfID: n.cfg.NodeID, ProbeInterval: time.Duration(state.Settings.ProbeIntervalMs) * time.Millisecond,
 		ProbeTimeout: time.Duration(state.Settings.ProbeTimeoutMs) * time.Millisecond, Failures: int(state.Settings.ProbeFailures),
@@ -262,6 +300,7 @@ func (s *supervisor) onState(state cluster.ClusterState) {
 		// waiting for it would otherwise sleep to wc_timeout.
 		n.cl.repl.copySetChanged()
 	}
+	return newlyRemoved
 }
 
 // wentActive reports whether a member that was down in the previous state is active in state.
@@ -327,6 +366,33 @@ func (s *supervisor) detect(ctx context.Context) {
 	s.mu.Unlock()
 	s.perform(ctx, act, cfg)
 	s.retryLostDownProposals(ctx)
+}
+
+// renewLocked tells the detector and the ledger about every member whose committed incarnation
+// changed since the last state: a dead or removed id that joined again is a new life, and what
+// was counted against the old one (failures, the report flag, the observers) must not decide
+// anything about it. Without this a rejoined member killed before it answered a probe kept
+// the old life's report flag and was never reported (BUG-1089).
+func (s *supervisor) renewLocked(state cluster.ClusterState) {
+	if s.incarnations == nil {
+		s.incarnations = make(map[string]int64, len(state.Members))
+	}
+	present := make(map[string]bool, len(state.Members))
+	for _, member := range state.Members {
+		present[member.ID] = true
+		seen, known := s.incarnations[member.ID]
+		s.incarnations[member.ID] = member.Incarnation
+		if known && seen != member.Incarnation {
+			s.det.Apply(machine.SubjectRenewed{Subject: member.ID}, s.cfg)
+			s.ledger.noteAnswered(member.ID)
+			delete(s.unsent, member.ID)
+		}
+	}
+	for id := range s.incarnations {
+		if !present[id] {
+			delete(s.incarnations, id)
+		}
+	}
 }
 
 // refreshLeaderLocked reads the Raft leader now and tells the detector when it changed.
@@ -411,6 +477,7 @@ func (s *supervisor) sendReport(ctx context.Context, subject string) {
 	s.mu.Lock()
 	busy := s.reporting[subject]
 	s.reporting[subject] = true
+	sentAs := s.incarnations[subject]
 	s.mu.Unlock()
 	if busy {
 		return // one report per subject in flight: a hung leader must not collect goroutines
@@ -418,16 +485,24 @@ func (s *supervisor) sendReport(ctx context.Context, subject string) {
 	s.spawn(ctx, func(ctx context.Context) {
 		err := s.n.cl.ctrl.SendReport(ctx, subject)
 		s.mu.Lock()
-		delete(s.reporting, subject)
-		s.unsent[subject] = err != nil
-		if err == nil {
-			delete(s.unsent, subject)
-		}
+		s.reportDoneLocked(subject, sentAs, err)
 		s.mu.Unlock()
 		if err != nil && ctx.Err() == nil {
 			s.n.cl.report(err)
 		}
 	})
+}
+
+// reportDoneLocked records the outcome of a report sent while subject was at incarnation
+// sentAs. A failed report about a life that has since been replaced is dropped: renewLocked
+// cleared it, and a resend would report the old life's failure against the new one.
+func (s *supervisor) reportDoneLocked(subject string, sentAs int64, err error) {
+	delete(s.reporting, subject)
+	if err == nil || s.incarnations[subject] != sentAs {
+		delete(s.unsent, subject)
+		return
+	}
+	s.unsent[subject] = true
 }
 
 // resendReports retries the reports that found no leader or no route.

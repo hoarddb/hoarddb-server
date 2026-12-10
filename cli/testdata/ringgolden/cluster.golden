@@ -1,17 +1,19 @@
 [h]oardDB> nodes
-NODE  STATE   ADDRESS                    ROLE
-n1    active  <ADDR> (cluster)  member
+NODE    STATE   ADDRESS                    ROLE
+node-a  active  <ADDR> (cluster)  member
 Voters: 1 of 1 members
-epoch 1, state_seq 1
+epoch 1, state_seq 2
 This node is the only member of its cluster. Add others with 'join <node>@<addr>' (for example 'join node2@node2:4433').
 [h]oardDB> status
-Node:             n1 (active)
+Node:             node-a (active)
 Epoch:            1
-Leader:           n1
+Leader:           node-a
 Serving:          ok
+Catch-up:         0 pairs behind
 Voters:           1 of 1 members
 Key id:           SHA256:<KEY-ID>
 Cluster identity: SHA256:<KEY-ID>
-State version:    7-7
-Cluster version:  7
+State version:    7-8
+Cluster version:  8
+Password key:     held
 This node is the only member of its cluster. Add others with 'join <node>@<addr>' (for example 'join node2@node2:4433').

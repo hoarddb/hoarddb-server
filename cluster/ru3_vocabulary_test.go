@@ -66,17 +66,16 @@ func ru3State(t *testing.T, version uint8) ClusterState {
 	return st
 }
 
-// TestRequireFeatureRefusesWhatTheClusterVersionDoesNotCarry pins the refusal text (the baseline
-// sentence of cluster-version spec 7.5, with no quoted statement, because this release has no
-// statement the quoted form could name), the code a caller classifies, and both ends of the rule: a
+// TestRequireFeatureRefusesWhatTheClusterVersionDoesNotCarry pins the refusal text (the release-2
+// sentence of cluster-version spec 7.5, which quotes 'status upgrade' and 'finalize to <L>'), the code a caller classifies, and both ends of the rule: a
 // feature is carried by the level that introduces it, and a zero feature is carried by every
 // version. Against: comparing with >= (a feature is off at the level that carries it), and a
 // sentence that names no version to finalize to.
 func TestRequireFeatureRefusesWhatTheClusterVersionDoesNotCarry(t *testing.T) {
 	next := Feature{Name: "declaring a bucket field of the next release", Level: ru3Next}
 	want := fmt.Sprintf("declaring a bucket field of the next release needs cluster version %d, and this cluster runs version %d, so it is off. "+
-		"Every member must run a build that supports version %d, and the cluster must then be finalized to it.",
-		ru3Next, ru3Version, ru3Next)
+		"Every member must run a build that supports version %d ('status upgrade' shows which do); then run 'finalize to %d'.",
+		ru3Next, ru3Version, ru3Next, ru3Next)
 
 	err := RequireFeature(ru3Version, next)
 	if err == nil {
@@ -88,8 +87,10 @@ func TestRequireFeatureRefusesWhatTheClusterVersionDoesNotCarry(t *testing.T) {
 	if got := err.Error(); got != want {
 		t.Errorf("the refusal reads\n  %s\nwant\n  %s", got, want)
 	}
-	if strings.Contains(want, "'") {
-		t.Errorf("the refusal quotes a statement (%q), and this release has none to quote", want)
+	for _, statement := range []string{"'status upgrade'", fmt.Sprintf("'finalize to %d'", ru3Next)} {
+		if !strings.Contains(want, statement) {
+			t.Errorf("the refusal does not quote the statement %s", statement)
+		}
 	}
 
 	for _, tc := range []struct {

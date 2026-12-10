@@ -1,5 +1,5 @@
 [h]oardDB [app]> promote node-b
-Error: INVALID_ARGUMENT: membership changes are not available on this node yet: set cluster.enabled: true and restart; the join, promote, leave, remove-node and replace-node commands arrive with the cluster membership work
+Error: NOT_FOUND: Node "node-b" has not joined this cluster. Run 'join node-b@<host:port>' on the leader first, then promote it
 [h]oardDB [app]> leave node-b
 Error: leave is not available yet: the ring wire carries create database, create bucket, the show and describe statements for databases and buckets, the document and store statements, the user and role statements and the seeding statements, and has no request for it. Run 'help' to list what runs
 [h]oardDB [app]> alter database app { replication_factor: 2 }

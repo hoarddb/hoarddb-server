@@ -12,6 +12,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 
 	"github.com/hoarddb/hoarddb-server/authscram"
+	"github.com/hoarddb/hoarddb-server/cluster/wire"
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
@@ -234,73 +235,82 @@ func requireNotLoggedIn(t *testing.T, c *tcpServerClient) {
 
 const credentialsRefusal = "invalid username or password"
 
-// createTestUser creates name with password on a one-voter node, derived as a client derives.
+// createTestUser creates name with password through the ring, as a client does: a cluster member's
+// users live in the replicated table, and the plain auth-manager path refuses them.
 func createTestUser(t *testing.T, qs *Service, name, password string) {
 	t.Helper()
-	material, err := NewCredential(password, DefaultArgon2Params())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := qs.core.auth.CreateUser(name, material, []Grant{{Role: "reader", DB: "*"}}, true); err != nil {
-		t.Fatalf("creating %s: %v", name, err)
-	}
+	root := ringRootLogin(t, qs)
+	u1Do(t, root, u1Create(t, name, password, u1DropSeq(t, root), wire.RingUserGrant{Role: roleReader, DB: "*"}))
+	awaitRingUser(t, qs, name, func(UserInfo) bool { return true })
 }
 
-// storeVersion is the one-voter store's version, which AlterUser takes.
-func storeVersion(qs *Service) uint64 {
-	qs.core.auth.mu.RLock()
-	defer qs.core.auth.mu.RUnlock()
-	return qs.core.auth.version
+// ringRootLogin logs in as the fixture's administrator on its driver port.
+func ringRootLogin(t *testing.T, qs *Service) *tcpServerClient {
+	t.Helper()
+	c := dialTCPServer(t, qs.tcpListener.Addr().String())
+	c.login()
+	return c
 }
 
-// memberConfig makes a one-node cluster member of a newTCPEnabledServer, after edit.
-func memberConfig(t *testing.T, edit func(cfg *config.Config)) func(cfg *config.Config) {
-	listen := ringClusterPorts(t)
-	return func(cfg *config.Config) {
-		cfg.Server.NodeID, cfg.Server.Listen, cfg.Cluster.Enabled = "node-a", listen, true
-		// The root task measures the root password as a first start does; the test's is short.
-		cfg.Auth.PasswordMinLength = 0
-		if edit != nil {
-			edit(cfg)
+// awaitRingUser waits until the committed change to name has been installed into this node's user
+// table, which the login exchange reads: the follower installs the cluster's state asynchronously.
+func awaitRingUser(t *testing.T, qs *Service, name string, done func(UserInfo) bool) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if info, ok := qs.core.auth.UserInfo(name); ok && done(info) {
+			return
 		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the ring change to %q was not installed into this node's user table within 30 s", name)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// awaitRingDropped waits until name is gone from this node's user table.
+func awaitRingDropped(t *testing.T, qs *Service, name string) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, ok := qs.core.auth.UserInfo(name); !ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the ring drop of %q was not installed into this node's user table within 30 s", name)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
 // TestExchangeLogsIn (§4.3, §4.4): client-first, server-first, client-final, then AUTH_OK with a
-// server-final the client checks, on a one-voter node and on a cluster member; the challenge
+// server-final the client checks on a one-member cluster (the only layout); the challenge
 // carries the account's own salt and work factor, and AUTH_OK carries no token.
 func TestExchangeLogsIn(t *testing.T) {
-	for _, member := range []bool{false, true} {
-		t.Run(map[bool]string{false: "one-voter", true: "member"}[member], func(t *testing.T) {
-			var edit func(cfg *config.Config)
-			if member {
-				edit = memberConfig(t, nil)
-			}
-			qs, addr := newTCPEnabledServer(t, edit)
-			c := dialTCPServer(t, addr)
-			attempt, _ := c.exchangeLogin("admin", "test123")
-			requireLoggedIn(t, c)
-
-			record, err := qs.core.auth.recordFor("admin")
-			if err != nil {
-				t.Fatal(err)
-			}
-			material := record.Credentials
-			if got := base64.StdEncoding.EncodeToString(attempt.challenge.Salt); got != material.Salt {
-				t.Fatalf("the challenge's salt %s is not the account's %s", got, material.Salt)
-			}
-			if attempt.challenge.Params != scramParams(material.Params) {
-				t.Fatalf("the challenge's work factor %+v is not the account's %+v", attempt.challenge.Params, material.Params)
-			}
-			if !strings.HasPrefix(attempt.challenge.Nonce, attempt.clientNonce) {
-				t.Fatal("the combined nonce does not extend the client's")
-			}
-		})
-	}
-	_, addr := newTCPEnabledServer(t, nil)
+	qs, addr := newTCPEnabledServer(t, nil)
 	c := dialTCPServer(t, addr)
-	attempt := c.mustChallenge("admin")
-	reply := c.sendFinal(attempt.clientFinal(attempt.keysFor(t, "test123")))
+	attempt, _ := c.exchangeLogin("admin", testRootPassword)
+	requireLoggedIn(t, c)
+
+	record, err := qs.core.auth.recordFor("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	material := record.Credentials
+	if got := base64.StdEncoding.EncodeToString(attempt.challenge.Salt); got != material.Salt {
+		t.Fatalf("the challenge's salt %s is not the account's %s", got, material.Salt)
+	}
+	if attempt.challenge.Params != scramParams(material.Params) {
+		t.Fatalf("the challenge's work factor %+v is not the account's %+v", attempt.challenge.Params, material.Params)
+	}
+	if !strings.HasPrefix(attempt.challenge.Nonce, attempt.clientNonce) {
+		t.Fatal("the combined nonce does not extend the client's")
+	}
+
+	_, addr = newTCPEnabledServer(t, nil)
+	c = dialTCPServer(t, addr)
+	attempt = c.mustChallenge("admin")
+	reply := c.sendFinal(attempt.clientFinal(attempt.keysFor(t, testRootPassword)))
 	for _, field := range []string{"token", "token_expires_at", "token_deadline"} {
 		if _, err := bson.Raw(reply.Payload).LookupErr(field); err == nil {
 			t.Fatalf("AUTH_OK carries %q; tokens are gone", field)
@@ -357,7 +367,7 @@ func TestReplayedClientFinalRefusedOnNewConnection(t *testing.T) {
 	_, addr := newTCPEnabledServer(t, nil)
 	first := dialTCPServer(t, addr)
 	attempt := first.mustChallenge("admin")
-	captured := attempt.clientFinal(attempt.keysFor(t, "test123"))
+	captured := attempt.clientFinal(attempt.keysFor(t, testRootPassword))
 	if reply := first.sendFinal(captured); reply.Opcode != transport.OpAuthOK {
 		t.Fatalf("the original login answered %s", reply.Opcode)
 	}
@@ -386,7 +396,7 @@ func TestClientFinalWithForeignNonceRefused(t *testing.T) {
 	_, addr := newTCPEnabledServer(t, nil)
 	c := dialTCPServer(t, addr)
 	attempt := c.mustChallenge("admin")
-	keys := attempt.keysFor(t, "test123")
+	keys := attempt.keysFor(t, testRootPassword)
 	validProof := authscram.Proof(keys.ClientKey, keys.StoredKey, attempt.authMessage())
 	foreign := attempt.clientNonce + strings.Repeat("A", 32)
 	reply := c.sendFinal(authscram.EncodeClientFinal(foreign, validProof))
@@ -402,13 +412,13 @@ func TestSecondProofOnOneChallengeRefused(t *testing.T) {
 	attempt := c.mustChallenge("admin")
 	requireRefusal(t, "the first, wrong proof", c.sendFinal(attempt.clientFinal(attempt.keysFor(t, "wrong-password"))),
 		uint8(transport.AuthFailCredentials), credentialsRefusal)
-	reply := c.sendFinal(attempt.clientFinal(attempt.keysFor(t, "test123")))
+	reply := c.sendFinal(attempt.clientFinal(attempt.keysFor(t, testRootPassword)))
 	requireRefusal(t, "a second proof", reply, wireReasonExchange, "no challenge is waiting on this connection")
 	requireNotLoggedIn(t, c)
 
 	// A proof with no challenge at all.
 	fresh := dialTCPServer(t, addr)
-	requireRefusal(t, "a proof without a challenge", fresh.sendFinal(attempt.clientFinal(attempt.keysFor(t, "test123"))),
+	requireRefusal(t, "a proof without a challenge", fresh.sendFinal(attempt.clientFinal(attempt.keysFor(t, testRootPassword))),
 		wireReasonExchange, "no challenge is waiting on this connection")
 }
 
@@ -419,7 +429,7 @@ func TestSecondExchangeOnAuthenticatedConnectionRefused(t *testing.T) {
 	qs, addr := newTCPEnabledServer(t, nil)
 	createTestUser(t, qs, "bob", "bob-password-1")
 	c := dialTCPServer(t, addr)
-	c.exchangeLogin("admin", "test123")
+	c.exchangeLogin("admin", testRootPassword)
 	for _, name := range []string{"admin", "bob"} {
 		attempt := c.sendFirst(name, newTestNonce(t))
 		requireRefusal(t, "client-first on a logged-in connection", attempt.reply, uint8(transport.AuthFailAlreadyAuthed),
@@ -443,9 +453,9 @@ func TestDroppedAndRecreatedAccountRefusesOldKeys(t *testing.T) {
 	createTestUser(t, qs, "ada", "ada-password-1")
 	first, oldKeys := dialTCPServer(t, addr).exchangeLogin("ada", "ada-password-1")
 
-	if err := qs.core.auth.DropUser("ada"); err != nil {
-		t.Fatal(err)
-	}
+	root := ringRootLogin(t, qs)
+	u1Do(t, root, wire.RingAdminRequest{Cmd: wire.AdminDropUser, User: &wire.RingUserRequest{Name: "ada"}})
+	awaitRingDropped(t, qs, "ada")
 	createTestUser(t, qs, "ada", "ada-password-1")
 	c := dialTCPServer(t, addr)
 	attempt := c.mustChallenge("ada")
@@ -458,15 +468,32 @@ func TestDroppedAndRecreatedAccountRefusesOldKeys(t *testing.T) {
 	// is refused as CREDENTIALS, because the record's salt is no longer the one challenged.
 	pending := dialTCPServer(t, addr)
 	challenged := pending.mustChallenge("ada")
-	material, err := NewCredential("ada-password-2", DefaultArgon2Params())
+	credential, err := NewRingCredential("ada-password-2")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := qs.core.auth.AlterUser(AlterSpec{Username: "ada", Credential: &material, Version: storeVersion(qs)}); err != nil {
-		t.Fatal(err)
-	}
+	u1Do(t, root, wire.RingAdminRequest{Cmd: wire.AdminAlterUser, User: &wire.RingUserRequest{Name: "ada", Credential: credential}})
+	// Wait for the new salt to be installed, or the proof would still meet the old record.
+	awaitRingSalt(t, qs, "ada", challenged.challenge.Salt)
 	requireRefusal(t, "a proof for a challenge the password change overtook", pending.sendFinal(challenged.clientFinal(challenged.keysFor(t, "ada-password-1"))),
 		uint8(transport.AuthFailCredentials), credentialsRefusal)
+}
+
+// awaitRingSalt waits until this node installed a credential for name whose salt is not challenged.
+func awaitRingSalt(t *testing.T, qs *Service, name string, challenged []byte) {
+	t.Helper()
+	notSalt := base64.StdEncoding.EncodeToString(challenged)
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		record, err := qs.core.auth.recordFor(name)
+		if err == nil && record.Credentials.Salt != notSalt {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the ring change to %q's credential was not installed into this node's user table within 30 s", name)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // ledgerServer is a one-voter node whose per-IP ledger locks an address out after maxFails.
@@ -509,7 +536,7 @@ func TestChallengeAloneLeavesLedgerUntouched(t *testing.T) {
 		requireRefusal(t, "another mechanism", bad.call(transport.OpAuth, exchangeFirst{Mechanism: "scram-sha-1", Message: "n,,n=admin,r=" + newTestNonce(t)}, nil),
 			wireReasonExchange)
 	}
-	dialTCPServer(t, addr).exchangeLogin("admin", "test123")
+	dialTCPServer(t, addr).exchangeLogin("admin", testRootPassword)
 }
 
 // TestLockedOutAddressGetsNoSalt (M20): a locked-out address is refused before it is sent a salt.
@@ -557,9 +584,9 @@ func TestDisabledAccountRefusedLikeUnknown(t *testing.T) {
 	qs, addr := newTCPEnabledServer(t, nil)
 	createTestUser(t, qs, "dora", "dora-password-1")
 	disabled := false
-	if _, err := qs.core.auth.AlterUser(AlterSpec{Username: "dora", Enabled: &disabled, Version: storeVersion(qs)}); err != nil {
-		t.Fatal(err)
-	}
+	root := ringRootLogin(t, qs)
+	u1Do(t, root, wire.RingAdminRequest{Cmd: wire.AdminAlterUser, User: &wire.RingUserRequest{Name: "dora", Enabled: &disabled}})
+	awaitRingUser(t, qs, "dora", func(info UserInfo) bool { return !info.Enabled })
 	c := dialTCPServer(t, addr)
 	attempt := c.mustChallenge("dora")
 	record, err := qs.core.auth.recordFor("dora")
@@ -588,7 +615,7 @@ func TestPasswordOrTokenOnDriverPortRefused(t *testing.T) {
 		Mechanism string `bson:"mechanism"`
 		Message   string `bson:"message"`
 		Password  string `bson:"password"`
-	}{authscram.Mechanism, "n,,n=admin,r=" + newTestNonce(t), "test123"}
+	}{authscram.Mechanism, "n,,n=admin,r=" + newTestNonce(t), testRootPassword}
 	requireRefusal(t, "an exchange with a password", dialTCPServer(t, addr).call(transport.OpAuth, withPassword, nil),
 		wireReasonExchange, "never takes a password or token at login")
 
@@ -601,17 +628,17 @@ func TestPasswordOrTokenOnDriverPortRefused(t *testing.T) {
 			Username string `bson:"username"`
 			Password string `bson:"password"`
 			Token    string `bson:"token"`
-		}{"admin", "test123", "a.token"},
+		}{"admin", testRootPassword, "a.token"},
 	} {
 		requireRefusal(t, "an AUTH with a token", dialTCPServer(t, addr).call(transport.OpAuth, token, nil),
 			wireReasonExchange, "never takes a password or token at login")
 	}
 	// The plaintext password AUTH a driver of an earlier version sends.
-	plaintext := AuthRequest{Username: "admin", Password: "test123", ProtocolVersion: 1, Capabilities: []string{}}
+	plaintext := AuthRequest{Username: "admin", Password: testRootPassword, ProtocolVersion: 1, Capabilities: []string{}}
 	requireRefusal(t, "a plaintext password AUTH", dialTCPServer(t, addr).call(transport.OpAuth, plaintext, nil),
 		wireReasonExchange, "never takes a password or token at login")
 	// None of them counted, so the address still logs in.
-	dialTCPServer(t, addr).exchangeLogin("admin", "test123")
+	dialTCPServer(t, addr).exchangeLogin("admin", testRootPassword)
 }
 
 // TestChannelBindingRequestRefused (M19): a GS2 header asking for channel binding, or a client-final
@@ -625,7 +652,7 @@ func TestChannelBindingRequestRefused(t *testing.T) {
 	}
 	c := dialTCPServer(t, addr)
 	attempt := c.mustChallenge("admin")
-	keys := attempt.keysFor(t, "test123")
+	keys := attempt.keysFor(t, testRootPassword)
 	bound := "c=" + base64.StdEncoding.EncodeToString([]byte("p=tls-server-end-point,,")) + ",r=" + attempt.challenge.Nonce + ",p=" +
 		base64.StdEncoding.EncodeToString(func() []byte {
 			proof := authscram.Proof(keys.ClientKey, keys.StoredKey, attempt.authMessage())
@@ -641,7 +668,7 @@ func TestPipelinedProofsCheckOne(t *testing.T) {
 	_, addr := newTCPEnabledServer(t, nil)
 	c := dialTCPServer(t, addr)
 	attempt := c.mustChallenge("admin")
-	final := attempt.clientFinal(attempt.keysFor(t, "test123"))
+	final := attempt.clientFinal(attempt.keysFor(t, testRootPassword))
 	payload, err := bson.Marshal(exchangeMessage{Message: final})
 	if err != nil {
 		t.Fatal(err)
@@ -674,7 +701,7 @@ func TestPipelinedProofsCheckOne(t *testing.T) {
 // TestClientFirstWithoutPasswordKeyRefusesEveryName (M24): a member that cannot use the cluster's
 // password key refuses every client-first the same way, known name or not, before any salt.
 func TestClientFirstWithoutPasswordKeyRefusesEveryName(t *testing.T) {
-	qs, addr := newTCPEnabledServer(t, memberConfig(t, nil))
+	qs, addr := newTCPEnabledServer(t, nil)
 	dialTCPServer(t, addr).mustChallenge("admin")
 	qs.core.auth.SetClusterPasswordKey(fakeClusterKey{err: errors.New("this node has not received the cluster's password key yet")})
 	var refusals []AuthFailResponse

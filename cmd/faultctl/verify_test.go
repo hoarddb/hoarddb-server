@@ -309,3 +309,25 @@ func TestVerifyFlagsAcksWithAHeaderOnlyReadFile(t *testing.T) {
 		t.Fatalf("acked writes and no reads at all are not clean, got %+v", found)
 	}
 }
+
+// A node that drains before a clean stop refuses new writes with STOPPING for up to stop_drain_ms, so a
+// run of STOPPING is bounded by the drain plus 0.9 s and a run of any other code by --max-refused-ms.
+// Break: bound STOPPING by --max-refused-ms like every other code.
+func TestVerifyBoundsARowOfSTOPPINGByTheDrain(t *testing.T) {
+	stopping := refusals("c", 5, 1100*time.Millisecond) // 4.4 s long
+	for index := range stopping {
+		stopping[index].ErrCode = "STOPPING"
+	}
+	verdictFor := func(rows []attempt, stopDrain time.Duration) verdict {
+		return verdictNamed(t, verify(append(mustLoad(t, "acks_ok.csv"), rows...), mustLoad(t, "obs_ok.csv"), verifyOptions{RF: 1, MaxRefusedFor: 3 * time.Second, StopDrain: stopDrain}), "refusals-are-named")
+	}
+	if found := verdictFor(stopping, 8*time.Second); !found.OK {
+		t.Errorf("4.4 s of STOPPING under an 8 s drain is allowed, got %+v", found)
+	}
+	if found := verdictFor(stopping, time.Second); found.OK {
+		t.Error("4.4 s of STOPPING under a 1 s drain must fail: the drain plus 0.9 s is 1.9 s")
+	}
+	if found := verdictFor(refusals("c", 5, 1100*time.Millisecond), 8*time.Second); found.OK {
+		t.Error("4.4 s of LEASE_LAPSED must fail under the 3 s bound whatever the drain")
+	}
+}

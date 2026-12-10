@@ -87,11 +87,18 @@ var u70Legacy = map[wire.RingClass][]transport.Opcode{
 	wire.RingClassDescribeUser:  {transport.OpUserGet},
 }
 
+// u70RingOnly are the classes of ring-only statements: no legacy opcode stands for them, and
+// ru4_authz_test.go (A1 and A2) pins their rule.
+var u70RingOnly = map[wire.RingClass]bool{wire.RingClassUpgradeStatus: true, wire.RingClassFinalize: true}
+
 func TestU70EveryRingClassNeedsWhatItsLegacyOpcodesNeed(t *testing.T) {
-	if len(u70Legacy) != len(wire.RingClasses()) {
-		t.Fatalf("the test maps %d classes, the wire has %d", len(u70Legacy), len(wire.RingClasses()))
+	if len(u70Legacy)+len(u70RingOnly) != len(wire.RingClasses()) {
+		t.Fatalf("the test maps %d classes and %d ring-only ones, the wire has %d", len(u70Legacy), len(u70RingOnly), len(wire.RingClasses()))
 	}
 	for _, class := range wire.RingClasses() {
+		if u70RingOnly[class] {
+			continue
+		}
 		legacy, ok := u70Legacy[class]
 		if !ok {
 			t.Fatalf("class 0x%02x has no legacy opcode in the test", class)

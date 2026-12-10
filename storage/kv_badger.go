@@ -578,6 +578,8 @@ type badgerIterator struct {
 	err error
 
 	positioned bool
+	// end is the extra end SeekWithin set for the current walk, or nil.
+	end []byte
 	// key is the current key as a caller has seen it: made or handed over the
 	// first time Key is called at a position, so a walk that never asks for a
 	// key copies none.
@@ -610,7 +612,10 @@ type badgerIterator struct {
 	valueErr  error
 }
 
-func (it *badgerIterator) Seek(key []byte) {
+func (it *badgerIterator) Seek(key []byte) { it.SeekWithin(key, nil) }
+
+func (it *badgerIterator) SeekWithin(key, end []byte) {
+	it.end = end
 	target := key
 	// An empty target is the same request as nil. Badger turns an empty key
 	// into its Prefix, which for a reverse walk is the wrong end.
@@ -759,9 +764,11 @@ func (it *badgerIterator) passRun(key []byte) {
 // pastEnd reports whether key lies beyond the bound the walk ends at.
 func (it *badgerIterator) pastEnd(key []byte) bool {
 	if it.opts.Reverse {
-		return it.opts.Lower != nil && bytes.Compare(key, it.opts.Lower) < 0
+		return (it.opts.Lower != nil && bytes.Compare(key, it.opts.Lower) < 0) ||
+			(it.end != nil && bytes.Compare(key, it.end) < 0)
 	}
-	return it.opts.Upper != nil && bytes.Compare(key, it.opts.Upper) >= 0
+	return (it.opts.Upper != nil && bytes.Compare(key, it.opts.Upper) >= 0) ||
+		(it.end != nil && bytes.Compare(key, it.end) >= 0)
 }
 
 // beforeStart reports whether a reverse walk is still at or above its

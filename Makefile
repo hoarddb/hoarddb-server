@@ -90,7 +90,7 @@ docs-links:
 	@bash $(SCRIPTS)/docs-link-check.sh
 
 ifneq ($(PRIVATE_TREE),)
-.PHONY: perf-gate leak-lint docs-fast docs-check docs-sync docs-selftest docs-audience docs-defaults docs-env docs-names docs-store-layout binary-names docs-all hygiene docker-smoke-selftest publish-tree-check export-tool-selftest encryption-acceptance-selftest ring-encryption-acceptance-selftest durability-drill durability-drill-selftest test-shards test-shards-selftest check check-selftest vectors vectors-check bson-vectors bson-vectors-check trust-vectors trust-vectors-check routing-vectors routing-vectors-check scram-vectors scram-vectors-check bug-close-check bug-close-check-selftest cluster-fault-seeds cluster-fault-nightly cluster-fault-seeds-selftest touches-cluster touches-cluster-selftest ringroll-selftest
+.PHONY: perf-gate leak-lint install-path docs-fast docs-check docs-sync docs-selftest docs-audience docs-defaults docs-env docs-names docs-store-layout binary-names docs-all hygiene docker-smoke-selftest publish-tree-check export-tool-selftest encryption-acceptance-selftest ring-encryption-acceptance-selftest durability-drill durability-drill-selftest test-shards test-shards-selftest check check-selftest vectors vectors-check bson-vectors bson-vectors-check trust-vectors trust-vectors-check routing-vectors routing-vectors-check scram-vectors scram-vectors-check bug-close-check bug-close-check-selftest cluster-fault-seeds cluster-fault-nightly cluster-fault-seeds-selftest touches-cluster touches-cluster-selftest ringroll-selftest
 
 # The driver wire vectors (clients/handbook/testing.md section 1): regenerate
 # clients/testdata/driver-vectors/v1.json: the ring vectors are built from the
@@ -232,9 +232,21 @@ binary-names:
 	@bash $(SCRIPTS)/binary-name-check.sh
 	@bash $(SCRIPTS)/binary-name-check-selftest.sh
 
-# read_back retries instead of reading once (BUG-0185); needs no Docker.
+# read_back retries instead of reading once (BUG-0185); needs no Docker. The second line is the
+# first-five-minutes gate's selftest (no Docker): its case 9 also checks that the real quickstart
+# and installation pages still carry valid markers, so a page that no longer matches the gate
+# fails here, not in the release run.
 docker-smoke-selftest:
 	@bash $(SCRIPTS)/docker-smoke-selftest.sh
+	@bash $(SCRIPTS)/first-five-gate-selftest.sh
+
+# The install path is `git clone` + `make build` + a Docker image the user
+# builds: no served install script and no registry image (owner, 2026-12-09,
+# INSTALL-PATH). Milliseconds, and it lives in hygiene for the same reason the
+# leak lint does — a leftover is caught in the author's worktree.
+install-path:
+	@bash $(SCRIPTS)/install-path-check-selftest.sh
+	@bash $(SCRIPTS)/install-path-check.sh
 
 # ci's gate 7 runs these two too; running them here catches a fixed address or a
 # stale citation in the author's own worktree, in seconds, instead of stopping a
@@ -251,6 +263,7 @@ else
 	@if [ -f $(SCRIPTS)/cluster-sleep-lint.sh ]; then $(MAKE) --no-print-directory cluster-sleep-lint; fi
 	@if [ -f $(SCRIPTS)/perf-gate-selftest.sh ]; then bash $(SCRIPTS)/perf-gate-selftest.sh >/dev/null || { bash $(SCRIPTS)/perf-gate-selftest.sh | grep -v '^PASS'; exit 1; }; fi
 	@if [ -f $(SCRIPTS)/public-leak-lint.sh ]; then $(MAKE) --no-print-directory leak-lint; fi
+	@if [ -f $(SCRIPTS)/install-path-check.sh ]; then $(MAKE) --no-print-directory install-path; fi
 endif
 
 # Internal words and private places in a file the export ships (scripts/public-leak-lint.sh):

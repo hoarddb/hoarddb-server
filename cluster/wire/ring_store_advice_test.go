@@ -8,7 +8,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -277,7 +276,7 @@ func TestAnUnreadFormatGetsTheAdviceForWhatTheNodeIs(t *testing.T) {
 			dir := ranRingDir(t)
 			mustWrite(t, filepath.Join(dir, ringFormatFile), "hoarddb ring format 6\n")
 			return dir
-		}, "is not in the format this release reads, which is format " + strconv.Itoa(ringFormat) + " (FORMAT says: hoarddb ring format 6).", singleNodeEmptyRingAdviceFor},
+		}, "is not in " + readsPhrase() + " (FORMAT says: hoarddb ring format 6).", singleNodeEmptyRingAdviceFor},
 		{"a sync marker of another format", func(t *testing.T) string {
 			dir := ranRingDir(t)
 			writeFormat1Marker(t, filepath.Join(dir, "badger"))

@@ -1,0 +1,169 @@
+# hoardDB release.
+#
+# This workflow runs in the published repository, hoarddb-server, where the Go
+# module is the tree root and the scripts are at scripts/. In the source
+# repository it lives under hoardDB/ and is inert, because GitHub only reads
+# .github/workflows at a repository's root.
+#
+# A tag is the release: pushing v* builds both programs for every platform in
+# scripts/build-matrix.sh's matrix, checks each artifact's architecture, writes
+# checksums.txt, and attaches the lot to the GitHub release. Nothing runs on a
+# branch push or a pull request — a release is a tag. The install path is
+# `git clone` plus `make build`, and a container image is something a user builds
+# from the Dockerfile in this tree; nothing here publishes an image.
+#
+# The same release can be cut for a tag that already exists, from the Actions
+# tab (run "release", give the tag, e.g. v1.2.0). That path checks out the tag's
+# own source and builds it with this workflow, which is how a tag made before
+# this file existed gets binaries. It never overwrites: a tag that already has
+# a GitHub Release fails the run before anything is built.
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to release, for example v1.2.0'
+        required: true
+        type: string
+
+# Read-only by default; each job asks for the one extra scope it needs.
+permissions:
+  contents: read
+
+# One release per tag at a time; a second run waits instead of racing the first
+# to the same release name.
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  # The tag being released: the pushed tag, or the dispatch input.
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  binaries:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and upload its assets
+    steps:
+      - name: refuse a malformed tag
+        run: |
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "::error::'$TAG' is not a release tag like v1.2.0 or v1.2.0-rc.1"
+            exit 1
+          fi
+
+      # Fail now, before ten minutes of builds, when the release is already
+      # there. The publish step below refuses too (gh will not reopen a
+      # release); this is the early, readable form of the same refusal.
+      - name: refuse a tag that already has a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::$TAG already has a GitHub Release; this workflow never overwrites one. Delete the release first if it must be rebuilt."
+            exit 1
+          fi
+
+      # refs/tags/ is spelled out so a branch that shares the tag's name cannot
+      # be built by mistake. On a tag push this is the pushed ref itself.
+      - uses: actions/checkout@v4.2.2
+        with:
+          ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+
+      # go-version-file, not a number: go.mod is the one place the required Go
+      # version is allowed to live. In this tree the module is the root, so the
+      # file is go.mod and not hoardDB/go.mod.
+      - uses: actions/setup-go@v5.5.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      # The version is stamped in, so `hoarddb-server -v` on a downloaded
+      # binary reports the tag it was cut from rather than "devel". The
+      # package path comes from `go list -m` rather than being written here:
+      # the module's name is what -X must match, and reading it keeps this
+      # file correct for any tag's source.
+      - name: build, check and checksum the matrix
+        run: |
+          set -euo pipefail
+          # Each value is resolved in its own command, so a missing git or a
+          # detached checkout fails the step instead of stamping an empty
+          # commit into a released binary.
+          commit="$(git rev-parse --short HEAD)"
+          build_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          module="$(go list -m)"
+          ldflags="-s -w \
+            -X ${module}/version.Version=${TAG} \
+            -X ${module}/version.Commit=${commit} \
+            -X ${module}/version.BuildDate=${build_date}"
+          mkdir -p dist
+
+          # The platform list comes from build-matrix.sh, so the release and the
+          # gate cannot disagree about what a supported platform is.
+          scripts/build-matrix.sh --list >platforms.txt
+          if ! [ -s platforms.txt ]; then
+            echo "::error::scripts/build-matrix.sh --list printed no platforms for $TAG"
+            exit 1
+          fi
+
+          while read -r platform; do
+            goos="${platform%%/*}"
+            goarch="${platform##*/}"
+            case "$goos/$goarch" in
+              linux/amd64) want='x86-64' ;;
+              linux/arm64) want='aarch64' ;;
+              darwin/amd64) want='x86_64' ;;
+              darwin/arm64) want='arm64' ;;
+              *)
+                echo "::error::$platform is not in this workflow's architecture table; update both"
+                exit 1
+                ;;
+            esac
+            for spec in hoarddb-server:./cmd/server hoarddb:./cmd/cli; do
+              name="${spec%%:*}"
+              pkg="${spec#*:}"
+              out="dist/${name}-${goos}-${goarch}"
+              echo "building ${out}"
+              CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
+                go build -ldflags="$ldflags" -o "$out" "$pkg"
+              # A cross-compile flag typo silently produces the host
+              # architecture, which is the failure build-matrix.sh documents
+              # and asserts against; the release asserts it too, because a
+              # wrongly-architected asset is in the same checksums.txt as the
+              # right ones.
+              if ! file "$out" | grep -q "$want"; then
+                echo "::error::${out} is not ${goos}/${goarch}: $(file "$out")"
+                exit 1
+              fi
+            done
+          done <platforms.txt
+
+          # sha256sum -c reads "hash  name", so the ./ that sha256sum prints
+          # from inside dist is stripped: checksums.txt then verifies from the
+          # directory a user downloads into.
+          (
+            cd dist
+            sha256sum ./* >checksums.txt
+            sed 's| \./| |' checksums.txt >renamed.txt
+            mv renamed.txt checksums.txt
+          )
+          cat dist/checksums.txt
+
+      - name: publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # --verify-tag: the tag must exist on the remote. gh also refuses when
+          # a release for the tag already exists, so a re-run after a partial
+          # upload is a visible failure rather than a silent asset overwrite.
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$TAG" \
+            --generate-notes \
+            --verify-tag

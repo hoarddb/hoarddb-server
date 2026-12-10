@@ -9,28 +9,23 @@ import (
 	"unsafe"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
-
-	"github.com/hoarddb/hoarddb-server/config"
 )
 
 // The enforcement's cost per write (rule 11; build doc TF-6 step 6.1): what
 // an insert pays for the check on a bucket that declares nothing, and on one
 // that declares five of a 20-field document's fields.
 
-// enforcementServer is a standalone node holding app.plain, undeclared, and
+// enforcementServer is a cluster-mode node holding app.plain, undeclared, and
 // app.typed, declaring the first five of benchFields in strict.
 func enforcementServer(tb testing.TB) *Server {
 	tb.Helper()
-	cfg, err := config.Load("")
-	if err != nil {
-		tb.Fatalf("loading default config: %v", err)
-	}
-	cfg.Storage.DataDir = tb.TempDir()
+	cfg, ports := clusterTestConfig(tb)
 	cfg.Server.ReplicationFactor = 1
 	qs, err := NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		tb.Fatalf("creating server: %v", err)
 	}
+	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
 	tb.Cleanup(func() {
 		if err := qs.Stop(); err != nil {
 			tb.Logf("stopping server: %v", err)

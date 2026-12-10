@@ -40,9 +40,9 @@ func clusterPepperForTest(t *testing.T) (clusterpepper.Pepper, clusterpepper.Key
 // from the cluster's table.
 func clusterMemberManager(t *testing.T) *AuthManager {
 	t.Helper()
-	keyring, err := BuildKeyring(t.TempDir(), discardLogger())
+	keyring, err := buildTestKeyring(t.TempDir(), discardLogger())
 	if err != nil {
-		t.Fatalf("BuildKeyring: %v", err)
+		t.Fatalf("buildTestKeyring: %v", err)
 	}
 	return NewAuthManager(AuthOptions{Keyring: keyring, ClusterMember: true}, discardLogger())
 }
@@ -155,9 +155,10 @@ func TestALegacyUserChangeOnAClusterMemberIsRefused(t *testing.T) {
 	}
 }
 
-// TestAClusterMemberRefusesToStartWithAUsersFile (spec 7.3, 6.2): a cluster member never reads
-// users.json, so finding one stops the start with the move-aside fix rather than ignoring
-// accounts the operator may think exist. Break: skip the check; red (the service starts).
+// TestAClusterMemberRefusesToStartWithAUsersFile (spec 7.3, 6.2; cluster-always-on spec section 6):
+// a cluster member never reads users.json, so finding one stops the start with the dump-and-restore
+// fix rather than ignoring accounts the operator may think exist, and never advises mv, which
+// leaves the node locked out. Break: skip the check; red (the service starts).
 func TestAClusterMemberRefusesToStartWithAUsersFile(t *testing.T) {
 	dir := t.TempDir()
 	usersPath := UsersFilePath(dir)
@@ -172,23 +173,25 @@ func TestAClusterMemberRefusesToStartWithAUsersFile(t *testing.T) {
 	if err == nil {
 		t.Fatal("a cluster member started with a users.json in its data directory")
 	}
-	for _, want := range []string{"this node runs in cluster mode, where users live in the cluster's replicated state, so " + usersPath + " is not read. " +
-		"Most likely it is from a start without cluster.enabled. Move it aside (mv " + usersPath + " " + usersPath + ".not-clustered) and start the node again. " +
-		"If the cluster has no administrator yet, set HOARDDB_ROOT_PASSWORD on one data node before starting it"} {
+	for _, want := range []string{dir + " was written by a node started without a cluster (it holds " + usersPath[len(dir)+1:] + ", the old single-node user list)",
+		"hoarddb dump --out backup.hoarddump", "hoarddb restore backup.hoarddump", "Nothing was changed."} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal lacks %q: %v", want, err)
 		}
 	}
+	if strings.Contains(err.Error(), "mv ") {
+		t.Errorf("the refusal still advises mv: %v", err)
+	}
 	requireNoOtherBuild(t, err.Error())
 }
 
-// TestAClusterMemberWritesNoUsersFile (spec 6.3): a cluster member is built with no users path and
-// leaves none behind. Break: keep UsersPath in cluster mode; red.
+// TestAClusterMemberWritesNoUsersFile: a cluster member keeps its users in the replicated table
+// and leaves no users.json behind.
 func TestAClusterMemberWritesNoUsersFile(t *testing.T) {
-	listen := ringClusterPorts(t)
-	qs := ringClusterService(t, listen, nil, nil)
-	if qs.core.auth.usersPath != "" || !qs.core.auth.clusterMember {
-		t.Fatalf("a cluster member's AuthManager has usersPath %q, clusterMember %v", qs.core.auth.usersPath, qs.core.auth.clusterMember)
+	peer := ringClusterPeerPort(t)
+	qs := ringClusterService(t, peer, nil, nil)
+	if !qs.core.auth.clusterMember {
+		t.Fatal("a cluster member's AuthManager is not a cluster member")
 	}
 	ringClusterStart(t, qs)
 	if err := qs.Stop(); err != nil {
@@ -206,8 +209,8 @@ func TestAClusterMemberWritesNoUsersFile(t *testing.T) {
 // pinned by the pepper tests.) Break: drop the AUTH pre-check; red (the answer is "invalid
 // username or password").
 func TestTheNoKeyTextIsChosenByCase(t *testing.T) {
-	listen := ringClusterPorts(t)
-	qs := ringClusterService(t, listen, nil, nil)
+	peer := ringClusterPeerPort(t)
+	qs := ringClusterService(t, peer, nil, nil)
 	ringClusterStart(t, qs)
 	client := dialTCPServer(t, qs.tcpListener.Addr().String())
 	for attempt := range 2 {

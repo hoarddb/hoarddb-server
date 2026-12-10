@@ -46,7 +46,19 @@ var stateVersions = []StateVersionRow{
 	// (login_generation stays and ends sessions); this level ships in no release before 1.3, so the
 	// goldens were regenerated here rather than a level 8 added. The peers exchange READ_INDEX_REQ
 	// and READ_INDEX_REPLY (kinds 0x31 and 0x32), a login's read index apart from LEASE_REQ.
-	{Level: 7},
+	// Release 1.3 shipped at this level, so the row records it: without it MinStateLevel of the
+	// next cycle is the level itself (8), and release 1.4 refuses a 1.3 directory and its peers.
+	{Level: 7, FirstRelease: "1.3"},
+	// A removed member is marked removed only after its vote is taken (the applier refuses a removed
+	// row that still votes), REMOVE_MEMBER (kind 0x04) is deleted, and a finalize leaves removed rows
+	// out of the members it compares. The ring format moves with it (16). This is the one row of
+	// the 1.4 cycle: buffered durability's bump shares it, and a level 9 is never added for it.
+	// CREATE_DATABASE carries durability ("durable" or "buffered", absent is durable), ALTER_DATABASE
+	// carries durability in place of rf (one of the two), and a database row of the snapshot carries
+	// durability when it is buffered (buffered-durability spec 3.0). A build without them cannot read
+	// the row, and a buffered database must not be created in a cluster that still runs a build that
+	// would acknowledge it as durable.
+	{Level: 8},
 }
 
 // LevelPositionBatch is the cluster version that brought POSITION_BATCH_QUERY: a build below it

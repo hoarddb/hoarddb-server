@@ -244,7 +244,7 @@ func (qs *Service) SetOperatorOutput(w io.Writer) {
 	qs.operator = w
 }
 
-// armClusterRoot is BootstrapUsersFrom on a cluster member: it keeps the credential of password
+// armClusterRoot is BootstrapUsers on a cluster member: it keeps the credential of password
 // for the root task, which starts when the ring node opens (spec 6.5).
 func (qs *Service) armClusterRoot(username, password string, allowSeed bool, setting string) error {
 	if password == "" || username == "" {

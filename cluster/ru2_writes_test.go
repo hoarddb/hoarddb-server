@@ -441,7 +441,7 @@ func TestAHandshakeFromANodeMoreThanOneReleaseNewerIsToldBothWaysOut(t *testing.
 		want := "refused raft connection from node \"n4\": it speaks state versions " +
 			map[uint8]string{9: "8-9", 10: "8-10"}[peer.Max] + " (writes 8), and its oldest version, 8, is above this cluster's version 7: " +
 			"it is more than one release newer, and a cluster moves one release at a time. " +
-			"Upgrade every member to the next release and finalize the cluster, one release at a time, until it runs version 8, " +
+			"Upgrade every member to the next release and finalize the cluster ('status upgrade', 'finalize to <n>'), one release at a time, until it runs version 8, " +
 			"or start n4 on a build whose state_range includes 7. hoarddb-server -v prints state_range on each."
 		if got := StateRangeRefusal("raft", "n4", own, peer); got != want {
 			t.Errorf("own %+v, peer %+v: the text is\n%s\nwant\n%s", own, peer, got, want)

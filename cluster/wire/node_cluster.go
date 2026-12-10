@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -74,9 +75,16 @@ type ClusterOptions struct {
 	Join bool
 	// WCTimeout is replication.wc_timeout_ms; 0 takes one second.
 	WCTimeout time.Duration
-	// RaftTimeout is the Raft heartbeat and election timeout (the leader lease is half of it); 0 keeps
-	// the Raft library's defaults (1 s heartbeat and election, 500 ms lease). Only tests set it.
-	RaftTimeout time.Duration
+	// StopDrain is replication.stop_drain_ms: the budget of a clean stop, from its start, for the
+	// leadership handover and the drain together. 0 does not wait.
+	StopDrain time.Duration
+	// RaftHeartbeat, RaftElection and RaftLease are the Raft library's three timers; 0 keeps the
+	// node's own (200 ms heartbeat and election, 100 ms lease). The server sets them from
+	// cluster.raft_heartbeat_ms, raft_election_ms and raft_leader_lease_ms, which is why they are
+	// separate: an operator may set a heartbeat and an election timeout that differ. The library
+	// needs the election at least the heartbeat and the lease at most it, which config.ValidateTimings
+	// refuses before the node opens.
+	RaftHeartbeat, RaftElection, RaftLease time.Duration
 	// RaftLogger receives the Raft library's log; nil logs warnings to stderr.
 	RaftLogger hclog.Logger
 	// WrapLog, when set, wraps the node's retained log for the owner write path and the
@@ -206,6 +214,9 @@ type clusterParts struct {
 	// readIndex shares one read-index ask among concurrent logins (users_readindex.go).
 	readIndex readIndexFlight
 	serving   atomic.Bool
+	// tailsChecked is the supervisor's tailsShipped, readable from a stop: this node has queued the
+	// tail of every pair it owns, so what its copies lack is known.
+	tailsChecked atomic.Bool
 	// admittedAt is the state_seq the member that admitted this node held when it did, recorded
 	// only for a node that held no cluster state then (BUG-0877). Such a node applies the
 	// cluster's log from the start, and every state below this one is history from before it
@@ -238,6 +249,17 @@ func (c *clusterParts) warn(message string) {
 		logger = hclog.New(&hclog.LoggerOptions{Name: "peer", Level: hclog.Warn, Output: os.Stderr})
 	}
 	logger.Warn(message)
+}
+
+// errorLine writes a line about this node itself that an operator must act on (the dead row of
+// BUG-1115) at ERROR, above the WARN lines about peers in the same log: this node serves nothing
+// until the statement the line carries is run. A nil logger writes to stderr at ERROR.
+func (c *clusterParts) errorLine(message string) {
+	logger := c.opts.RaftLogger
+	if logger == nil {
+		logger = hclog.New(&hclog.LoggerOptions{Name: "peer", Level: hclog.Error, Output: os.Stderr})
+	}
+	logger.Error(message)
 }
 
 // notePepper writes a cluster password key line at Info: its creation, a hand-out, a refusal, a
@@ -378,7 +400,7 @@ func (n *Node) peerNet() error {
 		Warn:  func(message string) { parts.warn(message) },
 		Addr: func(id string) (string, bool) {
 			if rf := parts.rf.Load(); rf != nil {
-				return rf.MemberAddr(id)
+				return rf.DialAddr(id)
 			}
 			return "", false
 		},
@@ -514,7 +536,7 @@ func (n *Node) peers(applier Applier, window machine.WindowConfig) (peerSet, err
 	var err error
 	c.repl, err = NewReplicator(ReplicatorConfig{
 		Self: n.cfg.NodeID, Committed: func() uint64 { return n.topology.Committed() }, Pairs: n.pairs, Log: n.logFor(), KV: n.kv,
-		Applier: applier, Advancer: copyAdvancer{seeding: &c.seeding}, Link: streamLink, Seeds: nodeSeeder{node: n}, Copies: n.copiesOf, Owner: n.ownerOf, CatchUpSource: n.catchUpSource,
+		Applier: applier, Advancer: copyAdvancer{seeding: &c.seeding}, Link: streamLink, Seeds: nodeSeeder{node: n}, Copies: n.copiesOf, VisitCopies: n.visitCopies, Owner: n.ownerOf, CatchUpSource: n.catchUpSource,
 		FloorCursor: func(uint16, uint64) uint64 {
 			first, err := n.wal.FirstSequence()
 			if err != nil {
@@ -674,11 +696,11 @@ func (n *Node) forwardWrite(ctx context.Context, req WriteRequest) (WriteAnswer,
 	owner, ok := n.ownerOf(req.Slot, req.DBID)
 	if !ok || owner == n.cfg.NodeID {
 		if info, known := n.topology.Database(req.DBID); known && isDownCopy(n.topology.Table(), info.RF, req.Slot, n.cfg.NodeID) {
-			return WriteAnswer{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: downCopyText(
-				fmt.Sprintf("slot %d of database %d", req.Slot, req.DBID), n.cfg.NodeID, "Nothing was written.")}
+			return WriteAnswer{}, notApplied(&cluster.Error{Code: cluster.CodeUnavailable, Message: downCopyText(
+				fmt.Sprintf("slot %d of database %d", req.Slot, req.DBID), n.cfg.NodeID, "Nothing was written.")})
 		}
-		return WriteAnswer{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
-			"slot %d of database %d has no owner this node can forward to (every copy is down). Nothing was written. Run 'nodes' to see which members are down", req.Slot, req.DBID)}
+		return WriteAnswer{}, notApplied(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+			"slot %d of database %d has no owner this node can forward to (every copy is down). Nothing was written. Run 'nodes' to see which members are down", req.Slot, req.DBID)})
 	}
 	if req.Rewrite != nil || req.ClaimSink != nil {
 		// A closure reads and rewrites state only the owner holds, and cannot cross the
@@ -783,13 +805,21 @@ func (n *Node) copiesOf(slot uint16, db uint64) []string {
 	return out
 }
 
+// visitCopies is copiesOf without the slice, for the scan that asks it for every pair.
+func (n *Node) visitCopies(slot uint16, db uint64, visit func(id string)) {
+	info, ok := n.topology.Database(db)
+	if !ok {
+		return
+	}
+	n.topology.Table().ForEachLiveCopy(slot, info.RF, n.cfg.NodeID, visit)
+}
+
 func (n *Node) ownerOf(slot uint16, db uint64) (string, bool) {
 	info, ok := n.topology.Database(db)
 	if !ok {
 		return "", false
 	}
-	owner, ok := n.topology.Table().Owner(slot, info.RF)
-	return owner.ID, ok
+	return n.topology.Table().OwnerID(slot, info.RF)
 }
 
 // catchUpSource chooses where a catch-up reads from: the reachable copy that holds the
@@ -1110,8 +1140,8 @@ func (n *Node) newControl() (*control.Control, error) {
 			id := n.raft.Leader()
 			return id, id != ""
 		},
-		Members: n.raft.MemberIDs,
-		Addr:    func(id string) (string, bool) { return n.raft.MemberAddr(id) },
+		Members: n.raft.PeerIDs,
+		Addr:    n.raft.DialAddr,
 		Dial: func(ctx context.Context, member, addr string) (net.Conn, error) {
 			return n.cl.net.DialControl(ctx, member, addr)
 		},
@@ -1194,7 +1224,7 @@ func (n *Node) Identity() cluster.Member {
 }
 
 // dataAddr is the address this node tells its peers to dial: the configured Advertise, else
-// the address its peer listener is bound to; empty for a one-voter node, which has no peers.
+// the address its peer listener is bound to (a founder's wildcard bind becomes loopback); empty for a one-voter node, which has no peers.
 func (n *Node) dataAddr() string {
 	if n.cl == nil {
 		return ""
@@ -1202,7 +1232,41 @@ func (n *Node) dataAddr() string {
 	if n.cfg.Advertise != "" {
 		return n.cfg.Advertise
 	}
-	return n.cl.net.Addr().String()
+	bound := n.cl.net.Addr().String()
+	if n.cl.opts.Join {
+		return bound
+	}
+	// A founder dials nobody, so a wildcard bind is seated at loopback on the same port; a joiner is
+	// dialled back and keeps the wildcard, which the cluster then refuses with the fix named.
+	if host, port, err := net.SplitHostPort(bound); err == nil {
+		if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+			return net.JoinHostPort("127.0.0.1", port)
+		}
+	}
+	return bound
+}
+
+// updateOwnAddress lets a restarted sole member change its own advertised address (A1b), and logs
+// what it did: L-A1 for a change, W1 when it is configured at an address a member with peers
+// cannot move to. A change that cannot be committed fails the open, so the start that follows
+// finishes it from what the disk holds.
+func (n *Node) updateOwnAddress() error {
+	outcome, err := n.raft.UpdateOwnAddress()
+	if err != nil {
+		return fmt.Errorf("changing this node's own address: %w", err)
+	}
+	if outcome.Updated {
+		slog.Info(fmt.Sprintf("cluster: node %s was committed at %s and is now at %s; its row and its Raft seat were updated (it is the only member, so no peer held the old address)",
+			n.cfg.NodeID, outcome.OldAddr, outcome.NewAddr))
+	}
+	switch {
+	case outcome.Warning != "" && outcome.Provisional:
+		// Judged before the log tail replayed: it may be about an address the cluster has moved on from.
+		slog.Info("cluster: " + outcome.Warning)
+	case outcome.Warning != "":
+		slog.Warn("cluster: " + outcome.Warning)
+	}
+	return nil
 }
 
 // LeaseValid reports whether a keyed request would find this node's lease valid now.
@@ -1231,6 +1295,10 @@ func (n *Node) AwaitingAdmission() bool { return n.raft.AwaitingAdmission() }
 
 // State is a copy of the committed cluster state this node has applied.
 func (n *Node) State() cluster.ClusterState { return n.raft.State() }
+
+// SeatOf is the address the Raft library's configuration holds for member id: the one this node
+// dials for it, which a member's committed row must agree with.
+func (n *Node) SeatOf(id string) (string, bool, error) { return n.raft.SeatOf(id) }
 
 // KeyOf is the key id a connection must have authenticated with to speak as node id, as this
 // node holds it: from the committed member row, or what the node knew before it applied any state
@@ -1428,28 +1496,77 @@ func (n *Node) CreateDatabaseRF(ctx context.Context, name string, rf int) (uint6
 // CreateDatabaseWithStorage creates database name with rf copies of every slot and the
 // storage word "disk" or "memory"; "" is disk.
 func (n *Node) CreateDatabaseWithStorage(ctx context.Context, name string, rf int, storage string) (uint64, error) {
+	return n.CreateDatabaseWithOptions(ctx, CreateDatabaseRequest{Name: name, RF: rf, Storage: storage})
+}
+
+// CreateDatabaseRequest is a create database with every option it can carry.
+type CreateDatabaseRequest struct {
+	// Name is the database to create.
+	Name string
+	// RF is the number of copies of every slot.
+	RF int
+	// Storage is the storage word "disk" or "memory"; "" is disk.
+	Storage string
+	// Durability is the durability word "durable" or "buffered"; "" is durable.
+	Durability string
+}
+
+// CreateDatabaseWithOptions creates a database as req says. The refusals the state machine holds
+// for a buffered database run here first, with the same text, before anything is proposed, and a
+// cluster below the level that carries durability refuses it with RequireFeature's text.
+func (n *Node) CreateDatabaseWithOptions(ctx context.Context, req CreateDatabaseRequest) (uint64, error) {
+	name, rf := req.Name, req.RF
 	if err := databaseNameRefusal(name, n.cfg.StorageNames); err != nil {
 		return 0, err
 	}
+	durability := cluster.DurabilityDurable
+	if req.Durability != "" {
+		parsed, err := cluster.ParseDurabilityWord(req.Durability)
+		if err != nil {
+			return 0, err
+		}
+		durability = parsed
+	}
+	if durability == cluster.DurabilityBuffered {
+		if err := n.bufferedCreateRefusal(req); err != nil {
+			return 0, err
+		}
+	}
 	state := n.topology.Refresh()
 	storageKind := cluster.StorageDisk
-	if storage == AdminStorageMemory {
+	if req.Storage == AdminStorageMemory {
 		storageKind = cluster.StorageMemory
 	}
 	if err := cluster.CheckCreateRF1(state, name, rf, storageKind); err != nil {
 		return 0, err
 	}
 	id := state.NextDatabaseID
-	body := createDatabaseBody(name, id, rf, storage)
+	body := createDatabaseBody(name, id, rf, req.Storage, req.Durability)
 	if _, err := n.propose(ctx, cluster.CommandCreateDatabase, body); err != nil {
 		return 0, fmt.Errorf("creating database %q with %d copies: %w", name, rf, err)
 	}
 	return uint64(id), nil
 }
 
+// bufferedCreateRefusal runs the refusals of a buffered create in the state machine's order (memory,
+// copies) and then asks the cluster version whether it carries durability (R9).
+func (n *Node) bufferedCreateRefusal(req CreateDatabaseRequest) error {
+	if req.Storage == AdminStorageMemory {
+		return &cluster.Error{Code: cluster.CodeInvalidArgument, Message: cluster.BufferedMemoryRefusal(req.Name)}
+	}
+	if req.RF > 1 {
+		return &cluster.Error{Code: cluster.CodeInvalidArgument, Message: cluster.BufferedRFRefusal(req.Name, int32(req.RF))}
+	}
+	if err := cluster.RequireFeature(n.raft.ClusterVersion(), cluster.FeatureBufferedDurability); err != nil {
+		return err
+	}
+	return nil
+}
+
 // createDatabaseBody is the create command body. The storage element is written only for a
-// non-empty word, so a create that names no storage keeps the body every earlier build wrote.
-func createDatabaseBody(name string, id int64, rf int, storage string) []byte {
+// non-empty word, and the durability element only for a buffered database, so a create that names
+// neither keeps the body every earlier build wrote.
+func createDatabaseBody(name string, id int64, rf int, storage, durability string) []byte {
 	parts := [][]byte{
 		bsoncore.AppendStringElement(nil, "name", name),
 		bsoncore.AppendInt64Element(nil, "id", id),
@@ -1458,6 +1575,9 @@ func createDatabaseBody(name string, id int64, rf int, storage string) []byte {
 	}
 	if storage != "" {
 		parts = append(parts, bsoncore.AppendStringElement(nil, "storage", storage))
+	}
+	if durability == cluster.DurabilityWordBuffered {
+		parts = append(parts, bsoncore.AppendStringElement(nil, "durability", durability))
 	}
 	return bsoncore.BuildDocument(nil, joinElements(parts...))
 }
@@ -1564,6 +1684,14 @@ func (n *Node) wcTimeout() time.Duration {
 		return n.cl.opts.WCTimeout
 	}
 	return time.Second
+}
+
+// stopDrain is replication.stop_drain_ms: the option when the node has a cluster, 0 otherwise.
+func (n *Node) stopDrain() time.Duration {
+	if n.cl == nil {
+		return 0
+	}
+	return n.cl.opts.StopDrain
 }
 
 // nextIncarnation is this process's incarnation: the wall clock in nanoseconds, but never

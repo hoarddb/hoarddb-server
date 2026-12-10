@@ -375,3 +375,82 @@ func TestPlanVerdictStatesItsLimits(t *testing.T) {
 		t.Error("the guide must say revise the design, not the model")
 	}
 }
+
+// TestPlanNamesExpandAndTotalsAsBuilt keeps the plan from calling the built expand read and
+// the maintained total "not available yet" or by an internal feature label, and requires the
+// primary-key join row to name the statement a developer would use.
+func TestPlanNamesExpandAndTotalsAsBuilt(t *testing.T) {
+	joined := blogWithTrace(t, true)
+	joined.Trace = append(joined.Trace,
+		TraceLine{Ordinal: 9, Op: "join", Coll: "users", Join: &TraceJoin{To: "posts", On: "favorite_post", Kind: "pk"}},
+		TraceLine{Ordinal: 10, Op: "join", Coll: "posts", Join: &TraceJoin{To: "comments", On: "post_id", Kind: "aggregate"}})
+	plans := map[string]string{"joined blog": renderMarkdown(planFor(t, joined, nil))}
+	for _, fixture := range sqlLogFixtures {
+		plans["sql "+fixture.name] = fixture.plan(t)
+	}
+	for name, text := range plans {
+		for _, label := range []string{"F6", "F2 ", "F2)"} {
+			if strings.Contains(text, label) {
+				t.Errorf("%s: the plan prints the internal label %q", name, label)
+			}
+		}
+		for _, line := range strings.Split(text, "\n") {
+			if strings.Contains(line, "not available yet") && strings.Contains(line, "keyed batch") {
+				t.Errorf("%s: expand is built, but the plan says it is not available: %s", name, line)
+			}
+		}
+	}
+	text := plans["joined blog"]
+	for _, want := range []string{"favorite_post string of Post", "expand: {favorite_post: true}", "with (sum "} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the plan does not name %q for the primary-key join and the aggregate:\n%s", want, text)
+		}
+	}
+}
+
+// TestPlanExpandReadNamesARealPath checks the primary-key join's read for each kind of source:
+// a bucket, a hash or btree store field of an owner, and a source the plan cannot place as
+// either. Each printed read must parse, and none may be the invented db.<table> form.
+func TestPlanExpandReadNamesARealPath(t *testing.T) {
+	kinds := []PlanKind{
+		{Name: "Post", Sources: []string{"posts"}, StoreFields: []PlanStoreField{
+			{Name: "Tags", Store: "hashStore", Source: "post_tags"},
+			{Name: "Log", Store: "fifoStore", Source: "post_log"}}},
+		{Name: "Tag", Sources: []string{"tags"}},
+		{Name: "Comment", Sources: []string{"comments"}},
+	}
+	cases := []struct{ coll, want string }{
+		{"comments", `db.Comment.list({expand: {post_id: true}})`},
+		{"post_tags", `db.Post["<id>"].Tags.list({expand: "Tag"})`},
+		{"post_log", `keep the id; db.<Bucket>["<id>"].<Field>.list({expand: true})`},
+		{"unplaced", `keep the id; db.<Bucket>["<id>"].<Field>.list({expand: true})`},
+	}
+	for _, tc := range cases {
+		got := planExpandReplacement(kinds, TraceLine{Coll: tc.coll, Join: &TraceJoin{To: "tags", On: "post_id", Kind: "pk"}})
+		if !strings.HasPrefix(got, tc.want) {
+			t.Errorf("%s: read %q, want it to start with %q", tc.coll, got, tc.want)
+		}
+		if strings.Contains(got, "db.post_") || strings.Contains(got, "db.unplaced") {
+			t.Errorf("%s: the read names a table that is not a bucket: %q", tc.coll, got)
+		}
+		if read := planReductionRead(got); read != "" {
+			if _, err := Parse(read, "app"); err != nil {
+				t.Errorf("%s: %q did not parse: %v", tc.coll, read, err)
+			}
+		}
+	}
+}
+
+// TestPlanNonKeyJoinIsNotExpanded: expand reads the document an id points at, so a join on a
+// non-key column has no expand; the plan puts it under "will not port" and prints no read.
+func TestPlanNonKeyJoinIsNotExpanded(t *testing.T) {
+	model := blogWithTrace(t, true)
+	model.Trace = append(model.Trace, TraceLine{Ordinal: 9, Op: "join", Coll: "posts", Join: &TraceJoin{To: "tags", On: "slug", Kind: "nonkey"}})
+	text := renderMarkdown(planFor(t, model, nil))
+	if !strings.Contains(text, "join posts to tags on slug (join on a non-key column") {
+		t.Errorf("the non-key join is not listed under will not port:\n%s", text)
+	}
+	if strings.Contains(text, "expand: {slug") {
+		t.Errorf("the plan offers expand for a non-key join:\n%s", text)
+	}
+}

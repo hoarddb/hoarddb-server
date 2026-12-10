@@ -9,14 +9,13 @@ import (
 	"github.com/hoarddb/hoarddb-server/ringclient"
 )
 
-// TestAOneVoterNodeLogsInWithoutAReadIndex: a one-voter node holds the
-// only user table there is, so its logins ask for no read index; a cluster member asks once per
-// login, never per request. Break: ask on a one-voter node too; red (the count is not zero). Break:
-// ask per request; red (the member's count is not one).
-func TestAOneVoterNodeLogsInWithoutAReadIndex(t *testing.T) {
+// TestALoginAsksOneReadIndexNotOnePerRequest: a cluster login asks for the users' read index once,
+// never per request, on a one-member cluster and on a three-member one. Break: ask per request; red
+// (the count is not one).
+func TestALoginAsksOneReadIndexNotOnePerRequest(t *testing.T) {
 	oneVoter := func(t *testing.T) (string, *ringclient.Login) {
 		_, addr := newTCPEnabledServer(t, nil)
-		return addr, ringclient.NewLogin("admin", "test123")
+		return addr, ringclient.NewLogin("admin", testRootPassword)
 	}
 	member := func(t *testing.T) (string, *ringclient.Login) {
 		tr := newTrio(t, []string{"node-a"}, nil)
@@ -28,8 +27,8 @@ func TestAOneVoterNodeLogsInWithoutAReadIndex(t *testing.T) {
 		start func(t *testing.T) (string, *ringclient.Login)
 		want  int64
 	}{
-		{name: "one-voter node", start: oneVoter, want: 0},
-		{name: "cluster member", start: member, want: 1},
+		{name: "one-member cluster", start: oneVoter, want: 1},
+		{name: "three-member cluster", start: member, want: 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			addr, login := test.start(t)

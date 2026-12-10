@@ -1,29 +1,33 @@
 # Add a node to a cluster
 
-This page is the procedure for putting one more node into a running cluster, and
-the table of what each refusal means. You start the new node and run one `join`
-on any member: the existing members are not reconfigured or restarted, because each
-learns the new node's key from the committed member row. The steps below
-use three existing nodes (`node-a`, `node-b`, `node-c`) and a new one (`node-d`);
-the addresses are documentation addresses, so use your own.
+To add a node, start it and run one `join` on any member. The existing members are not
+reconfigured or restarted: each learns the new node's key from the committed member row.
 
-**What this release can add a node to.** A cluster that holds no database takes a node at any
-size. A cluster that holds data takes one only when every database was created with
-`replication_factor: 2` or more, which needs at least 3 voters and as many data nodes as copies.
-`create database` without the option gives one copy (and is refused while a joining node already holds pairs: wait for the join, or create the database at two copies or more), and a database created at one copy can be raised afterwards with `alter database app { replication_factor: 2 }`, so a
-database that started at one copy can be raised before a join. The result: **a cluster of 3 or more nodes whose databases
-were created at replication factor 2 or more can take a node while it holds data; a cluster of 1
-or 2 nodes that holds data cannot, and neither can any cluster with a one-copy database** (`join`
-refuses and names the database, see the table at the end of this page). To grow a cluster that will
-hold data, start it with at least 3 nodes and create the databases with `{ replication_factor: 2 }`.
+The steps use three existing nodes (`node-a`, `node-b`, `node-c`) and a new one (`node-d`),
+at documentation addresses; use your own.
+
+A cluster that holds no database takes a node at any size. A cluster that holds data takes one
+only when every database has two copies or more, which needs at least 3 voters and as many
+data nodes as copies. `create database` without the option gives one copy, and `alter database
+app { replication_factor: 2 }` raises a database afterwards, before the join. A `create
+database` is refused while a joining node already holds pairs: wait for the join, or create it
+with two copies or more. So **a cluster
+of 3 or more nodes whose databases hold two copies or more can take a node while it holds
+data**; a cluster of 1 or 2 nodes that holds data cannot, and neither can any cluster with a
+one-copy database (`join` refuses and names the database; see the table at the end of this
+page). To grow a cluster that will hold data, start it with at least 3 nodes and create its
+databases with `{ replication_factor: 2 }`.
 
 The new node is `joining` until it has copied the pairs it will own (a pair is one slot of one
-database) from the members that hold them; then the leader makes it `active` by itself and the old
-holders delete what they no longer own. Clients keep reading and writing during the copy. **There
-is no cancel:** once `join` has answered, the node stays `joining` until it has copied its pairs,
-and a node you abandon stays `joining` (`leave` and `remove-node` are not available in this build,
-see [Removing a node](#removing-a-node)). Start only a node you mean to keep. A member that lost
-its data is brought back under its own id and at its own address (see
+database) from the members that hold them. The leader then makes it `active` by itself, and the
+old holders delete what they no longer own. Clients keep reading and writing during the copy.
+
+**There is no cancel.** Once `join` has answered, the node stays `joining` until it has copied
+its pairs, and a node you abandon stays `joining`. Start only a node you mean to keep. A node
+can be stopped, not removed from the membership: this build runs no `leave` and no
+`remove-node`, so plan the cluster's size before you create data.
+
+A member that lost its data comes back under its own id and at its own address (see
 [If a member lost its data](#if-a-member-lost-its-data)).
 
 ## 1. Start the new node
@@ -36,7 +40,6 @@ setting). With it, the new node refuses any other cluster from the start.
 
 ```bash
 HOARDDB_NODE_ID=node-d \
-HOARDDB_CLUSTER_ENABLED=true \
 HOARDDB_CLUSTER_LISTEN=192.0.2.4:4433 \
 HOARDDB_SEED_NODES=node-a@192.0.2.1:4433,node-b@192.0.2.2:4433,node-c@192.0.2.3:4433 \
 hoarddb-server --cluster-identity SHA256:<64 hex>
@@ -55,9 +58,6 @@ it refuses any other cluster from now on`, and records the identity in the file
 any other cluster.
 
 **Without `--cluster-identity`, whoever reaches the new node's internode port first binds it.** Any process that can connect to that port and presents a self-consistent ledger of its own (one it minted itself) is accepted as the node's cluster, and the node then refuses your real cluster. On any network you do not fully control, start a joining node with `--cluster-identity`.
-
-A node is no longer started with its peers' keys: the `hash_ring.seed_fingerprints`
-setting is removed, and a start that sets it is refused.
 
 ## 2. Read the new node's key id
 
@@ -90,26 +90,30 @@ On any member, with the address the new node advertises
 Added node-d@192.0.2.4:4433 as a member: joining (not a voter: the cluster already has its 3 voters) (epoch 4)
 ```
 
-The statement is forwarded to the leader. The leader dials the new node, pushes it
-the cluster's trust ledger (the anchor-signed founding record and every admission
-since), the new node verifies it, and the leader commits the node only if it
-answered with that key. It then activates the node once it holds its slots. No
-member needs a change or a restart. A cluster has
-`cluster.voters` voters (3 by default, witnesses included). Whether a new data node
-votes depends on the count it would make. When it fills a free voter slot and the count
+The statement is forwarded to the leader. The leader dials the new node, pushes it the
+cluster's trust ledger (the anchor-signed founding record and every admission since), and the
+new node verifies it. The leader commits the node only if it answered with that key, then
+activates it once it holds its slots. No member needs a change or a restart. Every member
+checks every connection against the keys the cluster recorded before a byte is read, so there
+is no trust on first use: a stranger who reaches a peer port learns nothing and can join
+nothing.
+
+A cluster has `cluster.voters` voters (3 by default, witnesses included). Whether a new data
+node votes depends on the count it would make: when it fills a free voter slot and the count
 becomes odd (2 to 3 voters, 4 to 5 with `cluster.voters: 5`), it votes at once. When the
 count would become even (1 to 2, or 3 to 4 with `cluster.voters: 5`), it waits until it is
-`active`, that is until it holds its pairs, and the leader then gives it its vote without
-a command: until then a node that is still copying cannot hold up the old members' majority, and the line
-says `joining, and it votes once it is active`. A witness votes at once, and so does a node that
-replaces a lost voter with `replace-node`. Here all three slots are taken, so `node-d` is a
-member that does not vote for now. The count decides only at admission: after that, a member
-that is active and has no vote is given one by the leader whenever a voter slot is free
-under `cluster.voters` and the member answers, whatever the count has become. `promote node-d`
-does the same by hand, and freeing a slot needs `leave` or `remove-node`, which this build does
-not have. If you raise `cluster.voters` from 3 to 5 and restart, one member without a vote is
-given one for each slot that is now free. Running `join` again is safe: it commits nothing, and answers the same first sentence (on a
-cluster that holds data its ready count is the current one).
+`active`, that is until it holds its pairs, and the leader then gives it its vote without a
+command: until then a node that is still copying cannot hold up the old members' majority,
+and the line says `joining, and it votes once it is active`. A witness votes at once, and so
+does a node that replaces a lost voter with `replace-node`. Here all three slots are taken,
+so `node-d` is a member that does not vote for now.
+
+The count decides only at admission. After that, a member that is active and has no vote is
+given one by the leader whenever a voter slot is free under `cluster.voters` and the member
+answers, whatever the count has become. `promote node-d` does the same by hand. If you raise
+`cluster.voters` from 3 to 5 and restart, one member without a vote is given one for each slot
+that is now free. Running `join` again is safe: it commits nothing, and answers the same first
+sentence (on a cluster that holds data its ready count is the current one).
 
 On a cluster that holds data the line goes on to say how many pairs the new node will hold (one database at replication factor 2 and a fourth node: about half of its 8,192 slots, so 4,096 here):
 
@@ -117,26 +121,34 @@ On a cluster that holds data the line goes on to say how many pairs the new node
 Added node-d@192.0.2.4:4433 as a member: joining (not a voter: the cluster already has its 3 voters) (epoch 4). It will hold 4096 pairs (0 ready now) and is active when it holds them all. Run 'status seeding' on node-d to follow it; this version has no cancel
 ```
 
-**Following it.** `status seeding` on `node-d` lists each pair it still pulls and why it waits. On any
-member, the health answer's `membership_facts` says `node-d is joining: ... (N of M pairs ready)`,
-read from what the members have reported; the count moves as pairs finish. When every pair is ready
-the leader activates `node-d` and `nodes` lists it `active`; the old holders then drop their copies of
-the pairs that moved, which `status seeding` shows as `retired` and then gone. If a member that is copying pairs stops, the
-members it copied from keep its place for `replication.seed_resume_hold_seconds` (300 by default) so
-it can resume. A source has `replication.incoming_seeds_max` places (4 by default); when all are taken
-it answers the new node `SEED_BUSY`, the new node asks again every second, and the source gives it the
-place whose holder has been silent the longest once that holder has not called for 15 seconds. So a
-member that stopped while a pair was being sent to it holds a join up for about 15 seconds at a source,
-not for the hold: the join waits, it does not fail, and `status seeding` on `node-d` shows the reason
-and the longest wait. A holder that has been sent the last chunk of a pair keeps its place for the
-hold, because it makes no call while it applies the writes it buffered; if it stopped there, the wait
-is the hold that is left. A member that comes back after its place was given away copies that pair
-again from the start. So does a node that is alive but asks less often than every 15 seconds, when a
-source is full: keep `replication.seed_bytes_per_second` high enough that each pull gets about
-70 KiB/s or more ([defaults](defaults.md)). `nodes` shows whether a member is down. **One join at a time while data moves:** a second `join` while another node is still copying its pairs
-is refused (`cannot join node-e@...: node-d is still seeding, with 120 of its 4096 pairs ready, and one join runs at a
-time while data moves`), and nothing is changed. Follow the first with `status seeding` on it, and run the second
-`join` when it is active. Running the same `join` again for the node already joining is safe. `nodes` lists the members that serve.
+**Following it.** `status seeding` on `node-d` lists each pair it still pulls and why it
+waits. On any member, the health answer's `membership_facts` says `node-d is joining: ... (N of
+M pairs ready)`, read from what the members have reported; the count moves as pairs finish.
+When every pair is ready the leader activates `node-d` and `nodes` lists it `active`; the old
+holders then drop their copies of the pairs that moved, which `status seeding` shows as
+`retired` and then gone.
+
+If a member that is copying pairs stops, the members it copied from keep its place for
+`replication.seed_resume_hold_seconds` (300 by default) so it can resume. A source has
+`replication.incoming_seeds_max` places (4 by default); when all are taken it answers the new
+node `SEED_BUSY`, the new node asks again every second, and the source gives the place whose
+holder has been silent the longest to the new node once that holder has not called for 15
+seconds. So a member that stopped while a pair was being sent to it holds a join up for about
+15 seconds at a source, not for the hold: the join waits, it does not fail, and `status
+seeding` on `node-d` shows the reason and the longest wait. A holder that has been sent the
+last chunk of a pair keeps its place for the hold, because it makes no call while it applies
+the writes it buffered; if it stopped there, the wait is the hold that is left. A member that
+comes back after its place was given away copies that pair again from the start. So does a
+node that is alive but asks less often than every 15 seconds, when a source is full: keep
+`replication.seed_bytes_per_second` high enough that each pull gets about 70 KiB/s or more
+([defaults](defaults.md)). `nodes` shows whether a member is down.
+
+**One join at a time while data moves.** A second `join` while another node is still copying
+its pairs is refused (`cannot join node-e@...: node-d is still seeding, with 120 of its 4096
+pairs ready, and one join runs at a time while data moves`), and nothing is changed. Follow
+the first with `status seeding` on it, and run the second `join` when it is active. Running
+the same `join` again for the node already joining is safe. `nodes` lists the members that
+serve.
 
 ## If a member's key changes
 
@@ -203,6 +215,7 @@ reported it: a copy on a member that is down or dead does not count, and neither
 does one a member has not reported yet (members report every few seconds). If
 another member that holds copies is down, start it first and wait until `nodes`
 shows it active; right after the data was written, wait a few seconds and retry.
+
 Every pair the node owned counts, whether or not it holds documents, so a database
 with replication factor 1 asks for `--accept-loss` even when it is empty. The count
 reads what the cluster has recorded: a copy lost on a member the cluster still
@@ -294,10 +307,38 @@ lost only its copy asks for it again; `status` shows `fetching` until it arrives
 holds the key any more, restore `auth.cluster.pepper` from a backup of that node's own data
 directory: with encryption at rest on, a sealed copy opens only on the node that sealed it.
 
-## Removing a node
+## A cluster of one that started on loopback
 
-`leave` and `remove-node` answer `<statement> is not available yet: this build does not run it. Run 'nodes' to see the members; join, promote and replace-node are available now`. In this release a node can be stopped,
-not removed from the membership. Plan the cluster's size before you create data.
+A node that lists no other node starts a cluster of one and commits an address only its own
+machine can use: `127.0.0.1:5433` for a peer listener on port 5433, and the same for a listener
+on `0.0.0.0`. Nodes on the same machine can join it at once. Each one publishes its loopback
+`HOARDDB_TCP_LISTEN` (the default `127.0.0.1:7433`) as its driver address when its cluster address
+is loopback too, so a driver on the same machine routes to every member. A node whose
+`HOARDDB_TCP_LISTEN` is a wildcard (`0.0.0.0:7433`), or whose cluster listener is on `0.0.0.0`,
+publishes none and logs `this node publishes no client address` at start; set
+`HOARDDB_TCP_ADVERTISE=127.0.0.1:7433` (its own client port) on it and restart. A node on another
+machine is refused, because it could not dial the founder back:
+
+```
+cannot join node-b@192.0.2.7:5433: this node (node-a) is committed at 127.0.0.1:5433, an address only this machine can use, so node-b could not dial it back. Nothing was changed. On node-a set HOARDDB_CLUSTER_ADVERTISE=...
+```
+
+Nothing was changed. Fix it on the founder, which is the only member: set `HOARDDB_CLUSTER_ADVERTISE` to this
+machine's address and port (`192.0.2.1:5433`), `HOARDDB_LISTEN` to an address it listens on (`0.0.0.0:5433`),
+and `HOARDDB_TCP_LISTEN` to the address drivers use (add `HOARDDB_TCP_ADVERTISE` behind NAT), then restart it.
+While it is the only member, it updates its own row and its place in the Raft configuration at that start and
+logs `was committed at 127.0.0.1:5433 and is now at 192.0.2.1:5433`; `nodes` shows the new address. Then run
+the `join` again. Once the cluster has a second member, a member keeps its address: start it at the address
+`nodes` shows, or run `replace-node <node> --with <node>@<new address>` from another member. A member that is
+not the only one and is started with another address logs a warning and keeps the committed one.
+
+A node that still has a seed list (`HOARDDB_SEED_NODES`) does not update its address, even when it is the only
+member left: it logs that it is the only member and keeps the committed address. Start it without the seed list so
+it opens as the founder, or set the advertise address back to the committed one.
+
+The fast path has a limit: a cluster that holds data cannot take a node while any database keeps one copy of
+each document, and a zero-config node creates databases with one copy. Start small and grow later works for
+a cluster that holds no data yet.
 
 ## When it refuses
 
@@ -306,9 +347,11 @@ not removed from the membership. Plan the cluster's size before you create data.
 | `seed "..." names no node id` (at start) | A seed written as `host:port` | Write it `<node-id>@host:port` on every node |
 | `cluster.advertise is not set, and the peer listener binds "0.0.0.0:4433", a wildcard address` (at start), or `this node's cluster address is "...", a wildcard that peers cannot dial` | Peers cannot dial a wildcard | Set `HOARDDB_CLUSTER_ADVERTISE=<this node's address>:<port>` and restart |
 | `hash_ring.seed_nodes lists this node (...) at ..., but this node's address is ...` (at start) | The seed list gives this node another address | Write the seed with the address in `cluster.advertise`, else `cluster.listen` |
-| `cannot join node-d@...: ... did not answer the identity request (...)` | The new node is down, unreachable, or refused the leader's connection | Check it is running with `cluster.enabled: true` and that the address is the one it advertises; retry |
+| `cannot join node-d@...: ... did not answer the identity request (...)` | The new node is down, unreachable, or refused the leader's connection | Check it is running and that the address is the one it advertises; retry |
 | `cannot join node-d@...: node-d advertises <addr> (cluster.advertise, else cluster.listen)` | You typed another address than the node advertises | Run `join node-d@<addr> --key-id <key id>` with the address named, or set `cluster.advertise` on it |
 | `cannot join ...: <addr> is a loopback or link-local address` | The new node listens on `127.0.0.1` while another member is on another machine | Set `HOARDDB_LISTEN` and, for a wildcard, `HOARDDB_CLUSTER_ADVERTISE` to its real address, restart, retry |
+| `cannot join ...: this node (<founder>) is committed at 127.0.0.1:<port>, an address only this machine can use` | The founder started with no advertise, so a node on another machine could not dial it back. Nothing was changed | [A cluster of one that started on loopback](#a-cluster-of-one-that-started-on-loopback): on the founder set `HOARDDB_CLUSTER_ADVERTISE`, `HOARDDB_LISTEN` and `HOARDDB_TCP_LISTEN`, restart it, then run the `join` again |
+| `node <node> is already a member at <existing>, so it cannot be joined again at <typed>` ... `took the name <node> from its host name` | A second machine took the same host name, so the same node id, as a member | On that machine set `HOARDDB_NODE_ID=<a unique name>`, restart it, and join it under that name |
 | `cannot join ...: it has bootstrapped a cluster of its own` | The new node started with no seeds and made its own cluster, or another node reached it before the join and left it a Raft term | Stop it, start it on a fresh data directory with `HOARDDB_SEED_NODES` naming this cluster |
 | `cannot join <node>@<addr>: it holds Raft state of this cluster but has no row in it` | The node is not a member, yet its data directory already holds Raft state this cluster does not vouch for: it may be left from a join that did not finish, or sent by a removed member. Nothing was changed | Stop it, move its data directory (`HOARDDB_DATA_DIR`) aside, start it on an empty one, then run `join <node>@<addr> --key-id <key id>` with the `key_id` on its new start-up line |
 | `cannot join node-d@...: node node-d runs build <build>, which supports cluster versions <a> to <b>, and this cluster runs version <V>` | The new node's build is not the cluster's: older, newer, or one from before the version check (`which sends no state version`) | Run `hoarddb-server -v` on a cluster member and on `node-d`, start `node-d` on the member's build (or the release the text names), then `join node-d@<addr>` again. Nothing was added |
@@ -320,7 +363,7 @@ not removed from the membership. Plan the cluster's size before you create data.
 | `refused <member>: it asked node <node> to join cluster SHA256:..., and <node> is bound to cluster SHA256:... by ...` (the node refusing another cluster's join) | The node is bound to the cluster it first joined, or to the identity it was started with, and a member of another cluster tried to join it | Stop the node, move its data directory aside (keep it) and start it again on an empty one |
 | `node <node> was started with --cluster-identity SHA256:..., and ... binds it to cluster SHA256:...` (at start) | `--cluster-identity` (or `HOARDDB_CLUSTER_IDENTITY`, `cluster.identity`) differs from the identity the node is bound to or from its own log | Start it with the identity the message names as its own, or on an empty data directory to join the cluster you meant |
 | `... presented SHA256:..., but member "node-b" is pinned to SHA256:...: another member's key at this address is refused` | A member's key changed, or the address now belongs to another node | [If a member's key changes](#if-a-members-key-changes) |
-| `... is not available yet` (`leave`, `remove-node`) | Not available yet | See [Removing a node](#removing-a-node) |
+| `... is not available yet` (`leave`, `remove-node`) | This build runs neither statement | Start or stop nodes; `join`, `promote` and `replace-node` are available |
 | `node node-c is active at epoch <e>, and replace-node gives the identity of a node that is down or dead to a new process` | The cluster has not seen the node down yet, or it is still running | Stop it if it runs, wait until `nodes` shows it down, run `replace-node` again |
 | `cannot replace node-c at <typed>: this release replaces a node at its own address, <addr>` | You typed another address than the member's | Start the node at `<addr>` and run `replace-node node-c --with node-c@<addr>` |
 | `replace-node node-c would leave <n> pairs of database "<db>" ... with no copy` | The node held the only copy of those pairs | Put the moved `ring` directory back and restart the node, or accept the loss with `--accept-loss` |
@@ -331,12 +374,12 @@ not removed from the membership. Plan the cluster's size before you create data.
 
 ## A node on another build is refused
 
-Every node declares the cluster versions its build can run: `hoarddb-server -v` prints `state_level=<n> state_range=<min>-<max>`, and `status` prints the version the cluster runs as `Cluster version`. In this release every build prints `state_level=6 state_range=6-6`, so two nodes work together only when they print the same range. A node whose build cannot act at the cluster's version is refused:
+Every node declares the cluster versions its build can run: `hoarddb-server -v` prints `state_level=<n> state_range=<min>-<max>`, and `status` prints the version the cluster runs as `Cluster version`. In this release every build prints `state_level=8 state_range=7-8`, so two nodes work together only when their ranges overlap. A node whose build cannot act at the cluster's version is refused:
 
 - **When you add it.** `join` stops before anything is registered, with `cannot join <node>@<addr>: node <node> runs build ..., and this cluster runs version <V> ...`. Start the new node on the build the cluster runs, or upgrade it to the release the line names, and run `join` again. Nothing was changed. A node on a **newer** build is refused too: a newer build cannot join an older cluster until the cluster is upgraded, so use the build the cluster runs or upgrade every member first.
 - **When a member comes back on another build.** Every member refuses its connections and logs `refused <channel> connection from node "<node>": it speaks state versions ...` once a minute. `status` lists it under `Refused peers`. Start the node on the cluster's build. A member whose own build is the older one logs `refused <channel> connection from node "<node>": it writes cluster version <w>, above the highest this build runs (<max>)` instead: the line says how to tell which side to fix. If `status` against `<node>` prints `Cluster version: <w>`, upgrade the refusing member; if the cluster still runs the refusing member's version, start `<node>` on a build whose `state_range` includes it. When a node closes the connection right after the handshake and says nothing, the members log `peer <node> closed the connection right after the handshake: it may run another build`.
 
-Do not run two builds in one cluster. Upgrading one node at a time is not available: upgrade every node to the same build.
+Do not run two builds in one cluster. Upgrading one node at a time is not available: upgrade every node to the same build. To see what each member can run, and to turn a new cluster version on once they all can, see [Upgrade a cluster and turn on a new version](cluster-upgrade.md).
 
 ## A node that stops itself: exit code 70
 
@@ -378,13 +421,3 @@ The `status` command says which: `Serving: replaying its log` while the log is a
   A node that exits 70 then stays down until you start it on the right build with `systemctl start <unit>`. A start refused because this build cannot read the node's newest snapshot exits 70 too, so the same setting keeps it down.
 
 **A node whose build cannot run the cluster version.** A node started on a build whose `state_range` does not include the cluster's version refuses to start, or stops when it meets the version in a snapshot or a log entry, with exit status 70 and a line that starts `the cluster version is <V> and this build runs versions <min> to <max>`. The line names the build to start. Nothing in the data directory is changed: keep it, and start the node on a build whose `state_range` includes `<V>` (`hoarddb-server -v` prints it). A line about the `CLUSTER_VERSION` marker file says the file is not one this build writes: move the file aside and start the node again, as the line says.
-
-## Why it works this way
-
-Every member checks every connection against the keys the cluster recorded before
-a byte is read: a connection from a key it does not know is refused during the TLS
-handshake, and a dial to a member must find exactly the key recorded under that
-member's id. There is no trust on first use, so a stranger who reaches a peer port
-learns nothing and can join nothing. A node joins on the key id you name in `join`,
-and the members learn its key from the committed member row, so adding a node
-touches no member's configuration.

@@ -37,6 +37,9 @@ const (
 	ActionBackup
 	// ActionRestore covers restore and import.
 	ActionRestore
+	// ActionClusterFinalize covers 'finalize to <n>', which moves the cluster version and cannot be
+	// undone: only root satisfies it (roleSatisfies grants every other role's actions by name).
+	ActionClusterFinalize
 )
 
 // String returns the privilege name used in errors and audit entries.
@@ -56,6 +59,8 @@ func (a Action) String() string {
 		return roleBackupOperator
 	case ActionRestore:
 		return roleRestoreOperator
+	case ActionClusterFinalize:
+		return roleRoot
 	default:
 		return "none"
 	}

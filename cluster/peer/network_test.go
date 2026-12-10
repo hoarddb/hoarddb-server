@@ -343,3 +343,85 @@ func TestAZeroMessageBoundTakesTheDefaultTheDocumentLimitIsBuiltOn(t *testing.T)
 		t.Fatalf("a body one byte over the default bound: %v, want ErrTooLarge naming limit %d", err, DefaultMaxMessageBytes)
 	}
 }
+
+// TestForgetClosesEveryPooledConnectionToAPeer: [remove-node note D3 and F13: Forget drops the
+// pooled connection sets to a peer, so a removed member's address can be reused by a new process
+// with no socket left from the old one]. Guard: it passes on this base and pins what every node
+// relies on when it sees a member removed. BREAK: Forget that leaves the entries in the map.
+func TestForgetClosesEveryPooledConnectionToAPeer(t *testing.T) {
+	idA, idB := peerTestIdentity(t), peerTestIdentity(t)
+	addrs := map[string]string{}
+	lookup := func(id string) (string, bool) { addr, ok := addrs[id]; return addr, ok }
+	a := peerTestNode(t, "a", idA, []string{idB.fp}, lookup, nil)
+	b := peerTestNode(t, "b", idB, []string{idA.fp}, lookup, nil)
+	addrs["a"], addrs["b"] = a.addr, b.addr
+	if _, err := a.net.Call(peerCtx(t), "b", transport.ChannelData, LaneMain, peerWrite(0x03, "x")); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.net.PooledTo("b"); got == 0 {
+		t.Fatal("a call left no pooled connection to b, so the test proves nothing")
+	}
+	if err := a.net.Forget("b"); err != nil {
+		t.Fatalf("Forget: %v", err)
+	}
+	if got := a.net.PooledTo("b"); got != 0 {
+		t.Fatalf("%d connection sets to b survive Forget", got)
+	}
+}
+
+// TestForgetInboundClosesTheConnectionsAPeerOpenedToThisNode: [a connection is admitted once, at
+// its handshake, so a member removed afterwards would keep the sockets it opened to every survivor.
+// ForgetInbound closes the connections an admitted peer holds on this node's servers]. BREAK: make
+// ForgetInbound close nothing.
+func TestForgetInboundClosesTheConnectionsAPeerOpenedToThisNode(t *testing.T) {
+	idA, idB := peerTestIdentity(t), peerTestIdentity(t)
+	addrs := map[string]string{}
+	lookup := func(id string) (string, bool) { addr, ok := addrs[id]; return addr, ok }
+	a := peerTestNode(t, "a", idA, []string{idB.fp}, lookup, nil)
+	b := peerTestNode(t, "b", idB, []string{idA.fp}, lookup, nil)
+	addrs["a"], addrs["b"] = a.addr, b.addr
+	if _, err := a.net.Call(peerCtx(t), "b", transport.ChannelData, LaneMain, peerWrite(0x03, "x")); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.net.ForgetInbound("c"); got != 0 {
+		t.Fatalf("ForgetInbound of a peer that holds no connection closed %d", got)
+	}
+	if got := b.net.ForgetInbound("a"); got == 0 {
+		t.Fatal("ForgetInbound closed none of the connections a opened to b")
+	}
+	deadline := time.Now().Add(2 * time.Second) // the server forgets a closed connection on its own goroutine
+	for b.net.ForgetInbound("a") != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("connections from a are still open on b after ForgetInbound")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestACallToAMemberWithNoAddressMakesNoPoolEntry: [a member the resolver no longer gives an
+// address (a removed one) is refused before any pool entry or dial exists, so a sender with a
+// message still pending for it cannot bring the pool back after Forget closed it]. BREAK: create
+// the entry before resolving the address.
+func TestACallToAMemberWithNoAddressMakesNoPoolEntry(t *testing.T) {
+	idA, idB := peerTestIdentity(t), peerTestIdentity(t)
+	addrs := map[string]string{}
+	lookup := func(id string) (string, bool) { addr, ok := addrs[id]; return addr, ok }
+	a := peerTestNode(t, "a", idA, []string{idB.fp}, lookup, nil)
+	b := peerTestNode(t, "b", idB, []string{idA.fp}, lookup, nil)
+	addrs["a"], addrs["b"] = a.addr, b.addr
+	if _, err := a.net.Call(peerCtx(t), "b", transport.ChannelData, LaneMain, peerWrite(0x03, "x")); err != nil {
+		t.Fatal(err)
+	}
+	delete(addrs, "b")
+	if err := a.net.Forget("b"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := a.net.Call(peerCtx(t), "b", transport.ChannelData, LaneMain, peerWrite(0x03, "x")); err == nil {
+			t.Fatal("a call to a member with no address was sent")
+		}
+	}
+	if got := a.net.PooledTo("b"); got != 0 {
+		t.Fatalf("%d pool entries to b exist after Forget and refused calls, want none", got)
+	}
+}

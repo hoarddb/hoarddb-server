@@ -66,6 +66,7 @@ func ProcessInvocation() Invocation {
 // flag set. They take the arguments after the verb and, for now, use the
 // process's own streams; they still have to move to the Invocation.
 var verbRunners = map[string]func(args []string) int{
+	"help":    RunHelpCommand,
 	"dump":    RunRingDumpCommand,
 	"restore": restoreEntry,
 	"ingest":  RunRingIngestCommand,
@@ -101,6 +102,7 @@ type globalFlags struct {
 // session.
 func RunMain(inv Invocation) int {
 	inv.Args = withoutRetiredTokenValue(inv.Args)
+	warnDeprecatedFlags(inv.Stderr, inv.Args)
 	if len(inv.Args) > 0 {
 		if runVerb, isVerb := verbRunners[inv.Args[0]]; isVerb {
 			return runVerb(inv.Args[1:])
@@ -223,7 +225,7 @@ func registerGlobalFlags(fs *flag.FlagSet) *globalFlags {
 func printUsage(fs *flag.FlagSet) {
 	output := fs.Output()
 	_, _ = fmt.Fprint(output, `Usage: hoarddb [flags]
-       hoarddb dump|restore|ingest|plan|seed [flags] ...   (a verb must come first)
+       hoarddb help|dump|restore|ingest|plan|seed [flags] ...   (a verb must come first)
 
 With no verb, hoarddb opens an interactive session, or runs the statements
 piped on its standard input.
@@ -236,6 +238,7 @@ Examples:
   hoarddb ingest users.bson --into app.users                          load a file into a bucket
   hoarddb plan users.bson posts.bson --no-input                       suggest a design from your data
   hoarddb seed agent --insecure                                       load an example data set from the how-to pages
+  hoarddb help --json                                                 every statement as one JSON document
   hoarddb dump -h                                                     the flags of one verb
 
 Flags:

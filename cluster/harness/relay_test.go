@@ -220,16 +220,16 @@ func TestARepeatedRelayedProposalAppliesOnce(t *testing.T) {
 }
 
 // TestARelayRefusesACommandKindOnlyTheLeaderOwns: a member may relay a small set of kinds;
-// REMOVE_MEMBER, SET_VOTERS and the rest are refused INVALID_ARGUMENT and change nothing.
+// SET_VOTERS and the rest are refused INVALID_ARGUMENT and change nothing.
 func TestARelayRefusesACommandKindOnlyTheLeaderOwns(t *testing.T) {
 	// A held reporter: its background SEEDED and RETIRE move state_seq, and this test needs it exact.
 	c := proofSetup(t, harness.Options{HoldSeedReports: true, NoDetection: true})
 	leader, followers := relayLeaderAndFollowers(t, c)
 	before := c.AwaitConverged(5 * time.Second)
 	body := bsoncore.BuildDocument(nil, bsoncore.AppendStringElement(nil, "id", followers[1]))
-	answer := relayCall(t, c, followers[0], leader, transport.ChannelControl, relayMessage(t, 5, cluster.CommandRemoveMember, body))
+	answer := relayCall(t, c, followers[0], leader, transport.ChannelControl, relayMessage(t, 5, cluster.CommandSetVoters, body))
 	if answer.Status != transport.RelayRefused || cluster.Code(answer.Code) != cluster.CodeInvalidArgument {
-		t.Fatalf("REMOVE_MEMBER relayed by %s answered %+v, want a REFUSED INVALID_ARGUMENT", followers[0], answer)
+		t.Fatalf("SET_VOTERS relayed by %s answered %+v, want a REFUSED INVALID_ARGUMENT", followers[0], answer)
 	}
 	if got := c.AwaitConverged(5 * time.Second); got.StateSeq != before.StateSeq || len(got.Members) != len(before.Members) {
 		t.Fatalf("a refused relay changed the cluster: %d -> %d", before.StateSeq, got.StateSeq)

@@ -19,8 +19,10 @@ type stubRestoreTarget struct {
 	exists  bool
 	rf      int32
 	storage string
-	buckets []ring.BucketSummary
-	calls   int
+	// durability is the target's durability word, "" for durable.
+	durability string
+	buckets    []ring.BucketSummary
+	calls      int
 	// describeErr is the answer of DescribeBucket; nil says the bucket exists.
 	describeErr error
 }
@@ -30,7 +32,7 @@ func (s *stubRestoreTarget) DescribeDatabase(_ context.Context, database string,
 	if !s.exists {
 		return ring.DatabaseDescription{}, &ring.Error{Code: ringwire.CodePermissionDenied, Message: "no such database"}
 	}
-	return ring.DatabaseDescription{Name: database, RF: s.rf, Storage: s.storage}, nil
+	return ring.DatabaseDescription{Name: database, RF: s.rf, Storage: s.storage, Durability: s.durability}, nil
 }
 
 // describeErr is what DescribeBucket answers: nil means the bucket exists.

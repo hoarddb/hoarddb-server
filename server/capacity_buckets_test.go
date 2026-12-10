@@ -10,6 +10,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
+	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
@@ -22,7 +23,7 @@ const familyBuckets = "hoarddb_node_buckets"
 // cannot happen: every attach checks, under the record's lock, that its
 // record is current (heldRecord.current), and a drop closes only under it.
 func TestBucketCounterPredicate(t *testing.T) {
-	s := newTestServer(t)
+	s := newTestServerWith(t, func(cfg *config.Config) { enableClusterForTest(t, cfg) })
 	if resp, err := s.CreateDatabase("app"); err != nil || !resp.Success {
 		t.Fatalf("creating the database: %+v, %v", resp, err)
 	}
@@ -75,7 +76,7 @@ func bucketsGauge(t *testing.T, s *Server) float64 {
 // the registry with its entry kept.
 func TestNodeBucketsGaugeFollowsAttachAndDrop(t *testing.T) {
 	dataDir := t.TempDir()
-	cfg := sealedServiceConfig(dataDir, makeKeyFile(t, t.TempDir(), 0x51), "require")
+	cfg := sealedClusterConfig(t, dataDir, makeKeyFile(t, t.TempDir(), 0x51), "require")
 	start := func() *Service {
 		t.Helper()
 		qs, err := NewService(cfg, quietLogger())
@@ -190,7 +191,7 @@ func walkAttachedBuckets(s *Server) int64 {
 // attaches its own buckets. Break: publish the gauge from any other source (the ring catalog's
 // bucket count, say); the last check goes red.
 func TestRingNodeBucketsGaugeReconcilesWithRegistry(t *testing.T) {
-	qs, client := ringMemberWithRoot(t, t.TempDir(), ringClusterPorts(t), true)
+	qs, client := ringMemberWithRoot(t, t.TempDir(), ringClusterPeerPort(t), true)
 	t.Cleanup(func() { _ = qs.Stop() })
 	s := qs.core
 	waitFirstSample(t, s.capacity)
@@ -247,7 +248,7 @@ func TestRingNodeBucketsGaugeReconcilesWithRegistry(t *testing.T) {
 			check(fmt.Sprintf("step %d: read %s", step, name))
 		default:
 			name := order[rng.IntN(len(order))]
-			ringAdmin(t, client, wire.RingAdminRequest{Cmd: wire.AdminDropBucket, Database: "recon", Bucket: name})
+			ringAdmin(t, client, wire.RingAdminRequest{Cmd: wire.AdminDropBucket, Database: "recon", Bucket: name, Confirm: name})
 			delete(live, name)
 			for i, candidate := range order {
 				if candidate == name {

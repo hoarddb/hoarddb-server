@@ -368,6 +368,59 @@ func TestARaftIdleBoundUnderTheRaftTimersIsRefused(t *testing.T) {
 	}
 }
 
+// TestTheRaftTimersDefaultToTheValuesTheClusterRuns: a node that sets none of the three Raft timers
+// opens on 200/200/100 ms, the values cluster/wire carries for every node. The default has to be the
+// value the cluster actually runs, or a node that sets nothing changes behaviour the moment the
+// settings start reaching it (BUG-1094). [BREAK: change a default in DefaultClusterConfig]
+func TestTheRaftTimersDefaultToTheValuesTheClusterRuns(t *testing.T) {
+	got := DefaultClusterConfig()
+	if got.RaftHeartbeatMS != 200 || got.RaftElectionMS != 200 || got.RaftLeaderLeaseMS != 100 {
+		t.Errorf("the Raft timers default to %d/%d/%d ms, want the cluster's own 200/200/100",
+			got.RaftHeartbeatMS, got.RaftElectionMS, got.RaftLeaderLeaseMS)
+	}
+}
+
+// TestARaftTimerOutOfItsRelationIsRefusedByKey: the Raft library refuses the same combinations after
+// the node has opened, under its own names, so the start refuses them by the config key with the
+// value to set. [GUARD: drop validateRaftTimings from ValidateTimings]
+func TestARaftTimerOutOfItsRelationIsRefusedByKey(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*Config)
+		want []string
+	}{
+		{
+			name: "a leader lease longer than a heartbeat",
+			edit: func(c *Config) { c.Cluster.RaftHeartbeatMS, c.Cluster.RaftLeaderLeaseMS = 200, 400 },
+			want: []string{"cluster.raft_leader_lease_ms (400) is longer than cluster.raft_heartbeat_ms (200)", "'cluster.raft_leader_lease_ms: 200' or less"},
+		},
+		{
+			name: "an election shorter than a heartbeat",
+			edit: func(c *Config) { c.Cluster.RaftHeartbeatMS, c.Cluster.RaftElectionMS = 1000, 500 },
+			want: []string{"cluster.raft_election_ms (500) is shorter than cluster.raft_heartbeat_ms (1000)", "'cluster.raft_election_ms: 1000' or more"},
+		},
+		{
+			name: "a timer under the library's floor",
+			edit: func(c *Config) { c.Cluster.RaftElectionMS = 4 },
+			want: []string{"cluster.raft_election_ms is 4", "refuses a timer under 5 ms", "or set 5 or more"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			tc.edit(cfg)
+			err := cfg.ValidateTimings()
+			if err == nil {
+				t.Fatalf("the timers were accepted; want a refusal naming the key and the value to set")
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the refusal %q does not say %q", err, want)
+				}
+			}
+		})
+	}
+}
+
 func TestPeerLimitEnvOverridesReachTheKeys(t *testing.T) {
 	t.Setenv("HOARDDB_CLUSTER_PEER_MAX_IN_FLIGHT", "17")
 	t.Setenv("HOARDDB_CLUSTER_RAFT_IDLE_SECONDS", "301")
@@ -433,5 +486,45 @@ func TestNearestMaxElementsDefaultsEnvAndClamp(t *testing.T) {
 				t.Errorf("NearestMaxElements with env %s = %d, want %d", tc.env, cfg.Query.NearestMaxElements, tc.want)
 			}
 		})
+	}
+}
+
+// TestStopDrainDefaultValidationAndZero: replication.stop_drain_ms defaults to 8000, is refused outside
+// 0 to 120000 naming the key and the variable, and a 0 from the file or the environment stays 0.
+func TestStopDrainDefaultValidationAndZero(t *testing.T) {
+	if got := DefaultReplicationConfig().StopDrainMS; got != 8000 {
+		t.Fatalf("replication.stop_drain_ms defaults to %d, want 8000", got)
+	}
+	for _, bad := range []string{"-1", "120001"} {
+		t.Setenv("HOARDDB_REPLICATION_STOP_DRAIN_MS", bad)
+		_, err := Load("")
+		if err == nil || !strings.Contains(err.Error(), "replication.stop_drain_ms is "+bad) || !strings.Contains(err.Error(), "HOARDDB_REPLICATION_STOP_DRAIN_MS=8000") || !strings.Contains(err.Error(), "0 to 120000") {
+			t.Errorf("HOARDDB_REPLICATION_STOP_DRAIN_MS=%s: Load = %v; want a refusal naming the key, the value, the range and the variable", bad, err)
+		}
+	}
+	for _, good := range []struct {
+		env  string
+		want int
+	}{{"0", 0}, {"8000", 8000}, {"120000", 120000}} {
+		t.Setenv("HOARDDB_REPLICATION_STOP_DRAIN_MS", good.env)
+		cfg, err := Load("")
+		if err != nil {
+			t.Fatalf("Load with %s: %v", good.env, err)
+		}
+		if cfg.Replication.StopDrainMS != good.want {
+			t.Errorf("replication.stop_drain_ms from the environment %s = %d, want %d", good.env, cfg.Replication.StopDrainMS, good.want)
+		}
+	}
+	t.Setenv("HOARDDB_REPLICATION_STOP_DRAIN_MS", "")
+	file := filepath.Join(t.TempDir(), "hoarddb.yaml")
+	if err := os.WriteFile(file, []byte("replication:\n  stop_drain_ms: 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(file)
+	if err != nil {
+		t.Fatalf("Load of a file with stop_drain_ms: 0: %v", err)
+	}
+	if cfg.Replication.StopDrainMS != 0 {
+		t.Errorf("replication.stop_drain_ms: 0 in the file loaded as %d, want 0 (not replaced by the default)", cfg.Replication.StopDrainMS)
 	}
 }

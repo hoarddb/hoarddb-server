@@ -2,7 +2,6 @@ package server
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/hoarddb/hoarddb-server/authrules"
@@ -57,41 +56,4 @@ func dedupeGrants(grants []Grant) []Grant {
 		unique = append(unique, grant)
 	}
 	return unique
-}
-
-// errRetiredRoles refuses a users config that holds a retired role name. Such
-// a config must not load: its administrators would silently lose their
-// authority. The error names each old role and its replacement; the caller adds
-// the recovery that fits where the config came from.
-func (c *usersConfig) errRetiredRoles() error {
-	found := make(map[string]string)
-	for _, record := range c.Users {
-		for _, grant := range record.Roles {
-			if current, renamed := authrules.RenamedRole(grant.Role); renamed {
-				found[grant.Role] = current
-			}
-		}
-	}
-	if len(found) == 0 {
-		return nil
-	}
-	retired := make([]string, 0, len(found))
-	for old := range found {
-		retired = append(retired, old)
-	}
-	sort.Strings(retired)
-	renames := make([]string, 0, len(retired))
-	for _, old := range retired {
-		renames = append(renames, fmt.Sprintf("%q is called %q", old, found[old]))
-	}
-	return fmt.Errorf("it uses role names this release does not have: %s", strings.Join(renames, ", "))
-}
-
-// errRetiredRolesInFile is the load-time refusal. users.json is sealed, so the
-// operator cannot edit it by hand, and the only way back is to start without it.
-func errRetiredRolesInFile(path string, retired error) error {
-	return fmt.Errorf("%s cannot be loaded: %w. "+
-		"To recover: stop the server, move %s aside, and start it again with HOARDDB_ROOT_PASSWORD set, which seeds the root user. "+
-		"This drops every other account; recreate them with the role names this release uses",
-		path, retired, path)
 }

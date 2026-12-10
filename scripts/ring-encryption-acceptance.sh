@@ -647,7 +647,7 @@ cluster_leg() {
     local n=$1 seeds="" m
     for ((m = 1; m < n; m++)); do seeds="$seeds,node-$m@127.0.0.1:$(ring_port "$m")"; done
     # No node is given another's key: the join names each newcomer's with --key-id.
-    printf '%s\n' "HOARDDB_NODE_ID=node-$n" HOARDDB_CLUSTER_ENABLED=true "HOARDDB_SEED_NODES=${seeds#,}" \
+    printf '%s\n' "HOARDDB_NODE_ID=node-$n" "HOARDDB_SEED_NODES=${seeds#,}" \
       HOARDDB_ENCRYPTION_MODE=on HOARDDB_ENCRYPTION_KEYSTORE=keyfile "HOARDDB_ENCRYPTION_KEY_FILE=$scratch/node-$n.kek"
     [ "$n" = 1 ] && printf '%s\n' "HOARDDB_ROOT_PASSWORD=$root_password"
     return 0

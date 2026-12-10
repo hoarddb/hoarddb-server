@@ -13,15 +13,11 @@ import (
 )
 
 // firstStartDataDirEntries are the only entries a data directory holds when
-// the first start stopped before the TLS identity was complete: the files
-// cmd/server writes before it (users.json, the cluster token, the signing
-// key) and the keys directory. A store, a WAL, a membership record or anything
-// else means the node got past its first start.
+// the first start stopped before the TLS identity was complete: the keys
+// directory. A store, a WAL, a membership record or anything else means the
+// node got past its first start.
 var firstStartDataDirEntries = map[string]bool{
-	"keys":          true,
-	"cluster.token": true,
-	authKeyFile:     true,
-	"users.json":    true,
+	"keys": true,
 }
 
 // firstStartKeysDirEntries are the files a first start leaves in keys/.

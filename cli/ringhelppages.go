@@ -164,7 +164,10 @@ func helpForms(topic string, forms []ringForm, also []string) string {
 		}
 		lines = append(lines, "  "+form.Syntax(), "")
 		if form.Unavailable {
-			lines = append(lines, ringIndented("Not available yet.", 2, ringParagraphWidth+2)...)
+			// The same sentence the card carries as a statement's reason
+			// (helpcard.go:helpUnavailableReason), so a page and the document
+			// cannot word one fact two ways.
+			lines = append(lines, ringIndented(helpUnavailableReason, 2, ringParagraphWidth+2)...)
 		} else {
 			lines = append(lines, ringExampleLines(form.Examples)...)
 			lines = append(lines, "")

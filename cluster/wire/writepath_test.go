@@ -95,7 +95,16 @@ func calledFrom(name string) bool {
 }
 
 func (f *fakeTopology) Database(db uint64) (DatabaseInfo, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.dbRow, db == testDB
+}
+
+// setBuffered makes the database buffered or durable for the writes that start after it.
+func (f *fakeTopology) setBuffered(buffered bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dbRow.Buffered = buffered
 }
 func (f *fakeTopology) Target(uint16, uint64) cluster.Position {
 	f.mu.Lock()
@@ -241,9 +250,15 @@ type fakeRepl struct {
 	blockAwait bool
 	awaitDelay time.Duration
 	noted      []cluster.Position
+	// onEnqueue and onAwait run when the writer queues a record and when it starts a concern wait.
+	onEnqueue func()
+	onAwait   func()
 }
 
 func (f *fakeRepl) Enqueue(_ uint16, _ uint64, pos, _ cluster.Position, cursor uint64) {
+	if f.onEnqueue != nil {
+		f.onEnqueue()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.queued = append(f.queued, pos)
@@ -251,6 +266,9 @@ func (f *fakeRepl) Enqueue(_ uint16, _ uint64, pos, _ cluster.Position, cursor u
 }
 
 func (f *fakeRepl) Await(ctx context.Context, _ uint16, _ uint64, _ cluster.Position, copies int) int {
+	if f.onAwait != nil {
+		f.onAwait()
+	}
 	f.mu.Lock()
 	block, delay, acks := f.blockAwait, f.awaitDelay, f.acks
 	f.mu.Unlock()
@@ -426,6 +444,19 @@ type fixture struct {
 	fsyncs atomic.Int64
 	// wcTimeout is the Writer's wc_timeout; zero takes one second.
 	wcTimeout time.Duration
+	// buffered is the Writer's buffered window; nil takes none.
+	buffered *bufferedWindow
+	// recordlessFirst makes the Writer's advancer report the pair's first write as the one that
+	// creates its record, as the ring node's reconciler does.
+	recordlessFirst bool
+}
+
+// recordlessAdvancer reports a pair with no log cursor yet as record-less.
+type recordlessAdvancer struct{ *LocalAdvancer }
+
+func (a recordlessAdvancer) PrepareLocked(pair *cluster.Pair, slot uint16, db uint64) (bool, bool, error) {
+	_, held, err := a.LocalAdvancer.PrepareLocked(pair, slot, db)
+	return pair.TailCursor == 0, held, err
 }
 
 func testMembers(ids ...string) []cluster.Member {
@@ -487,11 +518,15 @@ func newFixture(t testing.TB) *fixture {
 // rebuildWriter makes the Writer over pairs; a fresh PairSet is a restarted node.
 func (fx *fixture) rebuildWriter(pairs *cluster.PairSet) {
 	fx.pairs = pairs
-	fx.w = NewWriter(WriterConfig{
+	var advancer PairAdvancer
+	if fx.recordlessFirst {
+		advancer = recordlessAdvancer{NewLocalAdvancer(pairs, fx.kv)}
+	}
+	fx.w = NewWriter(WriterConfig{Advancer: advancer,
 		Topology: fx.topo, Pairs: pairs, Log: fx.wal, KV: fx.kv,
 		Applier: NewDocumentApplier(fx.kv, pairRecorder{}), Clock: fixedClock{}, Lease: fx.lease,
 		Dedupe: fx.dedupe, Schema: fx.schema, Replication: fx.repl, WCTimeout: cmp.Or(fx.wcTimeout, time.Second),
-		DedupeWindow: machine.WindowConfig{Window: 8192, MaxResult: 1024},
+		DedupeWindow: machine.WindowConfig{Window: 8192, MaxResult: 1024}, Buffered: fx.buffered,
 	})
 }
 

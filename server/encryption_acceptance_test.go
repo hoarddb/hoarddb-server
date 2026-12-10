@@ -75,13 +75,23 @@ func sealedServiceConfig(dataDir, keyPath, mode string) *config.Config {
 	return cfg
 }
 
+// sealedClusterConfig is sealedServiceConfig for a cluster member: the node a
+// ported test builds now that the cluster-off default is going (cluster-always-on
+// spec 7.3). The listen address comes from ringClusterPeerPort, never a fixed port.
+func sealedClusterConfig(t *testing.T, dataDir, keyPath, mode string) *config.Config {
+	t.Helper()
+	cfg := sealedServiceConfig(dataDir, keyPath, mode)
+	enableClusterForTest(t, cfg)
+	return cfg
+}
+
 // startSealedNode runs NewService on a fresh data directory at mode=require,
 // writes to it and stops it. It returns the directory and the key file.
 func startSealedNode(t *testing.T) (dataDir, keyPath string) {
 	t.Helper()
-	dataDir = newClusteredTestDataDir(t)
+	dataDir = t.TempDir()
 	keyPath = makeKeyFile(t, t.TempDir(), 0x40)
-	srv, err := NewService(sealedServiceConfig(dataDir, keyPath, "require"), quietLogger())
+	srv, err := NewService(sealedClusterConfig(t, dataDir, keyPath, "require"), quietLogger())
 	if err != nil {
 		t.Fatalf("NewService on a fresh data directory at mode=require: %v", err)
 	}
@@ -158,7 +168,7 @@ func TestTamperedOrMissingStoreKeyNeverOpens(t *testing.T) {
 			dataDir := t.TempDir()
 			copyDataDir(t, sealedDir, dataDir)
 			tc.breakKey(t, dataDir)
-			cfg := sealedServiceConfig(dataDir, keyPath, tc.mode)
+			cfg := sealedClusterConfig(t, dataDir, keyPath, tc.mode)
 			if tc.mode == "off" {
 				cfg.Encryption.Keystore = "off"
 				cfg.Encryption.KeyFile = ""

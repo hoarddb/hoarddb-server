@@ -164,6 +164,20 @@ func (t *SlotTable) ForEachCopy(slot uint16, rf int, visit func(id string)) {
 	}
 }
 
+// ForEachLiveCopy is ForEachCopy without the members committed down and without self: the other
+// copies that can still answer.
+func (t *SlotTable) ForEachLiveCopy(slot uint16, rf int, self string, visit func(id string)) {
+	row := t.row(slot)
+	if row == nil || rf <= 0 {
+		return
+	}
+	for _, idx := range row[:min(rf, len(row))] {
+		if member := &t.members[idx]; member.State != MemberDown && member.ID != self {
+			visit(member.ID)
+		}
+	}
+}
+
 // Encode writes the wire table of queries Formats: for each of the 8192 slots,
 // count:uvarint then count rank indices:uvarint into Members(), the full
 // ranking (a driver must see a down name to skip it), never truncated by RF.

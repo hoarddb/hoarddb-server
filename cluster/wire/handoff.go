@@ -117,6 +117,11 @@ type HandoffConfig struct {
 	// the Tick that asks the copies for their positions (BUG-0959). It must not block and must take
 	// no lock: it runs under h.mu (wakeLocked).
 	Wake func()
+	// Barrier, when set, makes the node's log durable through every entry its applied positions rest
+	// on (the buffered window's barrier). It runs before a position is sent in a HANDOFF_READY or
+	// claimed by a catch-up, and a failure sends or claims nothing. Nil means every entry is already
+	// durable when it is applied.
+	Barrier func() error
 }
 
 // handoffWakeEvery is the least time between two wakes Hold asks of the supervisor. A reader that
@@ -481,6 +486,14 @@ func (h *Handoff) flush(ctx context.Context, out *handoffOut) error {
 		msg := HandoffStopped{ToEpoch: key.to, Bitmap: BitmapOfSlots(out.stops[key])}
 		if err := h.cfg.Link.SendHandoffStopped(ctx, key.peer, key.db, msg); err != nil {
 			errs = append(errs, fmt.Errorf("sending HANDOFF_STOPPED for database %d to %s: %w", key.db, key.peer, err))
+		}
+	}
+	if len(out.readies) > 0 && h.cfg.Barrier != nil {
+		// A buffered pair's applied position may rest on log entries not yet fsynced; a peer that
+		// latches its drain on it must never be told a position the log could still lose.
+		if err := h.cfg.Barrier(); err != nil {
+			errs = append(errs, fmt.Errorf("making the log durable before sending HANDOFF_READY: %w", err))
+			out.readies = nil
 		}
 	}
 	for _, key := range sortedKeys(out.readies) {
@@ -1771,9 +1784,14 @@ func (h *Handoff) advance(ctx context.Context, key pairKey, out *handoffOut, bat
 	if hp != planned || hp.gen != gen || hp.barrier.Hold != machine.HoldAwaiting || !hp.targetKnown {
 		return nil
 	}
-	// The applied position is the pair's own record: it moves only after the record is
-	// fsynced in this node's log and applied, so it, and not the last chunk received, is
-	// what READY may claim.
+	// The applied position is the pair's own record: it moves only after the record is applied, and
+	// for a durable database after it is fsynced in this node's log; for a buffered one the barrier
+	// makes the log durable first. It, and not the last chunk received, is what READY may claim.
+	if h.cfg.Barrier != nil {
+		if err := h.cfg.Barrier(); err != nil {
+			return nil
+		}
+	}
 	applied := h.cfg.Pairs.Snapshot(key.slot, key.db).AppliedPos
 	act := h.apply(key, hp, machine.CatchUpDone{At: h.cfg.Clock.BootNow(), AppliedPos: applied, Target: hp.target, Current: current})
 	h.queue(key, hp, act, out)

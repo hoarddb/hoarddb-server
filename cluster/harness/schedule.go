@@ -58,6 +58,9 @@ const (
 	StepRestartAll
 	StepRollingRestart
 	StepRestartDDL
+	// StepStop stops one member the way SIGTERM does: it drains its copies before it exits. It is drawn
+	// only by a schedule built with Stops, so no other seed changes.
+	StepStop
 )
 
 // Step is one scheduled fault. At is the offset from the start of the run. Nodes names the
@@ -89,6 +92,8 @@ type Schedule struct {
 	// Wide marks a schedule from NewWideSchedule, whose layout (N and RF) the seed drew.
 	RF   int
 	Wide bool
+	// Stops adds StepStop to the draw (NewStopSchedule, NewWideStopSchedule).
+	Stops bool
 }
 
 // ReplicationFactor is the factor the schedule's database is created with.
@@ -160,6 +165,8 @@ type generator struct {
 	unstallAt time.Duration
 	// wide adds the compound steps to the options.
 	wide bool
+	// stops adds the clean stop to the options.
+	stops bool
 }
 
 func newGenerator(n int, hold, limit time.Duration) *generator {
@@ -231,6 +238,18 @@ func (g *generator) options(remaining int, now time.Duration) []option {
 			g.since[i] = at
 			return Step{At: at, Kind: StepKill, Nodes: []string{nodeName(i)}}
 		}})
+		// A member that is cut off is not stopped: the cut, the stop and the heal would keep it away
+		// longer than dead_ms, and the cluster commits such a member dead for good (only replace-node
+		// admits it again), so the run would wait for a rejoin that is not coming.
+		stopNow := g.pick(func(i int) bool { return !g.cutOff[i] && !g.killed[i] && !g.stalled[i] && g.room(i) })
+		if g.stops && len(stopNow) > 0 {
+			out = append(out, option{weightKill, func(rng *rand.Rand, at time.Duration) Step {
+				i := stopNow[rng.Intn(len(stopNow))]
+				g.killed[i] = true
+				g.since[i] = at
+				return Step{At: at, Kind: StepStop, Nodes: []string{nodeName(i)}}
+			}})
+		}
 	}
 	if !g.cutActive && !g.anyStalled() {
 		restartable := g.pick(func(i int) bool { return g.killed[i] && g.diskUntil[i] <= 0 })
@@ -399,11 +418,27 @@ func NewSchedule(seed int64, n, clients, steps int, profile Profile) Schedule {
 	return buildSchedule(rand.New(rand.NewSource(seed)), Schedule{Seed: seed, N: n, Clients: clients, Profile: profile}, steps)
 }
 
+// NewStopSchedule is NewSchedule with the clean stop in the mix: a member stopped the way SIGTERM stops
+// it drains its copies first. The run's cluster must set Options.StopDrain, or a stop drains nothing and
+// is the kill it replaces.
+func NewStopSchedule(seed int64, n, clients, steps int, profile Profile) Schedule {
+	return buildSchedule(rand.New(rand.NewSource(seed)), Schedule{Seed: seed, N: n, Clients: clients, Profile: profile, Stops: true}, steps)
+}
+
 // NewWideSchedule is NewSchedule for the wide schedule: the seed draws the layout (three nodes
 // at RF 2, three at RF 1, or one at RF 1) and the compound steps join the mix.
 func NewWideSchedule(seed int64, clients, steps int, profile Profile) Schedule {
+	return newWideSchedule(seed, clients, steps, profile, false)
+}
+
+// NewWideStopSchedule is NewWideSchedule with the clean stop in the mix.
+func NewWideStopSchedule(seed int64, clients, steps int, profile Profile) Schedule {
+	return newWideSchedule(seed, clients, steps, profile, true)
+}
+
+func newWideSchedule(seed int64, clients, steps int, profile Profile, stops bool) Schedule {
 	rng := rand.New(rand.NewSource(seed))
-	s := Schedule{Seed: seed, N: 3, RF: 2, Clients: clients, Profile: profile, Wide: true}
+	s := Schedule{Seed: seed, N: 3, RF: 2, Clients: clients, Profile: profile, Wide: true, Stops: stops}
 	switch roll := rng.Intn(10); {
 	case roll < 5:
 	case roll < 8:
@@ -420,6 +455,7 @@ func buildSchedule(rng *rand.Rand, s Schedule, steps int) Schedule {
 	limit := time.Duration(profile["dead_ms"]) * time.Millisecond / 3
 	g := newGenerator(n, hold, limit)
 	g.wide = s.Wide
+	g.stops = s.Stops
 	detection := profile.Detection()
 	var cursor time.Duration
 	for len(s.Steps) < steps {
@@ -475,6 +511,15 @@ func buildSchedule(rng *rand.Rand, s Schedule, steps int) Schedule {
 		}
 	}
 	s.Duration = cursor + 2*hold
+	// The settle restarts a node still killed when the schedule ends. The limit above was checked
+	// only as a step was drawn, so the run-in could keep a node down well past it, and a slow
+	// reopen then carried the member past dead_ms into dead, which only replace-node leaves
+	// (BUG-1095). End the run-in when the longest-killed node reaches its limit.
+	for i, since := range g.since {
+		if g.killed[i] {
+			s.Duration = min(s.Duration, max(cursor, since+limit))
+		}
+	}
 	return s
 }
 
@@ -482,7 +527,7 @@ var kindWords = map[StepKind]string{
 	StepKill: "kill", StepRestart: "restart", StepPartition: "partition", StepHeal: "heal", StepStall: "stall",
 	StepUnstall: "unstall", StepFailDisk: "fail-disk", StepSlowDisk: "slow-disk", StepDelayChannel: "delay",
 	StepDropReplies: "drop-replies", StepBlockOneWay: "block-oneway", StepAddNode: "add-node",
-	StepRestartAll: "restart-all", StepRollingRestart: "rolling-restart", StepRestartDDL: "restart-ddl",
+	StepRestartAll: "restart-all", StepRollingRestart: "rolling-restart", StepRestartDDL: "restart-ddl", StepStop: "stop",
 }
 
 // String is the step as one line, the form the ledger records as a fault.
@@ -525,6 +570,9 @@ func (s Schedule) Header() string {
 	if s.Wide {
 		header += fmt.Sprintf(" rf=%d wide=1", s.RF)
 	}
+	if s.Stops {
+		header += " stops=1"
+	}
 	return header
 }
 
@@ -537,7 +585,7 @@ func (s Schedule) String() string {
 	return out.String()
 }
 
-var headerPattern = regexp.MustCompile(`fault schedule seed=(-?\d+) nodes=(\d+) clients=(\d+) steps=(\d+) profile=(\S+)( rf=\d+ wide=1)?`)
+var headerPattern = regexp.MustCompile(`fault schedule seed=(-?\d+) nodes=(\d+) clients=(\d+) steps=(\d+) profile=(\S+)( rf=\d+ wide=1)?( stops=1)?`)
 
 // ScheduleFromLog rebuilds the schedule a failing log printed, from its header line alone.
 func ScheduleFromLog(log string) (Schedule, error) {
@@ -558,8 +606,13 @@ func ScheduleFromLog(log string) (Schedule, error) {
 		}
 		profile[key] = millis
 	}
-	if m[6] != "" {
+	switch {
+	case m[6] != "" && m[7] != "":
+		return NewWideStopSchedule(seed, clients, steps, profile), nil
+	case m[6] != "":
 		return NewWideSchedule(seed, clients, steps, profile), nil
+	case m[7] != "":
+		return NewStopSchedule(seed, n, clients, steps, profile), nil
 	}
 	return NewSchedule(seed, n, clients, steps, profile), nil
 }
@@ -741,7 +794,7 @@ func (r *runner) later(st Step, what string, do func()) {
 func (r *runner) apply(st Step) {
 	r.t.Helper()
 	switch st.Kind {
-	case StepKill, StepStall:
+	case StepKill, StepStall, StepStop:
 		r.l.FaultStopping(st.String(), st.Nodes[0])
 	case StepFailDisk:
 		r.l.DiskFailed(st.String(), st.Nodes[0])
@@ -762,6 +815,8 @@ func (r *runner) apply(st Step) {
 		r.killedNow[id] = true
 		r.mu.Unlock()
 		r.c.Kill(id)
+	case StepStop:
+		r.stopMember(st.Nodes[0], true)
 	case StepRestart:
 		id := st.Nodes[0]
 		// The restart waits for every running node to hold a lease. A timed fault still on can
@@ -1057,7 +1112,7 @@ func (s Schedule) Run(t *testing.T, c *Cluster, l *Ledger) []Verdict {
 	t.Logf("declared loss set: %d ids excused", len(lost))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	verdicts := l.Check(ctx, c, CheckOptions{Lost: lost, Settle: scheduleSettle})
+	verdicts := l.Check(ctx, c, CheckOptions{Lost: lost, Settle: scheduleSettle, StopDrain: c.opts.StopDrain})
 	// The audit's keys are judged by the same declared loss set as the ledger's, computed from
 	// the audit's own acknowledgements.
 	auditLost := r.lossSet(r.audit.Acks())

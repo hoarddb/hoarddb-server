@@ -5,7 +5,10 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"net"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -29,10 +32,12 @@ func RefuseFinalizedRing(cfg *config.Config) error {
 	return wire.RefuseFinalizedRingDir(filepath.Join(cfg.Storage.DataDir, ringDirName))
 }
 
-// advertiseFor is the data address a cluster node commits, and empty for a node that is not
-// in cluster mode: a one-voter node has no peers to tell.
+// advertiseFor is the data address this node commits as its own.
 func advertiseFor(cfg *config.Config) string {
-	if !cfg.Cluster.Enabled {
+	// A wildcard bind with no advertise (a container's 0.0.0.0) is left empty: the node seats a
+	// founder at loopback on the same port (cluster/wire Node.dataAddr), and a joiner is refused
+	// there with the fix named. Committing "0.0.0.0:port" would abort the open.
+	if cfg.Cluster.Advertise == "" && config.ListensOnWildcard(clusterListenAddr(cfg)) {
 		return ""
 	}
 	return clusterAdvertiseAddr(cfg)
@@ -52,11 +57,11 @@ func ringNodeConfig(cfg *config.Config) wire.NodeConfig {
 		NodeID:         cfg.Server.NodeID,
 		TableSync:      cfg.Storage.BadgerTableSync,
 		WALPreallocate: ringWALMode(cfg).On,
-		ClientAddr:     wire.ClientAddrFor(cfg.TCP.Advertise, cfg.TCP.Listen),
+		ClientAddr:     wire.ClientAddrFor(cfg.TCP.Advertise, cfg.TCP.Listen, clusterAdvertiseAddr(cfg)),
 		DedupeWindow:   uint64(cfg.Replication.DedupeWindow),
 		ReplWindow:     cfg.Replication.ReplWindow,
 		Advertise:      advertiseFor(cfg),
-		Witness:        cfg.Cluster.Enabled && cfg.Cluster.Witness,
+		Witness:        cfg.Cluster.Witness,
 		Voters:         cfg.Cluster.Voters,
 		BlockCacheMB:   blockCacheMB,
 		IndexCacheMB:   indexCacheMB,
@@ -69,7 +74,26 @@ func ringNodeConfig(cfg *config.Config) wire.NodeConfig {
 		GuardObserved:        observeGuard,
 		DrainObserved:        observeDrain,
 		StoreManyObserved:    observeStoreMany,
+		ClassObserved:        observeRingClass,
+		RefusalObserved:      observeRingRefusal,
+
+		BufferedFlushObserved: bufferedFlushesTotal.Inc,
+		BufferedFlushFailed:   bufferedFlushFailuresTotal.Inc,
+		BufferedCapped:        bufferedCappedWritesTotal.Inc,
+		BufferedBarrierFsync:  bufferedBarrierFsyncsTotal.Inc,
+		BufferedUnsynced:      bufferedUnsyncedSeconds.Set,
 	}
+}
+
+// warnIfNoClientAddr logs, once at start, that this node commits no client address, because
+// nothing else tells the developer why drivers cannot route to it (BUG-1126).
+func warnIfNoClientAddr(logger *slog.Logger, cfg *config.Config, clientAddr string) {
+	if clientAddr != "" {
+		return
+	}
+	logger.Warn("this node publishes no client address (tcp.listen is "+cfg.TCP.Listen+"), so drivers that route by topology "+
+		"cannot reach it and a claim on its documents sent to another node is refused. "+
+		"Set HOARDDB_TCP_ADVERTISE=<host:port> to the address drivers dial this node at and restart", "tcp_listen", cfg.TCP.Listen)
 }
 
 // ringWALMode is what storage.wal_preallocate comes to for the ring node's log, which lives
@@ -79,15 +103,17 @@ func ringWALMode(cfg *config.Config) walModeResolution {
 }
 
 // ringNodeSettings is ringNodeConfig plus the database names this server's storage
-// directories take, so the ring door refuses the same names the legacy door does. In cluster
-// mode it also plans the peer trust and binds the peer listener, and returns the listener so
-// the caller can close it if the node never takes ownership of it.
+// directories take, so the ring door refuses the same names the legacy door does. It also plans
+// the peer trust and binds the peer listener, and returns the listener so the caller can close
+// it if the node never takes ownership of it. Every node is a cluster member, so the settings
+// always carry a Cluster: a node opened without one would have no peer transport and no way
+// to be joined.
 func (qs *Service) ringNodeSettings() (wire.NodeConfig, net.Listener, error) {
 	nodeCfg := ringNodeConfig(qs.config)
+	warnIfNoClientAddr(qs.logger, qs.config, nodeCfg.ClientAddr)
 	nodeCfg.StorageNames = qs.core.storageDirs()
 	// The node's own key is the key of its serving certificate: the cluster commits its public
-	// half, in cluster mode and out of it, so a node that later gains peers is already known by
-	// the key it serves with. The anchor a founding node mints is kept beside the other
+	// half, so a node that later gains peers is already known by the key it serves with. The anchor a founding node mints is kept beside the other
 	// credential files and sealed like them.
 	nodeKey, isEd25519 := qs.tlsCfg.Certificates[0].PrivateKey.(ed25519.PrivateKey)
 	if !isEd25519 {
@@ -99,14 +125,15 @@ func (qs *Service) ringNodeSettings() (wire.NodeConfig, net.Listener, error) {
 	if qs.core.ringAtRest != nil {
 		nodeCfg.AtRest = qs.core.ringAtRest
 	}
-	if !qs.config.Cluster.Enabled {
-		return nodeCfg, nil, nil
-	}
 	plan, err := planRingPeers(qs.config, qs.core.fingerprint, qs.tlsCfg)
 	if err != nil {
 		return wire.NodeConfig{}, nil, err
 	}
-	options, listener, err := plan.clusterOptions(qs.config, func(err error) { qs.logger.Warn("entry-ring peer", "error", err) })
+	// A peer listener the caller already bound is handed over once: the node takes it, and a
+	// restart binds the address again as the node's own restart does.
+	held := qs.peerListener
+	qs.peerListener = nil
+	options, listener, err := plan.clusterOptions(qs.config, held, func(err error) { qs.logger.Warn("entry-ring peer", "error", err) })
 	if err != nil {
 		return wire.NodeConfig{}, nil, err
 	}
@@ -144,36 +171,23 @@ func (qs *Service) openRingNode() (transport.RequestHandler, error) {
 		}
 		return nil, err
 	}
-	// Membership changes are composed in cluster mode only (join and promote today); a node with
-	// no cluster keeps the handler's default, NoMembership, which authorizes the commands and
-	// then refuses them.
-	// User commands are this node's own users on a node without a cluster (ring_users.go), and the
-	// cluster's replicated table on a cluster member (ring_users_replicated.go), which the follower
-	// installs into this node's AuthManager.
-	var users wire.UserAdmin = &ringUsers{server: qs.core}
-	var follower *userFollower
-	if qs.config.Cluster.Enabled {
-		follower = newUserFollower(qs.core.auth, node, qs.core.closeUserSessions, qs.logger)
-		users = newRingUsersReplicated(qs.core, node, follower, qs.userDeadline())
-	}
+	// User commands are the cluster's replicated table (ring_users_replicated.go), which the
+	// follower installs into this node's AuthManager.
+	follower := newUserFollower(qs.core.auth, node, qs.core.closeUserSessions, qs.logger)
+	users := newRingUsersReplicated(qs.core, node, follower, qs.userDeadline())
 	ringOptions := []wire.RingOption{wire.WithNodeFacts(qs.core.ringNodeFacts()), wire.WithRingResultBudget(qs.core.maxResultBytes()),
-		wire.WithUserAdmin(users)}
-	if qs.config.Cluster.Enabled {
-		ringOptions = append(ringOptions, wire.WithMembership(wire.NewMembership(node)))
-	}
+		wire.WithUserAdmin(users), wire.WithMembership(wire.NewMembership(node)), wire.WithUpgrade(node)}
 	handler, err := wire.NewRingHandler(node, refuseLegacyData(qs.handler), qs.core.RingAuthorizer(), ringOptions...)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("compose the ring handler: %w", err), node.Close())
 	}
 	qs.ringNode = node
-	if qs.config.Cluster.Enabled {
-		qs.core.auth.SetClusterPasswordKey(node)
-		qs.users = follower
-		ctx, stop := context.WithCancel(qs.core.ctx)
-		qs.stopUsers = stop
-		qs.users.start(ctx)
-		qs.core.loginUsersCurrent.Store(&usersCurrentGate{readIndex: node.UsersReadIndex, installed: follower})
-	}
+	qs.core.auth.SetClusterPasswordKey(node)
+	qs.users = follower
+	ctx, stop := context.WithCancel(qs.core.ctx)
+	qs.stopUsers = stop
+	qs.users.start(ctx)
+	qs.core.loginUsersCurrent.Store(&usersCurrentGate{readIndex: node.UsersReadIndex, installed: follower})
 	ringSeal := checkStoreSeal(filepath.Join(settings.Dir, ringStoreDirName), qs.config.Encryption.Mode)
 	qs.core.ringSeal.Store(&ringSeal)
 	if ringSeal.problem != "" {
@@ -186,10 +200,8 @@ func (qs *Service) openRingNode() (transport.RequestHandler, error) {
 	qs.core.ringLoading.Store(&loading)
 	passwordKey := node.PasswordKeyStatus
 	qs.core.ringPasswordKey.Store(&passwordKey)
-	if qs.config.Cluster.Enabled {
-		membershipFacts := node.MembershipFacts
-		qs.core.ringMembershipFacts.Store(&membershipFacts)
-	}
+	membershipFacts := node.MembershipFacts
+	qs.core.ringMembershipFacts.Store(&membershipFacts)
 	qs.core.seedMetrics, err = newSeedingMetrics(node)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("register the seeding metrics: %w", err), node.Close())
@@ -197,22 +209,26 @@ func (qs *Service) openRingNode() (transport.RequestHandler, error) {
 	if err := qs.startDocumentCache(node, settings); err != nil {
 		return nil, errors.Join(err, node.Close())
 	}
-	if !qs.config.Cluster.Enabled && qs.config.TCP.Advertise != "" {
-		qs.logger.Warn("tcp.advertise is set but this node is not in a ring cluster, so it is not published",
-			"tcp_advertise", qs.config.TCP.Advertise, "fix", "set cluster.enabled: true (HOARDDB_CLUSTER_ENABLED) to publish it, or remove tcp.advertise")
-	}
 	ringWALMode(qs.config).logRingWALMode(qs.logger)
-	if !qs.config.Cluster.Enabled {
-		qs.logger.Info("entry-ring node open", "dir", filepath.Join(qs.config.Storage.DataDir, ringDirName))
-		return handler, nil
-	}
 	mode := "bootstrap"
 	if qs.ringJoin {
 		mode = "join"
 	}
 	state := node.State()
 	if notice, fix := ringStartNotice(qs.ringJoin, len(state.Members), state.StateSeq, qs.config.Server.NodeID, node.Identity().DataAddr); notice != "" {
-		qs.logger.Warn(notice, "seeds", qs.config.HashRing.SeedNodes, "fix", fix)
+		fields := []any{"seeds", qs.config.HashRing.SeedNodes, "fix", fix}
+		if !qs.ringJoin {
+			fields = append(fields, ringStartDetails(qs.config)...)
+		}
+		qs.logger.Warn(notice, fields...)
+	}
+	if err := recordNodeID(qs.config.Storage.DataDir, qs.config.Server.NodeID); err != nil {
+		return nil, errors.Join(err, node.Close())
+	}
+	if qs.config.Server.NodeIDHostname != "" {
+		qs.logger.Info("node id: " + qs.config.Server.NodeID + " (recorded in the data directory; this machine's hostname is now " + qs.config.Server.NodeIDHostname + ")")
+	} else if qs.config.Server.NodeIDDefaulted {
+		qs.logger.Info("node id: " + qs.config.Server.NodeID + " (from this machine's hostname; set HOARDDB_NODE_ID to name it)")
 	}
 	qs.logger.Info("entry-ring node open", "id", qs.config.Server.NodeID, "key_id", qs.core.fingerprint, "cluster_identity", clusterIdentityText(state.AnchorKeyID()),
 		"data_addr", node.Identity().DataAddr, "mode", mode, "dir", filepath.Join(qs.config.Storage.DataDir, ringDirName))
@@ -363,4 +379,27 @@ func (qs *Service) Diverged() <-chan struct{} {
 		return nil
 	}
 	return qs.ringNode.Diverged()
+}
+
+// recordNodeID writes the node's id to config.NodeIDFileName in the data directory the first time
+// a cluster member starts there, so that a host name that changes later cannot give the node
+// another id (config.Load reads the file back). An existing file is left alone: Load has already
+// refused an id that differs from it.
+func recordNodeID(dataDir, nodeID string) error {
+	path := filepath.Join(dataDir, config.NodeIDFileName)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("record the node id in %s: %w. Make the data directory writable by the user this server runs as", path, err)
+	}
+	_, writeErr := file.WriteString(nodeID + "\n")
+	if syncErr := file.Sync(); writeErr == nil {
+		writeErr = syncErr
+	}
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return fmt.Errorf("record the node id in %s: %w", path, err)
+	}
+	return nil
 }

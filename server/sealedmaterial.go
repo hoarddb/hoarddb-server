@@ -36,13 +36,13 @@ const (
 //   - keys/blobs.wrapped exists (the blob epoch registry: the only copy of the
 //     keys sealed blob files are written under)
 //   - users.json starts with a v2 sealed envelope (magic 00 'H' 'D' 'B', version 02);
-//     the {0x00, 0x01} form is encrypted under auth.token.key, not the node master
+//     the {0x00, 0x01} form is encrypted under the old single-node password key, not the node master
 //   - a wal/wal_*.log segment's header says its entries are sealed: a v1
 //     sealed header, or a segment format 2 header with the sealed flag (a
 //     plain v2 segment has the same 24-byte layout and is not sealed;
 //     storage.IsSealedWALSegmentHeader)
 //   - store/KEYREGISTRY proves the Badger store was sealed (storeIsSealed)
-//   - auth.token.key, cluster.token or keys/server.key is a sealed envelope
+//   - a credential file (keys/server.key, auth.cluster.pepper, cluster.anchor.key) is a sealed envelope
 //     (credential_files.go)
 //   - the ring's four: ring/keys/store.wrapped or ring/keys/wal.wrapped exists,
 //     ring/badger's KEYREGISTRY is sealed, or a ring/wal segment is sealed

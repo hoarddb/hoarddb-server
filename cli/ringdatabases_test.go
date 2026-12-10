@@ -57,14 +57,14 @@ func TestU80DescribeDatabasePrintsFactsAndTheBucketPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(got, "DATABASE app\n---\nId:                 0000000000000010\nReplication factor: 1\nStorage:            disk\nBuckets:            0\n") {
+	if !strings.HasSuffix(got, "DATABASE app\n---\nId:                 0000000000000010\nReplication factor: 1\nStorage:            disk\nDurability:         durable\nBuckets:            0\n") {
 		t.Fatalf("empty database:\n%s", got)
 	}
 	got, err = u52Run(session, "create bucket User in app { Name string }", "create bucket Post in app { Title string }", "describe database app limit 1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "DATABASE app\n---\nId:                 0000000000000010\nReplication factor: 1\nStorage:            disk\nBuckets:            1 on this page, more follow\n\n" +
+	want := "DATABASE app\n---\nId:                 0000000000000010\nReplication factor: 1\nStorage:            disk\nDurability:         durable\nBuckets:            1 on this page, more follow\n\n" +
 		"NAME  ID                STATE\nUser  1f4a2c9b7de30015  active\nmore: describe database app limit 1 cursor 01\n"
 	if !strings.HasSuffix(got, want) {
 		t.Fatalf("paged:\n%s\nwant suffix:\n%s", got, want)

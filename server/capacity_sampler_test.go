@@ -561,9 +561,9 @@ func TestTwoServersKeepSeparateCapacitySeries(t *testing.T) {
 // neither drop nor error another member's series. Break: let the two members share one probe set
 // (or one sampler); the healthy assertions go red.
 func TestTwoRingNodesKeepSeparateCapacitySeries(t *testing.T) {
-	failing, _ := ringMemberWithRoot(t, t.TempDir(), ringClusterPorts(t), true)
+	failing, _ := ringMemberWithRoot(t, t.TempDir(), ringClusterPeerPort(t), true)
 	t.Cleanup(func() { _ = failing.Stop() })
-	healthy, _ := ringMemberWithRoot(t, t.TempDir(), ringClusterPorts(t), true)
+	healthy, _ := ringMemberWithRoot(t, t.TempDir(), ringClusterPeerPort(t), true)
 	t.Cleanup(func() { _ = healthy.Stop() })
 	failingCore, healthyCore := failing.core, healthy.core
 	for _, s := range []*Server{failingCore, healthyCore} {

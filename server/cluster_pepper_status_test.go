@@ -12,10 +12,12 @@ import (
 // TestAClusterNodeReportsItsPasswordKeyAndKeepsItInItsDataDirectory (spec 5.2, 5.4): a
 // cluster-mode node reports password_key none_yet in its health before any user exists, and the
 // key it creates for the first administrator is auth.cluster.pepper in its data directory, mode
-// 0600 at encryption.mode off; a zero-config node reports no password_key. Break: leave
-// ClusterOptions.Pepper unset in ringNodeSettings; red.
+// 0600 at encryption.mode off. Break: leave ClusterOptions.Pepper unset in ringNodeSettings; red.
+//
+// The old second half asserted that a zero-config node reports no password_key. It has no subject
+// left: a zero-config node is a one-node cluster, so it would repeat the first half.
 func TestAClusterNodeReportsItsPasswordKeyAndKeepsItInItsDataDirectory(t *testing.T) {
-	qs := ringClusterService(t, ringClusterPorts(t), nil, nil)
+	qs := ringClusterService(t, ringClusterPeerPort(t), nil, nil)
 	ringClusterStart(t, qs)
 	health, err := qs.core.HealthCheck()
 	if err != nil {
@@ -39,18 +41,5 @@ func TestAClusterNodeReportsItsPasswordKeyAndKeepsItInItsDataDirectory(t *testin
 	onDisk, err := newClusterPepperFile(qs.core.credentials, qs.config.Storage.DataDir).Load()
 	if err != nil || !onDisk.Equal(pepper) {
 		t.Fatalf("the file holds another key: %v", err)
-	}
-
-	zero := newCapacityService(t, nil, nil)
-	if err := zero.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = zero.Stop() })
-	zeroHealth, err := zero.core.HealthCheck()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if zeroHealth.PasswordKey != "" {
-		t.Fatalf("a zero-config node reports password_key %q", zeroHealth.PasswordKey)
 	}
 }

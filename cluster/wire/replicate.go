@@ -197,6 +197,9 @@ type ReplicatorConfig struct {
 	Seeds Seeder
 	// Copies lists the other nodes that hold the pair at the committed epoch.
 	Copies func(slot uint16, db uint64) []string
+	// VisitCopies calls visit with each id Copies would list, without allocating a slice: the stop's
+	// scan asks it for every pair. Nil takes Copies.
+	VisitCopies func(slot uint16, db uint64, visit func(id string))
 	// Owner is the node that owns the pair now.
 	Owner func(slot uint16, db uint64) (string, bool)
 	// CatchUpSource is where this node asks for a catch-up. known holds positions the caller
@@ -457,6 +460,14 @@ func NewReplicator(cfg ReplicatorConfig) (*Replicator, error) {
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	if cfg.VisitCopies == nil {
+		copiesOf := cfg.Copies
+		cfg.VisitCopies = func(slot uint16, db uint64, visit func(id string)) {
+			for _, id := range copiesOf(slot, db) {
+				visit(id)
+			}
+		}
 	}
 	ackBatch, _ := cfg.Link.(AckBatcher)
 	writeBatch, _ := cfg.Link.(WriteBatcher)

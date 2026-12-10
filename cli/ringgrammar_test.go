@@ -34,11 +34,11 @@ func (u51Source) Nodes() []string                              { return []string
 var u51Placeholders = map[string]string{
 	"db": "app", "database": "app", "bucket": "User", "name": "app", "id": "ada",
 	"n": "5", "slot": "5", "rf": "2", "max": "100", "default": "10", "hex": "0a1b",
-	"node": "node-b", "node-id": "node-b", "owner": "node-a", "addr": "127.0.0.1:4443",
+	"node": "node-b", "node-id": "node-b", "owner": "node-a", "founder": "node-a", "addr": "127.0.0.1:4443",
 	"host:port": "127.0.0.1:4443", "key id": "SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a", "answered": "SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a", "addr of a node in this cluster": "127.0.0.1:4443", "seed_addr": "127.0.0.1:4443", "field": "Email", "Field": "Email", "NewField": "Email2", "type": "string",
 	"user": "ada", "reader or writer": "writer", "db-manager or reader": "reader", "role": "writer",
 	"value": `"x"`, "e": "1", "d": "1", "s": "1",
-	"voter": "node-a", "dead voter": "node-b", "IndexName": "ByAuthor", "target": "Account", "tdb": "ref",
+	"voter": "node-a", "dead voter": "node-b", "min": "8", "m": "8", "L": "8", "IndexName": "ByAuthor", "target": "Account", "tdb": "ref",
 }
 
 // u51Instantiate turns a quoted fix into a statement text: formatting verbs and
@@ -88,7 +88,7 @@ func u51InstantiateLenient(quoted string) (string, []string) {
 var u51VerbWords = map[string]bool{
 	"create": true, "alter": true, "drop": true, "show": true, "describe": true, "use": true,
 	"join": true, "promote": true, "leave": true, "remove-node": true, "replace-node": true,
-	"nodes": true, "status": true, "seeding": true, "grant": true, "user": true, "revoke": true,
+	"nodes": true, "finalize": true, "status": true, "seeding": true, "grant": true, "user": true, "revoke": true,
 }
 
 // u51Quoted returns every command quoted in a Go string of the refusal texts.
@@ -184,11 +184,15 @@ func u51QuotedFixes(t *testing.T) []string {
 // grammar rightly refuses. Each is a defect of the text, recorded in the build
 // doc; the test fails when one stops being quoted or starts parsing, so the
 // list cannot rot.
-var u51KnownBadFixes = map[string]string{}
+var u51KnownBadFixes = map[string]string{
+	// The server words the remove-node refusal with the flag before the grammar takes it; the
+	// grammar change deletes this line.
+	"remove-node <node> --accept-loss": "the CLI form takes the flag in R2",
+}
 
 // u80UnavailableQuotedFixes are the commands refusal texts quote whose statements parse but
 // are refused in ring mode (Unavailable forms). It is the known gap of the quoted-fix guard.
-const u80UnavailableQuotedFixes = "leave <voter> | remove-node <dead voter> | " +
+const u80UnavailableQuotedFixes = "remove-node %s | remove-node <node> | " +
 	"show placement for <id> in <db>.<bucket> | " +
 	"show replication for <db>.<bucket> slot <slot> | show replication for <db>._buckets slot <slot>"
 
@@ -974,7 +978,7 @@ func TestParseDatabaseOptions(t *testing.T) {
 	}
 	refused := map[string]string{
 		"create database Cache { storage: memory, storage: disk }": `database option "storage" is given twice. Give each once`,
-		"create database Cache { size: 3 }":                        `database option "size" is not one of replication_factor, storage. Write { replication_factor: <n>, storage: disk }`,
+		"create database Cache { size: 3 }":                        `database option "size" is not one of replication_factor, storage, durability. Write { replication_factor: <n>, storage: disk }`,
 		"create database Cache { storage: ram }":                   `storage "ram" is not a kind. Use storage: disk`,
 		"create database Cache { replication_factor: x }":          `"x" is not a number: write a whole number such as 10`,
 	}

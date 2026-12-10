@@ -2,14 +2,34 @@ package server
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"github.com/hoarddb/hoarddb-server/authrules"
 	"github.com/hoarddb/hoarddb-server/transport"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+// rootRecord is a valid minimal record for round-trip and validation tests. It came here from the
+// users.json tests (deleted with the users.json store, cluster-always-on step A3): this file is its
+// only remaining user.
+func rootRecord(username string) UserRecord {
+	return UserRecord{
+		Username: username,
+		Roles:    []Grant{{Role: "root", DB: "*"}},
+		Credentials: CredentialMaterial{
+			Algo:      CredentialAlgo,
+			Salt:      testSalt("salt"),
+			MaskNonce: base64.StdEncoding.EncodeToString(make([]byte, 16)),
+			StoredKey: testHash("stored"),
+			ServerKey: testHash("server"),
+			Params:    defaultArgon2Params(),
+			PepperKID: "deadbeef",
+		},
+		Enabled:           true,
+		CreatedAt:         time.Unix(1_700_000_000, 0).UTC(),
+		PasswordChangedAt: time.Unix(1_700_000_000, 0).UTC(),
+	}
+}
 
 // workFactorCase is one credential work factor and whether the clamp must
 // accept it. The bounds are the client window (authrules.MinArgon2Iterations to
@@ -37,29 +57,22 @@ func workFactorCases(inWindow Argon2Params) []workFactorCase {
 }
 
 // TestCredentialWorkFactorIsBoundedOnBothSides runs every work-factor field's
-// window through each path that reaches the clamp: user create, user alter and
-// a file load. A refusal names the field and its range.
+// window through each path that reaches the clamp: user create and user alter. A refusal names the field and its range.
 func TestCredentialWorkFactorIsBoundedOnBothSides(t *testing.T) {
 	configured := defaultArgon2Params()
 	configured.Iterations = 5
 
 	newManager := func(t *testing.T) *AuthManager {
 		t.Helper()
-		keyring, err := BuildKeyring(t.TempDir(), discardLogger())
+		keyring, err := buildTestKeyring(t.TempDir(), discardLogger())
 		if err != nil {
-			t.Fatalf("BuildKeyring: %v", err)
+			t.Fatalf("buildTestKeyring: %v", err)
 		}
 		return NewAuthManager(AuthOptions{Keyring: keyring}, discardLogger())
 	}
 	material := func(name string, params Argon2Params) CredentialMaterial {
 		return testMaterial(name, name, params)
 	}
-	pushedConfig := func(params Argon2Params) *usersConfig {
-		record := rootRecord("root")
-		record.Credentials.Params = params
-		return &usersConfig{FormatVersion: usersFormatVersion, Term: 3, Version: 9, Master: "m", Users: []UserRecord{record}}
-	}
-
 	paths := []struct {
 		name string
 		run  func(t *testing.T, params Argon2Params) error
@@ -77,18 +90,6 @@ func TestCredentialWorkFactorIsBoundedOnBothSides(t *testing.T) {
 			}
 			replacement := material("alice-2", params)
 			_, err := am.AlterUser(AlterSpec{Username: "alice", Credential: &replacement, Version: am.Version()})
-			return err
-		}},
-		{"file load", func(t *testing.T, params Argon2Params) error {
-			usersPath := filepath.Join(t.TempDir(), UsersFileName)
-			encoded, err := json.Marshal(pushedConfig(params))
-			if err != nil {
-				t.Fatalf("marshal users file: %v", err)
-			}
-			if err := os.WriteFile(usersPath, encoded, 0o600); err != nil {
-				t.Fatalf("write users file: %v", err)
-			}
-			_, err = newManager(t).LoadUsers(usersPath, nil)
 			return err
 		}},
 	}
@@ -109,42 +110,6 @@ func TestCredentialWorkFactorIsBoundedOnBothSides(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-// TestWorkFactorAboveDefaultSurvivesSave pins that a record at the top of the
-// client window, above the default, survives a save and a reload: both judge a
-// record against the window, not the default.
-func TestWorkFactorAboveDefaultSurvivesSave(t *testing.T) {
-	configured := defaultArgon2Params()
-	configured.Iterations = authrules.MaxArgon2Iterations
-	configured.Memory = authrules.MaxArgon2MemoryKiB
-
-	dir := t.TempDir()
-	usersPath := filepath.Join(dir, UsersFileName)
-	keyring, err := BuildKeyring(t.TempDir(), discardLogger())
-	if err != nil {
-		t.Fatalf("BuildKeyring: %v", err)
-	}
-	newManager := func() *AuthManager {
-		return NewAuthManager(AuthOptions{Keyring: keyring, UsersPath: usersPath}, discardLogger())
-	}
-
-	record := rootRecord("root")
-	record.Credentials.Params = configured
-	written := &usersConfig{FormatVersion: usersFormatVersion, Term: 2, Version: 5, Master: "m", Users: []UserRecord{record}}
-	if err := written.Save(usersPath, usersSealing{}); err != nil {
-		t.Fatalf("saving a record at the configured work factor: %v", err)
-	}
-	manager := newManager()
-	if _, err := manager.LoadUsers(usersPath, nil); err != nil {
-		t.Fatalf("loading the saved record: %v", err)
-	}
-	if err := manager.SnapshotConfig().Save(usersPath, usersSealing{}); err != nil {
-		t.Fatalf("saving what the manager loaded: %v", err)
-	}
-	if _, err := newManager().LoadUsers(usersPath, nil); err != nil {
-		t.Fatalf("reloading the saved config: %v", err)
 	}
 }
 
@@ -173,9 +138,9 @@ func TestUserCredentialSaltMustDecodeAndMatchSaltLen(t *testing.T) {
 	}
 	newManager := func(t *testing.T) *AuthManager {
 		t.Helper()
-		keyring, err := BuildKeyring(t.TempDir(), discardLogger())
+		keyring, err := buildTestKeyring(t.TempDir(), discardLogger())
 		if err != nil {
-			t.Fatalf("BuildKeyring: %v", err)
+			t.Fatalf("buildTestKeyring: %v", err)
 		}
 		return NewAuthManager(AuthOptions{Keyring: keyring}, discardLogger())
 	}
@@ -232,34 +197,5 @@ func assertSaltRefusal(t *testing.T, err error, wantErr string) {
 	}
 	if !strings.Contains(err.Error(), wantErr) {
 		t.Fatalf("refusal %q does not contain %q", err, wantErr)
-	}
-}
-
-// TestAccountWithUnusableSaltDoesNotStopTheServer pins the BUG-0629 decision
-// that only a write refuses a bad salt: a users file or pushed config that
-// already holds one still loads (the account just cannot log in), because
-// refusing would turn one stale record into a boot, save or replication outage.
-func TestAccountWithUnusableSaltDoesNotStopTheServer(t *testing.T) {
-	keyring, err := BuildKeyring(t.TempDir(), discardLogger())
-	if err != nil {
-		t.Fatalf("BuildKeyring: %v", err)
-	}
-	newManager := func() *AuthManager {
-		return NewAuthManager(AuthOptions{Keyring: keyring}, discardLogger())
-	}
-	record := rootRecord("root")
-	record.Credentials.Salt = "not*base64!"
-	cfg := &usersConfig{FormatVersion: usersFormatVersion, Term: 3, Version: 9, Master: "m", Users: []UserRecord{record}}
-
-	usersPath := filepath.Join(t.TempDir(), UsersFileName)
-	encoded, err := json.Marshal(cfg)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	if err := os.WriteFile(usersPath, encoded, 0o600); err != nil {
-		t.Fatalf("write users file: %v", err)
-	}
-	if _, err := newManager().LoadUsers(usersPath, nil); err != nil {
-		t.Fatalf("a users file with an unusable salt refused to load: %v", err)
 	}
 }

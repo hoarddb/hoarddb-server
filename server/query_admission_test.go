@@ -304,7 +304,7 @@ func TestQueryMemoryBoundedAtCeiling(t *testing.T) {
 	t.Cleanup(func() { queryBudgetHook.Store(nil) })
 
 	load := pipelinedQueryLoad{
-		addr: addr, user: "admin", password: "test123", abandon: 4,
+		addr: addr, user: "admin", password: testRootPassword, abandon: 4,
 		frames: boundedLoadFrames(t, 32, "app", "retained"),
 	}
 	conns, err := load.connect()

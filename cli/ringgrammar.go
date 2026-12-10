@@ -38,7 +38,7 @@ const (
 	kFields                        // { Field type, ... } of a create bucket
 	kChanges                       // { add Field type, drop Field } of an alter bucket
 
-	// kDatabaseOptions is { replication_factor: <n>, storage: disk } of create database and alter database
+	// kDatabaseOptions is { replication_factor: <n>, storage: disk, durability: durable } of create database and alter database
 	kDatabaseOptions
 	kDoc      // a document literal
 	kValues   // a comma-separated literal list
@@ -422,17 +422,16 @@ var ringForms = []ringForm{
 	{Verb: "create database", Short: "Make a database.", Group: "Schema", Spec: "conventions 17; queries 5",
 		Pattern: []ringElem{rLit("create"), rLit("database"), rArg("database", kNewName, "<name>"), ringDatabaseOptions()},
 		Heading: "Create a database",
-		Long: "Options: { replication_factor: <n>, storage: disk }. " +
+		Long: "Options: { replication_factor: <n>, storage: disk, durability: durable }. " +
 			"More than one copy needs that many data nodes: a factor the cluster cannot hold is refused before anything is written. " +
-			"Every database is kept on disk in this build.",
-		Examples: []ringExample{{"create database app", "One copy (this node's default)."},
-			{"create database app { replication_factor: 1 }", "Say how many copies."}},
-		Fixes: []string{"create database <name>", "create database <name> { storage: disk }"}},
-	{Verb: "alter database", Short: "Change its replication factor.", Group: "Schema", Spec: "conventions 17; queries 5",
+			"Every database is kept on disk in this build. durability: buffered answers a write before it is on disk and keeps one copy: a crash can lose the last second.",
+		Examples: exs("create database app", "create database app { replication_factor: 1, durability: buffered }"),
+		Fixes:    []string{"create database <name>", "create database <name> { storage: disk }", "create database <name> { replication_factor: 1, durability: buffered }"}},
+	{Verb: "alter database", Short: "Change its copies or durability.", Group: "Schema", Spec: "conventions 17; queries 5",
 		Pattern:  []ringElem{rLit("alter"), rLit("database"), rArg("database", kDatabase, "<name>"), rArg("options", kDatabaseOptions, "{ <options> }")},
-		Long:     "Raise a database's replication factor; the new copies are made in the background and 'describe database' shows how many are ready. Lowering is not available yet.",
-		Examples: exs("alter database app { replication_factor: 2 }"),
-		Fixes:    []string{"alter database <db> { replication_factor: <n> }"}},
+		Long:     "Raise the copies (made in the background), or end a buffered load with durability: durable. One option per alter.",
+		Examples: exs("alter database app { replication_factor: 2 }", "alter database app { durability: durable }"),
+		Fixes:    []string{"alter database <db> { replication_factor: <n> }", "alter database <db> { durability: durable }"}},
 	{Verb: "drop database", Short: "Drop a database.", Unavailable: true, Group: "Schema", Spec: "conventions 17; queries 5",
 		Pattern:  []ringElem{rLit("drop"), rLit("database"), rArg("database", kDatabase, "<name>")},
 		Long:     "Drop a database and its documents.",
@@ -452,7 +451,7 @@ var ringForms = []ringForm{
 			"create bucket <name> in <db> { … }", "create bucket <bucket> in <db> { … }",
 			"create bucket <bucket> { <Field> string, index <IndexName> (<Field>, <Field> desc) }"}},
 	{Verb: "alter bucket", Short: "Add or drop fields.", Group: "Schema", Spec: "conventions 17, 20; queries 5", NeedsDB: true,
-		Pattern: []ringElem{rLit("alter"), rLit("bucket"), rArg("bucket", kBucket, "<name>"), ringInDB(), rArg("changes", kChanges, "{ add <Field> <type>, … }")},
+		Pattern: []ringElem{rLit("alter"), rLit("bucket"), rArg("bucket", kBucket, "<name>"), ringInDB(), rArg("changes", kChanges, "{ add <Field> <type> | drop <Field>, … }")},
 		Heading: "Add or drop fields",
 		Long: "Add fields to a bucket or drop them, in one statement: { add Email string, drop Age }. Adding rewrites no document: every existing document reads the new field as unset, " +
 			"and a store field is empty until its first push. Dropping a field makes it unreadable at once and its values are deleted in the background; " +
@@ -468,8 +467,9 @@ var ringForms = []ringForm{
 		Pattern: []ringElem{rLit("drop"), rLit("bucket"), rArg("bucket", kBucket, "<name>"), ringInDB()},
 		Heading: "Delete a bucket and its documents",
 		Long: "Drop a bucket and every document and store it holds. The bucket stops answering at once and the statement returns; its documents are deleted in the background, " +
-			"'show buckets' lists it as dropping until they are gone, and the name is free to create again then (the new bucket is empty). There is no prompt and no undo: " +
-			"run 'describe bucket <bucket> in <db>' first if you are not sure which bucket this is. Repeating a drop of a dropping bucket is safe, but a drop repeated after it finished and the name was created again drops the new bucket.",
+			"'show buckets' lists it as dropping until they are gone, and the name is free to create again then (the new bucket is empty). There is no prompt and no undo. " +
+			"The name you type is sent to the server as the confirmation. The server refuses a drop whose confirmation is not the bucket's name. " +
+			"Run 'describe bucket <bucket> in <db>' first if you are not sure which bucket this is. Repeating a drop of a dropping bucket is safe, but a drop repeated after it finished and the name was created again drops the new bucket.",
 		Familiar: "Like SQL DROP TABLE.",
 		Next:     "show buckets, to watch it leave the list",
 		Examples: exs("drop bucket User", "drop bucket User in app"),
@@ -614,6 +614,20 @@ var ringForms = []ringForm{
 		Next:     "seeding retry <db> <slot>, for a stalled row",
 		Examples: exs("status seeding", "status seeding app", "status seeding app 5"),
 		Fixes:    []string{"status seeding", "status seeding <db> <slot>"}},
+	{Verb: "status upgrade", Short: "What each member can run.", Group: "Cluster", Spec: "rolling upgrades",
+		Pattern: []ringElem{rLit("status"), rLit("upgrade")},
+		Heading: "Show what every member can run",
+		Long: "Ask every member which cluster versions its build can run, and show the version the cluster runs, the newest version a member can run and a row per member. " +
+			"Changes nothing. Needs the cluster-manager role.",
+		Examples: exs("status upgrade"),
+		Fixes:    []string{"status upgrade"}},
+	{Verb: "finalize to", Short: "Turn on a cluster version.", Group: "Cluster", Spec: "rolling upgrades",
+		Pattern: []ringElem{rLit("finalize"), rLit("to"), rArg("version", kInt, "<n>")},
+		Heading: "Turn on a cluster version",
+		Long: "Move the cluster to version <n> once every member can run it. This cannot be undone: the way back is the copy of every data directory taken before the upgrade. " +
+			"Run 'status upgrade' first. There is no prompt. Needs the root role.",
+		Examples: exs("finalize to 8"),
+		Fixes:    []string{"finalize to <n>"}},
 	{Verb: "status", Short: "Epoch, leader and lease.", Group: "Cluster", Spec: "queries 5",
 		Pattern:  []ringElem{rLit("status")},
 		Long:     "Show this node's view: its epoch, the leader it knows, whether it is serving, and the voters.",

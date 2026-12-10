@@ -93,3 +93,68 @@ func TestJoinRefusesAZonedDataAddress(t *testing.T) {
 		}
 	}
 }
+
+// TestARoutableJoinerOfALoopbackVoterIsRefusedWithN1 (A1b-5, the check): a voter committed at an
+// address only its own machine can use could not be dialled back by a routable joiner, so the join
+// is refused before anything is changed, and the text names the founder, both addresses and the
+// keys to set. A voter that is routable, a joiner that is loopback and a loopback founder that has
+// only a non-voting loopback row are not refused.
+// [BREAK: checkJoinAddress returns nil for a routable joiner].
+func TestARoutableJoinerOfALoopbackVoterIsRefusedWithN1(t *testing.T) {
+	founder := cluster.ClusterState{Members: []cluster.Member{{ID: "n1", DataAddr: "127.0.0.1:4433"}}, Voters: []string{"n1"}}
+	err := checkJoinAddress("n2", "192.0.2.7:4433", founder)
+	var refusal *cluster.Error
+	if !errors.As(err, &refusal) || refusal.Code != cluster.CodeInvalidArgument {
+		t.Fatalf("a routable joiner of a loopback founder gave %v, want an invalid-argument refusal", err)
+	}
+	for _, want := range []string{"n1", "127.0.0.1:4433", "n2", "HOARDDB_CLUSTER_ADVERTISE", "HOARDDB_LISTEN", "HOARDDB_TCP_LISTEN", "HOARDDB_TCP_ADVERTISE", "Nothing was changed", "join n2@192.0.2.7:4433"} {
+		if !strings.Contains(refusal.Message, want) {
+			t.Errorf("the refusal does not contain %q: %s", want, refusal.Message)
+		}
+	}
+	if strings.Contains(refusal.Message, "replace-node") {
+		t.Errorf("a cluster of one is told to replace a node: %s", refusal.Message)
+	}
+
+	several := cluster.ClusterState{Members: []cluster.Member{{ID: "n1", DataAddr: "127.0.0.1:4433"}, {ID: "n3", DataAddr: "127.0.0.1:4434"}}, Voters: []string{"n1", "n3"}}
+	err = checkJoinAddress("n2", "192.0.2.7:4433", several)
+	if !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "replace-node") {
+		t.Errorf("a cluster of several loopback members gave %v, want the replace-node wording", err)
+	}
+
+	routableFounder := cluster.ClusterState{Members: []cluster.Member{{ID: "n1", DataAddr: "192.0.2.1:4433"}}, Voters: []string{"n1"}}
+	if err := checkJoinAddress("n2", "192.0.2.7:4433", routableFounder); err != nil {
+		t.Errorf("a routable joiner of a routable founder: %v", err)
+	}
+	if err := checkJoinAddress("n2", "127.0.0.1:4434", founder); err != nil {
+		t.Errorf("a loopback joiner of a loopback founder: %v", err)
+	}
+	nonVoting := cluster.ClusterState{Members: []cluster.Member{{ID: "n1", DataAddr: "192.0.2.1:4433"}, {ID: "n3", DataAddr: "127.0.0.1:4434"}}, Voters: []string{"n1"}}
+	if err := checkJoinAddress("n2", "192.0.2.7:4433", nonVoting); err != nil {
+		t.Errorf("a loopback row that is not a voter refused a routable joiner: %v", err)
+	}
+}
+
+// TestN1RefusesEveryAddressOnlyThisMachineCanUse: a voter committed at any loopback or link-local
+// form, a zone-qualified one included, is refused to a routable joiner, and the text carries an
+// example of the listen address to set. A wildcard is not an address anyone dials, so it is not one.
+func TestN1RefusesEveryAddressOnlyThisMachineCanUse(t *testing.T) {
+	for _, addr := range []string{"127.0.0.2:4433", "[::1]:4433", "[fe80::1]:4433", "localhost:4433", "169.254.1.1:4433", "[fe80::1%eth0]:4433"} {
+		state := cluster.ClusterState{Members: []cluster.Member{{ID: "n1", DataAddr: addr}}, Voters: []string{"n1"}}
+		err := checkJoinAddress("n2", "192.0.2.7:4433", state)
+		var refusal *cluster.Error
+		if !errors.As(err, &refusal) {
+			t.Errorf("a voter at %s let a routable joiner through: %v", addr, err)
+			continue
+		}
+		if !strings.Contains(refusal.Message, "for example 0.0.0.0:4433") {
+			t.Errorf("the refusal for a voter at %s has no example listen address: %s", addr, refusal.Message)
+		}
+	}
+	for _, addr := range []string{"192.0.2.1:4433", "[2001:db8::1]:4433", "node-a.example:4433"} {
+		state := cluster.ClusterState{Members: []cluster.Member{{ID: "n1", DataAddr: addr}}, Voters: []string{"n1"}}
+		if err := checkJoinAddress("n2", "192.0.2.7:4433", state); err != nil {
+			t.Errorf("a voter at %s refused a routable joiner: %v", addr, err)
+		}
+	}
+}

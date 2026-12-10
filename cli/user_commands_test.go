@@ -2,11 +2,9 @@ package cli
 
 import (
 	"bytes"
-	"fmt"
 	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/server"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
@@ -138,18 +136,6 @@ func pipedSession(t *testing.T, session *goldenSession, script string, extra ...
 	return out.String(), runErr
 }
 
-// requireCanLogIn fails unless username can authenticate with password.
-func requireCanLogIn(t *testing.T, session *goldenSession, username, password string) {
-	t.Helper()
-	var out bytes.Buffer
-	c := NewCLI(WithAddress(session.addr), WithInsecureTLS(true), WithCredentials(username, password),
-		WithTerminal(&out), WithTheme("plain"))
-	if err := c.Connect(); err != nil {
-		t.Fatalf("user %q cannot log in with the password the script supplied: %v", username, err)
-	}
-	c.Close()
-}
-
 // TestPipedCreateUserWithoutPasswordLinesNamesTheFile checks that a script that ends where the
 // password should be fails with a message that names the way out.
 func TestPipedCreateUserWithoutPasswordLinesNamesTheFile(t *testing.T) {
@@ -213,148 +199,6 @@ func passwordOfLength(t *testing.T, n int) string {
 		t.Fatalf("passwordOfLength(%d): the source has only %d characters", n, len(source))
 	}
 	return source[:n]
-}
-
-// minimumSession starts a real server whose password_min_length is minimum
-// (0 keeps the default) and returns a session a piped CLI can reach.
-func minimumSession(t *testing.T, minimum int) *goldenSession {
-	t.Helper()
-	_, cfg := startLoopbackService(t, goldenPassword, func(cfg *config.Config) {
-		if minimum > 0 {
-			cfg.Auth.PasswordMinLength = minimum
-		}
-	})
-	return &goldenSession{addr: cfg.TCP.Listen}
-}
-
-// userFound reports whether the server of session has a user called username.
-func userFound(t *testing.T, session *goldenSession, username string) bool {
-	t.Helper()
-	var out bytes.Buffer
-	c := NewCLI(WithAddress(session.addr), WithInsecureTLS(true), WithCredentials("admin", goldenPassword),
-		WithTerminal(&out), WithTheme("plain"))
-	if err := c.Connect(); err != nil {
-		t.Fatalf("connect to read user %q: %v", username, err)
-	}
-	defer c.Close()
-	// USER_GET answers a missing user with an error frame, so the list is
-	// the unambiguous way to ask.
-	var resp server.UserListResponse
-	if err := c.handler.send(transport.OpUserList, &server.UserListRequest{}, &resp); err != nil {
-		t.Fatalf("listing users to find %q: %v", username, err)
-	}
-	for _, user := range resp.Users {
-		if user.Username == username {
-			return true
-		}
-	}
-	return false
-}
-
-// requireShortPasswordRefusal fails unless err is the refusal of a password
-// of length characters against a server minimum of minimum: it names both
-// numbers and the setting, and never echoes the password.
-func requireShortPasswordRefusal(t *testing.T, err error, password string, minimum int) {
-	t.Helper()
-	if err == nil {
-		t.Fatalf("a password of %d characters was accepted by a server whose minimum is %d", len(password), minimum)
-	}
-	for _, want := range []string{
-		fmt.Sprintf("%d characters", len(password)),
-		fmt.Sprintf("at least %d", minimum),
-		"HOARDDB_PASSWORD_MIN_LENGTH",
-	} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal %q does not say %q", err, want)
-		}
-	}
-	if strings.Contains(err.Error(), password) {
-		t.Errorf("refusal %q echoes the password", err)
-	}
-}
-
-// createUserScript is a piped `create user` with its --password-stdin line.
-func createUserScript(username, password string) string {
-	return "create user " + username + " roles [reader@app]\n" + password + "\n"
-}
-
-// alterPasswordScript is a piped `alter user ... password` with its
-// --password-stdin line.
-func alterPasswordScript(username, password string) string {
-	return "alter user " + username + " password\n" + password + "\n"
-}
-
-// TestUserCreateRefusesAPasswordShorterThanTheServersMinimum (BUG-0493): the
-// server cannot measure a password it never receives, so the CLI refuses one
-// below the minimum the server reports, before deriving anything, and the user
-// is not created. A password at the minimum is accepted.
-func TestUserCreateRefusesAPasswordShorterThanTheServersMinimum(t *testing.T) {
-	session := minimumSession(t, 0)
-	short := passwordOfLength(t, 11)
-	_, err := pipedSession(t, session, createUserScript("shortpw", short), WithNewPasswordSource("", true))
-	requireShortPasswordRefusal(t, err, short, 12)
-	if userFound(t, session, "shortpw") {
-		t.Error("the user was created although its password was refused")
-	}
-
-	twelve := passwordOfLength(t, 12)
-	out, err := pipedSession(t, session, createUserScript("longpw", twelve), WithNewPasswordSource("", true))
-	if err != nil {
-		t.Fatalf("a 12-character password was refused: %v\noutput:\n%s", err, out)
-	}
-	if !userFound(t, session, "longpw") {
-		t.Error("user list does not show the user created with a 12-character password")
-	}
-	requireCanLogIn(t, session, "longpw", twelve)
-}
-
-// TestAlterUserPasswordRefusesAPasswordShorterThanTheServersMinimum
-// (BUG-0493): a password change below the minimum is refused and the old
-// password still works; one at the minimum replaces it.
-func TestAlterUserPasswordRefusesAPasswordShorterThanTheServersMinimum(t *testing.T) {
-	session := minimumSession(t, 0)
-	original := passwordOfLength(t, 14)
-	if out, err := pipedSession(t, session, createUserScript("bob", original), WithNewPasswordSource("", true)); err != nil {
-		t.Fatalf("creating the user: %v\noutput:\n%s", err, out)
-	}
-
-	short := passwordOfLength(t, 11)
-	_, err := pipedSession(t, session, alterPasswordScript("bob", short), WithNewPasswordSource("", true))
-	requireShortPasswordRefusal(t, err, short, 12)
-	requireCanLogIn(t, session, "bob", original)
-
-	twelve := passwordOfLength(t, 12)
-	if out, err := pipedSession(t, session, alterPasswordScript("bob", twelve), WithNewPasswordSource("", true)); err != nil {
-		t.Fatalf("a 12-character password change was refused: %v\noutput:\n%s", err, out)
-	}
-	requireCanLogIn(t, session, "bob", twelve)
-}
-
-// TestCLIUsesTheServersConfiguredPasswordMinimum (BUG-0493): the number comes
-// from the server, not from a constant in the CLI, so a server configured for
-// 16 refuses 12 and 15 through the CLI and accepts 16.
-func TestCLIUsesTheServersConfiguredPasswordMinimum(t *testing.T) {
-	session := minimumSession(t, 16)
-	for _, length := range []int{12, 15} {
-		password := passwordOfLength(t, length)
-		username := fmt.Sprintf("user%d", length)
-		_, err := pipedSession(t, session, createUserScript(username, password), WithNewPasswordSource("", true))
-		requireShortPasswordRefusal(t, err, password, 16)
-		if userFound(t, session, username) {
-			t.Errorf("user %q was created although its %d-character password was refused", username, length)
-		}
-	}
-
-	sixteen := passwordOfLength(t, 16)
-	if out, err := pipedSession(t, session, createUserScript("user16", sixteen), WithNewPasswordSource("", true)); err != nil {
-		t.Fatalf("a 16-character password was refused by a server whose minimum is 16: %v\noutput:\n%s", err, out)
-	}
-	requireCanLogIn(t, session, "user16", sixteen)
-
-	fifteen := passwordOfLength(t, 15)
-	_, err := pipedSession(t, session, alterPasswordScript("user16", fifteen), WithNewPasswordSource("", true))
-	requireShortPasswordRefusal(t, err, fifteen, 16)
-	requireCanLogIn(t, session, "user16", sixteen)
 }
 
 // TestPasswordMinimumCountsCharactersNotBytes: the documented minimum is in

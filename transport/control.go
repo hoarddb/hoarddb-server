@@ -289,6 +289,7 @@ type ChannelServer struct {
 	wg        sync.WaitGroup
 	mu        sync.Mutex
 	conns     map[net.Conn]struct{}
+	from      map[net.Conn]string // the node id each admitted connection named, for CloseFrom
 	inFlight  chan struct{}
 	priority  chan struct{}
 	perPeer   map[string]int
@@ -357,7 +358,7 @@ func ServeChannelWithLimits(ln net.Listener, ch Channel, admit func(Handshake) e
 	request, reply, _ := channelOpcodes(ch)
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &ChannelServer{limits: limits, ln: ln, channel: ch, request: request, reply: reply, admit: admit, handle: handle,
-		ctx: ctx, cancel: cancel, conns: map[net.Conn]struct{}{}, inFlight: make(chan struct{}, limits.MaxInFlight), priority: make(chan struct{}, limits.PriorityInFlight), perPeer: map[string]int{}}
+		ctx: ctx, cancel: cancel, conns: map[net.Conn]struct{}{}, from: map[net.Conn]string{}, inFlight: make(chan struct{}, limits.MaxInFlight), priority: make(chan struct{}, limits.PriorityInFlight), perPeer: map[string]int{}}
 	s.wg.Add(1)
 	go s.acceptLoop()
 	return s
@@ -382,6 +383,38 @@ func (s *ChannelServer) Close() error {
 		s.wg.Wait()
 	})
 	return s.closeErr
+}
+
+// CloseFrom ends every connection an admitted peer named id holds to this server, and reports how
+// many it ended. A connection is admitted once, at its handshake, so a peer whose admission is
+// revoked afterwards (a member removed from the cluster) keeps its open connections unless they
+// are closed here.
+func (s *ChannelServer) CloseFrom(id string) int {
+	s.mu.Lock()
+	var open []net.Conn
+	for conn, named := range s.from {
+		if named == id {
+			open = append(open, conn)
+		}
+	}
+	s.mu.Unlock()
+	for _, conn := range open {
+		_ = conn.Close() // best-effort: ends the connection's read
+	}
+	return len(open)
+}
+
+// CountFrom reports how many open connections the server holds that named id.
+func (s *ChannelServer) CountFrom(id string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	for _, named := range s.from {
+		if named == id {
+			count++
+		}
+	}
+	return count
 }
 
 func (s *ChannelServer) acceptLoop() {
@@ -414,6 +447,7 @@ func (s *ChannelServer) serveConn(conn net.Conn) {
 	defer func() {
 		s.mu.Lock()
 		delete(s.conns, conn)
+		delete(s.from, conn)
 		s.mu.Unlock()
 		_ = conn.Close() // best-effort: the peer is gone or refused
 	}()
@@ -426,6 +460,12 @@ func (s *ChannelServer) serveConn(conn net.Conn) {
 		return
 	}
 	hello.PeerFingerprint = ConnFingerprint(conn)
+	// Recorded before the admission, not after: a removal that lands while admit runs closes the
+	// connections named for the member, and a connection admitted on the state from before the
+	// removal and recorded after that close would stay open for good.
+	s.mu.Lock()
+	s.from[conn] = hello.NodeID
+	s.mu.Unlock()
 	if s.admit != nil && s.admit(hello) != nil {
 		return
 	}

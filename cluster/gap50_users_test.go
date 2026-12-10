@@ -119,17 +119,18 @@ func TestAlterPasswordRotatesSaltInTheCluster(t *testing.T) {
 	wantMention(t, fx.refuse(CommandUserAlter, alter.Encode()), CodeConflict, "salt")
 }
 
-// TestLevelSevenCarriesChallengeResponseLogins pins challenge-response spec §3.6: v1.3 has no path from v1.2, so the build declares
-// the range 7 to 7 and reads ring format 15 only, and level 7 has its rows in both tables.
+// TestLevelSevenCarriesChallengeResponseLogins pins challenge-response spec §3.6: v1.3 has no path from v1.2, so no build
+// opens a directory below level 7, and level 7 keeps its row in the table. Level 8 is the next release's (the removal rules),
+// so the build declares the range 7 to 8.
 func TestLevelSevenCarriesChallengeResponseLogins(t *testing.T) {
-	if StateLevel != 7 {
-		t.Fatalf("StateLevel = %d, want 7 (challenge-response logins share level 7 with BUG-0814)", StateLevel)
+	if StateLevel != 8 {
+		t.Fatalf("StateLevel = %d, want 8 (level 7 is challenge-response logins; level 8 the removal rules)", StateLevel)
 	}
 	if FirstRollingLevel() != 7 {
 		t.Errorf("FirstRollingLevel() = %d, want 7: a v1.2 directory must be refused, not opened", FirstRollingLevel())
 	}
-	if got := BuildStateRange(); got.Min != 7 || got.Max != 7 || got.Writes != 7 {
-		t.Errorf("BuildStateRange() = %+v, want 7 to 7", got)
+	if got := BuildStateRange(); got.Min != 7 || got.Max != 8 || got.Writes != 8 {
+		t.Errorf("BuildStateRange() = %+v, want 7 to 8", got)
 	}
 	found := false
 	for _, row := range StateVersions() {

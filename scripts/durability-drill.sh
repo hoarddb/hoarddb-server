@@ -50,6 +50,21 @@
 # free loopback ports unless --base is given, removes the scratch on success
 # and keeps it, with the ledger and the server log, on failure or with --keep.
 #
+# Buffered leg (--buffered): the drill's database is created RF 1 with buffered durability, so a
+# write is acknowledged before its log entry is fsynced. A kill -9 may then lose the last
+# acknowledged writes of a writer, so the judge does not require every acknowledged write; it
+# requires that each writer's surviving writes are a prefix of what it sent, with no duplicate and
+# nothing never sent. Only the plain leg runs. For the power-cut leg, run it on a VM whose disk
+# you can cut, not here: kill -9 leaves the page cache alone.
+#
+# Sync mode (--buffered --sync): a syncer also calls sync_database on the drill's database every
+# --sync-every seconds, and records per call which writes were acknowledged before it was sent and
+# whether it returned success. After the kill and restart the judge requires every write
+# acknowledged before a confirmed sync to be present (must be 0 missing); writes after the last
+# confirmed sync keep the prefix rule. It prints syncs sent, confirmed and failed, the writes
+# covered by a confirmed sync, and how many of those are missing. A run with no confirmed sync
+# fails: it proved nothing about sync.
+#
 # Usage:
 #   scripts/durability-drill.sh                                      # both legs, 5 rounds, 4 writers, under /var/tmp
 #   scripts/durability-drill.sh --dir /var/tmp --rounds 5 --writers 4
@@ -59,6 +74,8 @@
 #   scripts/durability-drill.sh --base 27400 --keep                  # ports 27400 to 27419, keep the scratch
 #   scripts/durability-drill.sh --inject-loss --leg plain --rounds 1 # proof the drill can fail: deletes one
 #                                                                    # acknowledged document before the read; must exit 1
+#   scripts/durability-drill.sh --leg plain --buffered --sync --rounds 3   # buffered; every write before a confirmed sync survives
+#   scripts/durability-drill.sh --leg plain --buffered --sync --inject-loss --rounds 1   # deletes one covered write; must exit 1
 #
 # Options:
 #   --dir DIR        where the scratch directory is made; must be on a real disk (default /var/tmp)
@@ -69,8 +86,12 @@
 #   --leg LEG        plain, encrypted, or all (default all)
 #   --bin-dir DIR    take hoarddb-server and durabilitydrill from DIR instead of building them
 #   --base PORT      first of 20 loopback ports (default: a free range is chosen)
+#   --buffered       buffered database, prefix-survival judge, plain leg only (see above)
+#   --sync           with --buffered: call sync_database during the load and judge what it covered (see above)
+#   --sync-every S   seconds between sync_database calls (default 1)
 #   --keep           keep the scratch directory after a pass
 #   --inject-loss    delete one acknowledged document after the first restart; the drill must then FAIL
+#                    (with --buffered --sync: one document a confirmed sync covered)
 #
 # Exits 0 when every round of every leg passes, 1 when an acknowledged write is
 # missing or any other check fails, 2 on misuse or a --dir that is not on a disk.
@@ -86,6 +107,9 @@ bin_dir=""
 base=""
 keep=0
 inject_loss=0
+buffered=0
+sync=0
+sync_every=1
 
 usage() { sed -n '3,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 misuse() {
@@ -105,6 +129,9 @@ while [ $# -gt 0 ]; do
     --base) base=${2:-}; shift 2 || misuse "--base needs a port, for example: scripts/durability-drill.sh --base 27400" ;;
     --keep) keep=1; shift ;;
     --inject-loss) inject_loss=1; shift ;;
+    --buffered) buffered=1; shift ;;
+    --sync) sync=1; shift ;;
+    --sync-every) sync_every=${2:-}; shift 2 || misuse "--sync-every needs whole seconds, for example: scripts/durability-drill.sh --buffered --sync --sync-every 1" ;;
     -h | --help) usage; exit 0 ;;
     *) misuse "unknown argument: $1 (run scripts/durability-drill.sh --help for the usage)" ;;
   esac
@@ -117,6 +144,10 @@ unset HOARDDB_DATA_DIR
 # shellcheck source=scripts/durability-drill-lib.sh
 source "$root/scripts/durability-drill-lib.sh"
 
+[ "$buffered" = 0 ] || leg=plain
+[ "$sync" = 0 ] || [ "$buffered" = 1 ] || misuse "--sync needs --buffered: sync_database is the buffered database's promise, for example: scripts/durability-drill.sh --leg plain --buffered --sync"
+[ "$buffered" = 0 ] || [ "$inject_loss" = 0 ] || [ "$sync" = 1 ] || misuse "--buffered and --inject-loss do not combine unless --sync is given: a buffered database may lose the last acknowledged writes, so deleting one proves nothing, but a write covered by a confirmed sync may not be lost, for example: scripts/durability-drill.sh --leg plain --buffered --sync --inject-loss"
+drill_is_count "$sync_every" || misuse "--sync-every needs whole seconds of at least 1, got \"$sync_every\"; for example: scripts/durability-drill.sh --buffered --sync --sync-every 1"
 case "$leg" in
   all | plain | encrypted) ;;
   *) misuse "unknown leg \"$leg\": use plain, encrypted or all, for example: scripts/durability-drill.sh --leg plain" ;;
@@ -270,8 +301,8 @@ await_ready() {
 run_leg() {
   local name=$1 n=$2
   shift 2
-  local leg_dir="$scratch/$name" data_dir="$scratch/$name/data" log="$scratch/$name/server.log" ledger="$scratch/$name/ledger.csv"
-  local err="$scratch/$name/drill.err" round tenths delay summary acknowledged in_flight report status killed create deleted
+  local leg_dir="$scratch/$name" data_dir="$scratch/$name/data" log="$scratch/$name/server.log" ledger="$scratch/$name/ledger.csv" syncs="$scratch/$name/syncs.csv"
+  local judge_flags victim_flags pass_check err="$scratch/$name/drill.err" round tenths delay summary acknowledged in_flight report status killed create deleted
   mkdir -p "$data_dir"
   echo
   echo "=== leg $name: $rounds rounds on $data_dir"
@@ -286,6 +317,8 @@ run_leg() {
     delay="$((tenths / 10)).$((tenths % 10))"
     create=()
     [ "$round" != 1 ] || create=(--create)
+    [ "$buffered" = 0 ] || create+=(--buffered)
+    [ "$sync" = 0 ] || create+=(--sync-every "${sync_every}s" --syncs "$syncs")
     drill "$n" write --ledger "$ledger" --round "$round" --writers "$writers" "${create[@]}" >"$leg_dir/writer-$round.out" 2>"$leg_dir/writer-$round.err" &
     writer_pid=$!
     sleep "$delay"
@@ -326,7 +359,9 @@ run_leg() {
       return 1
     fi
     if [ "$inject_loss" = 1 ] && [ "$round" = 1 ]; then
-      deleted=$(drill "$n" delete-acknowledged --ledger "$ledger" 2>"$err") || { fail "$name-inject" "one acknowledged document deleted" "$(drill_errors "$err")"; return 1; }
+      victim_flags=()
+      [ "$sync" = 0 ] || victim_flags=(--syncs "$syncs")
+      deleted=$(drill "$n" delete-acknowledged --ledger "$ledger" "${victim_flags[@]}" 2>"$err") || { fail "$name-inject" "one acknowledged document deleted" "$(drill_errors "$err")"; return 1; }
       echo "INJECTED LOSS (--inject-loss): $deleted through the client. The drill must now FAIL and name that id."
     fi
     if ! drill "$n" read --ledger "$ledger" --out "$leg_dir/seen-$round.csv" >"$leg_dir/read-$round.out" 2>"$err"; then
@@ -334,18 +369,28 @@ run_leg() {
       return 1
     fi
     status=0
-    report=$("$drill_bin" judge --ledger "$ledger" --observations "$leg_dir/seen-$round.csv" 2>&1) || status=$?
+    judge_flags=()
+    [ "$buffered" = 0 ] || judge_flags=(--buffered)
+    [ "$sync" = 0 ] || judge_flags+=(--syncs "$syncs")
+    report=$("$drill_bin" judge --ledger "$ledger" --observations "$leg_dir/seen-$round.csv" "${judge_flags[@]}" 2>&1) || status=$?
     printf '%s\n' "$report"
-    if ! drill_report_passes "$status" "$report"; then
+    if [ "$sync" = 1 ]; then pass_check=drill_sync_report_passes
+    elif [ "$buffered" = 1 ]; then pass_check=drill_buffered_report_passes
+    else pass_check=drill_report_passes; fi
+    if ! "$pass_check" "$status" "$report"; then
       fail "$name-round-$round" "every acknowledged write present after the restart, no duplicate, nothing never sent" \
         "$(grep '^RESULT' <<<"$report" || echo "no RESULT line; the judge exited $status") Ledger: $ledger. Read back: $leg_dir/seen-$round.csv. Run the judge again: $drill_bin judge --ledger $ledger --observations $leg_dir/seen-$round.csv"
       return 1
     fi
-    pass "$name-round-$round" "$(drill_result_count present "$report") of $(drill_result_count acknowledged "$report") acknowledged writes present (all rounds so far), missing 0, duplicates 0, never sent 0; ${in_flight:-0} in flight at this kill"
+    if [ "$sync" = 1 ]; then
+      pass "$name-round-$round" "$(drill_result_count 'syncs confirmed' "$report") of $(drill_result_count 'syncs sent' "$report") syncs confirmed, $(drill_result_count 'covered by a sync' "$report") writes covered by a confirmed sync (all rounds so far), covered and missing $(drill_result_count 'covered and missing' "$report"); ${in_flight:-0} in flight at this kill"
+    else
+      pass "$name-round-$round" "$(drill_result_count present "$report") of $(drill_result_count acknowledged "$report") acknowledged writes present (all rounds so far), missing 0, duplicates 0, never sent 0; ${in_flight:-0} in flight at this kill"
+    fi
   done
   stop_pid "${pids[$name]}" TERM
   unset "pids[$name]"
-  leg_totals="$leg_totals $name: $(drill_result_count acknowledged "$report") acknowledged, $(drill_result_count present "$report") present, $(drill_result_count missing "$report") missing, $(drill_result_count unknown "$report") unknown ($(drill_result_count 'unknown and present' "$report") present, $(drill_result_count 'unknown and absent' "$report") absent), $(drill_result_count duplicates "$report") duplicates, $(drill_result_count 'never sent' "$report") never sent over $rounds kills;"
+  leg_totals="$leg_totals $name: $(drill_result_count acknowledged "$report") acknowledged, $(drill_result_count present "$report") present, $(drill_result_count missing "$report") missing, $(drill_result_count unknown "$report") unknown ($(drill_result_count 'unknown and present' "$report") present, $(drill_result_count 'unknown and absent' "$report") absent), $(drill_result_count duplicates "$report") duplicates, $(drill_result_count 'never sent' "$report") never sent over $rounds kills$([ "$sync" = 0 ] || echo ", $(drill_result_count 'syncs confirmed' "$report") of $(drill_result_count 'syncs sent' "$report") syncs confirmed, $(drill_result_count 'covered by a sync' "$report") writes covered, $(drill_result_count 'covered and missing' "$report") covered and missing");"
 }
 
 leg_totals=""

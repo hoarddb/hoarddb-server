@@ -13,15 +13,16 @@ import (
 func TestTheServerCarriesTheConfiguredSeedRate(t *testing.T) {
 	for _, rate := range []int{12345, 0} {
 		t.Run(fmt.Sprint(rate), func(t *testing.T) {
+			peer := ringClusterPeerPort(t)
 			cfg, identity, fingerprint := ringPlanFixture(t, func(cfg *config.Config) {
-				cfg.Server.Listen = ringClusterPorts(t)
+				cfg.Server.Listen = peer.addr
 				cfg.Replication.SeedBytesPerSecond = rate
 			})
 			plan, err := planRingPeers(cfg, fingerprint, identity)
 			if err != nil {
 				t.Fatal(err)
 			}
-			options, listener, err := plan.clusterOptions(cfg, nil)
+			options, listener, err := plan.clusterOptions(cfg, peer.listener, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

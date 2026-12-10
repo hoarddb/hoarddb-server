@@ -44,7 +44,6 @@ func TestU68BodiesGoldenBytes(t *testing.T) {
 		raw("register", RegisterMemberBody(witness, placing, StateRange{Min: 1, Max: 1, Writes: 1}, sign(LedgerEntry{Kind: LedgerAdmit, Row: witness.TrustRow()}))),
 		raw("voters-on", SetVotersBody("node-a", true, sign(LedgerEntry{Kind: LedgerVoter, ID: "node-a", Voting: true}))),
 		raw("voters-off", SetVotersBody("node-a", false, sign(LedgerEntry{Kind: LedgerVoter, ID: "node-a", Voting: false}))),
-		raw("remove", RemoveMemberBody("node-a", sign(LedgerEntry{Kind: LedgerRemove, ID: "node-a"}))),
 		raw("state-full", state),
 		raw("state-given-order", encodeClusterStateInGivenOrder(stateFull())),
 	} {
@@ -60,7 +59,6 @@ var u68Golden = map[string]string{
 	"register":          "f84b603b022cc68666183639ab210a3f19d0b337563427c1f33109a3e3070fc0",
 	"voters-on":         "adeb5c11c402245ce1e9a688e5ef57f33175aa59fb017a682a89c00fba10eda9",
 	"voters-off":        "bd79637cdde845b0db517336e85fb3e34266cdad391de8547d83282a3e9bc5ca",
-	"remove":            "fc71cb129f7af6db065162fadd205df25d67f5c62980a6bb2e5ec8f0b2400dba",
 	"state-full":        "d4684a17935f66ee613f3388d6fce56f03b5a9cad26a2ae4f4712c894378e0f7",
 	"state-given-order": "d4684a17935f66ee613f3388d6fce56f03b5a9cad26a2ae4f4712c894378e0f7",
 }

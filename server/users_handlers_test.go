@@ -13,9 +13,9 @@ import (
 
 func userTestServer(t *testing.T) *Server {
 	t.Helper()
-	keyring, err := BuildKeyring(t.TempDir(), discardLogger())
+	keyring, err := buildTestKeyring(t.TempDir(), discardLogger())
 	if err != nil {
-		t.Fatalf("BuildKeyring: %v", err)
+		t.Fatalf("buildTestKeyring: %v", err)
 	}
 	am := NewAuthManager(AuthOptions{
 		Keyring: keyring,

@@ -263,7 +263,7 @@ func startInProcess(ctx context.Context, workDir string, p profile, key nodeKey,
 	if err != nil {
 		return nil, fmt.Errorf("creating the %s server: %w", p.name, err)
 	}
-	if err := service.BootstrapUsers(rootUser, rootPassword, true); err != nil {
+	if err := service.BootstrapUsers(rootUser, rootPassword, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
 		return nil, fmt.Errorf("bootstrapping the %s root user: %w", p.name, err)
 	}
 	if err := service.Start(); err != nil {
@@ -280,7 +280,35 @@ func startInProcess(ctx context.Context, workDir string, p profile, key nodeKey,
 		started.stop()
 		return nil, err
 	}
+	if err := waitForRootLogin(ctx, started.endpoint); err != nil {
+		started.stop()
+		return nil, err
+	}
 	return started, nil
+}
+
+// waitForRootLogin dials until root logs in: a cluster's root task creates the first administrator
+// just after the start, and a login before that is answered "this cluster has no users yet".
+func waitForRootLogin(ctx context.Context, target endpoint) error {
+	deadline := time.Now().Add(30 * time.Second)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		conn, err := dial(ctx, target)
+		if err == nil {
+			err = conn.authenticate()
+			conn.close()
+			if err == nil {
+				return nil
+			}
+		}
+		lastErr = err
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return fmt.Errorf("root could not log in on server %s at %s within 30 s: %w", target.name, target.driverAddr, lastErr)
 }
 
 // stop stops the server and closes its log. The data directory goes with the

@@ -100,14 +100,13 @@ func startServiceLogging(t *testing.T, edit func(*config.Config)) (*Server, *syn
 	}
 	cfg.Storage.DataDir = t.TempDir()
 	cfg.Server.ReplicationFactor = 1
+	cfg.Server.NodeID = "wal-preallocate"
+	// Every start is a one-node cluster now. Nothing listens here: these tests read the
+	// start-up lines a service writes.
+	cfg.Cluster.Enabled = true
 	cfg.Server.Listen = "127.0.0.1:0"
 	cfg.TCP.Listen = "127.0.0.1:0"
 	edit(cfg)
-	if cfg.Server.ReplicationFactor > 1 {
-		if err := SaveClusterToken(cfg.Storage.DataDir, ClusterToken{Token: strings.Repeat("a", 64)}); err != nil {
-			t.Fatalf("SaveClusterToken: %v", err)
-		}
-	}
 	logged := &syncBuffer{}
 	service, err := NewService(cfg, slog.New(slog.NewTextHandler(logged, nil)))
 	if err != nil {

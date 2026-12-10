@@ -21,11 +21,14 @@ type vocabularyItem struct {
 // entry above the cluster version is refused identically by every member.
 type vocabulary map[vocabularyItem]Feature
 
-// vocabularyLevels is this build's table. It is empty in v1.3: the build runs no cluster version
-// below StateLevel, and every item it writes was carried by that version, so nothing is off. A test
-// replaces it to exercise the gates; the production table gains a row in the same commit that bumps
-// the level and adds the item.
-var vocabularyLevels = vocabulary{}
+// vocabularyLevels is this build's table: the items above the first rolling level, each with the
+// cluster version that carries it. A test replaces it to exercise the gates; the production table
+// gains a row in the same commit that bumps the level and adds the item.
+var vocabularyLevels = vocabulary{
+	{Kind: CommandCreateDatabase, Path: "durability", Value: DurabilityWordBuffered}: FeatureBufferedDurability,
+	{Kind: CommandAlterDatabase, Path: "durability"}:                                 FeatureAlterDurability,
+	{Path: "snapshot.databases[].durability"}:                                        FeatureBufferedDurability,
+}
 
 // requireVocabulary refuses a command that carries an item the state's cluster version does not,
 // before the applier runs (cluster-version spec 4.5). It reads the state and the command only, never

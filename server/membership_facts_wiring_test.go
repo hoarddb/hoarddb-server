@@ -17,7 +17,7 @@ import (
 // Node.MembershipFacts builds its view from n.raft.State().
 func TestTheNodesMembershipFactsDoNotCopyTheClusterState(t *testing.T) {
 	const databases = 48
-	qs := ringClusterService(t, ringClusterPorts(t), nil, nil)
+	qs := ringClusterService(t, ringClusterPeerPort(t), nil, nil)
 	ringClusterStart(t, qs)
 	node := qs.ringNode
 	var facts string

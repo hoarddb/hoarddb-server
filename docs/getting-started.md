@@ -10,10 +10,21 @@ identifier, a password, a fingerprint), the page says so.
 
 ## Prerequisites
 
-- **Linux** on amd64 or arm64 (Windows through WSL2; on macOS, run the Docker image, as native macOS is not available)
-- **Go 1.26.9 or newer** if you build from source; [Installation](installation.md)
-  covers that
+- **Linux** or **macOS** on amd64 or arm64 (Windows through WSL2)
+- **Go**, at the version on the `go` line of `go.mod` or newer, plus `git` and `make`;
+  [Quickstart, step 1](quickstart.md#1-install-the-tools) installs them
 - No configuration file: the server runs with [sensible defaults](defaults.md)
+
+## Install
+
+Clone the repository and build it. On a bare machine the
+[Quickstart](quickstart.md) starts with the tools (`git`, `make`, Go); with them in
+place:
+
+```bash
+git clone https://github.com/hoarddb/hoarddb-server
+cd hoarddb-server
+```
 
 ## Build it
 
@@ -55,8 +66,9 @@ ways forward. It never makes a password up: one it chose would have to be printe
 somewhere a log keeps it.
 
 The root password is never written to disk: the server keeps only a salted
-record that cannot log in by itself, in `data/users.json`. A copy or backup of the data directory therefore does not
-carry it.
+record that cannot log in by itself, in the cluster's state under `data/ring`. A copy or backup of the data directory therefore does not
+carry it. The node is a cluster of one: back up `data/` whole, including `auth.cluster.pepper`, the only copy
+of the password key while the node is alone.
 
 The server's log has the line that says it is ready:
 
@@ -69,9 +81,8 @@ The server's log has the line that says it is ready:
 Clients connect to port `7433`. The server listens on `127.0.0.1`, so only this
 machine can reach it; the start-up log says so and names the setting that opens
 it up (`HOARDDB_TCP_LISTEN=0.0.0.0:7433`, see [Security](security.md#default-network-exposure)).
-Ports `4433` (the cluster listener, bound only when you set
-`HOARDDB_CLUSTER_ENABLED=true`) and `4434` (node to node) are irrelevant until you
-run a second node
+Ports `4433` (the cluster listener) and `4434` (node to node) are also bound on
+`127.0.0.1` and are irrelevant until you run a second node
 ([Configuration](configuration.md#cluster-mode)). To choose the root credential without the
 prompt, set `HOARDDB_ROOT_USER` and `HOARDDB_ROOT_PASSWORD` before the first
 start.
@@ -270,11 +281,10 @@ lease 000001a1a0dc4ed5d69d8946625f3294
 OK  acked lease 000001a1a0dc4ed5d69d8946625f3294
 ```
 
-A `heapStore` and a `blobStore` can be declared, but not every verb runs yet: a
-heap store reads with `peek`, `list`, `count` and `pop` and has no `push` from the
-CLI (the Go client can push), and a blob store has `count` and no `put`.
-[Limitations](limitations.md#not-available-yet) lists what is not
-available yet, and `help types` always says what runs on the build you have.
+A `heapStore` and a `blobStore` can be declared, but not every verb runs on them.
+A heap store reads with `peek`, `list`, `count` and `pop`, and has no `push` in the
+shell (the Go client's `PushHeap` adds one). A blob store answers `count` and takes
+no `put`. `help types` says what runs on your build.
 
 ## Change a document only if it still says what you expect
 
@@ -374,8 +384,10 @@ Fields:              (in declaration order)
 
 `show databases`, `describe database app`, `status` and `nodes` cover the rest.
 `drop bucket User` deletes the bucket and every document and store in it. It runs
-at once, with no confirmation: the bucket stops answering the moment the drop
-starts, and its documents are deleted in the background.
+at once, with no prompt: the bucket stops answering the moment the drop
+starts, and its documents are deleted in the background. The name in the
+statement is sent to the server as the confirmation, and a program that calls
+the drop must pass the name too.
 
 ## Data survives a restart
 
@@ -392,12 +404,12 @@ the server with Ctrl-C and start it again from the same directory:
 ```
 
 A restart keeps the root credential too: the server's users are stored, as
-salted records that cannot log in by themselves, in `users.json` beside the data. A restart never asks for the
+salted records that cannot log in by themselves, in the cluster's state under `data/ring`. A restart never asks for the
 root password again.
 
 ## A second node
 
-Start a node with `HOARDDB_CLUSTER_ENABLED=true` and a second node can join it.
+Every node is a cluster of one, so a second node can join it.
 [Configuration](configuration.md#cluster-mode) has the steps: pin each node's
 key, then run `join`. A cluster of 3 or more nodes whose databases were created with
 `replication_factor: 2` or more can take a node while it holds data (the new node copies

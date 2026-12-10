@@ -88,6 +88,7 @@ func RingClasses() []RingClass {
 		RingClassSeedingStatus, RingClassSeedingRetry, RingClassSeedingForget, RingClassAlterDatabase,
 	}
 	classes = append(classes, membershipClasses()...)
+	classes = append(classes, upgradeClasses()...)
 	return append(classes, userClasses()...)
 }
 

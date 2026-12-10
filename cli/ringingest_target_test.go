@@ -42,6 +42,14 @@ func (s *stubRingTarget) CreateDatabase(_ context.Context, database string) erro
 	return nil
 }
 
+func (s *stubRingTarget) DatabaseIsBuffered(context.Context, string) (bool, error) { return false, nil }
+
+func (s *stubRingTarget) CreateBufferedDatabase(ctx context.Context, database string) error {
+	return s.CreateDatabase(ctx, database)
+}
+
+func (s *stubRingTarget) SyncDatabase(context.Context, string) (int32, error) { return 0, nil }
+
 func (s *stubRingTarget) DescribeBucket(_ context.Context, database, bucket string) (ring.BucketInfo, bool, error) {
 	fields, found := s.databases[database][bucket]
 	if !found {

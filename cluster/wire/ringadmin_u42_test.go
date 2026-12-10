@@ -33,7 +33,7 @@ func (r *u42Recorder) asks() []RingAccess {
 }
 
 func u42AdminRequest() RingAdminRequest {
-	return RingAdminRequest{Cmd: AdminDropBucket, Database: "app", Bucket: "User"}
+	return RingAdminRequest{Cmd: AdminDropBucket, Database: "app", Bucket: "User", Confirm: "User"}
 }
 
 // TestU42DropBucketRoundTrips: a drop_bucket request and its reply decode to the same value and

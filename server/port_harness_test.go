@@ -158,8 +158,9 @@ func TestReservedPortIsStillHeld(t *testing.T) {
 
 	cfg := config.DefaultConfig()
 	cfg.Storage.DataDir = t.TempDir()
+	cfg.Cluster.Enabled = true
 	cfg.Server.Listen = ports.ringAddr
-	cfg.Server.NodeID = ports.ringAddr
+	cfg.Server.NodeID = "node-a"
 	cfg.TCP.Listen = ports.driver.Addr().String()
 	cfg.Metrics.Enabled = false
 	cfg.Audit.Enabled = false
@@ -174,8 +175,39 @@ func TestReservedPortIsStillHeld(t *testing.T) {
 	if err := srv.Start(); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	t.Cleanup(func() { _ = srv.Stop() })
+	t.Cleanup(func() {
+		if err := srv.Stop(); err != nil {
+			t.Errorf("stopping the node: %v", err)
+		}
+	})
 	assertPortsHeld(t, ports, "while the server runs")
+}
+
+// TestClusterTestConfigStartsOnThePortsItReserved is the shared config fixture's own acceptance
+// test (cluster-always-on spec 7.3, step A3): a test that builds a node from clusterTestConfig must
+// be able to start it. The listeners its ports were reserved on have to reach the service, or Start
+// finds its own reservation in the way and refuses to bind the configured address.
+func TestClusterTestConfigStartsOnThePortsItReserved(t *testing.T) {
+	cfg, ports := clusterTestConfig(t)
+	qs, err := NewService(cfg, discardLogger())
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
+	if err := qs.Start(); err != nil {
+		t.Fatalf("Start on the ports clusterTestConfig reserved: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := qs.Stop(); err != nil {
+			t.Logf("stopping the node: %v", err)
+		}
+	})
+	if got := qs.tcpListener.Addr().String(); got != ports.driverAddr {
+		t.Errorf("the driver listener is on %s, want the reserved %s", got, ports.driverAddr)
+	}
+	if got := qs.internodeTCPLn.Addr().String(); got != ports.internodeAddr {
+		t.Errorf("the internode listener is on %s, want the reserved %s", got, ports.internodeAddr)
+	}
 }
 
 // assertPortsHeld fails when a second listener can bind either of a node's

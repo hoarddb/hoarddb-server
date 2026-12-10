@@ -1,10 +1,9 @@
-level 7
+level 8
 command_version 1
 snapshot_version 1
 kind 0x01
 kind 0x02
 kind 0x03
-kind 0x04
 kind 0x05
 kind 0x06
 kind 0x07
@@ -50,15 +49,13 @@ kind 0x03 field sigs array
 kind 0x03 field sigs[].sig binary
 kind 0x03 field sigs[].signer string
 kind 0x03 field witness boolean
-kind 0x04 field id string
-kind 0x04 field sigs array
-kind 0x04 field sigs[].sig binary
-kind 0x04 field sigs[].signer string
+kind 0x05 field durability string
 kind 0x05 field id 64-bit integer
 kind 0x05 field name string
 kind 0x05 field rf 32-bit integer
 kind 0x05 field schema_version 64-bit integer
 kind 0x05 field storage string
+kind 0x06 field durability string
 kind 0x06 field id 64-bit integer
 kind 0x06 field rf 32-bit integer
 kind 0x07 field id 64-bit integer
@@ -168,6 +165,9 @@ kind 0x16 field role string
 domain storage word "disk" -> 0
 domain storage word "memory" -> 1
 domain storage: Use storage: disk or storage: memory
+domain durability word "durable" -> 0
+domain durability word "buffered" -> 1
+domain durability: durability is "\x00probe" and a durability is durable or buffered. Leave durability out for durable.
 domain member state byte 1 -> joining
 domain member state byte 2 -> active
 domain member state byte 3 -> down
@@ -221,6 +221,7 @@ snapshot.databases[].id 64-bit integer
 snapshot.databases[].rf 32-bit integer
 snapshot.databases[].schema_version 64-bit integer
 snapshot.databases[].storage string
+snapshot.databases[].durability string
 snapshot.seed_bitmaps array
 snapshot.seed_bitmaps[].node string
 snapshot.seed_bitmaps[].db_id 64-bit integer

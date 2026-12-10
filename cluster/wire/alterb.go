@@ -213,6 +213,7 @@ func (a *AlterBucket) Run(ctx context.Context, dbID uint64, name string, change 
 	}
 	// refused is the note of this alter's bumps that other changes' bumps beat.
 	var refused cluster.BumpNote
+	steps := &stepGuard{}
 	// rebuilds counts the attempts that found the world moved; lost counts those that only lost
 	// their bump to another change, which wait the shortest jittered delay and try again.
 	rebuilds, lost := 0, 0
@@ -223,10 +224,10 @@ func (a *AlterBucket) Run(ctx context.Context, dbID uint64, name string, change 
 				return machine.FieldTable{}, err
 			}
 		}
-		run := &alterRun{AlterBucket: a, ctx: ctx, dbID: dbID, dbName: dbName, name: name, change: change, pinned: &pinned, refused: &refused}
+		run := &alterRun{AlterBucket: a, ctx: ctx, dbID: dbID, dbName: dbName, name: name, change: change, pinned: &pinned, refused: &refused, steps: steps}
 		table, done, err := run.attempt()
 		if err != nil {
-			return machine.FieldTable{}, err
+			return machine.FieldTable{}, steps.bound(err)
 		}
 		if done {
 			return table, nil
@@ -271,6 +272,9 @@ type alterRun struct {
 	// wroteAt is the schema_version the owner built the pending table on, set by the owner's
 	// read-modify-write; the bump goes from it.
 	wroteAt int64
+	// steps counts the writes and bumps of this alter that committed, shared by every attempt, so a failure
+	// after the first never says not_applied.
+	steps *stepGuard
 }
 
 // attempt is conv 20's steps 1 to 4 once. done false means something moved and the caller
@@ -328,6 +332,8 @@ func (r *alterRun) attempt() (table machine.FieldTable, done bool, err error) {
 	if err != nil {
 		return machine.FieldTable{}, false, err
 	}
+	// No committedStep here: writePending counted the declaration write that this bump follows, so a
+	// count of the bump could not change what the guard says.
 	*r.refused = cluster.BumpNote{}
 	return r.confirm()
 }
@@ -388,6 +394,7 @@ func (r *alterRun) announce(decl machine.Declaration, inForce machine.FieldTable
 			r.name, r.dbName, r.name, r.dbName, err)
 	}
 	*r.refused = cluster.BumpNote{}
+	r.steps.committedStep()
 	return r.confirm()
 }
 
@@ -530,25 +537,26 @@ func (r *alterRun) writePending() error {
 	}
 	switch {
 	case answer.Held || answer.Forward:
-		return refuse(cluster.CodeUnavailable, "the declaration write of the alter of bucket %q in database %q was not ordered here because %s. Nothing was changed. Run 'alter bucket %s in %s { … }' again once that has ended: it is safe to repeat, and 'nodes' shows whether a copy the pair waits for is down",
-			r.name, r.dbName, answer.notOrderedBecause(), r.name, r.dbName)
+		return notApplied(refuse(cluster.CodeUnavailable, "the declaration write of the alter of bucket %q in database %q was not ordered here because %s. Nothing was changed. Run 'alter bucket %s in %s { … }' again once that has ended: it is safe to repeat, and 'nodes' shows whether a copy the pair waits for is down",
+			r.name, r.dbName, answer.notOrderedBecause(), r.name, r.dbName))
 	case answer.ApplyFailure != nil:
-		return errors.Join(refuse(cluster.CodeUnavailable, "the declaration write of the alter of bucket %q in database %q is durable at %s but applying it failed on this node, so it was not confirmed. Run 'alter bucket %s in %s { … }' again once the pair has recovered: it is safe to repeat",
-			r.name, r.dbName, answer.Pos, r.name, r.dbName), answer.ApplyFailure)
+		return unknownOutcome(errors.Join(refuse(cluster.CodeUnavailable, "the declaration write of the alter of bucket %q in database %q is durable at %s but applying it failed on this node, so it was not confirmed. Run 'alter bucket %s in %s { … }' again once the pair has recovered: it is safe to repeat",
+			r.name, r.dbName, answer.Pos, r.name, r.dbName), answer.ApplyFailure))
 	case answer.Outcome == machine.OutcomeApplied:
+		r.steps.committedStep()
 		return nil
 	case answer.Outcome == machine.OutcomeAppliedDegraded:
 		rf := 0
 		if row, ok := r.cfg.Topology.Database(r.dbID); ok {
 			rf = row.RF
 		}
-		return &cluster.Error{Code: cluster.CodeUnavailable, Message: cluster.CodeUnavailable.Text(cluster.CondDeclarationWriteFailed, map[string]string{
+		return unknownOutcome(&cluster.Error{Code: cluster.CodeUnavailable, Message: cluster.CodeUnavailable.Text(cluster.CondDeclarationWriteFailed, map[string]string{
 			"op": "alter bucket", "db": r.dbName, "bucket": r.name, "c": strconv.Itoa(int(answer.CopiesConfirmed)),
 			"rf": strconv.Itoa(rf), "slot": strconv.Itoa(int(slot)),
-		})}
+		})})
 	}
-	return refuse(cluster.CodeUnavailable, "the declaration write of the alter of bucket %q in database %q has an unknown outcome. Run 'alter bucket %s in %s { … }' again: it is safe to repeat",
-		r.name, r.dbName, r.name, r.dbName)
+	return unknownOutcome(refuse(cluster.CodeUnavailable, "the declaration write of the alter of bucket %q in database %q has an unknown outcome. Run 'alter bucket %s in %s { … }' again: it is safe to repeat",
+		r.name, r.dbName, r.name, r.dbName))
 }
 
 // rewrite is the read-modify-write, run by the owner under the declaration pair's lock. It

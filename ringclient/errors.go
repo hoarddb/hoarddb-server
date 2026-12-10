@@ -17,13 +17,15 @@ import (
 // key. List-shaped reads (Peek, StoreList, List) answer an empty result instead.
 var ErrNotFound = errors.New("ringclient: not found")
 
-// Error is a refusal from the server: the ring code and the message, which names the fix.
-// Detail is set for the codes that define one (NOT_OWNER, STALE_EPOCH, OWNER_DOWN,
-// NO_QUORUM, LEASE_LAPSED, RF_UNSUPPORTED, and NOT_FOUND of an expired document).
+// Error is a refusal of a request: the ring code and the message, which names the fix. A
+// request the shared codec refuses before anything is sent arrives as the same *Error, carrying
+// the text the server would have sent for it, so a caller handles one type; in that case nothing
+// reached the server. Detail is set for the codes that define one (NOT_OWNER, STALE_EPOCH,
+// OWNER_DOWN, NO_QUORUM, LEASE_LAPSED, RF_UNSUPPORTED, and NOT_FOUND of an expired document).
 type Error struct {
 	// Code is the ring code of conventions Errors.
 	Code cluster.Code
-	// Message is the server's text.
+	// Message is the text of the refusal, whether it came from a node or from the shared codec.
 	Message string
 	// Detail is the structured detail of the code, or nil.
 	Detail *cluster.Detail

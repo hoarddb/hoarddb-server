@@ -299,7 +299,7 @@ func (n *Node) newSeedParts(applier Applier, window machine.WindowConfig) *seedP
 		Applier:  applier, Replicator: c.repl, DedupeWindow: window,
 		Buffers:     n.buffers,
 		Pace:        newSeedPacer(seedPacerConfig{BytesPerSecond: opt.BytesPerSecond}),
-		DiskUsedPct: func() (int, error) { return diskUsedPct(n.cfg.Dir) },
+		DiskUsedPct: n.diskUsedReader(),
 		Deficits:    n.seedDeficits,
 	})
 	return parts

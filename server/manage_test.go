@@ -33,6 +33,75 @@ func newTestServer(t *testing.T) *Server {
 	return newTestServerWith(t, nil)
 }
 
+// newClusterTestServer is newTestServer on a cluster-mode node (cluster-always-on spec 7.3,
+// step A3): every node is a one-member cluster, so a test that only needs the core server still
+// builds it through the cluster path. Nothing listens: the service is built and never started, as
+// newTestServer's callers expect.
+func newClusterTestServer(t *testing.T) *Server {
+	t.Helper()
+	return newClusterTestServerWith(t, nil)
+}
+
+// newClusterTestServerWith is newClusterTestServer with edit applied to the config first.
+func newClusterTestServerWith(t *testing.T, edit func(*config.Config)) *Server {
+	t.Helper()
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatalf("loading default config: %v", err)
+	}
+	cfg.Storage.DataDir = t.TempDir()
+	cfg.Server.ReplicationFactor = 1
+	enableClusterForTest(t, cfg)
+	// Metrics are on by default and bind 127.0.0.1:9433, a port this package's
+	// tests would all share: the first start would hold it and every later one
+	// would log a bind failure. Nothing here reads the endpoint, so it stays off.
+	cfg.Metrics.Enabled = false
+	if edit != nil {
+		edit(cfg)
+	}
+	qs, err := NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("creating server: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := qs.Stop(); err != nil {
+			t.Logf("stopping server: %v", err)
+		}
+	})
+	return qs.core
+}
+
+// enableClusterForTest makes cfg the config of a cluster-mode node: an explicit node id and the
+// loopback ports reserveNodePorts holds. The ports are always replaced, because the default
+// config's are fixed (4433 and 7433) and two tests on them collide. It returns the reservation,
+// which stays bound until the service closes it: a caller that starts a service hands the listeners
+// over right after NewService (qs.driverListener, qs.internodeListener = ports.driver,
+// ports.internode), and a caller that only builds one leaves them to t.Cleanup.
+func enableClusterForTest(tb testing.TB, cfg *config.Config) *testNodePorts {
+	tb.Helper()
+	ports := reserveNodePorts(tb)
+	cfg.Cluster.Enabled = true
+	if cfg.Server.NodeID == "" {
+		cfg.Server.NodeID = "node-a"
+	}
+	cfg.Server.Listen = ports.ringAddr
+	cfg.TCP.Listen = ports.driverAddr
+	return ports
+}
+
+// clusterTestConfig is a cluster-mode config on a temporary data directory, with the listeners its
+// ports are reserved on, for the tests and benchmarks that build and stop a service themselves:
+// hand them to the service right after NewService, as startOneNodeClusterForTest does.
+func clusterTestConfig(tb testing.TB) (*config.Config, *testNodePorts) {
+	tb.Helper()
+	cfg := config.DefaultConfig()
+	cfg.Storage.DataDir = tb.TempDir()
+	// A fixture never scrapes anything, and the default address is one port for
+	// the whole package: leave the endpoint off rather than on and contended.
+	cfg.Metrics.Enabled = false
+	return cfg, enableClusterForTest(tb, cfg)
+}
+
 // newTestServerFloorMemtable is newTestServer at the 32 MiB memtable floor,
 // whose 5,033,164-byte atomic bound the batch-bound tests need to reach with a
 // small fixture; the 64 MiB every other test server chooses (server/main_test.go)
@@ -52,6 +121,10 @@ func newTestServerWith(t *testing.T, edit func(*config.Config)) *Server {
 	}
 	cfg.Storage.DataDir = t.TempDir()
 	cfg.Server.ReplicationFactor = 1
+	// The metrics endpoint is on by default on a fixed loopback port, so every
+	// test that builds a server here would bind the same one. A test that is
+	// about metrics turns it on itself, with port 0 (metrics_start_test.go).
+	cfg.Metrics.Enabled = false
 	if edit != nil {
 		edit(cfg)
 	}
@@ -91,7 +164,7 @@ func createTestBucket(t testing.TB, s *Server, db, bucket string, btype BucketTy
 }
 
 func TestListDatabasesAndBuckets(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 
 	empty, err := s.ListDatabases(ListDatabasesRequest{})
 	if err != nil {
@@ -131,7 +204,7 @@ func TestListDatabasesAndBuckets(t *testing.T) {
 }
 
 func TestListBucketsUnknownDatabaseExplainsFix(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 
 	_, err := s.ListBuckets(ListBucketsRequest{Database: "nope"})
 	if err == nil {
@@ -146,7 +219,7 @@ func TestListBucketsUnknownDatabaseExplainsFix(t *testing.T) {
 }
 
 func TestCountAndUpdate(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "users", BucketTypeHash)
 
 	for _, doc := range []struct {
@@ -214,7 +287,7 @@ func TestCountAndUpdate(t *testing.T) {
 }
 
 func TestUpdateMissingDocumentReportsIt(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "users", BucketTypeHash)
 
 	resp, err := s.Update(UpdateRequest{
@@ -286,7 +359,7 @@ func BenchmarkRangeQueryDecode(b *testing.B) {
 }
 
 func TestBTreeRangeFirstLast(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "events", BucketTypeBTree)
 
 	for _, key := range []string{"a", "b", "c", "d"} {
@@ -330,7 +403,7 @@ func TestBTreeRangeFirstLast(t *testing.T) {
 }
 
 func TestRangeOnWrongBucketTypeExplainsFix(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "users", BucketTypeHash)
 
 	_, err := s.RangeQuery(BTreeRangeRequest{Database: "app", Bucket: "users", Low: "a", High: "z"})
@@ -343,7 +416,7 @@ func TestRangeOnWrongBucketTypeExplainsFix(t *testing.T) {
 }
 
 func TestBlobWriteAndRead(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "files", BucketTypeBlob)
 
 	written, err := s.BlobWrite(BlobWriteRequest{
@@ -384,7 +457,7 @@ func TestBlobWriteAndRead(t *testing.T) {
 }
 
 func TestBucketStatsReportsTypeAndIndexes(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "users", BucketTypeHash)
 
 	stats, err := s.BucketStats(BucketStatsRequest{Database: "app", Bucket: "users"})
@@ -400,7 +473,7 @@ func TestBucketStatsReportsTypeAndIndexes(t *testing.T) {
 }
 
 func TestDropBucketRemovesItFromTheBucketList(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "users", BucketTypeHash)
 	createTestBucket(t, s, "app", "events", BucketTypeBTree)
 
@@ -426,7 +499,7 @@ func TestDropBucketRemovesItFromTheBucketList(t *testing.T) {
 }
 
 func TestDropDatabaseRemovesData(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "users", BucketTypeHash)
 
 	if _, err := s.Insert(InsertRequest{
@@ -466,7 +539,7 @@ func TestDropDatabaseRemovesData(t *testing.T) {
 }
 
 func TestHealthCheckReportsLiveCounts(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "users", BucketTypeHash)
 	if _, err := s.Insert(InsertRequest{
 		Database: "app",
@@ -488,7 +561,7 @@ func TestHealthCheckReportsLiveCounts(t *testing.T) {
 
 // TestCountWithFilter tests that Count applies a filter and returns the filtered count.
 func TestCountWithFilter(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "users", BucketTypeHash)
 
 	// Insert documents with different statuses
@@ -541,7 +614,7 @@ func TestCountWithFilter(t *testing.T) {
 
 // TestDistinctAllValues tests that Distinct returns unique values of a field.
 func TestDistinctAllValues(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "users", BucketTypeHash)
 
 	// Insert documents with duplicate age values
@@ -587,7 +660,7 @@ func TestDistinctAllValues(t *testing.T) {
 
 // TestDistinctWithFilter tests that Distinct applies a filter before collecting distinct values.
 func TestDistinctWithFilter(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "users", BucketTypeHash)
 
 	// Insert documents with status and age
@@ -641,7 +714,7 @@ func TestDistinctWithFilter(t *testing.T) {
 
 // TestDistinctTypeAware tests that Distinct treats 25 (int) and 25.0 (float) as the same value.
 func TestDistinctTypeAware(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "data", BucketTypeHash)
 
 	// Insert documents with the same numeric value but different types
@@ -673,7 +746,7 @@ func TestDistinctTypeAware(t *testing.T) {
 
 // TestUpdateWithPush tests the $push operator appends to an array.
 func TestUpdateWithPush(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "data", BucketTypeHash)
 
 	// Insert document with initial array
@@ -712,7 +785,7 @@ func TestUpdateWithPush(t *testing.T) {
 
 // TestUpdateWithAddToSet tests the $addToSet operator adds only if not present.
 func TestUpdateWithAddToSet(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "data", BucketTypeHash)
 
 	// Insert document with initial array
@@ -789,7 +862,7 @@ func TestUpdateWithAddToSet(t *testing.T) {
 
 // TestUpdateWithMul tests the $mul operator multiplies numeric fields.
 func TestUpdateWithMul(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "data", BucketTypeHash)
 
 	// Insert document with numeric field
@@ -821,7 +894,7 @@ func TestUpdateWithMul(t *testing.T) {
 
 // TestUpdateWithMin tests the $min operator keeps minimum value.
 func TestUpdateWithMin(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "data", BucketTypeHash)
 
 	// Insert document with field
@@ -869,7 +942,7 @@ func TestUpdateWithMin(t *testing.T) {
 
 // TestUpdateWithMax tests the $max operator keeps maximum value.
 func TestUpdateWithMax(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "data", BucketTypeHash)
 
 	// Insert document with field
@@ -901,7 +974,7 @@ func TestUpdateWithMax(t *testing.T) {
 
 // TestUpdateWithRename tests the $rename operator renames a field.
 func TestUpdateWithRename(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "data", BucketTypeHash)
 
 	// Insert document with field
@@ -935,7 +1008,7 @@ func TestUpdateWithRename(t *testing.T) {
 
 // TestMultiUpdateAllMatching tests that multi: true updates all matching documents.
 func TestMultiUpdateAllMatching(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "users", BucketTypeHash)
 
 	// Insert documents with different statuses
@@ -990,7 +1063,7 @@ func TestMultiUpdateAllMatching(t *testing.T) {
 
 // TestMultiUpdateZeroMatches tests that multi: true on zero matches returns 0 updated.
 func TestMultiUpdateZeroMatches(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "users", BucketTypeHash)
 
 	// Insert documents
@@ -1031,7 +1104,7 @@ func TestMultiUpdateZeroMatches(t *testing.T) {
 
 // TestMultiUpdateWarningOnLarge tests that multi: true >1000 docs warns.
 func TestMultiUpdateWarningOnLarge(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "large", BucketTypeHash)
 
 	// Insert 1500 documents
@@ -1136,7 +1209,7 @@ func TestBucketStatsReturnsACountError(t *testing.T) {
 // closed in the window between the resolve and the lock, which is where a
 // drop lands.
 func TestMultiUpdateOnAClosedBucketIsRefused(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "users", BucketTypeHash)
 	mustInsert(t, s, "app", "users", "u1", map[string]interface{}{"Name": "a"})
 	retained := servedBucket(t, s, "app", "users")
@@ -1259,7 +1332,7 @@ func TestApplyUpdateOperatorsRenameIsDeterministic(t *testing.T) {
 // $unset of a dotted key added or removed a top-level field literally named
 // "Address.City" and left the nested member as it was. A key is a path.
 func TestUpdateDottedKeyIsNotALiteralTopLevelField(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "P", BucketTypeHash)
 	mustInsert(t, s, "app", "P", "a", map[string]interface{}{
 		"Address": map[string]interface{}{"City": "Tirana", "Zip": "1001", "Visits": int32(1)},
@@ -1294,7 +1367,7 @@ func TestUpdateDottedKeyIsNotALiteralTopLevelField(t *testing.T) {
 // (criterion as amended 2026-10-03; typed-fields build SA-3).
 func TestUpdateRefusesOverlappingRenames(t *testing.T) {
 	for _, shape := range renameOverlapShapes {
-		s := newTestServer(t)
+		s := newClusterTestServer(t)
 		createTestBucket(t, s, "app", "P", BucketTypeHash)
 		mustInsert(t, s, "app", "P", "a", maps.Clone(shape.stored))
 		_, err := s.Update(UpdateRequest{Database: "app", Bucket: "P", Key: "a", Rename: shape.rename})
@@ -1308,7 +1381,7 @@ func TestUpdateRefusesOverlappingRenames(t *testing.T) {
 		}
 	}
 	// A non-overlapping multi-pair $rename still works.
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "P", BucketTypeHash)
 	mustInsert(t, s, "app", "P", "a", map[string]interface{}{"a": int32(1), "c": int32(2)})
 	if _, err := s.Update(UpdateRequest{Database: "app", Bucket: "P", Key: "a", Rename: map[string]string{"a": "b", "c": "d"}}); err != nil {
@@ -1329,7 +1402,7 @@ func TestUserValueShapedLikeTheNowSentinelIsNotRewritten(t *testing.T) {
 			t.Errorf("%s: %s stored as %T %v; want the sub-document {\"$$now\": true} as written", where, field, got, got)
 		}
 	}
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "events", BucketTypeHash)
 
 	doorWrite(t, s, transport.OpPut, InsertRequest{Database: "app", Bucket: "events", Key: "put",
@@ -1364,7 +1437,7 @@ func TestUserValueShapedLikeTheNowSentinelIsNotRewritten(t *testing.T) {
 // still replaced, on a put, a batch and an update, by the server's time of the
 // write, whether it sits beside a user's {"$$now": true} or not.
 func TestNowMarkerStoresTheCurrentTime(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "events", BucketTypeHash)
 	before := time.Now().Add(-time.Second)
 
@@ -1402,7 +1475,7 @@ func TestNowMarkerStoresTheCurrentTime(t *testing.T) {
 func TestEmptyStringIdIsRefusedOrDocumented(t *testing.T) {
 	const wantFix = "non-empty string"
 
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "users", BucketTypeHash)
 	createTestBucket(t, s, "app", "events", BucketTypeBTree)
 	createTestBucket(t, s, "app", "queue", BucketTypeFIFO)

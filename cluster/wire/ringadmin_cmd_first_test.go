@@ -19,6 +19,7 @@ func TestEveryAdminReplyStartsWithCmd(t *testing.T) {
 	samples := []RingAdminReply{
 		{Cmd: AdminCreateDatabase, DatabaseID: 1, RF: 1, Storage: AdminStorageDisk},
 		{Cmd: AdminAlterDatabase, DatabaseID: 1, RF: 2, WasRF: 1, CopiesReady: 1, CopiesTotal: 2},
+		{Cmd: AdminSyncDatabase, DatabaseID: 1, SyncedNodes: 3},
 		{Cmd: AdminDescribeDatabase, Name: "app", DatabaseID: 1, RF: 1, Storage: AdminStorageDisk, Buckets: []RingAdminListed{}},
 		{Cmd: AdminShowDatabases, Databases: []RingAdminDatabase{}},
 		{Cmd: AdminCreateBucket, BucketID: 1, State: "active", DeclVersion: 1, SchemaVersionSeen: 1, Fields: fields},
@@ -32,6 +33,8 @@ func TestEveryAdminReplyStartsWithCmd(t *testing.T) {
 		{Cmd: AdminLeave, Membership: member},
 		{Cmd: AdminRemoveNode, Membership: member},
 		{Cmd: AdminReplaceNode, Membership: member},
+		{Cmd: AdminUpgradeStatus, Upgrade: &RingAdminUpgrade{ClusterVersion: 7, Members: []RingAdminUpgradeMember{}}},
+		{Cmd: AdminFinalize, Membership: member},
 		{Cmd: AdminSeedingStatus, Seeding: &RingAdminSeeding{Rows: []RingAdminSeedRow{}}},
 		{Cmd: AdminSeedingRetry, Seeding: &RingAdminSeeding{Database: "app", Slot: 1}},
 		{Cmd: AdminSeedingForget, Seeding: &RingAdminSeeding{Database: "app", Slot: 1}},

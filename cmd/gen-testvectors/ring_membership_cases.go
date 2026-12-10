@@ -31,10 +31,10 @@ func (b *ringBuilder) membershipVectors() {
 	b.exchange("ring admin: leave", "leave takes node_id only and starts the orderly departure of a member.",
 		transport.OpRingAdmin, fields, leave, replyFields, reply(wire.AdminLeave, "node-b is leaving"))
 	remove := b.must(wire.EncodeRingAdmin(wire.RingAdminRequest{Cmd: wire.AdminRemoveNode, NodeID: "node-b"}))
-	b.exchange("ring admin: remove_node", "remove_node takes node_id only; the member must be down or dead.",
+	b.exchange("ring admin: remove_node", "remove_node takes node_id and, optionally, accept_loss; the member must be down or dead. accept_loss is absent unless the operator accepts losing the pairs only that member held.",
 		transport.OpRingAdmin, fields, remove, replyFields, reply(wire.AdminRemoveNode, "node-b was removed"))
 	replace := b.must(wire.EncodeRingAdmin(wire.RingAdminRequest{Cmd: wire.AdminReplaceNode, NodeID: "node-b", DataAddr: "node-b.example:4433"}))
-	b.exchange("ring admin: replace_node", "replace_node takes node_id and data_addr, the member's own address, and gives a down or dead member's identity back to the node that lost its data there (BUG-0870). accept_loss is absent unless the operator accepts losing the pairs only that member held.",
+	b.exchange("ring admin: replace_node", "replace_node takes node_id and data_addr, the member's own address, and gives a down or dead member's identity back to the node that lost its data there. accept_loss is absent unless the operator accepts losing the pairs only that member held.",
 		transport.OpRingAdmin, fields, replace, replyFields, reply(wire.AdminReplaceNode, "Replacing node-b@node-b.example:4433: joining, then active when it holds the 5461 pairs it owns (epoch 2). Run 'status seeding' on node-b to follow it"))
 	acceptLoss := b.must(wire.EncodeRingAdmin(wire.RingAdminRequest{Cmd: wire.AdminReplaceNode, NodeID: "node-b", DataAddr: "node-b.example:4433", AcceptLoss: true}))
 	b.exchange("ring admin: replace_node accepting the loss", "accept_loss is written only when true: the CLI's --accept-loss. The leader then replaces a member that held the only copy of some pairs, and those documents are lost.",
@@ -51,10 +51,22 @@ func (b *ringBuilder) membershipVectors() {
 		ringDoc("cmd", wire.AdminReplaceNode, "node_id", "node-b", "data_addr", "node-b.example:4433", "witness", true))
 	b.refusal("ring admin refused: accept_loss written as false", "accept_loss is absent, not false.", transport.OpRingAdmin, "request", fields,
 		ringDoc("cmd", wire.AdminReplaceNode, "node_id", "node-b", "data_addr", "node-b.example:4433", "accept_loss", false))
-	b.refusal("ring admin refused: a join that accepts a loss", "Only replace_node takes accept_loss.", transport.OpRingAdmin, "request", fields,
+	b.refusal("ring admin refused: a join that accepts a loss", "Only replace_node and remove_node take accept_loss.", transport.OpRingAdmin, "request", fields,
 		ringDoc("cmd", wire.AdminJoin, "node_id", "node-b", "data_addr", "node-b.example:4433", "accept_loss", true))
 	b.refusal("ring admin reply refused: a membership reply with a negative epoch", "epoch and state_seq are 0 or more.", transport.OpRingAdmin, "reply", replyFields,
 		ringDoc("cmd", wire.AdminJoin, "epoch", int64(-1), "state_seq", int64(0), "result", "x"))
 	b.refusal("ring admin reply refused: a membership reply with extra members", "A membership reply is epoch, state_seq and result, and nothing else.", transport.OpRingAdmin, "reply", replyFields,
 		ringDoc("cmd", wire.AdminJoin, "epoch", int64(1), "state_seq", int64(1), "result", "x", "more", true))
+}
+
+// removeLossVectors is the remove_node request that carries accept_loss. It is built after every
+// other row so no earlier request id moves.
+func (b *ringBuilder) removeLossVectors() {
+	fields, replyFields := ringFieldTable["admin"], ringMembershipReplyFields
+	reply := func(cmd, line string) []byte {
+		return b.must(wire.EncodeRingAdminReply(wire.RingAdminReply{Cmd: cmd, Membership: &wire.RingAdminMembership{Epoch: 2, StateSeq: 9, Result: line}}))
+	}
+	removeLoss := b.must(wire.EncodeRingAdmin(wire.RingAdminRequest{Cmd: wire.AdminRemoveNode, NodeID: "node-b", AcceptLoss: true}))
+	b.exchange("ring admin: remove_node accepting the loss", "accept_loss is written only when true: the CLI's --accept-loss. The leader then removes a member that held the only copy of some pairs, and those documents are lost.",
+		transport.OpRingAdmin, fields, removeLoss, replyFields, reply(wire.AdminRemoveNode, "node-b was removed, accepting the loss of 2731 pairs"))
 }

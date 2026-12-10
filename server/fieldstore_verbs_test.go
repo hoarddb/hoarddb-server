@@ -24,7 +24,7 @@ import (
 // Ranked (heap) and Tags (hash), and documents p1 and p2.
 func newPostServer(t *testing.T) *Server {
 	t.Helper()
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	seedPost(t, s)
 	return s
 }
@@ -403,7 +403,7 @@ func anyMarkerWindow(contents, marker []byte) int {
 func TestFieldStoreElementsSealedWithTheNodeStore(t *testing.T) {
 	for _, mode := range []string{"on", "off"} {
 		t.Run(mode, func(t *testing.T) {
-			dataDir := newClusteredTestDataDir(t)
+			dataDir := t.TempDir()
 			cfg := config.DefaultConfig()
 			cfg.Storage.DataDir = dataDir
 			cfg.Metrics.Enabled = false
@@ -413,6 +413,7 @@ func TestFieldStoreElementsSealedWithTheNodeStore(t *testing.T) {
 			} else {
 				cfg.Encryption.Mode, cfg.Encryption.Keystore = "off", "off"
 			}
+			enableClusterForTest(t, cfg)
 			srv, err := NewService(cfg, quietLogger())
 			if err != nil {
 				t.Fatalf("starting a mode=%s node: %v", mode, err)

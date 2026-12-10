@@ -3,7 +3,7 @@
 An agent or assistant keeps four kinds of state: the messages of a session, the
 scratch values of a run, a queue of tasks that workers claim, and the long-term
 memories of a user, each with a vector for recall. Every one of those is "this
-session's", "this run's" or "this user's" data. That makes it the clearest case
+session's", "this run's" or "this user's" data, which makes it the clearest case
 for a layout where the data lives on the entity it belongs to.
 
 ## The application and its reads
@@ -15,7 +15,7 @@ for a layout where the data lives on the entity it belongs to.
 | Set or read a scratch value of a run | every step | a key on one run |
 | Claim the next tasks of a run, do them, acknowledge | every worker loop | lease, then remove |
 | Store a memory of a user, with its vector | after a turn | a keyed write on one user |
-| Recall a user's memories most like a query | before a turn | read one user's memories, compare |
+| Recall a user's memories most like a query | before a turn | the vectors of one user's memories, compared |
 | List the sessions a user owns | on login | the sessions whose owner is this user |
 
 Everything on the hot path is about one entity. Only the last read crosses the
@@ -79,8 +79,12 @@ held.
 **Why `Memories` is a hash on the user with the vector inside the element.** A
 memory is written once by key and read back by key or as the user's whole set.
 The vector is a field of the element, stored as binary, so a user's memories and
-their vectors travel together, with the user. Recall is "read this user's
-memories and compare", which is one keyed read of one document's store.
+their vectors travel together, with the user. Recall is one call:
+`nearest({vector: …, k: 10, field: "vec"})` on that user's `Memories` compares the
+vectors of that one user's memories and answers the closest first, with its score.
+`metric` picks cosine (the default), `dot` or `l2`. Every element of the store
+must hold a vector of the same length as the one you send, or the call is refused
+naming the element.
 
 **Why `Owner` is a plain field on `Session`.** "The sessions this user owns" is
 the one read that crosses the kind. It is served by `list` with an equality
@@ -95,9 +99,8 @@ social examples do for membership.
   session table to join.
 - The worker loop becomes `claim`, work, `ack`. Code that set a `state` column,
   retried on a stale lease and swept stuck rows goes away.
-- Recall reads one user's memories and compares the vectors in the application.
-  That is the correct read for a few thousand memories per user; a server-side
-  read for it is not available yet.
+- Recall is one `nearest` on the user's memories. It compares every element of
+  that store, so the call costs what that user's memory count is worth.
 - A session's owner is written once, as a field. Listing a user's sessions is a
   filtered list, which runs on the nodes that hold the bucket's slots.
 - Everything is one write per fact. There is no second table to keep in step
@@ -114,18 +117,17 @@ of sessions.
 **What this layout does not serve.**
 
 - A text search across every session's messages. Messages live on their session;
-  a search across all of them is a scan of every session, and the layout does
-  not pretend otherwise.
+  a search across all of them is a scan of every session.
 - Sorting all users by how many memories they hold, or any ranking across the
   kind by a store's size.
-- Recall by similarity across every user's memories in one read. Per user, yes;
-  across users, that is one keyed read per user, which is fine for a tenant of
-  dozens and wrong for a tenant of millions.
+- Recall across every user's memories in one call. Per user it is one `nearest`;
+  across users, that is one call per user, which is fine for a tenant of dozens
+  and wrong for a tenant of millions.
 - A lease longer than the configured maximum, or a task payload above the element
   limit. See [Limits](limits.md).
 
-If one of those is on your hot path, this is not the layout for it, and the
-[Limitations](limitations.md) page is the honest next read.
+If one of those is on your hot path, this is not the layout for it; the
+[Limitations](limitations.md) page lists what the layout does around it.
 
 ## Try it
 

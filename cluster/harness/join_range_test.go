@@ -3,11 +3,14 @@ package harness_test
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/harness"
+	"github.com/hoarddb/hoarddb-server/cluster/wire"
 )
 
 func TestAJoinerBelowTheClusterVersionIsRefusedWithTheExactTextAndNothingIsCommitted(t *testing.T) {
@@ -58,7 +61,7 @@ func TestAJoinerAboveTheClusterVersionIsRefusedInPhaseTwo(t *testing.T) {
 	}
 	for _, want := range []string{
 		fmt.Sprintf("cannot join %s@%s: node %s runs build devel, which supports cluster versions %d to %d and is more than one release newer than this cluster, and this cluster runs version %d", joiner, c.Addr(joiner), joiner, above, above, level),
-		fmt.Sprintf("A cluster moves one release at a time: upgrade every member to the next release and finalize the cluster, one release at a time, until it runs version %d", above),
+		fmt.Sprintf("A cluster moves one release at a time: upgrade every member to the next release and finalize the cluster ('status upgrade', 'finalize to <n>'), one release at a time, until it runs version %d", above),
 		fmt.Sprintf("or start %s on a build whose state_range includes %d (hoarddb-server -v prints state_range on each), then run 'join %s@%s' again.", joiner, level, joiner, c.Addr(joiner)),
 	} {
 		if !strings.Contains(err.Error(), want) {
@@ -94,6 +97,13 @@ func TestAJoinOnAKnownJoiningRowAlsoRunsTheRangeCheck(t *testing.T) {
 	}
 	c.Kill(joiner)
 	c.SetStateRange(joiner, cluster.StateRange{Min: 0, Max: 0, Writes: 0})
+	// A range of zero reads the build's own format only, and a fresh directory is marked with the
+	// format of the build's lowest level; the joiner is made to hold the build's own, as a joiner
+	// that had run at the cluster's version would.
+	own, _ := wire.RingFormatOfLevel(cluster.StateLevel)
+	if err := os.WriteFile(filepath.Join(c.DataDir(joiner), "FORMAT"), fmt.Appendf(nil, "hoarddb ring format %d\n", own), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	c.RestartUnsynced(joiner)
 	_, err := joinAt(t, c, "n1", joiner, false)
 	if err == nil || !strings.Contains(err.Error(), "which sends no state version") {

@@ -57,20 +57,17 @@ func (m membershipOps) Promote(ctx context.Context, id string) (MembershipOutcom
 	return m.n.runMembership(ctx, transport.MembershipRelay{Cmd: transport.MembershipPromote, NodeID: id})
 }
 
-// Leave is the next membership slice.
-func (m membershipOps) Leave(context.Context, string) (MembershipOutcome, error) {
+// Leave is refused in this build: it names the statement that takes out a member that is down or dead.
+func (m membershipOps) Leave(_ context.Context, id string) (MembershipOutcome, error) {
 	if err := m.n.membershipAllowed(); err != nil {
 		return MembershipOutcome{}, err
 	}
-	return MembershipOutcome{}, notBuiltYet("leave")
+	return MembershipOutcome{}, leaveRefusal(id)
 }
 
-// RemoveNode is the next membership slice.
-func (m membershipOps) RemoveNode(context.Context, string) (MembershipOutcome, error) {
-	if err := m.n.membershipAllowed(); err != nil {
-		return MembershipOutcome{}, err
-	}
-	return MembershipOutcome{}, notBuiltYet("remove-node")
+// RemoveNode takes a down or dead member out of the cluster (remove_node.go).
+func (m membershipOps) RemoveNode(ctx context.Context, id string, acceptLoss bool) (MembershipOutcome, error) {
+	return m.n.runMembership(ctx, transport.MembershipRelay{Cmd: transport.MembershipRemoveNode, NodeID: id, AcceptLoss: acceptLoss})
 }
 
 // ReplaceNode gives the identity of a down or dead member to the process at its own address that
@@ -81,7 +78,16 @@ func (m membershipOps) ReplaceNode(ctx context.Context, id, addr, keyID string, 
 
 func notBuiltYet(statement string) error {
 	return membershipRefusal(cluster.CodeInvalidArgument,
-		"%s is not available yet: this build does not run it. Run 'nodes' to see the members; join, promote and replace-node are available now", statement)
+		"%s is not available yet: this build does not run it. Run 'nodes' to see the members; join, promote, replace-node and remove-node are available now", statement)
+}
+
+// leaveRefusal is the answer to leave: a running member stays a member, and a node that is down or
+// dead is taken out by remove-node.
+func leaveRefusal(id string) error {
+	return filled(cluster.CodeInvalidArgument,
+		"leave is not available yet: this build does not run it. To take out a member that is down or dead, run 'remove-node <node>'. "+
+			"Run 'nodes' to see the members; join, promote, replace-node and remove-node are available now",
+		"<node>", id)
 }
 
 // membershipName is the statement a command byte comes from, for texts and counters.
@@ -152,8 +158,13 @@ func (n *Node) membershipOnLeader(ctx context.Context, ask transport.MembershipR
 		return n.promoteOnLeader(ctx, id)
 	case transport.MembershipReplaceNode:
 		return n.replaceOnLeader(ctx, id, addr, ask.KeyID, ask.AcceptLoss)
+	case transport.MembershipRemoveNode:
+		return n.removeOnLeader(ctx, id, ask.AcceptLoss)
 	case transport.MembershipActivate:
 		return n.activateOnLeader(ctx, id)
+	}
+	if cmd == transport.MembershipLeave {
+		return MembershipOutcome{}, leaveRefusal(id)
 	}
 	return MembershipOutcome{}, notBuiltYet(membershipName(cmd))
 }
@@ -247,7 +258,11 @@ func (n *Node) ProposeClusterVersion(from, to uint8) error {
 // key (JoinRegisterOnly, the harness's own call).
 func (n *Node) runJoin(ctx context.Context, id, addr, keyID string, witness, registerOnly bool) (MembershipOutcome, error) {
 	state := n.raft.State()
-	if row, known := reconcileMember(state, id); known {
+	// A removed row is a record, not a member: its id registers again as a new node, under a newer
+	// incarnation, through the same gates as a name the cluster has never seen.
+	removedRow, wasRemoved := reconcileMember(state, id)
+	wasRemoved = wasRemoved && removedRow.State == cluster.MemberRemoved
+	if row, known := reconcileMember(state, id); known && !wasRemoved {
 		if row.DataAddr != addr {
 			return MembershipOutcome{}, idTaken(id, row.DataAddr, addr)
 		}
@@ -301,6 +316,9 @@ func (n *Node) runJoin(ctx context.Context, id, addr, keyID string, witness, reg
 	if witness && !identity.Witness {
 		return MembershipOutcome{}, witnessFlagDisagrees(id, addr, witness)
 	}
+	if wasRemoved && identity.Incarnation <= removedRow.Incarnation {
+		return MembershipOutcome{}, joinStaleIncarnation(id, addr, identity.Incarnation, removedRow.Incarnation)
+	}
 	if keyID != "" {
 		if err := joinerKeyRefusal(id, addr, keyID, cluster.KeyID(identity.PublicKey)); err != nil {
 			return MembershipOutcome{}, err
@@ -323,6 +341,16 @@ func (n *Node) runJoin(ctx context.Context, id, addr, keyID string, witness, reg
 	}
 	n.topology.Refresh()
 	return n.finishJoin(ctx, id, addr, registerOnly)
+}
+
+// joinStaleIncarnation refuses a node that asks to join under the id of a removed member with an
+// incarnation that is not newer than the removed row's: the registration would be refused, and an
+// older start of the same ring directory is the cause to fix.
+func joinStaleIncarnation(id, addr string, got, removed int64) error {
+	return filled(cluster.CodeConflict,
+		"cannot join <node>@<addr>: the node at <addr> reports incarnation <got>, not newer than the <removed> the cluster held for the removed <node>. Nothing was changed. "+
+			"Start <node> on an empty ring directory (a directory that ran as <node> before is not new), then run 'join <node>@<addr> --key-id <key id>' again",
+		"<node>", id, "<addr>", addr, "<got>", strconv.FormatInt(got, 10), "<removed>", strconv.FormatInt(removed, 10))
 }
 
 // vouchForCutJoin marks ask as one for a node this cluster sent its own Raft state: this leader added
@@ -787,9 +815,12 @@ func checkJoinAddress(id, addr string, state cluster.ClusterState) error {
 			"<node>", id, "<addr>", addr, "<zone>", zone)
 	}
 	if !reachableOnlyLocally(addr) {
-		return nil
+		return loopbackVoterRefusal(id, addr, state)
 	}
 	for _, member := range state.Members {
+		if member.State == cluster.MemberRemoved {
+			continue // a removed member's address is no machine of this cluster
+		}
 		if !reachableOnlyLocally(member.DataAddr) {
 			return filled(cluster.CodeInvalidArgument,
 				"cannot join <node>@<addr>: <addr> is a loopback or link-local address, and <remote> (<remoteaddr>) is on another machine, so its peers could not dial <node> there. "+
@@ -798,6 +829,42 @@ func checkJoinAddress(id, addr string, state cluster.ClusterState) error {
 		}
 	}
 	return nil
+}
+
+// loopbackVoterRefusal is N1 (cluster-always-on spec 3.3): a routable joiner meets a voter committed
+// at an address only that voter's own machine can use, which the joiner could not dial back. The
+// founder of a zero-config cluster is that voter. Nothing is committed; the repair is the voter's
+// own restart with an address (a sole member updates its own row and seat), and for a cluster of
+// several members, whose members keep their addresses in this release, a replace-node.
+func loopbackVoterRefusal(id, addr string, state cluster.ClusterState) error {
+	var local *cluster.Member
+	for i, member := range state.Members {
+		if slices.Contains(state.Voters, member.ID) && reachableOnlyLocally(member.DataAddr) {
+			local = &state.Members[i]
+			break
+		}
+	}
+	if local == nil {
+		return nil
+	}
+	_, founderPort, _ := net.SplitHostPort(local.DataAddr)
+	others := 0
+	for _, member := range state.Members {
+		if member.State != cluster.MemberRemoved {
+			others++
+		}
+	}
+	if others > 1 {
+		return filled(cluster.CodeInvalidArgument,
+			"cannot join <node>@<addr>: member <founder> is committed at <founderaddr>, an address only that machine can use, so <node> could not dial it back. Nothing was changed. "+
+				"A member keeps its address in this release: run 'replace-node <founder> --with <founder>@<host:port>' from another member, with an address of <founder> that other machines can reach, then run 'join <node>@<addr>' again",
+			"<node>", id, "<addr>", addr, "<founder>", local.ID, "<founderaddr>", local.DataAddr)
+	}
+	return filled(cluster.CodeInvalidArgument,
+		"cannot join <node>@<addr>: this node (<founder>) is committed at <founderaddr>, an address only this machine can use, so <node> could not dial it back. Nothing was changed. "+
+			"On <founder> set HOARDDB_CLUSTER_ADVERTISE=<this machine's address>:<port>, HOARDDB_LISTEN to an address it listens on (for example 0.0.0.0:<port>), and HOARDDB_TCP_LISTEN (or HOARDDB_TCP_ADVERTISE behind NAT) to the address drivers use, "+
+			"restart it (it updates its own address while it is the only member), then run 'join <node>@<addr>' again",
+		"<node>", id, "<addr>", addr, "<founder>", local.ID, "<founderaddr>", local.DataAddr, "<port>", founderPort)
 }
 
 // reachableOnlyLocally reports whether addr names loopback or a link-local address, which no
@@ -810,6 +877,8 @@ func reachableOnlyLocally(addr string) bool {
 	if host == "localhost" {
 		return true
 	}
+	// A zone names an interface of the committing host; the address itself is what decides.
+	host, _, _ = strings.Cut(host, "%")
 	ip := net.ParseIP(host)
 	return ip != nil && (ip.IsLoopback() || ip.IsLinkLocalUnicast())
 }
@@ -965,7 +1034,8 @@ func witnessRowDisagrees(id, addr string) error {
 func idTaken(id, existing, addr string) error {
 	return filled(cluster.CodeConflict,
 		"node <node> is already a member at <existing>, so it cannot be joined again at <typed>. "+
-			"Run 'nodes' to see it; a member keeps its address in this release, so start <node> at <existing>, and if it lost its data run 'replace-node <node> --with <node>@<addr>'",
+			"Run 'nodes' to see it; a member keeps its address in this release, so start <node> at <existing>, and if it lost its data run 'replace-node <node> --with <node>@<addr>'. "+
+			"If <typed> is a different machine that took the name <node> from its host name, set HOARDDB_NODE_ID=<a unique name> on it, restart it, and join it under that name",
 		"<node>", id, "<existing>", existing, "<typed>", addr, "<addr>", existing)
 }
 

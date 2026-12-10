@@ -23,15 +23,15 @@ func ringTopologyDenied() error {
 func (s *ringServer) topology(ctx context.Context, frame *transport.Frame) (*transport.Frame, error) {
 	req, err := DecodeRingTopology(frame.Payload)
 	if err != nil {
-		return ringFailure(frame, err)
+		return s.failure(frame, err)
 	}
 	reply, err := s.serveTopology(ctx, req)
 	if err != nil {
-		return ringFailure(frame, err)
+		return s.failure(frame, err)
 	}
 	payload, err := EncodeRingTopologyReply(reply)
 	if err != nil {
-		return ringFailure(frame, err)
+		return s.failure(frame, err)
 	}
 	return transport.NewFrameWithID(transport.OpRingReply, frame.RequestID, payload), nil
 }
@@ -43,7 +43,8 @@ func (s *ringServer) serveTopology(ctx context.Context, req RingTopologyRequest)
 	if err := s.authz.Authorize(ctx, RingAccess{Class: RingClassTopology}); err != nil {
 		return RingTopologyReply{}, ringTopologyDenied()
 	}
-	view := s.node.topology.view.Load()
+	// current rebuilds when the state moved: a follower never Refreshes itself.
+	view := s.node.topology.current()
 	reply := RingTopologyReply{Epoch: int64(view.epoch), StateSeq: view.seq}
 	if req.Epoch != 0 && req.Epoch == reply.Epoch && req.StateSeq == reply.StateSeq {
 		reply.Unchanged = true

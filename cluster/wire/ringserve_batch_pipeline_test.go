@@ -95,3 +95,35 @@ func requireQueueInOrder(t *testing.T, env *u66Env, c *u66Conn, count int, name 
 		}
 	}
 }
+
+// TestARingBatchOf255PairsTakesSixteenFlushes: [FAIL-FIRST: the frame works on 16 pairs at a time, so 255
+// pairs take about 32 flushes]. A frame that spans more pairs than one wave of workers covers costs about two
+// flushes per wave, so the waves the frame needs set what a large batch pays for its log. Working on 32 pairs
+// at a time halves the flushes of the same frame; 16 pairs at a time takes about 32 for 255 pairs.
+func TestARingBatchOf255PairsTakesSixteenFlushes(t *testing.T) {
+	env := u66Start(t)
+	c := env.login(t)
+	const pairs = 255 // the most one frame carries
+	ids := ringBatchDistinctPairIDs(t, env, pairs)
+	requests := make([]RingKeyedRequest, len(ids))
+	for i, id := range ids {
+		requests[i] = env.doc(t, cluster.OpUpsert, id, "x")
+	}
+	var flushes atomic.Int64
+	env.node.wal.SetFsyncHook(func() {
+		flushes.Add(1)
+		time.Sleep(20 * time.Millisecond)
+	})
+	t.Cleanup(func() { env.node.wal.SetFsyncHook(nil) })
+	reply := ringBatchReply(t, c.batch(RingBatchRequest{Ops: ringBatchOpsOf(requests...)}), len(ids))
+	if reply.Outcome != "ok" {
+		t.Fatalf("outcome %q: %+v", reply.Outcome, reply.Answers)
+	}
+	got := flushes.Load()
+	t.Logf("%d writes on %d pairs took %d flushes", len(ids), len(ids), got)
+	// 255 pairs in waves of 32 take about 16 flushes; in waves of 16 they take about 32. 20 leaves room
+	// for a wave that the host spread over two flushes and still fails a 16-pair bound.
+	if got > 20 {
+		t.Fatalf("%d writes on %d pairs took %d flushes, want at most 20: the frame works on too few pairs at a time", len(ids), len(ids), got)
+	}
+}

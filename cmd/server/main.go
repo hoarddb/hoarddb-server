@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
@@ -27,7 +29,7 @@ func main() {
 	resetUser := flag.String("reset-password", "", "reset a user's password offline; the server must be stopped (prompts twice, no echo)")
 	exportKeyPath := flag.String("export-key", "", "export the node master key to <file> for escrow, then exit; the server must be stopped and <file> must be outside data_dir")
 	importKeyPath := flag.String("import-key", "", "import a node master key from <file> and rewrap it under the configured keystore, then exit; the server must be stopped")
-	force := flag.Bool("force", false, "allow -reset-password on a node that is not the recorded cluster master, or -import-key to overwrite an existing wrapped node master")
+	force := flag.Bool("force", false, "allow -reset-password on a cluster that has other data members (they receive the change when they next connect), or -import-key to overwrite an existing wrapped node master")
 	versionFlag := flag.Bool("v", false, "print the version and exit")
 	// Go's flag package treats --version as the same flag as -version, so a
 	// single registration covers -v, -version and --version.
@@ -54,6 +56,12 @@ func main() {
 	}
 
 	logger := logging.New(cfg.Logging.Level, cfg.Logging.Format, cfg.Logging.Output)
+	deprecatedInUse, err := config.DeprecatedSettingsInUse(configPath, os.Getenv)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to load config: %v\n", err)
+		os.Exit(1)
+	}
+	logDeprecatedSettings(logger, deprecatedInUse)
 
 	// Before anything is created: the offline key verbs below write key files
 	// too. The logger exists first so a change is visible.
@@ -200,14 +208,16 @@ func rootPasswordSetting() string {
 // banners an operator must see (the root credentials, the
 // encryption key-loss warning) go to operatorOut, which main sets to stderr.
 func prepare(cfg *config.Config, logger *slog.Logger, operatorOut io.Writer, terminal firstStartTerminal) (*server.Service, error) {
-	// First, before anything is written beside data this server cannot read.
-	if err := server.RefuseLegacyLayout(cfg); err != nil {
+	// First of all, before any file is written: the ring's own refusal, then the cluster-off
+	// markers' (both inside refuseOldReleaseDirectory). The ring runs first because a v1.2
+	// member's directory carries users.json and auth.token.key too, and only the ring's text
+	// names the release that can read it (BUG-1128).
+	if err := refuseOldReleaseDirectory(cfg); err != nil {
 		return nil, err
 	}
 
-	// Before the node store or anything else opens: a ring a later release finalized is refused
-	// with the cluster version's text and exit 70, and nothing under the data directory changes.
-	if err := server.RefuseFinalizedRing(cfg); err != nil {
+	// Then, before anything is written beside data this server cannot read.
+	if err := server.RefuseLegacyLayout(cfg); err != nil {
 		return nil, err
 	}
 
@@ -236,12 +246,8 @@ func prepare(cfg *config.Config, logger *slog.Logger, operatorOut io.Writer, ter
 		return nil, fmt.Errorf("create data directory %s: %w", cfg.Storage.DataDir, err)
 	}
 
-	// This release has no cluster token: members trust each other by pinned keys and nothing uses
-	// the token in a cluster.token, so a first start writes none. An operator who still sets the
-	// variable is told once that it does nothing. A cluster.token an earlier build left in the
-	// data directory is left as it is without encryption at rest; with it, the start seals a
-	// token file in place like every credential file, and refuses one that is neither sealed nor
-	// a token file, naming the fix (move it aside).
+	// This release has no cluster token: members trust each other by pinned keys. An operator who
+	// still sets the variable is told once that it does nothing.
 	for _, name := range []string{"HOARDDB_CLUSTER_TOKEN", "HOARDDB_CLUSTER_TOKEN_FILE"} {
 		if os.Getenv(name) != "" {
 			logger.Warn(name + " is not used by this release: a node joins a cluster on its pinned key " +
@@ -267,68 +273,82 @@ func prepare(cfg *config.Config, logger *slog.Logger, operatorOut io.Writer, ter
 		return nil, fmt.Errorf("load catalog: %w", err)
 	}
 
-	// Bootstrap the root credential. The user store was already loaded by
-	// NewService; BootstrapUsers applies the spec 7.1 precedence (seed only a
-	// missing file, never overwrite a stored record). Only the password's hash
-	// is kept, in users.json: the plaintext is never written. A
-	// server with no way in is the defect this closes: the CLI refuses every
-	// command until AUTH succeeds.
+	// Arm the creation of the first administrator: it is made through the cluster once the node
+	// has started, and only the password's hash is kept. A server with no way in is the defect
+	// this closes: the CLI refuses every command until AUTH succeeds.
 	if root.source == rootFromSetting {
 		// Wipe the credential from the environment and config after use.
 		_ = os.Unsetenv("HOARDDB_ROOT_PASSWORD")
 		cfg.Server.RootPassword = ""
 	}
-	if err := srv.BootstrapUsersFrom(rootUser, root.password, cfg.Auth.AuthBootstrapRoot, rootPasswordSetting()); err != nil {
+	if err := srv.BootstrapUsers(rootUser, root.password, cfg.Auth.AuthBootstrapRoot, rootPasswordSetting()); err != nil {
 		return nil, fmt.Errorf("bootstrap root user %q: %w", rootUser, err)
 	}
-	usersPath := server.UsersFilePath(cfg.Storage.DataDir)
-	if root.source == rootPrompted && cfg.Cluster.Enabled {
-		if _, err := fmt.Fprintf(operatorOut, "\nThe cluster's first administrator %q is created through the cluster once this node has started. Only the password's hash is kept, in the cluster's state.\nConnect with: hoarddb -insecure -user %s -password\n\n",
-			rootUser, rootUser); err != nil {
-			logger.Warn("could not print the root user note", "error", err)
-		}
-	} else if root.source == rootPrompted {
-		if _, err := fmt.Fprintf(operatorOut, "\nRoot user %q created. Only the password's hash is stored, in %s.\nConnect with: hoarddb -insecure -user %s -password\n\n",
-			rootUser, usersPath, rootUser); err != nil {
+	if root.source == rootPrompted {
+		if _, err := fmt.Fprint(operatorOut, firstStartNote(cfg, rootUser)); err != nil {
 			logger.Warn("could not print the root user note", "error", err)
 		}
 	}
-	convertRootPasswordFile(cfg.Storage.DataDir, usersPath, logger)
 
 	return srv, nil
 }
 
-// runResetPassword performs the offline password reset: prove the server is
-// stopped, prompt twice with no echo, apply the reset, and print exactly what
-// was written so the operator can check it (spec 7.1).
+// refuseOldReleaseDirectory stops a start, reset, export or import on a data directory another
+// release wrote. It reads only: the data directory is left exactly as it was. The ring's refusal
+// runs first, because a v1.2 member's directory holds users.json and auth.token.key as well, and
+// the cluster-off text would misname it and advise a build that refuses it (BUG-1128). Then a
+// directory a node without a cluster wrote is refused: this release has none, so it is dumped and
+// restored, never read. A start that asks for no cluster (cluster.enabled false) is refused
+// earlier, by config.Load.
+func refuseOldReleaseDirectory(cfg *config.Config) error {
+	if err := server.RefuseFinalizedRing(cfg); err != nil {
+		return err
+	}
+	// The leftover key file of a v1.1 or v1.2 member is logged by the server's own start.
+	_, err := server.RefuseClusterOffDirectory(cfg.Storage.DataDir)
+	return err
+}
+
+// firstStartNote is what a first start tells the operator after it took a root password from the
+// terminal: who was created, where only the hash is kept, and how to connect.
+func firstStartNote(cfg *config.Config, rootUser string) string {
+	reach := "This node accepts connections from this machine only. To accept other machines set HOARDDB_TCP_LISTEN=0.0.0.0:7433; " +
+		"to add nodes later see the cluster-add-a-node page of the user docs (every node can be joined, but a cluster that holds one-copy data cannot take a node yet).\n"
+	if binds := cfg.ReachableBinds(); len(binds) > 0 {
+		reach = "This node accepts connections from other machines on " + strings.Join(binds, ", ") + ". " +
+			"To add nodes later see 'hoarddb-server --help' (every node can be joined, but a cluster that holds one-copy data cannot take a node yet).\n"
+	}
+	return fmt.Sprintf("\nThe first administrator %q is created once this node has started: it starts a cluster of one node. "+
+		"Only the password's hash is kept, in this node's data directory (%s).\nConnect with: hoarddb -insecure -user %s -password\n%s\n",
+		rootUser, filepath.Join(cfg.Storage.DataDir, "ring"), rootUser, reach)
+}
+
+// runResetPassword performs the offline password reset of a one-voter cluster: server.ResetOneVoterPassword
+// proves the server is stopped and decides every refusal first, asks for the new password only
+// after them, commits one alter through the cluster's log, and the summary it returns is printed
+// so the operator can check what was written.
 func runResetPassword(cfg *config.Config, username string, force bool, logger *slog.Logger) error {
-	// Before the prompt and before anything is read or written (ring user store spec 6.7).
-	if err := server.RefuseResetPasswordInCluster(cfg); err != nil {
+	// Like prepare, before anything is read or written: a directory a node without a cluster
+	// wrote has no reset.
+	if err := refuseOldReleaseDirectory(cfg); err != nil {
 		return err
 	}
-	if err := server.CheckServerStopped(cfg); err != nil {
+	result, err := server.ResetOneVoterPassword(cfg, server.OneVoterResetRequest{
+		Username: username,
+		Force:    force,
+		Logger:   logger,
+		ReadPassword: func() (string, error) {
+			return termio.ReadPasswordTwice(fmt.Sprintf("New password for %q: ", username), "Repeat new password: ")
+		},
+	})
+	var closeFailed *server.ResetClosedError
+	if err != nil && !errors.As(err, &closeFailed) {
 		return err
 	}
-	password, err := termio.ReadPasswordTwice(fmt.Sprintf("New password for %q: ", username), "Repeat new password: ")
-	if err != nil {
-		return err
+	fmt.Fprint(os.Stderr, result.Summary())
+	if closeFailed != nil {
+		fmt.Fprintln(os.Stderr, closeFailed)
 	}
-	term, version, err := server.ResetPassword(cfg, username, password, force, logger)
-	if err != nil {
-		return err
-	}
-	usersPath := server.UsersFilePath(cfg.Storage.DataDir)
-	fmt.Fprintf(os.Stderr, `
-=== PASSWORD RESET WRITTEN ===
-file:    %s
-user:    %s
-term:    %d   (bumped so the reset wins the cluster fence on rejoin)
-version: %d
-After the server restarts, verify:
-  1. the user authenticates with the new password
-  2. if clustered, this config reaches every node
-==============================
-`, usersPath, username, term, version)
 	return nil
 }
 
@@ -337,6 +357,9 @@ After the server restarts, verify:
 // destination inside data_dir and refuses when no node master exists rather
 // than minting one.
 func runExportNodeMaster(cfg *config.Config, path string) error {
+	if err := refuseOldReleaseDirectory(cfg); err != nil {
+		return err
+	}
 	if err := server.CheckServerStopped(cfg); err != nil {
 		return err
 	}
@@ -347,6 +370,10 @@ func runExportNodeMaster(cfg *config.Config, path string) error {
 // stopped, then delegate to server.ImportNodeMaster, which refuses to
 // overwrite a live wrapped node master unless force is set.
 func runImportNodeMaster(cfg *config.Config, path string, force bool) error {
+	// An import writes keys/ into the data directory, so an old single-node directory is refused first.
+	if err := refuseOldReleaseDirectory(cfg); err != nil {
+		return err
+	}
 	if err := server.CheckServerStopped(cfg); err != nil {
 		return err
 	}
@@ -398,4 +425,12 @@ the configuration page of the user docs.
 `, status.Mode, status.Keystore, status.KEKKid, status.NodeMasterKid,
 		status.StoreDir, status.NodeMasterKeyPath, status.StoreKeyPath)
 	return err
+}
+
+// logDeprecatedSettings writes one WARN line for each deprecated setting the start found in use, so the
+// line reaches the operator's log. The setting still applies.
+func logDeprecatedSettings(logger *slog.Logger, inUse []config.Deprecation) {
+	for _, deprecated := range inUse {
+		logger.Warn(config.Warning(deprecated), "surface", deprecated.Surface, "removed_in", deprecated.RemovedIn)
+	}
 }

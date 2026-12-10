@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
@@ -45,6 +46,9 @@ type DatabaseInfo struct {
 	DefaultConcern machine.Concern
 	// Memory is true when the database is a memory database (Database.Storage == cluster.StorageMemory).
 	Memory bool
+	// Buffered is true when the database acknowledges before the log fsync (Database.Durability ==
+	// cluster.DurabilityBuffered).
+	Buffered bool
 }
 
 // Topology is the committed cluster state the owner path reads. Every method is a
@@ -313,6 +317,9 @@ type WriterConfig struct {
 	Replication Replication
 	// WCTimeout is replication.wc_timeout_ms.
 	WCTimeout time.Duration
+	// StopDrain is replication.stop_drain_ms: how long a stopping node refuses writes at most, named
+	// in the STOPPING refusal's text.
+	StopDrain time.Duration
 	// DedupeWindow is replication.dedupe_window and the stored result cap.
 	DedupeWindow machine.WindowConfig
 	// NotReady, when set, returns why the node's seed record for the pair is not ready ("" when
@@ -356,6 +363,9 @@ type WriterConfig struct {
 	// Floor is the node's log-floor tracker, handed to the LocalAdvancer NewWriter builds when no
 	// Advancer is given; nil registers no hold (store-vouched-cut-spec.md §3.6).
 	Floor *logFloor
+	// Buffered is the node's buffered window (buffered durability): a write to a buffered database
+	// is answered before its fsync through it. Nil answers every write after its fsync.
+	Buffered *bufferedWindow
 }
 
 // Writer is the owner write path of write path §2 and §3. It keeps no state of its own:
@@ -365,6 +375,11 @@ type Writer struct {
 	// stopping ends when the node begins to stop (StopWaiting); every concern wait ends with it.
 	stopping    context.Context
 	stopWaiting context.CancelFunc
+	// refusing is set when a clean stop begins to drain: from then on every Write is refused before
+	// it takes effect. ordering counts the writes between the flag check and the end of their
+	// ordering section, which is what lets the drain know nothing new can still be queued.
+	refusing atomic.Bool
+	ordering atomic.Int64
 }
 
 // NewWriter returns a Writer over cfg.
@@ -387,6 +402,13 @@ func NewWriter(cfg WriterConfig) *Writer {
 // applied_degraded for a copy that did nothing wrong (BUG-1003). The writes it ends are answered
 // unknown. It is safe to call twice.
 func (w *Writer) StopWaiting() { w.stopWaiting() }
+
+// Ordering is how many writes are inside the ordering section now.
+func (w *Writer) Ordering() int64 { return w.ordering.Load() }
+
+// BeginRefusing makes every later Write answer STOPPING. It is not StopWaiting: the concern waits of
+// writes already past the check go on, because they are what the drain waits for.
+func (w *Writer) BeginRefusing() { w.refusing.Store(true) }
 
 // maxBatchOps is the op index width of conv §18.
 const maxBatchOps = 255
@@ -1027,7 +1049,7 @@ func (w *Writer) fill(batch storage.KVBatch, rec AppliedRecord) ([]byte, error) 
 // pair's record, so the client cannot be told it is kept. A retry with the same request id is
 // deduped while the batch is there, and applied once if a restart lost it.
 func notSyncedAnswer(pos cluster.Position, requestID [16]byte, err error) error {
-	return fmt.Errorf("position %s of request %x is applied, but the node store could not sync it to disk, so whether it survives a restart is not known; retry with the same request id: %w", pos, requestID, err)
+	return unknownOutcome(fmt.Errorf("position %s of request %x is applied, but the node store could not sync it to disk, so whether it survives a restart is not known; retry with the same request id: %w", pos, requestID, err))
 }
 
 // RecordlessReporter is implemented by an advancer whose pairs may have no record yet (the
@@ -1095,23 +1117,53 @@ func returnsDocument(op cluster.Op) bool {
 // returns Held or Forward for an operation it may not order; otherwise the answer is
 // machine.Answer of the state it reports.
 func (w *Writer) Write(ctx context.Context, req WriteRequest) (WriteAnswer, error) {
+	staged, err := w.admitAndOrder(ctx, req)
+	if err != nil || !staged.concluding {
+		return staged.answer, err
+	}
+	return w.conclude(ctx, staged.req, staged.dbRow, staged.out)
+}
+
+// orderedWrite is what admitAndOrder hands Write: a finished answer, or, when concluding, the ordered
+// record whose concern is still to be waited for.
+type orderedWrite struct {
+	answer     WriteAnswer
+	concluding bool
+	req        WriteRequest
+	dbRow      DatabaseInfo
+	out        ordered
+}
+
+// admitAndOrder is everything of Write before the concern wait. ordering counts the writes inside
+// it: a write leaves the count when its record is queued for the copies, not when it is answered,
+// because the concern wait can last wc_timeout and the drain must not wait for it twice.
+func (w *Writer) admitAndOrder(ctx context.Context, req WriteRequest) (orderedWrite, error) {
+	// The count goes up before the flag is read, so a drain that raised the flag and then read zero
+	// knows no write is between the two.
+	w.ordering.Add(1)
+	defer w.ordering.Add(-1)
 	// Conventions section 8 is silent on the batch cap and the class check, so they
 	// sit right after check 1: the epoch is the first thing a frame is judged on.
 	if code := w.epochRefusal(req); code != 0 {
-		return WriteAnswer{}, w.refusal(code, req, cluster.Position{}, nil)
+		return orderedWrite{}, w.refusal(code, req, cluster.Position{}, nil)
 	}
 	if err := w.checkBatch(req.BatchSize); err != nil {
-		return WriteAnswer{}, err
+		return orderedWrite{}, err
+	}
+	// Before the dedupe lookup, which sits inside the ordering section: a retry of an applied id is
+	// answered STOPPING now and Deduped after the restart.
+	if w.refusing.Load() {
+		return orderedWrite{}, w.stoppingRefusal()
 	}
 	if !w.cfg.Applier.Handles(req.Op.Class) {
-		return WriteAnswer{}, &cluster.Error{
+		return orderedWrite{}, &cluster.Error{
 			Code:    cluster.CodeInvalidArgument,
 			Message: fmt.Sprintf("operation class %#02x is not built yet, so nothing was written", req.Op.Class),
 		}
 	}
 	dbRow, ok := w.cfg.Topology.Database(req.DBID)
 	if !ok {
-		return WriteAnswer{}, w.refusal(cluster.CodeNotFound, req, cluster.Position{}, nil)
+		return orderedWrite{}, w.refusal(cluster.CodeNotFound, req, cluster.Position{}, nil)
 	}
 
 	if why := w.notReadyWhy(req.Slot, req.DBID, dbRow.RF); why != "" {
@@ -1122,43 +1174,52 @@ func (w *Writer) Write(ctx context.Context, req WriteRequest) (WriteAnswer, erro
 		// table never asked for. A pass over a state older than the live one used to retire
 		// the record a live write had just created (BUG-0757); Reconciler.reconcile now leaves
 		// such a pair to the pass over the newer state.
-		return WriteAnswer{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
-			"slot %d of database %d is %s on this node, so it orders no write. Nothing was written. Run 'status seeding' to see its progress, then retry: a retry with the same request id is safe", req.Slot, req.DBID, why)}
+		return orderedWrite{}, notApplied(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+			"slot %d of database %d is %s on this node, so it orders no write. Nothing was written. Run 'status seeding' to see its progress, then retry: a retry with the same request id is safe", req.Slot, req.DBID, why)})
 	}
 
 	adm, res, readmits, silent := w.admitAndReEnter(ctx, req)
 	switch {
 	case silent != nil:
-		return WriteAnswer{}, silent
+		return orderedWrite{}, silent
 	case res.Code != 0:
-		return WriteAnswer{}, w.admissionRefusal(res, req, adm.Lease)
+		return orderedWrite{}, w.admissionRefusal(res, req, adm.Lease)
 	case res.Hold:
-		return WriteAnswer{Held: true}, nil
+		return orderedWrite{answer: WriteAnswer{Held: true}}, nil
 	case res.Forward:
-		return WriteAnswer{Forward: true}, nil
+		return orderedWrite{answer: WriteAnswer{Forward: true}}, nil
 	}
 	req.Op.SchemaVersionSeen = adm.Seen
 
 	for {
 		out, err := w.order(ctx, req, dbRow, readmits)
 		if err != nil {
-			return WriteAnswer{}, err
+			return orderedWrite{}, err
 		}
 		if !out.readmit {
-			return w.conclude(ctx, req, dbRow, out)
+			return orderedWrite{concluding: true, req: req, dbRow: dbRow, out: out}, nil
 		}
 		// A bump landed between the last evaluation and the append and left the bucket's own
 		// table alone: one more re-admission, outside the section. The fence asks for it only
 		// while readmits is under machine.MaxReAdmissions, so the loop ends.
 		if err := w.cfg.Schema.Refetch(ctx, req.DBID, req.Op.BucketID); err != nil {
 			if refusal, silent := silentHolderRefusal(err); silent {
-				return WriteAnswer{}, refusal
+				return orderedWrite{}, refusal
 			}
-			return WriteAnswer{}, w.refusal(refetchCode(err), req, cluster.Position{}, nil)
+			return orderedWrite{}, w.refusal(refetchCode(err), req, cluster.Position{}, nil)
 		}
 		req.Op.SchemaVersionSeen = w.cfg.Schema.View(req.DBID, req.Op.BucketID).Seen
 		readmits++
 	}
+}
+
+// stoppingRefusal is the STOPPING answer of a node in a clean stop.
+func (w *Writer) stoppingRefusal() error {
+	node := w.cfg.Topology.Self()
+	// Refused before the write was ordered, so nothing was written and a resend is safe.
+	return notApplied(&cluster.Error{Code: cluster.CodeStopping, Message: cluster.CodeStopping.Text(cluster.CondNodeStopping, map[string]string{
+		"node": node, "ms": strconv.FormatInt(w.cfg.StopDrain.Milliseconds(), 10),
+	})})
 }
 
 // epochRefusal is conv §8 check 1 alone, so the refusals that precede the admission
@@ -1599,7 +1660,12 @@ func quorumAgeFigure(lease ServeChecker) string {
 // than hiding; the schema fence resolves its names with fillSchemaNotCurrent.
 // cause, when set, is wrapped so errors.Is still reaches it.
 func (w *Writer) refusal(code cluster.Code, req WriteRequest, pos cluster.Position, cause error) error {
-	return w.refusalFor(code, req, pos, cause, machine.LeaseDecision{})
+	refused := w.refusalFor(code, req, pos, cause, machine.LeaseDecision{})
+	if code == cluster.CodeUnavailable {
+		// Every caller passes the zero position: the write was refused before the log was appended to.
+		return notApplied(refused)
+	}
+	return refused
 }
 
 // refusalFor is refusal for a write refused on lease, which is the lease decision the refusal was

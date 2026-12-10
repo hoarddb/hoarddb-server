@@ -81,7 +81,17 @@ func (s *RingSession) describeDatabase(ctx context.Context, st Statement) (RingO
 	if storage == "" {
 		storage = "disk"
 	}
-	rows := []fact{{"Id", fmt.Sprintf("%016x", described.ID)}, {"Replication factor", fmt.Sprint(described.RF)}, {"Storage", storage}}
+	var durability string
+	switch described.Durability {
+	case "", "durable":
+		durability = "durable"
+	case "buffered":
+		durability = "buffered (a crash can lose up to about 1 s of answered writes)"
+	default:
+		// A mode this build does not know is shown as the server sent it, never as durable.
+		durability = terminalSafe(described.Durability)
+	}
+	rows := []fact{{"Id", fmt.Sprintf("%016x", described.ID)}, {"Replication factor", fmt.Sprint(described.RF)}, {"Storage", storage}, {"Durability", durability}}
 	if storage == "memory" && (described.MemoryBytes != 0 || described.MemoryCapBytes != 0) {
 		rows = append(rows, fact{"Memory store (this node)",
 			fmt.Sprintf("%d bytes of %d, shared by every memory database on this node", described.MemoryBytes, described.MemoryCapBytes)})

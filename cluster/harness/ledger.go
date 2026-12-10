@@ -104,6 +104,10 @@ type CheckOptions struct {
 	// MaxRefusedFor is I5's bound on how long a live node may refuse every request in a row
 	// (default 3 s, defaultMaxRefusedFor).
 	MaxRefusedFor time.Duration
+	// StopDrain is the run's stop_drain_ms. A node that drains refuses new writes with STOPPING for up to
+	// that long, so I5 bounds a run of STOPPING by StopDrain plus the 0.9 s every bound carries, and a run
+	// of any other refusal by MaxRefusedFor as before. Zero is no drain.
+	StopDrain time.Duration
 }
 
 // ackRec and obsRec remember how many events had been recorded when they were, so an

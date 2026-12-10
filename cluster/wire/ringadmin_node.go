@@ -406,7 +406,8 @@ func (l nodeLive) LeaseValid() bool {
 // no bucket, reads no key and walks no pair, so its cost does not depend on how many buckets or
 // pairs the node holds.
 func (n *Node) describeNode(facts RingNodeFacts) RingAdminNode {
-	view := n.topology.view.Load()
+	// current rebuilds when the state moved: a follower never Refreshes itself.
+	view := n.topology.current()
 	now := time.Now
 	if facts.Now != nil {
 		now = facts.Now

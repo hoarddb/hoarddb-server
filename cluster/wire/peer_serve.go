@@ -96,6 +96,8 @@ func (n *Node) serveData(ctx context.Context, from transport.Handshake, req tran
 		return n.serveSlotCount(ctx, env, req.Body)
 	case KindSlotList:
 		return n.serveSlotList(ctx, env, req.Body)
+	case transport.KindLogSync:
+		return n.serveLogSync(ctx, env, req.Body)
 	}
 	return nil, fmt.Errorf("%w: the data channel of this node does not serve kind 0x%02x", transport.ErrInvalidKind, env.Kind)
 }
@@ -206,6 +208,12 @@ func (n *Node) servePosition(env transport.Envelope, body []byte) (*transport.Me
 		// Handoff.Target account for this copy and open the pair without it.
 		return nil, pairReplayingError(n.cfg.NodeID, query.Slot, query.DB)
 	}
+	// The position was read from applied state, which may hold writes acknowledged before their fsync:
+	// the log is made durable through them before the position is reported to a peer (spec 3.4). The
+	// asker treats the error as silence and keeps its hold.
+	if err := n.buffered.barrier(); err != nil {
+		return nil, err
+	}
 	raw, err := EncodePositionReply(PositionReply{Slot: query.Slot, DB: query.DB, State: state, AppliedPos: applied})
 	if err != nil {
 		return nil, err
@@ -234,6 +242,10 @@ func (n *Node) servePositions(env transport.Envelope, body []byte) (*transport.M
 			continue
 		}
 		entries[i].State, entries[i].AppliedPos = state, applied
+	}
+	// One barrier covers every position read above (see servePosition).
+	if err := n.buffered.barrier(); err != nil {
+		return nil, err
 	}
 	raw, err := EncodePositionBatchReply(entries)
 	if err != nil {

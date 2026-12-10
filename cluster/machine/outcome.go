@@ -23,7 +23,8 @@ type Outcome uint8
 
 // The three write_outcome values.
 const (
-	// OutcomeApplied: durable and applied, and the write concern was met.
+	// OutcomeApplied: applied, and the write concern was met. The write is durable too, unless the
+	// database is buffered: then it is durable within the buffered window, not at the answer.
 	OutcomeApplied Outcome = iota + 1
 	// OutcomeAppliedDegraded: durable on the owner and on fewer copies than
 	// the concern needs. The answer carries copies_confirmed.

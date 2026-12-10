@@ -3,16 +3,11 @@ package ringclient_test
 import (
 	"context"
 	"fmt"
-	"io"
-	"log/slog"
-	"net"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/ringclient"
-	"github.com/hoarddb/hoarddb-server/server"
 )
 
 // The live benchmarks drive the real request path: the TLS listener, one pipelined
@@ -21,38 +16,16 @@ import (
 // exist to measure the per-frame cost of dispatching (goroutine start, stack growth), and
 // are compared with themselves on two commits, never with another engine.
 
-// benchLiveBucket starts the real server in process and returns a bucket with benchKeys
-// documents written.
+// benchLiveBucket starts the real server in process as a one-member cluster (the same
+// fixture live_test.go's tests use) and returns a bucket with benchKeys documents written.
 func benchLiveBucket(b *testing.B, benchKeys int) *ringclient.Bucket {
 	b.Helper()
-	reserved, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		b.Fatal(err)
-	}
-	addr := reserved.Addr().String()
-	if err := reserved.Close(); err != nil {
-		b.Fatal(err)
-	}
-	cfg := config.DefaultConfig()
-	cfg.Storage.DataDir = b.TempDir()
-	cfg.Server.Listen = "127.0.0.1:0"
-	cfg.TCP.Listen = addr
-	service, err := server.NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err != nil {
-		b.Fatal(err)
-	}
-	if err := service.SeedRootUser("root", "live-bench-password"); err != nil {
-		b.Fatal(err)
-	}
-	if err := service.Start(); err != nil {
-		b.Fatal(err)
-	}
-	b.Cleanup(func() { _ = service.Stop() })
+	addr := startLiveServer(b)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	b.Cleanup(cancel)
 	client, err := ringclient.Dial(ctx, ringclient.Options{
-		Addr: addr, Login: ringclient.NewLogin("root", "live-bench-password"), Insecure: true,
+		Addr: addr, Login: ringclient.NewLogin("root", liveRootPassword), Insecure: true,
 	})
 	if err != nil {
 		b.Fatal(err)

@@ -44,7 +44,7 @@ type Server struct {
 	keystore          *Keystore   // the key derivation engine; nil when keystore=off
 	nodeMaster        *NodeMaster // the 32-byte root key for node-level encryption; nil when keystore=off
 	// credentials reads and writes the credential files in the data directory
-	// (cluster.token, auth.token.key, keys/server.key, auth.cluster.pepper), sealed under the node
+	// (keys/server.key, auth.cluster.pepper, cluster.anchor.key), sealed under the node
 	// master when the node seals them.
 	credentials CredentialKeys
 	// blobKeys seals blob payload files; nil on a node whose store is not
@@ -281,11 +281,6 @@ func (s *Server) closeUserSessions(username string) int {
 		return 0
 	}
 	return (*closer)(username)
-}
-
-// SeedRootUser creates a root admin user if credentials are provided.
-func (s *Server) SeedRootUser(username, password string) error {
-	return s.auth.SeedRootUser(username, password)
 }
 
 // Start listens on the configured address and begins serving.

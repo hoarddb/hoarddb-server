@@ -165,10 +165,10 @@ func (r *ringUsersReplicated) refusal(ctx context.Context, change userChange, er
 	seconds := int(r.deadline / time.Second)
 	var undecided *wire.UndecidedError
 	if errors.As(err, &undecided) {
-		return wire.UserOutcome{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+		return wire.UserOutcome{}, wire.OutcomeUnknown(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
 			"%s may or may not have been applied: this node sent it, but no answer came back within %d seconds. "+
 				"Run 'nodes' to see which members are down; when a majority is up, run 'user describe %s' to see whether the change was made before running the statement again.",
-			change.statement, seconds, clipBare(change.name))}
+			change.statement, seconds, clipBare(change.name))})
 	}
 	var decided *cluster.Error
 	if errors.As(err, &decided) && decided.Code != cluster.CodeUnavailable {
@@ -182,9 +182,11 @@ func (r *ringUsersReplicated) refusal(ctx context.Context, change userChange, er
 		return wire.UserOutcome{}, decided
 	}
 	r.server.logger.Warn("a user change found no leader", "statement", change.statement, "error", err)
-	return wire.UserOutcome{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+	// ProposeUserCommand returns UndecidedError for every attempt that may have appended, so this ending
+	// is one where nothing was sent or the cluster refused before an append.
+	return wire.UserOutcome{}, wire.OutcomeNotApplied(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
 		"%s was not applied: no leader of the cluster answered within %d seconds, so nothing changed. Run 'nodes' to see which members are down, and run the statement again when a majority is up.",
-		change.statement, seconds)}
+		change.statement, seconds)})
 }
 
 // settleRemembered reads this node's request list for a short while.

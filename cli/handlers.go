@@ -1461,7 +1461,7 @@ Examples:
   HOARDDB_LISTEN              Internode listen address (default: 127.0.0.1:4433)
   HOARDDB_DATA_DIR            Data directory (default: ./data; /data in the Docker image)
   HOARDDB_NODE_ID             Node identifier
-  HOARDDB_CLUSTER_ENABLED     true starts a ring node; copies are set per database: create database <name> { replication_factor: N }
+  (copies)                    Copies are set per database: create database <name> { replication_factor: N }
   HOARDDB_SEED_NODES          Ring only: the nodes already in the cluster, <node-id>@<host:port>, comma-separated; the first node lists none
   HOARDDB_SEED_FINGERPRINTS   Ring only: one <node-id>=SHA256:<64 hex> per listed node
   HOARDDB_ROOT_USER           Root username (first start)

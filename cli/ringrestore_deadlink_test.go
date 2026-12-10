@@ -162,7 +162,7 @@ func TestRestoreCreatesADeadLinkedFieldWithoutItsLink(t *testing.T) {
 	}
 	written(t)(room.Put(ctx, "r1", "Members", "ada", bson.D{{Key: "Name", Value: "ada"}}))
 	written(t)(room.Put(ctx, "r1", "Members", "grace", bson.D{{Key: "Name", Value: "grace"}}))
-	if err := source.DropBucket(ctx, "lnk", "User"); err != nil {
+	if err := source.DropBucket(ctx, "lnk", "User", "User"); err != nil {
 		t.Fatalf("dropping the link's target: %v", err)
 	}
 

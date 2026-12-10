@@ -298,9 +298,14 @@ type iterator struct {
 	includeDeleted bool
 	position       int
 	visits         int64
+	// end is the extra end SeekWithin set for the current walk, or nil.
+	end []byte
 }
 
-func (it *iterator) Seek(key []byte) {
+func (it *iterator) Seek(key []byte) { it.SeekWithin(key, nil) }
+
+func (it *iterator) SeekWithin(key, end []byte) {
+	it.end = end
 	switch {
 	case key == nil && it.reverse:
 		it.position = len(it.entries) - 1
@@ -329,7 +334,17 @@ func (it *iterator) step() {
 }
 
 func (it *iterator) inRange() bool {
-	return it.position >= 0 && it.position < len(it.entries)
+	return it.position >= 0 && it.position < len(it.entries) && !it.pastEnd(it.entries[it.position].key)
+}
+
+func (it *iterator) pastEnd(key []byte) bool {
+	if it.end == nil {
+		return false
+	}
+	if it.reverse {
+		return bytes.Compare(key, it.end) < 0
+	}
+	return bytes.Compare(key, it.end) >= 0
 }
 
 // settle counts the current entry's versions and moves past it until a live

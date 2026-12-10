@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -568,7 +569,7 @@ func (n *Network) settle(entry *clientEntry, ok bool) {
 func (n *Network) entry(peer string, ch transport.Channel, lane Lane) (*clientEntry, error) {
 	addr, ok := n.cfg.Addr(peer)
 	if !ok {
-		return nil, fmt.Errorf("member %q has no internode address; run 'nodes' to list the members", peer)
+		return nil, fmt.Errorf("member %q has no internode address: it is not a member, or it was removed. Run 'nodes' to list the members", peer)
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -599,6 +600,20 @@ func (n *Network) entry(peer string, ch transport.Channel, lane Lane) (*clientEn
 	return entry, nil
 }
 
+// PooledTo counts the pooled connection sets this network holds to peer: one per channel and lane
+// it has dialled and not forgotten. A removed member must have none left on any node.
+func (n *Network) PooledTo(peer string) int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	count := 0
+	for key := range n.clients {
+		if key.peer == peer {
+			count++
+		}
+	}
+	return count
+}
+
 // Forget closes every connection to peer, for a member that left or was replaced.
 func (n *Network) Forget(peer string) error {
 	n.mu.Lock()
@@ -615,6 +630,33 @@ func (n *Network) Forget(peer string) error {
 		errs = append(errs, client.Close())
 	}
 	return errors.Join(errs...)
+}
+
+// ForgetInbound closes every connection that an admitted peer named peer holds to this node's
+// data, control, seed and identity servers, and reports how many it closed. It is the inbound half
+// of Forget: a connection is admitted once, at its handshake, and a member removed afterwards
+// would otherwise keep its open ones.
+func (n *Network) ForgetInbound(peer string) int {
+	n.mu.Lock()
+	servers := slices.Clone(n.servers)
+	n.mu.Unlock()
+	closed := 0
+	for _, server := range servers {
+		closed += server.CloseFrom(peer)
+	}
+	return closed
+}
+
+// InboundFrom counts the connections peers named peer hold open to this node's channel servers.
+func (n *Network) InboundFrom(peer string) int {
+	n.mu.Lock()
+	servers := slices.Clone(n.servers)
+	n.mu.Unlock()
+	count := 0
+	for _, server := range servers {
+		count += server.CountFrom(peer)
+	}
+	return count
 }
 
 // Close ends the listener, the servers and every outbound connection, and waits for

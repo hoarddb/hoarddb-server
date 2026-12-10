@@ -40,8 +40,7 @@ type ClusterVersionError struct {
 	Bootstrapped bool
 }
 
-// Error is the text of 4.4: what the operator reads, ending with the exit status. It quotes no
-// statement this release's grammar lacks, and words a level no release records by the state
+// Error is the text of 4.4: what the operator reads, ending with the exit status. It words a level no release records by the state
 // range hoarddb-server -v prints.
 func (e *ClusterVersionError) Error() string {
 	head := fmt.Sprintf("the cluster version is %d and this build runs versions %d to %d", e.Version, e.Range.Min, e.Range.Max)
@@ -57,10 +56,10 @@ func (e *ClusterVersionError) Error() string {
 		return fmt.Sprintf("%s: %s%s Start this node on %s. Keep the data directory. Exit code %d.", head, past, e.markerNote(), start, DivergedExitCode)
 	}
 	if release := ReleaseOf(e.Range.Min); release != "" {
-		return fmt.Sprintf("%s: the cluster was not finalized at %s before this upgrade. Start this node again on %s, whose range includes %d, finalize the cluster to version %d while every member runs it, then upgrade. Keep the data directory. Exit code %d.",
+		return fmt.Sprintf("%s: the cluster was not finalized at %s before this upgrade. Start this node again on %s, whose range includes %d, run 'finalize to %d' while every member runs it, then upgrade. Keep the data directory. Exit code %d.",
 			head, release, release, e.Version, e.Range.Min, DivergedExitCode)
 	}
-	return fmt.Sprintf("%s: the cluster was not finalized at version %d before this upgrade. Start this node again on a build whose state_range includes %d (hoarddb-server -v prints it), finalize the cluster to version %d while every member runs it, then upgrade. Keep the data directory. Exit code %d.",
+	return fmt.Sprintf("%s: the cluster was not finalized at version %d before this upgrade. Start this node again on a build whose state_range includes %d (hoarddb-server -v prints it), run 'finalize to %d' while every member runs it, then upgrade. Keep the data directory. Exit code %d.",
 		head, e.Range.Min, e.Version, e.Range.Min, DivergedExitCode)
 }
 

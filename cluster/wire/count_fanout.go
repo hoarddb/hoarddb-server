@@ -106,6 +106,9 @@ func (n *Node) countBucket(ctx context.Context, ref bucketRef, filter []byte) (i
 // countSlots counts the documents in the slots of req.Mask on this node alone. The caller names
 // slots this node owns; the scanner's gate refuses any it does not.
 func (n *Node) countSlots(ctx context.Context, req cluster.SlotCountRequest) (int64, error) {
+	if err := n.awaitDatabaseApplied(ctx, req.DBID); err != nil {
+		return 0, err
+	}
 	owned := ownedSlots(n.topology, req.DBID)
 	for slot := uint16(0); slot < storage.SlotCount; slot++ {
 		if req.Mask.Has(slot) && owned.Has(slot) {

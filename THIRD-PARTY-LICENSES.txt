@@ -2773,7 +2773,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
 ---
 Module: github.com/hoarddb/hoarddb-bson
-Version: v0.8.8
+Version: v0.8.10
 Licence: Apache-2.0
 Licence file: LICENSE
 
@@ -3016,7 +3016,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ---
 Module: github.com/hoarddb/hoarddb-go
-Version: v0.2.2
+Version: v0.4.0
 Licence: Apache-2.0
 Licence file: LICENSE
 
@@ -3226,7 +3226,7 @@ Licence file: LICENSE
 
 ---
 Module: github.com/hoarddb/hoarddb-wire
-Version: v0.3.1
+Version: v0.5.0
 Licence: Apache-2.0
 Licence file: LICENSE
 

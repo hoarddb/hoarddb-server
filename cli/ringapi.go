@@ -14,6 +14,14 @@ type RingAPI interface {
 	// CreateDatabaseWithStorage creates a database; rf 0 leaves the replication factor to the server and
 	// storage "" is disk.
 	CreateDatabaseWithStorage(ctx context.Context, name string, rf int32, storage string) (ring.DatabaseInfo, error)
+	// CreateDatabaseBuffered creates a database that answers a write before its log entry is fsynced; it
+	// keeps one copy, and rf and storage are as CreateDatabaseWithStorage's.
+	CreateDatabaseBuffered(ctx context.Context, name string, rf int32, storage string) (ring.DatabaseInfo, error)
+	// SyncDatabase makes every write answered to the database so far durable on every member and says
+	// how many members confirmed.
+	SyncDatabase(ctx context.Context, database string) (ring.DatabaseSync, error)
+	// AlterDatabaseDurable makes a buffered database durable and confirms every member's log first.
+	AlterDatabaseDurable(ctx context.Context, database string) (ring.DatabaseSync, error)
 	// AlterDatabase raises a database's replication factor; the copies are made in the background, and
 	// the answer says how many are ready and what the factor was.
 	AlterDatabase(ctx context.Context, database string, rf int32) (ring.DatabaseAlter, error)
@@ -24,8 +32,9 @@ type RingAPI interface {
 	CreateBucketExpiring(ctx context.Context, database, name, expireField string, fields []ring.FieldDecl) (ring.BucketInfo, error)
 	// AlterBucket adds and drops fields and returns the declaration in force afterwards.
 	AlterBucket(ctx context.Context, database, name string, change ring.AlterChange) (ring.BucketInfo, error)
-	// DropBucket drops a bucket and its documents.
-	DropBucket(ctx context.Context, database, name string) error
+	// DropBucket drops a bucket and its documents. confirm is the name typed to confirm the drop; the
+	// server refuses a confirm that is not the bucket's name.
+	DropBucket(ctx context.Context, database, name, confirm string) error
 	// DescribeBucket reads the declaration in force.
 	DescribeBucket(ctx context.Context, database, name string) (ring.BucketInfo, error)
 	// ShowBuckets lists one page of a database's buckets.
@@ -38,6 +47,10 @@ type RingAPI interface {
 	DescribeNode(ctx context.Context) (ring.NodeDescription, error)
 	// SeedingStatus lists one page of the slot pulls of the node the session is on.
 	SeedingStatus(ctx context.Context, query ring.SeedingQuery) (ring.SeedingPage, error)
+	// UpgradeStatus asks what every member of the cluster can run.
+	UpgradeStatus(ctx context.Context) (ring.UpgradeReport, error)
+	// Finalize moves the cluster version to the one given.
+	Finalize(ctx context.Context, to int) (ring.MembershipResult, error)
 	// SeedingRetry starts the pull of one slot again from a fresh cut.
 	SeedingRetry(ctx context.Context, database string, slot int) error
 	// SeedingForget removes the retired record of one slot and keeps its range. anyway forgets a

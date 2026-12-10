@@ -99,13 +99,13 @@ func TestRelayLedgerIsBounded(t *testing.T) {
 
 func TestOnlyTheKindsWithACallerAreRelayable(t *testing.T) {
 	for _, kind := range []byte{cluster.CommandSetMemberState, cluster.CommandCreateDatabase, cluster.CommandSetSetting, cluster.CommandBumpSchema,
-		cluster.CommandSeeded, cluster.CommandRetire, cluster.CommandAlterDatabase} {
+		cluster.CommandSeeded, cluster.CommandRetire, cluster.CommandAlterDatabase, cluster.CommandSetClusterVersion} {
 		if !relayable(kind) {
 			t.Errorf("kind 0x%02x is not relayable", kind)
 		}
 	}
-	for _, kind := range []byte{cluster.CommandBootstrap, cluster.CommandRegisterMember, cluster.CommandRemoveMember,
-		cluster.CommandDropDatabase, cluster.CommandSetVoters, cluster.CommandSetClusterVersion, 0, 0x7F} {
+	for _, kind := range []byte{cluster.CommandBootstrap, cluster.CommandRegisterMember,
+		cluster.CommandDropDatabase, cluster.CommandSetVoters, 0, 0x04, 0x7F} {
 		if relayable(kind) {
 			t.Errorf("kind 0x%02x is relayable; the leader owns it", kind)
 		}
@@ -122,7 +122,7 @@ func TestCommittedEffectReadsWhatACommandNamed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	createBody := func(name string, id uint64) []byte { return createDatabaseBody(name, int64(id), 1, "") }
+	createBody := func(name string, id uint64) []byte { return createDatabaseBody(name, int64(id), 1, "", "") }
 	if _, done := node.committedEffect(cluster.CommandCreateDatabase, createBody("relayfx", id)); !done {
 		t.Fatal("a database that exists under that name and id shows no effect")
 	}
@@ -324,13 +324,13 @@ func TestARetriedCreateThatLostTheRaceDoesNotReportItsOwnOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, done := node.committedEffect(cluster.CommandCreateDatabase, createDatabaseBody("raced", int64(id), 1, "memory")); !done {
+	if _, done := node.committedEffect(cluster.CommandCreateDatabase, createDatabaseBody("raced", int64(id), 1, "memory", "")); !done {
 		t.Fatal("the create that committed shows no effect")
 	}
 	for name, body := range map[string][]byte{
-		"disk storage":       createDatabaseBody("raced", int64(id), 1, ""),
-		"named disk storage": createDatabaseBody("raced", int64(id), 1, "disk"),
-		"another copy count": createDatabaseBody("raced", int64(id), 2, "memory"),
+		"disk storage":       createDatabaseBody("raced", int64(id), 1, "", ""),
+		"named disk storage": createDatabaseBody("raced", int64(id), 1, "disk", ""),
+		"another copy count": createDatabaseBody("raced", int64(id), 2, "memory", ""),
 		"no readable rf":     bsoncore.BuildDocument(nil, append(bsoncore.AppendStringElement(nil, "name", "raced"), bsoncore.AppendInt64Element(nil, "id", int64(id))...)),
 	} {
 		if _, done := node.committedEffect(cluster.CommandCreateDatabase, body); done {
@@ -377,6 +377,22 @@ func TestARelayedAlterNeedsAVoterSenderAsACreateDoes(t *testing.T) {
 		err := node.relayAuthority(context.Background(), sender, req)
 		if !errors.As(err, &refusal) || refusal.Code != cluster.CodePermissionDenied {
 			t.Fatalf("%s, who is no voter, relayed an alter: %v", sender, err)
+		}
+	}
+}
+
+// TestCommittedEffectOfAFinalizeIsTheClusterAtOrPastItsTarget: a finalize whose outcome is not known
+// is done when the committed version has reached its target, and not before (RU-4 D5).
+func TestCommittedEffectOfAFinalizeIsTheClusterAtOrPastItsTarget(t *testing.T) {
+	node, _ := u30iFresh(t)
+	version := node.raft.ClusterVersion()
+	for _, tc := range []struct {
+		name string
+		to   uint8
+		done bool
+	}{{"the version it runs", version, true}, {"below it", version - 1, true}, {"one above", version + 1, false}} {
+		if _, done := node.committedEffect(cluster.CommandSetClusterVersion, cluster.SetClusterVersionBody(version-1, tc.to, nil)); done != tc.done {
+			t.Errorf("%s: committedEffect is %v, want %v", tc.name, done, tc.done)
 		}
 	}
 }

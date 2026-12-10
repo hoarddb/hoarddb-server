@@ -4,16 +4,20 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/hoarddb/hoarddb-go/ring"
 	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
-// restoreCreateSource is the create side of a restore's target: the two creates, and the two
-// read-backs a create whose outcome is unknown makes before it decides. The driver's *ring.Client
+// restoreCreateSource is the create side of a restore's target: the creates, the two calls that
+// confirm a buffered database's writes, and the two read-backs a create whose outcome is unknown makes before it decides. The driver's *ring.Client
 // is the production one; a test answers it without a node.
 type restoreCreateSource interface {
 	CreateDatabaseWithStorage(ctx context.Context, name string, rf int32, storage string) (ring.DatabaseInfo, error)
+	CreateDatabaseBuffered(ctx context.Context, name string, rf int32, storage string) (ring.DatabaseInfo, error)
+	SyncDatabase(ctx context.Context, database string) (ring.DatabaseSync, error)
+	AlterDatabaseDurable(ctx context.Context, database string) (ring.DatabaseSync, error)
 	CreateBucketExpiring(ctx context.Context, database, name, expireField string, fields []ring.FieldDecl) (ring.BucketInfo, error)
 	DescribeDatabase(ctx context.Context, database string, page ring.PageRequest) (ring.DatabaseDescription, error)
 	DescribeBucket(ctx context.Context, database, name string) (ring.BucketInfo, error)
@@ -60,8 +64,13 @@ func restoreFieldDecls(bucket *dumpBucket) []ring.FieldDecl {
 // restoreDatabaseCreateUnknown, which compares what the row holds with what the dump asks for and
 // names the difference when they disagree. The applier's create path calls it, and it is the only
 // place a create_database is sent.
-func restoreCreateDatabase(ctx context.Context, source restoreCreateSource, record *dumpDB, name string) error {
-	_, err := source.CreateDatabaseWithStorage(ctx, name, record.RF, record.Storage)
+func restoreCreateDatabase(ctx context.Context, source restoreCreateSource, record *dumpDB, name string, buffered bool) error {
+	var err error
+	if buffered {
+		_, err = source.CreateDatabaseBuffered(ctx, name, record.RF, record.Storage)
+	} else {
+		_, err = source.CreateDatabaseWithStorage(ctx, name, record.RF, record.Storage)
+	}
 	if err == nil || !ringFrameUnknown(err) {
 		return err
 	}
@@ -73,6 +82,10 @@ func restoreCreateDatabase(ctx context.Context, source restoreCreateSource, reco
 		}
 		return restoreRefusal(`Creating database %q may or may not have been applied, and the read back of its row failed: %v. Nothing is known about that database, so read it back with 'describe database %s' before you run the restore again.`,
 			terminalSafeText(name), describeErr, terminalSafeText(name))
+	}
+	if buffered && row.Durability != ringwire.AdminDurabilityBuffered {
+		return restoreRefusal(`Creating database %q may or may not have been applied, and the database that exists is durable, not buffered. Nothing was written into it. Read it with 'describe database %s', drop it if it belongs to another attempt, and run the restore again.`,
+			terminalSafeText(name), terminalSafeText(name))
 	}
 	if difference := databaseCreateDifference(record, row); difference != "" {
 		return restoreRefusal(`Creating database %q may or may not have been applied, and the database that exists is not the record's: %s. Nothing was written into it. Read it with 'describe database %s', drop it if it belongs to another attempt, and run the restore again.`,
@@ -222,11 +235,18 @@ func aggregateWords(kind, field, by string) string {
 // options, and only a repeat is left alone.
 func (r *ringRestoreRun) createDatabase(record *dumpDB, name string) error {
 	source := r.createSource()
-	if err := restoreCreateDatabase(r.ctx, source, record, name); err != nil {
-		if r.databaseHoldsRecordOptions(source, record, name, err) {
-			return nil
+	if err := restoreCreateDatabase(r.ctx, source, record, name, r.buffered); err != nil {
+		holds, durability := r.databaseHoldsRecordOptions(source, record, name, err)
+		if !holds {
+			return fmt.Errorf("creating database %q: %w", name, err)
 		}
-		return fmt.Errorf("creating database %q: %w", name, err)
+		if durability == ringwire.AdminDurabilityBuffered {
+			r.noteBufferedTarget(name)
+		}
+		return nil
+	}
+	if r.buffered {
+		r.noteBufferedTarget(name)
 	}
 	return nil
 }
@@ -243,17 +263,73 @@ func (r *ringRestoreRun) createSource() restoreCreateSource {
 // databaseHoldsRecordOptions reports whether createErr is the CONFLICT of a database that
 // already exists with the record's replication factor and storage. Any other error, and a
 // row that differs, stays the caller's to report. An unreadable row keeps the create's own
-// error, which is the one that says what the create asked for.
-func (r *ringRestoreRun) databaseHoldsRecordOptions(source restoreCreateSource, record *dumpDB, name string, createErr error) bool {
+// error, which is the one that says what the create asked for. Durability is not one of the
+// options compared: an existing empty buffered database is the repeat of a buffered run, and its
+// durability word is returned so the run can end by confirming it.
+func (r *ringRestoreRun) databaseHoldsRecordOptions(source restoreCreateSource, record *dumpDB, name string, createErr error) (holds bool, durability string) {
 	code, isRefusal := ringRefusalCodeOf(createErr)
 	if !isRefusal || code != ringwire.CodeConflict {
-		return false
+		return false, ""
 	}
 	existing, err := source.DescribeDatabase(r.ctx, name, ring.PageRequest{Limit: 1})
 	if err != nil {
-		return false
+		return false, ""
 	}
-	return databaseCreateDifference(record, existing) == ""
+	return databaseCreateDifference(record, existing) == "", existing.Durability
+}
+
+// noteBufferedTarget records a buffered database this run wrote into, once.
+func (r *ringRestoreRun) noteBufferedTarget(name string) {
+	if !slices.Contains(r.bufferedTargets, name) {
+		r.bufferedTargets = append(r.bufferedTargets, name)
+	}
+}
+
+// ringRestoreConfirmed is what the closing confirmation reported for one database.
+type ringRestoreConfirmed struct {
+	Database    string `json:"database"`
+	Durability  string `json:"durability"`
+	SyncedNodes int32  `json:"synced_nodes"`
+}
+
+// confirmDurability ends a run that wrote into buffered databases. With --buffered each is made
+// durable, which confirms every write the run made before it answers; without it a database found
+// buffered stays buffered and is only synced. Every database is attempted even after one fails, so
+// the run can name each one it could not confirm with the statement that finishes it; the error
+// returned is the first, which is what the exit code is read from.
+func (r *ringRestoreRun) confirmDurability() error {
+	source := r.createSource()
+	var first error
+	for _, name := range r.bufferedTargets {
+		safeName := terminalSafeText(name)
+		var confirmed ring.DatabaseSync
+		var err error
+		if r.buffered {
+			confirmed, err = source.AlterDatabaseDurable(r.ctx, name)
+		} else {
+			confirmed, err = source.SyncDatabase(r.ctx, name)
+		}
+		switch {
+		case err != nil:
+			_, _ = fmt.Fprintf(r.stderr, "durable: NOT confirmed: %s\n", terminalSafeText(strings.TrimPrefix(err.Error(), "ring: ")))
+			r.unconfirmed = append(r.unconfirmed, name)
+			if first == nil {
+				first = fmt.Errorf("confirming database %q: %w", name, err)
+			}
+		case r.buffered:
+			_, _ = fmt.Fprintf(r.stderr, "durable: confirmed on %d nodes; database %s is now durable\n", confirmed.SyncedNodes, safeName)
+			r.confirmed = append(r.confirmed, ringRestoreConfirmed{Database: name, Durability: "durable", SyncedNodes: confirmed.SyncedNodes})
+		default:
+			_, _ = fmt.Fprintf(r.stderr, "durable: confirmed on %d nodes (database %s stays buffered: when the load is done run 'alter database %s { durability: durable }')\n",
+				confirmed.SyncedNodes, safeName, safeName)
+			r.confirmed = append(r.confirmed, ringRestoreConfirmed{Database: name, Durability: "buffered", SyncedNodes: confirmed.SyncedNodes})
+		}
+	}
+	for _, name := range r.unconfirmed {
+		_, _ = fmt.Fprintf(r.stderr, "Database %s is still buffered: writes answered to it are not confirmed on disk. Run 'alter database %s { durability: durable }'\n",
+			terminalSafeText(name), terminalSafeText(name))
+	}
+	return first
 }
 
 // createBucket makes the target bucket with the record's declaration: same fields in the

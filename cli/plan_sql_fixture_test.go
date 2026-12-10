@@ -152,13 +152,52 @@ func TestPlanSQLLogWritesNoLiteral(t *testing.T) {
 				if text == "" && label != "stdout" && label != "answers file" {
 					t.Errorf("%s is empty: the test would prove nothing", label)
 				}
-				for _, canary := range sqlCanaries {
-					if strings.Contains(text, canary) {
-						t.Errorf("%s carries the planted string %q", label, canary)
-					}
+				if canary := canaryIn(text, dir); canary != "" {
+					t.Errorf("%s carries the planted string %q", label, canary)
 				}
 			}
 		})
+	}
+}
+
+// TestPlanSQLLogWritesNoLiteralWhenTheTempPathCarriesAPlantedNumber is BUG-1114: the
+// canary checks above scan stderr, and stderr names the paths the test chose
+// ("wrote the model to <path>"). t.TempDir() picks a random number, so one run
+// in a few hundred has 7731, 4412 or 9921 in its path and the check fails on a
+// run that leaked nothing. Here the temp path spells 9921 every time; only the
+// path carries it, which canaryIn ignores.
+func TestPlanSQLLogWritesNoLiteralWhenTheTempPathCarriesAPlantedNumber(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "9921")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(base, "plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	planFile, modelFile, answersFile := filepath.Join(dir, "plan.md"), filepath.Join(dir, "m.json"), filepath.Join(dir, "a.jsonl")
+	fixture := sqlLogFixture{"blog", "blog.mysql.sql", "blog.mysql.general.log"}
+	_, stdout, stderr := planSQLRun(t, fixture.args("--out", planFile, "--save-model", modelFile, "--save-answers", answersFile)...)
+	if !strings.Contains(stderr, dir) {
+		t.Fatalf("stderr %q does not name the temp dir %q, so the test would prove nothing", stderr, dir)
+	}
+	outputs := map[string]string{"stdout": stdout, "stderr": stderr}
+	for label, path := range map[string]string{"plan file": planFile, "model file": modelFile, "answers file": answersFile} {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+		outputs[label] = string(content)
+	}
+	for label, text := range outputs {
+		if canary := canaryIn(text, dir); canary != "" {
+			t.Errorf("%s carries the planted string %q", label, canary)
+		}
+	}
+	// The check must still catch a literal that is not the chosen path, or
+	// ignoring the path would have turned it into a check that sees nothing.
+	if canary := canaryIn("author Neil", dir); canary != "Neil" {
+		t.Errorf("a planted string outside the chosen path was not caught: got %q", canary)
 	}
 }
 

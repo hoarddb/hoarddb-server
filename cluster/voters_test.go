@@ -31,6 +31,18 @@ func c5JoinTimed(t *testing.T, leader *Raft, id string, tune func(*RaftConfig)) 
 	return joined
 }
 
+// addOrphanVoter puts a running server named id into the library's configuration as a voter with
+// no member row, the state a removal that took the row but not the vote used to leave.
+func addOrphanVoter(t *testing.T, leader *Raft, id string) {
+	t.Helper()
+	cfg := quickRaft(t, t.TempDir(), id)
+	cfg.Bootstrap = false
+	openOrFail(t, cfg)
+	if err := leader.raft.AddVoter(hraft.ServerID(id), hraft.ServerAddress(cfg.Listener.Addr().String()), 0, raftApplyTimeout).Error(); err != nil {
+		t.Fatalf("add %s as a voter with no row: %v", id, err)
+	}
+}
+
 func c5AwaitVoters(t *testing.T, r *Raft, want ...string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -215,13 +227,7 @@ func TestC5ReconcileLeavesAWitnessVoterAlone(t *testing.T) {
 // not skipped silently and not on every step].
 func TestC5ReconcileReportsAVoterWithNoMemberRowOnce(t *testing.T) {
 	leader := openOrFail(t, quickRaft(t, t.TempDir(), "n1"))
-	c5Join(t, leader, "n2")
-	if _, err := leader.Promote("n2"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := proposeRemoval(leader, "n2"); err != nil {
-		t.Fatal(err)
-	}
+	addOrphanVoter(t, leader, "n2")
 	_, err := leader.ReconcileVoters()
 	if err == nil || !strings.Contains(err.Error(), "n2") || !strings.Contains(err.Error(), "member row") {
 		t.Fatalf("the orphan was not reported by name: %v", err)

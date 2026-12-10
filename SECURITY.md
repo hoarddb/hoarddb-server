@@ -1,7 +1,7 @@
 # Security policy
 
 hoardDB holds people's data, so a vulnerability report is the most useful thing a
-stranger can send us. Thank you for sending one, and for sending it privately.
+stranger can send us. Thank you for sending one privately.
 
 ## Reporting a vulnerability
 
@@ -9,11 +9,7 @@ stranger can send us. Thank you for sending one, and for sending it privately.
 problem.** A public report of an unfixed vulnerability is a roadmap for
 attackers.
 
-Send your report to:
-
-> **github@hoarddb.com**
-
-Please include:
+Send your report to **github@hoarddb.com**, with:
 
 - what you found, and the version or commit it affects (`hoarddb-server -v`
   prints both);
@@ -28,8 +24,8 @@ no form, no agreement.
 ## What happens next
 
 1. We acknowledge the report within 3 working days.
-2. We reproduce it, decide how serious it is, and tell you what we found, within 10
-   working days.
+2. We reproduce it, decide how serious it is, and tell you what we found, within
+   10 working days.
 3. We write a fix with a test that fails without it, and agree a disclosure date
    with you, no later than 90 days after the report and sooner for a problem that
    is being exploited.
@@ -41,9 +37,9 @@ no form, no agreement.
 
 ## Which versions are covered
 
-hoardDB's first release is 1.1 and none has been tagged yet. Today, the latest commit on
-the main branch is the only supported version. Once releases exist, this section
-will name the release lines that receive security fixes.
+The latest release line and the latest commit on main receive security fixes; main gets
+them first. The releases are listed on the
+[releases page](https://github.com/hoarddb/hoarddb-server/releases).
 
 ## What is in scope
 
