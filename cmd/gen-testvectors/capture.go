@@ -5,11 +5,9 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
@@ -36,8 +34,8 @@ type call struct {
 	payload any
 	raw     []byte
 	// hook, in a setup, is a step that is not a request: it runs between the
-	// requests around it (an alteration through the server's own API, after a
-	// token was minted and before it is presented) and is not recorded.
+	// requests around it (an alteration through the server's own API between
+	// two requests) and is not recorded.
 	hook func(ctx context.Context, g *generation, db string) error
 }
 
@@ -85,12 +83,16 @@ type exchangeCase struct {
 	prepare func(ctx context.Context, g *generation, db string) error
 	setup   []call
 	// before runs after the setup and before the request: a step that is not
-	// a request (stopping a node, waiting out a token).
+	// a request (stopping a node).
 	before  func(ctx context.Context, g *generation, db string) error
 	request call
-	// useSetupToken puts the token of the setup's last AUTH_OK into the request's
-	// AuthRequest.Token before it is sent.
-	useSetupToken bool
+	// login makes the case a two-frame login exchange (login_capture.go): request is
+	// client-first, wantOpcode its answer, and proofWant the answer to client-final.
+	login     *loginScript
+	proofWant proofAnswer
+	// refused are request members a driver never sends that the request carries on purpose,
+	// to show the server refusing them.
+	refused []string
 
 	wantOpcode transport.Opcode
 	wantCode   transport.ErrorCode
@@ -109,59 +111,12 @@ type exchangeCase struct {
 	absent    []string
 }
 
-// resumedTokenAttempts bounds how often a capture whose request resumes the
-// setup's one-second token is retried when the token ran out first.
-const resumedTokenAttempts = 5
-
-// errResumedTokenExpired reports that the token a case minted in its setup had
-// expired by the time the case presented it, so the capture measured the
-// clock rather than the server.
-var errResumedTokenExpired = errors.New("the token minted in the setup expired before the request presented it")
-
 // capture runs one exchange on its server and returns its vector.
-//
-// A case that resumes its setup's token on the auth profile (TOKEN_TTL=1)
-// races the clock: the server stamps exp as the whole unix second of
-// mint-time plus one second and refuses the token once that second has passed
-// (server/auth.go), so the token lives only for what is left of the second it
-// was minted in, anywhere from the full second down to a few milliseconds,
-// and a loaded host stretches the gap between the mint and the request past
-// it. The capture is retried from a fresh setup, starting just after a second
-// boundary, so a clock that ate the token costs a retry; a server that
-// refuses the token every time still fails the generation.
 func (g *generation) capture(ctx context.Context, number int, db string, c exchangeCase) (vector, error) {
-	if !c.useSetupToken || c.wantOpcode != transport.OpAuthOK {
-		return g.captureOnce(ctx, number, db, c)
+	if c.login != nil {
+		return g.captureLogin(ctx, number, db, c)
 	}
-	var lastErr error
-	for attempt := 1; attempt <= resumedTokenAttempts; attempt++ {
-		if err := waitForSecondStart(ctx, time.Now, 100*time.Millisecond); err != nil {
-			return vector{}, err
-		}
-		built, err := g.captureOnce(ctx, number, db, c)
-		if !errors.Is(err, errResumedTokenExpired) {
-			return built, err
-		}
-		lastErr = err
-		g.progress.Printf("%s: attempt %d of %d: %v", c.name, attempt, resumedTokenAttempts, err)
-	}
-	return vector{}, fmt.Errorf("%d attempts: %w", resumedTokenAttempts, lastErr)
-}
-
-// waitForSecondStart returns once the wall clock is within the first window
-// of a second, so a token minted next has most of its second left.
-func waitForSecondStart(ctx context.Context, now func() time.Time, window time.Duration) error {
-	for {
-		sinceBoundary := time.Duration(now().Nanosecond())
-		if sinceBoundary < window {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Second - sinceBoundary):
-		}
-	}
+	return g.captureOnce(ctx, number, db, c)
 }
 
 // captureOnce is one attempt at capture.
@@ -193,7 +148,7 @@ func (g *generation) captureOnce(ctx context.Context, number int, db string, c e
 	}
 
 	var setupSteps []setupStep
-	var setupToken, setupLease string
+	var setupLease string
 	for position, step := range c.setup {
 		if step.hook != nil {
 			if err := step.hook(ctx, g, db); err != nil {
@@ -201,11 +156,11 @@ func (g *generation) captureOnce(ctx context.Context, number int, db string, c e
 			}
 			continue
 		}
-		payload, err := withSetupToken(withSetupLease(step, setupLease), setupToken).encode()
+		payload, err := withSetupLease(step, setupLease).encode()
 		if err != nil {
 			return vector{}, err
 		}
-		recorded, err := withSetupToken(withSetupLease(step, fixedString), fixedString).encode()
+		recorded, err := withSetupLease(step, fixedString).encode()
 		if err != nil {
 			return vector{}, err
 		}
@@ -215,15 +170,6 @@ func (g *generation) captureOnce(ctx context.Context, number int, db string, c e
 		}
 		if err := requireSetupSuccess(step.op, answer); err != nil {
 			return vector{}, fmt.Errorf("setup step %d: %w", position+1, err)
-		}
-		if answer.Opcode == transport.OpAuthOK {
-			var authOK struct {
-				Token string `bson:"token"`
-			}
-			if err := bson.Unmarshal(answer.Payload, &authOK); err != nil {
-				return vector{}, fmt.Errorf("reading the setup AUTH_OK: %w", err)
-			}
-			setupToken = authOK.Token
 		}
 		if step.op == transport.OpQueueClaim {
 			var claimed struct {
@@ -248,16 +194,6 @@ func (g *generation) captureOnce(ctx context.Context, number int, db string, c e
 
 	request := withSetupLease(c.request, fixedString)
 	sent := withSetupLease(c.request, setupLease)
-	if c.useSetupToken {
-		withToken, ok := request.payload.(authRequestWithToken)
-		if !ok {
-			return vector{}, fmt.Errorf("useSetupToken on a %T request", request.payload)
-		}
-		// The recorded request carries the token normalised; the sent one
-		// carries the real token.
-		request.payload = withToken.with(fixedString)
-		sent.payload = withToken.with(setupToken)
-	}
 	requestPayload, err := request.encode()
 	if err != nil {
 		return vector{}, err
@@ -272,15 +208,6 @@ func (g *generation) captureOnce(ctx context.Context, number int, db string, c e
 		return vector{}, fmt.Errorf("sending %s: %w", request.op, err)
 	}
 
-	if c.useSetupToken && c.wantOpcode == transport.OpAuthOK && answer.Opcode == transport.OpAuthFail {
-		var refusal struct {
-			Reason uint8 `bson:"reason"`
-		}
-		if err := bson.Unmarshal(answer.Payload, &refusal); err == nil && transport.AuthFailReason(refusal.Reason) == transport.AuthFailTokenExpired {
-			return vector{}, errResumedTokenExpired
-		}
-	}
-
 	built, err := g.record(c, requestID, request, requestPayload, answer)
 	if err != nil {
 		return vector{}, err
@@ -291,8 +218,8 @@ func (g *generation) captureOnce(ctx context.Context, number int, db string, c e
 
 // setupLeaseMarker, as the lease_id of a lease verb in an exchange, stands for the
 // lease the exchange's last setup claim returned, which only the server mints.
-// The step is sent with the real id and recorded with the normalised one, as a
-// token is, and a replaying harness fills it from the setup claim's answer.
+// The step is sent with the real id and recorded with the normalised one, and a
+// replaying harness fills it from the setup claim's answer.
 const setupLeaseMarker = "lease of the setup's last claim"
 
 // withSetupLease returns step with its lease id, when it names the setup's
@@ -303,20 +230,6 @@ func withSetupLease(step call, lease string) call {
 		step.payload = request
 	}
 	return step
-}
-
-// withSetupToken returns step with its token, when it is an AUTH that presents
-// the setup's token, set to token.
-func withSetupToken(step call, token string) call {
-	if withToken, ok := step.payload.(authRequestWithToken); ok {
-		step.payload = withToken.with(token)
-	}
-	return step
-}
-
-// authRequestWithToken is a request whose token is filled at capture time.
-type authRequestWithToken interface {
-	with(token string) any
 }
 
 // record checks the answer against the case and builds its vector.
@@ -333,9 +246,6 @@ func (g *generation) record(c exchangeCase, requestID [transport.RequestIDLen]by
 		drop:      c.drop,
 		replacer:  g.replacer(),
 		sortTop:   answer.Opcode == transport.OpError && mapEncodedError(answer.Payload),
-	}
-	if c.useSetupToken {
-		rules.vary = append(rules.vary, "token")
 	}
 	var norm normalised
 	var err error
@@ -378,7 +288,7 @@ func (g *generation) record(c exchangeCase, requestID [transport.RequestIDLen]by
 	sent, err := topLevelNames(hex.EncodeToString(requestPayload))
 	if request.payload != nil && err == nil {
 		for _, name := range sent {
-			if !slices.Contains(allowed, name) {
+			if !slices.Contains(allowed, name) && !slices.Contains(c.refused, name) {
 				return vector{}, fmt.Errorf("the request sends %q, which %s's request type does not allow (allowed: %v)", name, request.op, allowed)
 			}
 		}
@@ -390,6 +300,7 @@ func (g *generation) record(c exchangeCase, requestID [transport.RequestIDLen]by
 		PayloadJSON:   requestJSON,
 		PayloadHex:    hex.EncodeToString(requestPayload),
 		AllowedFields: allowed,
+		RefusedFields: c.refused,
 	}
 
 	answerJSON := json.RawMessage(nil)

@@ -328,7 +328,7 @@ func (o *c6Ops) Promote(_ context.Context, id string) (MembershipOutcome, error)
 func (o *c6Ops) Leave(_ context.Context, id string) (MembershipOutcome, error) {
 	return o.record("leave " + id)
 }
-func (o *c6Ops) RemoveNode(_ context.Context, id string) (MembershipOutcome, error) {
+func (o *c6Ops) RemoveNode(_ context.Context, id string, _ bool) (MembershipOutcome, error) {
 	return o.record("remove_node " + id)
 }
 func (o *c6Ops) ReplaceNode(_ context.Context, id, addr, keyID string, acceptLoss bool) (MembershipOutcome, error) {
@@ -391,7 +391,7 @@ func TestC6DefaultNodeRefusesEveryMembershipCommandWithTheFix(t *testing.T) {
 	for _, call := range []func() error{
 		func() error { _, err := NoMembership{}.Promote(context.Background(), "a"); return err },
 		func() error { _, err := NoMembership{}.Leave(context.Background(), "a"); return err },
-		func() error { _, err := NoMembership{}.RemoveNode(context.Background(), "a"); return err },
+		func() error { _, err := NoMembership{}.RemoveNode(context.Background(), "a", false); return err },
 		func() error {
 			_, err := NoMembership{}.ReplaceNode(context.Background(), "a", "h.example:4433", "", false)
 			return err

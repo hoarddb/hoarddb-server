@@ -14,8 +14,8 @@ import (
 // the node's ProposalBudget and the user binding's deadline; unset, the binding keeps the
 // production 20 s and the node its own default. Break: leave either unplumbed; red.
 func TestTheProposalBudgetTestOptionReachesTheNodeAndTheUserBinding(t *testing.T) {
-	listen := ringClusterPorts(t)
-	qs := ringClusterService(t, listen, nil, nil)
+	peer := ringClusterPeerPort(t)
+	qs := ringClusterService(t, peer, nil, nil)
 	if got := qs.userDeadline(); got != userProposalDeadline {
 		t.Fatalf("with no budget set the user deadline is %v, want the production %v", got, userProposalDeadline)
 	}

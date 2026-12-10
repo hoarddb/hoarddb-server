@@ -311,15 +311,6 @@ func spreadDeclarationRefusal(op transport.Opcode, database, bucket string) erro
 		bucket, database, dump, drop, bucket, database, restore)}
 }
 
-// migrateOfSpreadRefusal is the operator's migrate of a spread collection
-// (N10, NQ-8 deferred): its parts move with the rebalance.
-func migrateOfSpreadRefusal(database, bucket string) error {
-	return &sentencedError{cause: ErrNotSupportedOnSpread, message: fmt.Sprintf(
-		"spread bucket %s (database %s) moves part by part with the rebalance; each part also moves on its first read or write, so it is not migrated as one bucket. "+
-			"Nothing to run: 'nodes' shows the rebalance, and 'describe bucket %s in %s' shows where the bucket is",
-		bucket, database, bucket, database)}
-}
-
 // spreadDocumentKey is the document key a keyed request names: its key, or
 // for an insert or upsert its document's _id_ when it names no key. The door
 // mints a missing id before the router runs, so a request with neither is
@@ -412,18 +403,6 @@ func answerNamesNoBucket(opcode int32, payload []byte) bool {
 	return transport.ErrorCode(refusal.Code) == transport.ErrNotFound && bytes.Contains([]byte(refusal.Message), []byte(" not found in database "))
 }
 
-// lostPartError is B9's refusal for a keyed operation: the born set says the
-// part was created, and its owner holds no such bucket.
-func lostPartError(database, bucket, holder string, write bool) error {
-	nothing := "nothing was returned"
-	if write {
-		nothing = "nothing was stored"
-	}
-	return withOutcome(outcomeNotApplied, &sentencedError{cause: ErrSpreadPartLost, message: fmt.Sprintf(
-		"Some documents of bucket %q (database %q) are on no reachable node (last held by %s). Bring %s back; %s. 'nodes' shows its state.",
-		bucket, database, holder, holder, nothing)})
-}
-
 // droppingError is the refusal of any operation once a drop has begun.
 func droppingError(database, bucket string) error {
 	return withOutcome(outcomeNotApplied, &sentencedError{cause: ErrSpreadDropping, message: fmt.Sprintf(
@@ -440,4 +419,36 @@ func markShortError(database, bucket string, confirmed, factor int, cause error)
 		message += " (" + explainError(cause) + ")"
 	}
 	return withOutcome(outcomeNotApplied, &sentencedError{cause: ErrSpreadMarkShort, message: message})
+}
+
+// bucketStateNamed reads the state document of a bucket by name; a bucket
+// this node does not serve has the zero state.
+func (s *Server) bucketStateNamed(database, name string) (store.BucketState, error) {
+	facts, held := s.peekSettled(database, name)
+	if !held || facts.id == 0 {
+		return store.BucketState{}, nil
+	}
+	snap := s.kv.NewSnapshot()
+	defer snap.Discard()
+	st, err := store.LoadBucketState(snap, facts.slot, facts.databaseID, facts.id)
+	if err != nil {
+		return store.BucketState{}, fmt.Errorf("reading the state of bucket %q in database %q: %w", name, database, err)
+	}
+	return st, nil
+}
+
+// bucketStoreOpen reports whether this node serves the given bucket, which is
+// what the join fence keys on: the in-memory entry exists and has an id. An id
+// is set only once the bucket's create has committed or its catalog entry has
+// attached, with its files open. "The bucket exists in the map" does not
+// count: claimBucket links a bare record before the create runs. Nor
+// can it be "has an engine handle": once an engine moves into the node store
+// it has none of its own, and every bucket of it would read as not received.
+func (s *Server) bucketStoreOpen(database, bucket string) bool {
+	dd := s.serverDataAccessor()
+	if dd == nil {
+		return false
+	}
+	facts, held := s.peekSettled(database, bucket)
+	return held && facts.id != 0
 }

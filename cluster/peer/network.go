@@ -21,6 +21,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -41,7 +43,8 @@ const (
 	// its own so that read, which is small and answered without a gate, never waits for
 	// the forwarded writes that keep every LaneForward connection busy (BUG-0770).
 	LaneDecl
-	// LaneCount carries the SLOT_COUNT calls of a count that fans out to the owners. A count is
+	// LaneCount carries the SLOT_COUNT calls of a count that fans out to the owners, and the
+	// SLOT_LIST calls of a listing that does (show buckets). A count is
 	// a scan whose cost grows with the owner's documents, so it has a small lane of its own
 	// (CountConns): held counts never take a forward connection, and forwarded client writes
 	// and reads never wait behind a count (review of BUG-0849).
@@ -139,6 +142,13 @@ type Config struct {
 	// Backoff bounds the retry delay of a peer that stopped answering. Zero values take
 	// 50 ms and 2 s.
 	BackoffBase, BackoffMax time.Duration
+	// SilentAfter is how long a call must have been out for the caller's own deadline to count
+	// as the peer failing. A call cut off sooner (the handoff's Tick gives its calls 100 to
+	// 250 ms) says the caller was in a hurry, not that the peer is gone, and starts no backoff
+	// (BUG-1032); a peer that stayed silent this long is treated as one that does not answer, so
+	// the calls behind it fail at once instead of each waiting out its own deadline. Zero takes
+	// 1 s.
+	SilentAfter time.Duration
 	// MaxMessageBytes bounds the body of a message this node sends. Zero takes 16 MiB.
 	MaxMessageBytes int
 	// ConnMaxIdle is how long an outbound connection may sit unused before the next call
@@ -225,6 +235,9 @@ func New(cfg Config) (*Network, error) {
 	}
 	if cfg.BackoffMax <= 0 {
 		cfg.BackoffMax = 2 * time.Second
+	}
+	if cfg.SilentAfter <= 0 {
+		cfg.SilentAfter = time.Second
 	}
 	if cfg.MaxMessageBytes <= 0 {
 		cfg.MaxMessageBytes = DefaultMaxMessageBytes
@@ -438,6 +451,7 @@ func (n *Network) Call(ctx context.Context, peer string, ch transport.Channel, l
 	if err != nil {
 		return nil, err
 	}
+	called := time.Now()
 	reply, err := pooled.client.Call(ctx, msg)
 	n.noteClosedHandshake(ctx, peer, err)
 	// Back to the pool even after a failure: a client that lost its connection redials on its
@@ -449,7 +463,7 @@ func (n *Network) Call(ctx context.Context, peer string, ch transport.Channel, l
 	case err == nil || errors.As(err, &refusal):
 		// An answer, even a refusal, proves the peer is alive.
 		n.settle(entry, true)
-	case ctx.Err() != nil:
+	case ctx.Err() != nil || (callerDeadlinePassed(ctx, err) && time.Since(called) < n.cfg.SilentAfter):
 		// The caller gave up; that says nothing about the peer.
 	default:
 		n.settle(entry, false)
@@ -458,6 +472,19 @@ func (n *Network) Call(ctx context.Context, peer string, ch transport.Channel, l
 		return nil, fmt.Errorf("calling %s on the %s channel: %w", peer, ch, err)
 	}
 	return reply, nil
+}
+
+// callerDeadlinePassed reports a call that ended on the deadline its caller gave it, seen before
+// the context was marked done. The connection carries the context's deadline (transport's
+// exchange sets it on the socket) and the two timers are set for the same instant, so the
+// socket's "i/o timeout" often comes back while ctx.Err() is still nil, more often on a host
+// short of CPU. Read as the peer's failure, every Tick of the handoff that ended on its budget
+// put a healthy peer's lane in backoff for up to BackoffMax (BUG-1032). A failure that arrives
+// while the caller still has time is the peer's, as before, and so is a deadline the peer was
+// given Config.SilentAfter or longer to meet: Call excuses only the shorter ones.
+func callerDeadlinePassed(ctx context.Context, err error) bool {
+	deadline, bounded := ctx.Deadline()
+	return bounded && errors.Is(err, os.ErrDeadlineExceeded) && !time.Now().Before(deadline)
 }
 
 // take returns a connection of entry no call is using: an idle one, else a new one while the
@@ -542,7 +569,7 @@ func (n *Network) settle(entry *clientEntry, ok bool) {
 func (n *Network) entry(peer string, ch transport.Channel, lane Lane) (*clientEntry, error) {
 	addr, ok := n.cfg.Addr(peer)
 	if !ok {
-		return nil, fmt.Errorf("member %q has no internode address; run 'nodes' to list the members", peer)
+		return nil, fmt.Errorf("member %q has no internode address: it is not a member, or it was removed. Run 'nodes' to list the members", peer)
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -573,6 +600,20 @@ func (n *Network) entry(peer string, ch transport.Channel, lane Lane) (*clientEn
 	return entry, nil
 }
 
+// PooledTo counts the pooled connection sets this network holds to peer: one per channel and lane
+// it has dialled and not forgotten. A removed member must have none left on any node.
+func (n *Network) PooledTo(peer string) int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	count := 0
+	for key := range n.clients {
+		if key.peer == peer {
+			count++
+		}
+	}
+	return count
+}
+
 // Forget closes every connection to peer, for a member that left or was replaced.
 func (n *Network) Forget(peer string) error {
 	n.mu.Lock()
@@ -589,6 +630,33 @@ func (n *Network) Forget(peer string) error {
 		errs = append(errs, client.Close())
 	}
 	return errors.Join(errs...)
+}
+
+// ForgetInbound closes every connection that an admitted peer named peer holds to this node's
+// data, control, seed and identity servers, and reports how many it closed. It is the inbound half
+// of Forget: a connection is admitted once, at its handshake, and a member removed afterwards
+// would otherwise keep its open ones.
+func (n *Network) ForgetInbound(peer string) int {
+	n.mu.Lock()
+	servers := slices.Clone(n.servers)
+	n.mu.Unlock()
+	closed := 0
+	for _, server := range servers {
+		closed += server.CloseFrom(peer)
+	}
+	return closed
+}
+
+// InboundFrom counts the connections peers named peer hold open to this node's channel servers.
+func (n *Network) InboundFrom(peer string) int {
+	n.mu.Lock()
+	servers := slices.Clone(n.servers)
+	n.mu.Unlock()
+	count := 0
+	for _, server := range servers {
+		count += server.CountFrom(peer)
+	}
+	return count
 }
 
 // Close ends the listener, the servers and every outbound connection, and waits for

@@ -8,14 +8,16 @@ import (
 	"testing"
 )
 
-// TestImportRefusesAMasterThatDoesNotOpenTheSealedUsersFile is BUG-0679:
-// -import-key checked an imported node master against the credential files,
-// the store key and the registries, but not against users.json, which is
-// sealed under the node master too. A wrong master was accepted and left every
-// user unreadable.
+// TestImportRefusesAMasterThatDoesNotOpenTheSealedUsersFile is BUG-0679 on a cluster-mode node
+// (cluster-always-on spec 7.3, step A3): -import-key checked an imported node master against the
+// credential files, the store key and the registries, but not against users.json, which is sealed
+// under the node master too. A wrong master was accepted and left every user unreadable. The check
+// stays with the import (spec 7.5, A4-3: no reader of UsersFilePath outside the import check and
+// the detection).
 func TestImportRefusesAMasterThatDoesNotOpenTheSealedUsersFile(t *testing.T) {
 	dataDir := t.TempDir()
 	cfg := sealedTestConfigAt(t, dataDir, sealEdit(t, "require"))
+	enableClusterForTest(t, cfg)
 	keystore, err := OpenKeystore(cfg)
 	if err != nil {
 		t.Fatalf("OpenKeystore: %v", err)
@@ -60,8 +62,8 @@ func TestImportRefusesAMasterThatDoesNotOpenTheSealedUsersFile(t *testing.T) {
 	}
 }
 
-// TestImportIgnoresAPlaintextUsersFile: a users.json that is not sealed under
-// a node master holds nothing an imported master could fail to open.
+// TestImportIgnoresAPlaintextUsersFile: a users.json that is not sealed under a node master holds
+// nothing an imported master could fail to open.
 func TestImportIgnoresAPlaintextUsersFile(t *testing.T) {
 	dataDir := t.TempDir()
 	if err := os.WriteFile(UsersFilePath(dataDir), []byte(`{"users":[]}`), 0o600); err != nil {

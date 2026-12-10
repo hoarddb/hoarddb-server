@@ -6,7 +6,7 @@
 // document carries its own stores. Everything keyed is a method of a [Bucket]:
 //
 //	client, err := ringclient.Dial(ctx, ringclient.Options{
-//		Addr: "127.0.0.1:7433", User: "root", Password: pw, Insecure: true, // local development only
+//		Addr: "127.0.0.1:7433", Login: ringclient.NewLogin("root", pw), Insecure: true, // local development only
 //	})
 //	if err != nil { ... }
 //	defer client.Close()

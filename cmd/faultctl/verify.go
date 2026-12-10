@@ -32,7 +32,7 @@ import (
 //     requests is as long as the client is slow.
 var namedRefusals = map[string]bool{
 	"LEASE_LAPSED": true, "NO_QUORUM": true, "NOT_OWNER": true, "DOCUMENT_EXISTS": true, "STATE_MOVED": true,
-	"RF_UNSUPPORTED": true, "INVALID_ARGUMENT": true, "OWNER_DOWN": true, "UNAVAILABLE": true,
+	"RF_UNSUPPORTED": true, "INVALID_ARGUMENT": true, "OWNER_DOWN": true, "UNAVAILABLE": true, "STOPPING": true,
 }
 
 // verdict is one invariant's judgement; Excused lists the ids a declared loss set let pass.
@@ -50,6 +50,7 @@ type verifyOptions struct {
 	Lost          map[string]string // id -> reason; the run's declared loss set
 	RF            int               // replication factor the run's database was created with
 	MaxRefusedFor time.Duration     // I5: how long a live node may refuse a client's every request in a row; 0 means no bound
+	StopDrain     time.Duration     // I5: the run's stop_drain_ms; a row of STOPPING may last this long plus 0.9 s
 	Down          []window
 	// DiskFailed is the windows in which the node's disk was failed on purpose: a refusal inside
 	// one is the fault working, so it neither starts nor extends a row.
@@ -291,7 +292,12 @@ func checkRefusalsAreNamed(acks, obs []attempt, opts verifyOptions) verdict {
 			since = row.AtNs
 			refusedSince[row.Client] = since
 		}
-		if opts.MaxRefusedFor > 0 && time.Duration(row.AtNs-since) > opts.MaxRefusedFor {
+		bound := opts.MaxRefusedFor
+		if row.ErrCode == "STOPPING" && bound > 0 {
+			// A draining node refuses new writes until its copies are current, up to the whole drain.
+			bound = max(bound, opts.StopDrain+900*time.Millisecond)
+		}
+		if bound > 0 && time.Duration(row.AtNs-since) > bound {
 			overlong[row.Client] = true
 		}
 	}

@@ -3,16 +3,12 @@ package server
 import (
 	"context"
 	"fmt"
-	"io"
-	"log/slog"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-bson/x/bsonx/bsoncore"
 
-	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -109,10 +105,6 @@ type depthSite struct {
 	// holds reports whether the document a send delivered under key is
 	// stored; nil for a read, which stores nothing.
 	holds func(t *testing.T, key string) bool
-	// refusesAnyway marks a site whose fixture refuses every push for a reason
-	// of its own; its depth-100 row checks only that the refusal is not the
-	// depth bound's.
-	refusesAnyway bool
 }
 
 // nestingFixture is a standalone node with database app and one bucket per
@@ -281,47 +273,13 @@ func withRootKey(t *testing.T, document []byte, key string) []byte {
 	return bsoncore.BuildDocument(nil, rebuilt...)
 }
 
-// replicatedPushSite is site 9: a peer's push, carrying a client's put as its
-// entry, answered by a node whose cluster knows only its token. Nothing is
-// listened on or dialled.
-func replicatedPushSite(t *testing.T) depthSite {
-	t.Helper()
-	token, err := GenerateClusterToken()
-	if err != nil {
-		t.Fatalf("generating a cluster token: %v", err)
-	}
-	node := &Server{}
-	node.cluster = &Cluster{s: node, token: ClusterToken{Token: token}, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	return depthSite{name: "9: REPL_PUSH entry", refusesAnyway: true, send: func(t *testing.T, key string, document []byte) depthAnswer {
-		entry := ReplEntry{Seq: 1, Op: int32(transport.OpPut), Bucket: "docs",
-			Payload: wireRequest(wireString("database", "app"), wireString("bucket", "docs"), wireString("key", key), wireDocument("data", document))}
-		push := mustMarshalBSON(t, ReplPushRequest{Token: token, FromNode: "peer", Entries: []ReplEntry{entry}})
-		frame, err := handleReplPush(context.Background(), transport.NewFrame(transport.OpReplPush, push), node)
-		if err != nil {
-			t.Fatalf("REPL_PUSH: %v", err)
-		}
-		var answer ReplPushResponse
-		if err := bson.Unmarshal(frame.Payload, &answer); err != nil {
-			t.Fatalf("decoding the REPL_ACK: %v", err)
-		}
-		if answer.Success {
-			return depthAnswer{accepted: true}
-		}
-		return depthAnswer{refusal: answer.Error, named: strings.Contains(answer.Error, nestingRefusalPhrase)}
-	}}
-}
-
 // TestNestingDepthBoundIsRefusedAtEveryDecodeSite drives each decode site with
 // documents and arrays nested to exactly 100 levels, which every site must
 // take, and to 101, which every site must refuse with the depth bound's own
 // refusal, storing nothing.
-//
-// The replicated push is answered by a node with no store and no stream, so a
-// push it does not refuse for depth it refuses for that (refusesAnyway).
 func TestNestingDepthBoundIsRefusedAtEveryDecodeSite(t *testing.T) {
 	f := newNestingFixture(t)
-	sites := append(f.documentSites(), replicatedPushSite(t))
-	for _, site := range sites {
+	for _, site := range f.documentSites() {
 		for _, arrays := range []bool{false, true} {
 			shape := "documents"
 			if arrays {
@@ -332,10 +290,6 @@ func TestNestingDepthBoundIsRefusedAtEveryDecodeSite(t *testing.T) {
 			atBound := fmt.Sprintf("at-bound-%s-%s", slug, shape)
 			answer := site.send(t, atBound, nestedDocumentBytes(maxNestingDepthUnderTest, arrays))
 			switch {
-			case site.refusesAnyway:
-				if answer.named {
-					t.Errorf("site %s, %s nested %d deep: refused for its depth: %s", site.name, shape, maxNestingDepthUnderTest, answer.refusal)
-				}
 			case !answer.accepted:
 				t.Errorf("site %s, %s nested %d deep: refused, want accepted: %s", site.name, shape, maxNestingDepthUnderTest, answer.refusal)
 			case site.holds != nil && !site.holds(t, atBound):
@@ -417,48 +371,6 @@ func TestUpdateThatWouldNestPastTheBoundIsRefused(t *testing.T) {
 	shallow := UpdateRequest{Database: "app", Bucket: "docs", Key: "moved", Rename: map[string]string{"a": "b"}}
 	if answer := f.send(t, transport.OpUpdate, mustMarshalBSON(t, shallow)); !answer.accepted {
 		t.Errorf("a rename that keeps the document at 100 levels was refused: %s", answer.refusal)
-	}
-}
-
-// TestReplayPassesOverAnEntryNestedPastTheBound: a logged entry is a client's
-// frame, and replay decodes it as the handler does. One nested past the bound
-// is passed over as an entry that did not apply; one at the bound is applied.
-func TestReplayPassesOverAnEntryNestedPastTheBound(t *testing.T) {
-	s := newTestServer(t)
-	w, err := storage.OpenWAL(filepath.Join(t.TempDir(), "wal"), nil)
-	if err != nil {
-		t.Fatalf("opening the WAL: %v", err)
-	}
-	defer func() {
-		if err := w.Close(); err != nil {
-			t.Errorf("closing the WAL: %v", err)
-		}
-	}()
-	attachWALToStartedServer(s, w)
-	logEntry := func(op transport.Opcode, bucket, key string, payload []byte) {
-		t.Helper()
-		if _, err := w.Append(bucket, byte(op), []byte(key), payload); err != nil {
-			t.Fatalf("logging %s: %v", op, err)
-		}
-	}
-	logEntry(transport.OpCreateDB, "", "", mustMarshalBSON(t, CreateDatabaseRequest{Name: "app"}))
-	logEntry(transport.OpCreateBucket, "docs", "", mustMarshalBSON(t, CreateBucketRequest{Database: "app", Name: "docs", Type: BucketTypeHash}))
-	for key, depth := range map[string]int{"at-bound": maxNestingDepthUnderTest, "over-bound": maxNestingDepthUnderTest + 1} {
-		logEntry(transport.OpPut, "docs", key, wireRequest(wireString("database", "app"), wireString("bucket", "docs"), wireString("key", key),
-			wireDocument("data", nestedDocumentBytes(depth, false))))
-	}
-
-	if err := s.replayWAL(context.Background()); err != nil {
-		t.Fatalf("replaying the log: %v", err)
-	}
-	for key, want := range map[string]bool{"at-bound": true, "over-bound": false} {
-		found, err := s.Find(FindRequest{Database: "app", Bucket: "docs", Key: key})
-		if err != nil {
-			t.Fatalf("reading %s: %v", key, err)
-		}
-		if found.Found != want {
-			t.Errorf("after replay, %s is stored: %t, want %t", key, found.Found, want)
-		}
 	}
 }
 

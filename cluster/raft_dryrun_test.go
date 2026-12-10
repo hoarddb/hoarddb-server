@@ -222,7 +222,11 @@ func TestADryRunClonesTheStateOnce(t *testing.T) {
 	if oneClone < 60 {
 		t.Fatalf("a clone of 60 databases allocates only %.0f times: the state is not what the test needs", oneClone)
 	}
-	if dryRun > oneClone*1.4 {
+	// The vocabulary gate walks the command body once the production table has a row: a constant
+	// of about 26 allocations that does not grow with the state, so it is allowed on top of the
+	// clone. Two clones of this state would still be 64 more.
+	const vocabularyGateAllocations = 32
+	if dryRun > oneClone*1.4+vocabularyGateAllocations {
 		t.Fatalf("one dry run allocates %.0f times, one clone %.0f: the state is cloned more than once", dryRun, oneClone)
 	}
 }

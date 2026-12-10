@@ -51,14 +51,12 @@ func dialQueryConn(addr, user, password string) (*queryConn, error) {
 		return nil, fmt.Errorf("dialling %s: %w", addr, err)
 	}
 	qc := &queryConn{conn: conn, br: bufio.NewReader(conn)}
-	payload, err := bson.Marshal(&LoginRequest{Username: user, Password: password})
-	if err != nil {
-		return nil, fmt.Errorf("encoding the login: %w", err)
-	}
-	if err := qc.send(transport.NewFrame(transport.OpAuth, payload)); err != nil {
-		return nil, err
-	}
-	answer, err := qc.read()
+	answer, err := runExchange(func(op transport.Opcode, payload []byte) (*transport.Frame, error) {
+		if err := qc.send(transport.NewFrame(op, payload)); err != nil {
+			return nil, err
+		}
+		return qc.read()
+	}, user, password)
 	if err != nil {
 		return nil, err
 	}
@@ -306,7 +304,7 @@ func TestQueryMemoryBoundedAtCeiling(t *testing.T) {
 	t.Cleanup(func() { queryBudgetHook.Store(nil) })
 
 	load := pipelinedQueryLoad{
-		addr: addr, user: "admin", password: "test123", abandon: 4,
+		addr: addr, user: "admin", password: testRootPassword, abandon: 4,
 		frames: boundedLoadFrames(t, 32, "app", "retained"),
 	}
 	conns, err := load.connect()

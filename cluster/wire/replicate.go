@@ -197,10 +197,15 @@ type ReplicatorConfig struct {
 	Seeds Seeder
 	// Copies lists the other nodes that hold the pair at the committed epoch.
 	Copies func(slot uint16, db uint64) []string
+	// VisitCopies calls visit with each id Copies would list, without allocating a slice: the stop's
+	// scan asks it for every pair. Nil takes Copies.
+	VisitCopies func(slot uint16, db uint64, visit func(id string))
 	// Owner is the node that owns the pair now.
 	Owner func(slot uint16, db uint64) (string, bool)
-	// CatchUpSource is where this node asks for a catch-up.
-	CatchUpSource func(slot uint16, db uint64) (string, error)
+	// CatchUpSource is where this node asks for a catch-up. known holds positions the caller
+	// already has for the pair (nil for none): the members it names need not be asked again to find
+	// that no copy is ahead, and are all asked again before one is chosen as the source.
+	CatchUpSource func(slot uint16, db uint64, known PairPositions) (string, error)
 	// FloorCursor is a log sequence at or before the first unshipped record of the pair.
 	FloorCursor func(slot uint16, db uint64) uint64
 	// Ready reports whether the pair is ready; a seeding pair answers AckNotApplied.
@@ -341,7 +346,9 @@ type retryKey struct {
 }
 
 type pairSend struct {
-	// hint is the log sequence of the first record the write path queued for this pair.
+	// hint is the log sequence of the first record the write path queued for this pair. It is where
+	// a copy new to a pair no copy has acknowledged starts reading; once one has, a new copy starts at
+	// lastCursor instead, so hint never makes a read as long as the owner's uptime (BUG-0869).
 	hint uint64
 	// lastPos and lastCursor are the newest position queued for the pair and the log sequence it
 	// was appended at: what Enqueue compares the next record with.
@@ -453,6 +460,14 @@ func NewReplicator(cfg ReplicatorConfig) (*Replicator, error) {
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	if cfg.VisitCopies == nil {
+		copiesOf := cfg.Copies
+		cfg.VisitCopies = func(slot uint16, db uint64, visit func(id string)) {
+			for _, id := range copiesOf(slot, db) {
+				visit(id)
+			}
+		}
 	}
 	ackBatch, _ := cfg.Link.(AckBatcher)
 	writeBatch, _ := cfg.Link.(WriteBatcher)
@@ -594,6 +609,16 @@ func (r *Replicator) Enqueue(slot uint16, db uint64, pos, prevEnd cluster.Positi
 	}
 	r.mu.Unlock()
 	r.Push(slot, db, pos)
+}
+
+// ackedByAnyLocked reports whether any copy has acknowledged a position of the pair. r.mu is held.
+func (ps *pairSend) ackedByAnyLocked() bool {
+	for _, st := range ps.peers {
+		if !st.acked.Zero() {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Replicator) pairLocked(key pairKey) *pairSend {
@@ -846,6 +871,14 @@ func (r *Replicator) readShipmentChained(ctx context.Context, key pairKey, peer 
 	}
 	if !st.started {
 		start := ps.hint
+		if ps.lastCursor > start && ps.ackedByAnyLocked() {
+			// A copy new to a pair that another copy has acknowledged records of has nothing the
+			// first hint would give it, only the owner's whole history since the pair's first
+			// write to read: it starts at the newest record, finds a gap and asks for a catch-up,
+			// which is what it needs anyway (BUG-0869). A pair no copy has acknowledged is new
+			// to every copy, and reads from its first queued record, so nothing needs a catch-up.
+			start = ps.lastCursor
+		}
 		if start == 0 {
 			// The pair is not one this node has written since it started: read from the first
 			// retained record. FloorCursor takes the log's lock, so not under mu.

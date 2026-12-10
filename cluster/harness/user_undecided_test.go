@@ -37,7 +37,7 @@ func TestAUserCommandRelayedToALeaderWithoutAQuorumIsUndecided(t *testing.T) {
 	pepper, _ := bootstrapUsersOn(t, c, leader)
 	awaitHeld(t, c, followers[0], 10*time.Second)
 	c.AwaitConverged(10 * time.Second)
-	cred := credentialUnder(pepper.Key(c.Node(leader).State().ClusterID), pepper.KID(), "ada-password-12", 0x61)
+	cred := credentialUnder(t, pepper.Key(c.Node(leader).State().ClusterID), pepper.KID(), "ada-password-12", 0x61)
 	body := userCreateFrom(t, c.Node(followers[0]), cred, "ada")
 	c.Kill(followers[1])
 	c.DropChannel(leader, followers[0], transport.ChannelRaft, 1_000_000)
@@ -58,7 +58,7 @@ func TestAUserCommandWithNoLeaderKnownIsDecided(t *testing.T) {
 	pepper, _ := bootstrapUsersOn(t, c, leader)
 	awaitHeld(t, c, followers[0], 10*time.Second)
 	c.AwaitConverged(10 * time.Second)
-	cred := credentialUnder(pepper.Key(c.Node(leader).State().ClusterID), pepper.KID(), "ada-password-12", 0x62)
+	cred := credentialUnder(t, pepper.Key(c.Node(leader).State().ClusterID), pepper.KID(), "ada-password-12", 0x62)
 	alone := followers[0]
 	body := userCreateFrom(t, c.Node(alone), cred, "ada")
 	c.Kill(leader)

@@ -168,7 +168,7 @@ func assertCapRefusal(t *testing.T, err error, id string, would, limit int) {
 	if !errors.As(err, &refusal) || refusal.Code != CodeInvalidArgument || !strings.Contains(refusal.Message, want) {
 		t.Fatalf("promotion of %s: %v, want INVALID_ARGUMENT %q", id, err, want)
 	}
-	for _, text := range []string{strings.Join([]string{"would make", itoa(would), "voters and cluster.voters is", itoa(limit)}, " "), "'leave <voter>'", "'remove-node <dead voter>'", "arrive in the next release"} {
+	for _, text := range []string{strings.Join([]string{"would make", itoa(would), "voters and cluster.voters is", itoa(limit)}, " "), "'remove-node <node>'", "down or dead", "'replace-node <node> --with <node>@<addr> --key-id <key id>'", "A running voter cannot be taken out"} {
 		if !strings.Contains(refusal.Message, text) {
 			t.Errorf("P1 text lacks %q:\n%s", text, refusal.Message)
 		}
@@ -427,13 +427,7 @@ func holdTheFSM(t *testing.T, leader *Raft, kind byte) (release func()) {
 // barrier. [BREAK: hasUnrecordedServer stops skipping reported orphan voters]
 func TestTheSweepDoesNotWaitForTheLogForAnOrphanItAlreadyReported(t *testing.T) {
 	leader := openOrFail(t, quickRaft(t, t.TempDir(), "n1"))
-	c5Join(t, leader, "n2")
-	if _, err := leader.Promote("n2"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := proposeRemoval(leader, "n2"); err != nil {
-		t.Fatal(err)
-	}
+	addOrphanVoter(t, leader, "n2")
 	if _, err := leader.ReconcileVoters(); err == nil {
 		t.Fatal("the first step did not report the orphan voter")
 	}

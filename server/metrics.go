@@ -1,8 +1,9 @@
 // Package server — Prometheus metrics for hoardDB.
 //
-// Provides request-level and bucket-level metrics exposed via a /metrics
+// Provides request-level, ring-operation and node-level metrics exposed via a /metrics
 // HTTP endpoint. All metrics are registered once at init time and updated
-// by the InstrumentHandler wrapper on the request path.
+// by the InstrumentHandler wrapper on the request path, or by the hook the
+// ring node reports through.
 package server
 
 import (
@@ -22,6 +23,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
+	"github.com/hoarddb/hoarddb-server/cluster/wire"
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/transport"
@@ -57,12 +59,32 @@ var (
 		},
 	)
 
-	bucketOpsTotal = prometheus.NewCounterVec(
+	// ringOperationsTotal counts the ring operations this node admits, by the verb of the
+	// operation's class. One hook sits at the single choke point every ring path passes through
+	// (admitIn), so a keyed request, each operation of a batch and each key of a get-many are
+	// counted once, and a refused operation is counted too. 18 verbs, never 46: the admin,
+	// membership and user classes never reach that hook. One series per verb, never one per
+	// bucket, database, entity, slot or peer.
+	ringOperationsTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
-			Name: "hoarddb_bucket_operations_total",
-			Help: "Total operations by operation type.",
+			Name: "hoarddb_ring_operations_total",
+			Help: "Ring operations this node admitted, by verb: a lone keyed request, each operation of a RING_BATCH and each key of a RING_GET_MANY, counted whether it was then answered or refused. An operation a frame's deadline skipped before admission is not counted.",
 		},
-		[]string{"op"},
+		[]string{"verb"},
+	)
+
+	// ringRefusalsTotal counts the refusals a ring node answers, by the code the client is
+	// told: a lone frame's OpError, one refused operation inside a RING_REPLY (a batch's frame
+	// stays ok, so the frame is the wrong place to count) and UNAVAILABLE for a reply that
+	// could not be encoded. The code set is cluster.Code, closed; the refusal path is
+	// exceptional, so it labels directly instead of pre-resolving a table. One series per code,
+	// never one per bucket, database, entity, slot or peer.
+	ringRefusalsTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "hoarddb_ring_refusals_total",
+			Help: "Ring refusals this node answered, by the code the client was told: a lone keyed request's error frame, one refused operation inside a RING_BATCH or RING_GET_MANY reply, or UNAVAILABLE for a reply that could not be encoded.",
+		},
+		[]string{"code"},
 	)
 
 	// guardTotal counts guarded updates and deletes by outcome: applied when the guard held,
@@ -92,6 +114,33 @@ var (
 		Help: "Seconds the writes counted by hoarddb_write_pipeline_drains_total spent waiting.",
 	})
 
+	// The buffered-durability series (buffered-durability spec 3.6): node-wide, no label, nothing per
+	// database or bucket, O(1) work per event. flushes counts the flusher's fsyncs, flush failures every
+	// failed flush it, a barrier or a stop reported, capped the writes that waited for their own fsync
+	// because the oldest acknowledged-unsynced write was a second old, and barrier fsyncs the barriers
+	// (store marker, memtable flush, position answer, seed cut) that had to fsync. The gauge is the age
+	// of the oldest write acknowledged and not yet on disk, 0 when none.
+	bufferedFlushesTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "hoarddb_ring_wal_buffered_flushes_total",
+		Help: "Log fsyncs made by this node's buffered-durability flusher.",
+	})
+	bufferedFlushFailuresTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "hoarddb_ring_wal_buffered_flush_failures_total",
+		Help: "Failed log fsyncs this node's buffered-durability window was told of.",
+	})
+	bufferedCappedWritesTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "hoarddb_ring_wal_buffered_capped_writes_total",
+		Help: "Writes to buffered databases that waited for their own fsync because the oldest unsynced acknowledged write was older than one second.",
+	})
+	bufferedBarrierFsyncsTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "hoarddb_ring_wal_buffered_barrier_fsyncs_total",
+		Help: "Barriers (store sync marker, memtable flush, position answer, seed cut) that had to fsync the log.",
+	})
+	bufferedUnsyncedSeconds = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "hoarddb_ring_wal_buffered_unsynced_seconds",
+		Help: "Age in seconds of the oldest write acknowledged to a buffered database and not yet fsynced; 0 when none.",
+	})
+
 	// storeManyOpsTotal and storeManyElementsTotal count the push many and put many writes this
 	// node applied as owner, and their elements, so an operator sees that a loader uses the many
 	// verbs and how full its operations are. Labelled by verb only: two series each,
@@ -105,24 +154,12 @@ var (
 		Help: "Elements the writes counted by hoarddb_ring_store_many_ops_total carried, by verb.",
 	}, []string{"verb"})
 
-	// Auth-config replication (spec 5.3.3). The per-node version alone cannot
-	// show divergence or how long a member has been behind, which is why the
-	// master also publishes the count and the oldest unacked age.
+	// The user store's version, which a cluster member's table follower advances and a node
+	// without a cluster advances on every change. It is one node-wide gauge: a series per bucket
+	// is cardinality that 10^6 buckets cannot afford.
 	authConfigVersion = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "hoarddb_auth_config_version",
-		Help: "This node's auth config version.",
-	})
-	authConfigLag = prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "hoarddb_auth_config_lag",
-		Help: "Versions the furthest-behind reachable member is behind the master.",
-	})
-	authConfigDivergedMembers = prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "hoarddb_auth_config_diverged_members",
-		Help: "Members whose auth config version differs from the master's.",
-	})
-	authConfigOldestUnackedSeconds = prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "hoarddb_auth_config_oldest_unacked_seconds",
-		Help: "Age of the oldest auth-config push the master has not acknowledged.",
+		Help: "This node's user store version.",
 	})
 
 	// Failed applies (shared-storage spec §4.4 rule 5, §11 Q23 and Q24). Both
@@ -340,28 +377,21 @@ var (
 	}, []string{"peer", "lane"})
 )
 
-// internodeInFlightObserver feeds one peer's pool into the internode
-// in-flight gauge. The two series are looked up once, here, and each call
-// adds to its own: after forgetInternodeInFlight removes them, a pool still
-// draining adds only to series nothing exports, so a closed peer's series
-// never reappear.
-func internodeInFlightObserver(peerID string) func(transport.Lane, int) {
-	control := internodeInFlight.WithLabelValues(peerID, transport.LaneControl.String())
-	request := internodeInFlight.WithLabelValues(peerID, transport.LaneRequest.String())
-	return func(lane transport.Lane, delta int) {
-		if lane == transport.LaneControl {
-			control.Add(float64(delta))
-			return
-		}
-		request.Add(float64(delta))
-	}
-}
+// ringOperationByClass holds one counter per class admitIn admits, resolved once at init by
+// ringOperationCounters, so the request path is an array index and an Inc and the label set is
+// fixed for the process's life. A class the handler never admits has no counter here and is
+// not counted, which is what keeps the verb label at 18 values.
+var ringOperationByClass = ringOperationCounters()
 
-// forgetInternodeInFlight removes a peer's internode in-flight series.
-func forgetInternodeInFlight(peerID string) {
-	for _, lane := range []transport.Lane{transport.LaneControl, transport.LaneRequest} {
-		internodeInFlight.DeleteLabelValues(peerID, lane.String())
+// ringOperationCounters pre-resolves the counter of every admitted verb class.
+func ringOperationCounters() [256]prometheus.Counter {
+	var counters [256]prometheus.Counter
+	for _, class := range wire.RingOperationsClasses() {
+		if name := wire.RingClassName(class); name != "" {
+			counters[class] = ringOperationsTotal.WithLabelValues(name)
+		}
 	}
+	return counters
 }
 
 func init() {
@@ -369,16 +399,19 @@ func init() {
 		requestsTotal,
 		requestDuration,
 		requestInFlight,
-		bucketOpsTotal,
+		ringOperationsTotal,
+		ringRefusalsTotal,
 		guardTotal,
 		pipelineDrainsTotal,
 		storeManyOpsTotal,
 		storeManyElementsTotal,
 		pipelineDrainWaitSeconds,
+		bufferedFlushesTotal,
+		bufferedFlushFailuresTotal,
+		bufferedCappedWritesTotal,
+		bufferedBarrierFsyncsTotal,
+		bufferedUnsyncedSeconds,
 		authConfigVersion,
-		authConfigLag,
-		authConfigDivergedMembers,
-		authConfigOldestUnackedSeconds,
 		applyFailuresOwed,
 		applyFailuresNotReplayed,
 		replicaConstraintDisagreements,
@@ -451,7 +484,6 @@ func InstrumentHandler(next transport.RequestHandler) transport.RequestHandler {
 
 		requestsTotal.WithLabelValues(op, statusStr).Inc()
 		requestDuration.WithLabelValues(op).Observe(duration)
-		bucketOpsTotal.WithLabelValues(op).Inc()
 
 		return resp, err
 	}
@@ -549,11 +581,10 @@ func newMetricsMux(server *Server) *http.ServeMux {
 }
 
 // metricsGatherer is what /metrics serves: the default registry and, beside
-// it, the server's own capacity registry (capacity_metrics.go) and its
-// cluster's replication gauges (replication_metrics.go), which are per Server
-// so that in-process servers keep separate series. A nil server gets the
-// default registry alone; a bare one whose sampler never started has no
-// capacity registry, and a standalone node has no cluster.
+// it, the server's own registries (capacity_metrics.go, the seeding counters,
+// the document cache), which are per Server so that in-process servers keep
+// separate series. A nil server gets the default registry alone; a bare one
+// whose sampler never started has no capacity registry.
 func metricsGatherer(server *Server) prometheus.Gatherer {
 	gatherers := prometheus.Gatherers{prometheus.DefaultGatherer}
 	if server == nil {
@@ -562,17 +593,11 @@ func metricsGatherer(server *Server) prometheus.Gatherer {
 	if server.capacity != nil {
 		gatherers = append(gatherers, server.capacity.metrics.registry)
 	}
-	if server.walMetrics != nil {
-		gatherers = append(gatherers, server.walMetrics)
-	}
 	if server.seedMetrics != nil {
 		gatherers = append(gatherers, server.seedMetrics)
 	}
 	if server.documentCacheMetrics != nil {
 		gatherers = append(gatherers, server.documentCacheMetrics)
-	}
-	if server.cluster != nil {
-		gatherers = append(gatherers, server.cluster.metrics)
 	}
 	return gatherers
 }
@@ -601,10 +626,12 @@ var pprofListen = "127.0.0.1:6060"
 // StartMetricsServer starts an HTTP server that exposes Prometheus metrics
 // on the /metrics endpoint. It is non-blocking and returns immediately.
 // The server is only started if cfg.Metrics.Enabled is true; the pprof debug
-// server is started when cfg.Debug.PProfEnabled is, independently.
+// server is started when cfg.Debug.PProfEnabled is, independently. The
+// listener is bound before the start returns, so a taken port is an error the
+// caller sees rather than a log line about a listener that is not there.
 func StartMetricsServer(cfg *config.Config, logger *slog.Logger, server *Server) error {
 	// pprof has its own switch and must not depend on metrics being on: with
-	// the metrics default (off) it used to be skipped by the early return
+	// metrics off it used to be skipped by the early return
 	// below, with no log line and no error. Nor may metrics depend
 	// on pprof: a pprof bind failure is reported, and metrics still start.
 	var pprofErr error
@@ -619,20 +646,25 @@ func StartMetricsServer(cfg *config.Config, logger *slog.Logger, server *Server)
 
 	listen := cfg.Metrics.Listen
 	if listen == "" {
-		listen = "127.0.0.1:9090"
+		// One default, in config.DefaultConfig. A second one here silently
+		// overrode a metrics.listen the server never saw, and hid a typo.
+		return fmt.Errorf("metrics are enabled but metrics.listen is empty: set HOARDDB_METRICS_LISTEN=127.0.0.1:9433, or turn the endpoint off with HOARDDB_METRICS_ENABLED=false")
 	}
 
 	mux := newMetricsMux(server)
 
 	srv := &http.Server{
-		Addr:              listen,
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
+	listener, err := net.Listen("tcp", listen)
+	if err != nil {
+		return fmt.Errorf("cannot listen on %s (metrics.listen): %w. Change the address with HOARDDB_METRICS_LISTEN (for example HOARDDB_METRICS_LISTEN=127.0.0.1:9434), or turn the endpoint off with HOARDDB_METRICS_ENABLED=false", listen, err)
+	}
+	logger.Info("metrics HTTP server listening", "address", listener.Addr().String())
 	go func() {
-		logger.Info("metrics HTTP server listening", "address", listen)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("metrics HTTP server error", "error", err)
 		}
 	}()
@@ -656,6 +688,19 @@ func startPProfServer(logger *slog.Logger) error {
 		}
 	}()
 	return nil
+}
+
+// observeRingClass counts one ring operation by its class's verb: the hook the node calls
+// from admitIn, once per keyed, batch and get-many operation.
+func observeRingClass(class wire.RingClass) {
+	if counter := ringOperationByClass[class]; counter != nil {
+		counter.Inc()
+	}
+}
+
+// observeRingRefusal counts one ring refusal by the code the client was told.
+func observeRingRefusal(code cluster.Code) {
+	ringRefusalsTotal.WithLabelValues(code.String()).Inc()
 }
 
 // observeDrain counts one write's wait for a pair's pending list to drain.

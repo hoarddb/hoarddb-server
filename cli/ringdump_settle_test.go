@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // settleStub is one bucket with one queue entity, whose queue count the test scripts.
@@ -21,19 +21,19 @@ func settleStub(t *testing.T, counts []int64) *dumpStub {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries := []ringclient.Entry{{ID: "j1", Body: bson.Raw(body)}}
+	entries := []ring.Entry{{ID: "j1", Body: bson.Raw(body)}}
 	return &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 500),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "Jobs", State: "active"}}, 500),
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 500),
+		bucketPages: map[string][]ring.BucketPage{
+			"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "Jobs", State: "active"}}, 500),
 		},
-		descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		declarations: map[string]ringclient.BucketInfo{
-			"app/Jobs": {Database: "app", Name: "Jobs", State: "active", Fields: []ringclient.FieldInfo{
+		descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		declarations: map[string]ring.BucketInfo{
+			"app/Jobs": {Database: "app", Name: "Jobs", State: "active", Fields: []ring.FieldInfo{
 				{Name: dumpBucketIDField, Type: "string"}, {Name: "Name", Type: "string"}, {Name: "Queue", Type: "fifoStore"},
 			}},
 		},
-		documentPages: map[string][]ringclient.EntryPage{"app/Jobs": dumpStubDocumentPages(entries, ringDumpListPageSize)},
+		documentPages: map[string][]ring.EntryPage{"app/Jobs": dumpStubDocumentPages(entries, ringDumpListPageSize)},
 		storeCounts:   map[string][]int64{"app/Jobs/j1/Queue": counts},
 	}
 }
@@ -140,7 +140,7 @@ func TestDumpWithoutTheFlagNeverAcks(t *testing.T) {
 // refused by name with exit 2 and no file.
 func TestSettleNeedsTheWriterRole(t *testing.T) {
 	stub := settleStub(t, []int64{0})
-	stub.failures = map[string]error{"AckLease app/Jobs/j1/Queue": &ringclient.Error{Code: cluster.CodePermissionDenied, Message: "user may not write"}}
+	stub.failures = map[string]error{"AckLease app/Jobs/j1/Queue": &ring.Error{Code: ringwire.CodePermissionDenied, Message: "user may not write"}}
 	outPath := filepath.Join(t.TempDir(), "reader.hoarddump")
 	code, stdout, stderr := runStubDump(t, stub, "--out", outPath, "--settle-queues")
 	if code != ExitRefused {
@@ -169,17 +169,17 @@ func settleElement(t *testing.T, number int) bson.Raw {
 // 1,048,000-byte element each, abandoned and run out. A one-ack settle returns two of them
 // (the budget), so only six elements in their positions prove the loop.
 func TestSettleQueuesReturnsEveryAbandonedLease(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	if _, err := client.CreateDatabase(ctx, "app", 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.CreateBucket(ctx, "app", "Jobs", []ringclient.FieldDecl{{Name: "Name", Type: "string"}, {Name: "Queue", Type: "fifoStore"}}); err != nil {
+	if _, err := client.CreateBucket(ctx, "app", "Jobs", []ring.FieldDecl{{Name: "Name", Type: "string"}, {Name: "Queue", Type: "fifoStore"}}); err != nil {
 		t.Fatal(err)
 	}
 	jobs := client.Bucket("app", "Jobs")
-	if _, err := jobs.Upsert(ctx, "j1", ringclient.Doc{"Name": "first"}); err != nil {
+	if _, err := jobs.Upsert(ctx, "j1", ring.Doc{"Name": "first"}); err != nil {
 		t.Fatal(err)
 	}
 	for number := range 6 {

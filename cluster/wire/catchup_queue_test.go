@@ -30,6 +30,8 @@ type queueRig struct {
 	inFlight, peak atomic.Int64
 	// run is the runner's body; nil returns nil at once.
 	run func(ctx context.Context, key pairKey) error
+	// source names the member a run read from; nil names none, as a run that chose no source.
+	source func(key pairKey) string
 	// owner names each pair's owner; nil names none.
 	owner func(key pairKey) string
 }
@@ -67,7 +69,7 @@ func newQueueRig(t *testing.T) *queueRig {
 		},
 		Offer: func(key pairKey) catchUpVerdict { return catchUpVerdictFor(factsOf(key, false)) },
 		Check: func(key pairKey) catchUpVerdict { return catchUpVerdictFor(factsOf(key, true)) },
-		Run: func(ctx context.Context, key pairKey) error {
+		Run: func(ctx context.Context, key pairKey) (string, error) {
 			now := rig.inFlight.Add(1)
 			defer rig.inFlight.Add(-1)
 			for {
@@ -79,10 +81,14 @@ func newQueueRig(t *testing.T) *queueRig {
 			rig.mu.Lock()
 			rig.runs[key]++
 			rig.mu.Unlock()
-			if rig.run != nil {
-				return rig.run(ctx, key)
+			source := ""
+			if rig.source != nil {
+				source = rig.source(key)
 			}
-			return nil
+			if rig.run != nil {
+				return source, rig.run(ctx, key)
+			}
+			return source, nil
 		},
 		Current: func(key pairKey) bool {
 			rig.mu.Lock()
@@ -140,6 +146,23 @@ func (rig *queueRig) stepUntil(what string, cond func(CatchUpQueueStats) bool) C
 		rig.queue.Step()
 		return false
 	})
+}
+
+// stepAndAwaitRuns steps the queue and waits until every pair the step handed has ended: the queue
+// accounts for an ended job once, in Retried, Deferred, Current or Dropped. It is the signal a test
+// needs before it moves the fake clock, because a run that ends after the move puts its pair back
+// with a backoff measured from the moved time, and that pair is then due at a time the clock never
+// reaches again: the wait for it never ends (BUG-1059).
+func (rig *queueRig) stepAndAwaitRuns(what string) int {
+	rig.t.Helper()
+	before := rig.queue.Stats()
+	handed := rig.queue.Step()
+	rig.awaitStats(what, func(s CatchUpQueueStats) bool {
+		ended := (s.Retried - before.Retried) + (s.Deferred - before.Deferred) +
+			(s.Current - before.Current) + (s.Dropped - before.Dropped)
+		return ended == uint64(handed)
+	})
+	return handed
 }
 
 // TestCatchUpVerdictFor: only a ready pair in this node's committed copy set, not owned, not
@@ -369,17 +392,23 @@ func TestTheQueueWritesAProgressLineAtTheStartAndAtTheEndOfALongCatchUp(t *testi
 	}
 	rig.stepUntil("the runs to fail", func(s CatchUpQueueStats) bool { return s.Failed >= 30 })
 	rig.clock.advance(catchUpNoteAfter)
-	rig.queue.Step()
+	// Every pair this step hands fails, and its backoff is measured from the clock when the run
+	// ends: the step's runs are waited for here, before the clock moves again, or a pair put back
+	// after the move is due at a time nothing below reaches (BUG-1059).
+	if handed := rig.stepAndAwaitRuns("the first line's runs to end"); handed != 30 {
+		t.Fatalf("the step after %s handed %d pairs, want 30", catchUpNoteAfter, handed)
+	}
 	if len(lines) != 1 || !strings.Contains(lines[0], "30 pairs") {
 		t.Fatalf("after %s with 30 pairs behind the lines are %q, want one naming 30 pairs", catchUpNoteAfter, lines)
 	}
+	// The minute's step hands its pairs with the owner answering, so no run of it fails and no
+	// pair is due from a time after the last move.
+	fail.Store(false)
 	rig.clock.advance(catchUpNoteEvery)
 	rig.queue.Step()
 	if len(lines) != 2 || !strings.Contains(lines[1], "still behind") || !strings.Contains(lines[1], "the owner did not answer") {
 		t.Fatalf("a minute later the lines are %q, want a second naming the pairs still behind and the last error", lines)
 	}
-	fail.Store(false)
-	rig.clock.advance(catchUpBackoffMax)
 	rig.stepUntil("the pairs to be caught up", func(s CatchUpQueueStats) bool { return s.Queued == 0 })
 	rig.queue.Step()
 	if len(lines) != 3 || !strings.Contains(lines[2], "done") || !strings.Contains(lines[2], "30 pairs") {

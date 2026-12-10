@@ -15,9 +15,9 @@ import (
 // never documents (spec section 4.4) is enforced by the type, and a test can
 // answer it without a server and list what was asked.
 type planDatabaseSource interface {
-	// DataMembers is how many members hold data in the cluster the session dialled.
-	DataMembers(ctx context.Context) (int, error)
-	// ShowBuckets is one page of the buckets of database.
+	// ShowBuckets is one page of the buckets of database. The server reads the
+	// listing from every owner of a slot, so a cluster of several members answers
+	// with all of its buckets, not with the ones the dialled member owns.
 	ShowBuckets(ctx context.Context, database string, page ring.PageRequest) (ring.BucketPage, error)
 	// CountDocuments is how many documents a bucket holds. The server walks every
 	// document of the bucket to answer, so only --count asks.
@@ -29,15 +29,6 @@ type planDatabaseSource interface {
 // ringPlanSource is the ring itself: one client, one line per method.
 type ringPlanSource struct {
 	client *ring.Client
-}
-
-// DataMembers reads the topology the entry node holds, which lists every member.
-func (s ringPlanSource) DataMembers(ctx context.Context) (int, error) {
-	view, err := s.client.Topology(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("reading the cluster's members: %w", err)
-	}
-	return len(view.Members), nil
 }
 
 // ShowBuckets is one page of the buckets of database.
@@ -77,19 +68,11 @@ type planFromRequest struct {
 // unless request.Count asks for one: the plan then prints the cost table's counts
 // as 0 and says why.
 //
-// A cluster of more than one member is refused. A member lists only the
-// declarations of the buckets it owns, so a model built through one of them is
-// partly missing and would be advised on as if it were whole.
+// It reads through one member and gets the whole database: show buckets is read
+// from every owner of a slot (BUG-0765) and describe reads the declaration's own
+// owner, so a cluster of several members needs no special case.
 func planModelFromDatabase(ctx context.Context, source planDatabaseSource, request planFromRequest) (*PlanModel, error) {
 	database, maxBuckets := request.Database, request.MaxBuckets
-	members, err := source.DataMembers(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("check the cluster size: %w", err)
-	}
-	if members > 1 {
-		return nil, refuse(fmt.Sprintf("this cluster has %d members, and the member hoarddb plan --from asks lists only the buckets it owns, so the plan would be built from part of the database", members),
-			"Run 'hoarddb dump --db "+database+"' and plan from the data with 'hoarddb plan <dump files>', or point --address at a single-node ring")
-	}
 	buckets, err := planListBuckets(ctx, source, database)
 	if err != nil {
 		return nil, err

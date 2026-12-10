@@ -45,6 +45,7 @@ type loadConfig struct {
 	wait        time.Duration
 	user        string
 	password    string
+	login       *ring.Login // one per process: every client shares the keys it derives once
 	fingerprint string
 	insecure    bool
 }
@@ -117,6 +118,7 @@ func parseLoadFlags(command string, args []string) (loadConfig, error) {
 	case command == "read" && config.idsPath == "":
 		return config, errors.New("read needs --ids acks.csv, the file faultctl write printed")
 	}
+	config.login = ring.NewLogin(config.user, config.password)
 	return config, nil
 }
 
@@ -151,7 +153,7 @@ func runLoad(command string, args []string, out io.Writer) error {
 
 func (c loadConfig) dial(ctx context.Context) (*ring.Client, error) {
 	return ring.Dial(ctx, ring.Options{
-		Addr: c.addr, User: c.user, Password: c.password, Fingerprint: c.fingerprint, Insecure: c.insecure,
+		Addr: c.addr, Login: c.login, Fingerprint: c.fingerprint, Insecure: c.insecure,
 		DialTimeout: c.timeout, RequestTimeout: c.timeout,
 	})
 }

@@ -102,15 +102,17 @@ func TestEveryHelpExampleRuns(t *testing.T) {
 // for passwords; the fake run above and the live tests of ringusers_live_test.go cover them.
 func TestLiveHelpExamplesRun(t *testing.T) {
 	for _, form := range ringForms {
-		// join, promote and replace-node change a cluster's membership, and this server is one node
-		// with no cluster, which refuses them by design; TestRingJoinTranscript runs join and promote
-		// against real cluster members and cluster/harness runs replace-node (BUG-0870). A single
-		// node holds no seeding record, so seeding retry and seeding forget are SEED_NOT_HELD by
-		// design; the cluster harness runs them. A raise needs a second data node and three voters,
-		// which one node cannot be, so alter database is refused here by design too
-		// (cluster/harness/alter_rf_test.go runs it against a cluster).
+		// join, promote and replace-node change a cluster's membership, and this fixture is a
+		// cluster of one member, which refuses them by design (promote names a node that never
+		// joined); TestRingJoinTranscript runs join and promote against real cluster members and
+		// cluster/harness runs replace-node (BUG-0870). A sole member holds no seeding record, so
+		// seeding retry and seeding forget are refused here; the cluster harness runs them. A raise
+		// needs a second data node and three voters, which one member cannot be, so alter database
+		// is refused here too (cluster/harness/alter_rf_test.go runs it against a cluster).
+		// The two upgrade statements ask the members of a cluster what they can run; cluster/harness/ru4_finalize_test.go runs them.
 		if form.Unavailable || form.Group == "Users" || form.Verb == "join" || form.Verb == "promote" || form.Verb == "replace-node" ||
-			form.Verb == "seeding retry" || form.Verb == "seeding forget" || form.Verb == "alter database" {
+			form.Verb == "seeding retry" || form.Verb == "seeding forget" || form.Verb == "alter database" ||
+			form.Verb == "status upgrade" || form.Verb == "finalize to" {
 			continue
 		}
 		for _, example := range u82ExampleTexts(form) {
@@ -337,7 +339,7 @@ func TestHelpFitsItsSizes(t *testing.T) {
 		name     string
 		text     string
 		maxLines int
-	}{{"help", Help(), 23}, {"help all", HelpAll(), 64}} // help all held 50 lines before show banner (U84), 51 before alter bucket became a statement (U40), 52 before drop bucket did (U42) and 53 before the three seeding statements did (T6), 62 after the three seeding statements became runnable (S4), and 64 after replace-node did, its description on a row of its own (BUG-0870)
+	}{{"help", Help(), 23}, {"help all", HelpAll(), 66}} // help all held 50 lines before show banner (U84), 51 before alter bucket became a statement (U40), 52 before drop bucket did (U42) and 53 before the three seeding statements did (T6), 62 after the three seeding statements became runnable (S4), 64 after replace-node did, its description on a row of its own (BUG-0870), and 65 after status upgrade joined (RU-4; finalize has a page of its own), 66 with remove-node on next beside it
 	for _, topic := range u82Topics() {
 		if topic == "field" {
 			continue
@@ -361,6 +363,10 @@ func TestHelpFitsItsSizes(t *testing.T) {
 			// The page held 30 lines while alter database was not a statement; it is one now, and its
 			// block (a heading, its syntax, one example and the paragraph) is 9 lines.
 			limit = 32
+		case "status":
+			// The page held 30 lines before 'status upgrade' joined the family (RU-4); measured 37 now, so
+			// 38 leaves one line of margin and a later addition shows.
+			limit = 38
 		case "all":
 			continue
 		}
@@ -583,6 +589,26 @@ func TestSixStoreExampleParsesAndRuns(t *testing.T) {
 	}
 	if flat := strings.Join(strings.Fields(page), " "); !strings.Contains(flat, ringSixStores) {
 		t.Errorf("help types does not show the six-store example whole:\n%s", page)
+	}
+}
+
+// TestHelpStatusTitleNamesTheBareStatement: the page 'help status' opens with the description
+// of 'status' itself. 'status seeding' is a longer verb and comes first in the table, so the
+// page used to take that statement's Short and read 'status — slot pulls in progress'.
+func TestHelpStatusTitleNamesTheBareStatement(t *testing.T) {
+	page, err := HelpFor("status")
+	if err != nil {
+		t.Fatalf("help status: %v", err)
+	}
+	if first := strings.Split(page, "\n")[0]; first != "status — epoch, leader and lease" {
+		t.Fatalf("help status opens with %q, want %q", first, "status — epoch, leader and lease")
+	}
+	seeding, err := HelpFor("status seeding")
+	if err != nil {
+		t.Fatalf("help status seeding: %v", err)
+	}
+	if first := strings.Split(seeding, "\n")[0]; first != "status seeding — slot pulls in progress" {
+		t.Fatalf("help status seeding opens with %q, want %q", first, "status seeding — slot pulls in progress")
 	}
 }
 

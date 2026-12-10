@@ -115,7 +115,12 @@ func membershipFactsWith(state cluster.MembershipView, progress func(id string) 
 		}
 		// The statement is spelled with placeholders, not verbs, so the CLI's grammar test reads it.
 		text.WriteString(strings.NewReplacer("<node>", member.ID, "<addr>", member.DataAddr, "<state>", member.State.String(), "<returns>", returns, "<reseed>", reseed).Replace(
-			" <node> is <state>: <returns> 'replace-node <node> --with <node>@<addr>' (<reseed>)."))
+			" <node> is <state>: <returns> 'replace-node <node> --with <node>@<addr> --key-id <key id>' (<reseed>)."))
+		// Offered only where the leader would not refuse it for the voter margin; the sole copies
+		// are not looked at here, and a refusal for a loss names its own way forward.
+		if removeAllowedByMargin(voters, declared, slices.Contains(state.Voters, member.ID)) {
+			text.WriteString(strings.NewReplacer("<node>", member.ID).Replace(" If <node> is not coming back, run 'remove-node <node>' to take it out."))
+		}
 	}
 	// A joining data member is what a replaced member is for the whole of its reseed, and a new
 	// one until it has seeded: outside the copy set, which the counts above show and do not explain.
@@ -156,6 +161,15 @@ func voterCount(voters int) string {
 // a majority of those; the consequence is counted, not assumed. From the statement's answer the
 // member votes, while it is still joining and pulling its pairs. A statement cut between the two
 // steps leaves the member joining without a vote until replace-node is run again.
+// removeAllowedByMargin reports whether remove-node's voter margin lets a member go: fewer than 3
+// voters may remain only while no database keeps 2 or more copies (declared is the highest factor).
+func removeAllowedByMargin(voters, declared int, votes bool) bool {
+	if votes {
+		voters--
+	}
+	return voters >= 3 || declared < 2
+}
+
 func replaceMargin(voters, alive int) string {
 	between := fmt.Sprintf("the statement takes it out of the vote and promotes it again before it answers: %s, %d alive in between, ", voterCount(voters), alive)
 	switch spare := alive - (voters/2 + 1); {

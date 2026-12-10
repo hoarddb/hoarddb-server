@@ -160,6 +160,11 @@ type u48CountingIter struct {
 
 func (i u48CountingIter) Seek(key []byte) { i.seeks.Add(1); i.KVIterator.Seek(key) }
 
+func (i u48CountingIter) SeekWithin(key, end []byte) {
+	i.seeks.Add(1)
+	i.KVIterator.SeekWithin(key, end)
+}
+
 type u48World struct {
 	t      *testing.T
 	kv     storage.KV

@@ -22,7 +22,7 @@ var planPatterns = []struct{ ID, Structure string }{
 	{"P5", "an owner's things read in key order or by range: btreeStore on the owner"},
 	{"P6", "an owner's things taken most important first: heapStore on the owner (no push yet)"},
 	{"P7", "bytes an owner keeps: blobStore on the owner, or the pointer layout (no put yet)"},
-	{"P8", "find instances by a field that is not the key, across owners: a bucket with the field declared and an index (a scan: indexes are not available yet)"},
+	{"P8", "find instances by a field that is not the key, across owners: a bucket with the field declared and an index (a scan: " + planUnavailableEntry(planUnavailableIndex).Sentence() + ")"},
 	{"P9", "one kind refers to another: a declared scalar field holding the other kind's _id_"},
 	{"P10", "a value read with its instance and never alone: a scalar field"},
 	{"P11", "a nested object read whole with its instance: an object field"},

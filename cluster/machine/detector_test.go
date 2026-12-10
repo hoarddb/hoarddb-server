@@ -618,9 +618,26 @@ func (r *refDetector) resetIdx(subject string) int {
 			}
 		case LeaderChanged:
 			return i
+		case SubjectRenewed:
+			if e.Subject == subject {
+				return i
+			}
+		case ProbeTick:
+			if !refProbes(r.log[i].cfg, subject) {
+				return i // BUG-1089: a subject that is not probed has no run
+			}
 		}
 	}
 	return -1
+}
+
+// refProbes says whether a tick under cfg probes subject.
+func refProbes(cfg DetectorConfig, subject string) bool {
+	ids := cfg.VoterIDs
+	if cfg.Voter {
+		ids = cfg.MemberIDs
+	}
+	return subject != cfg.SelfID && slices.Contains(ids, subject)
 }
 
 // accepted replays the reports for subject since the last reset and returns
@@ -649,11 +666,22 @@ func (r *refDetector) accepted(subject string) (observers []string, arrivals []t
 func (r *refDetector) consecutiveFails(subject string) int {
 	n := 0
 	for i := len(r.log) - 1; i >= 0; i-- {
-		if e, ok := r.log[i].ev.(ProbeResult); ok && e.Subject == subject {
-			if e.Answered {
+		switch e := r.log[i].ev.(type) {
+		case ProbeResult:
+			if e.Subject == subject {
+				if e.Answered {
+					return n
+				}
+				n++
+			}
+		case SubjectRenewed:
+			if e.Subject == subject {
 				return n
 			}
-			n++
+		case ProbeTick:
+			if !refProbes(r.log[i].cfg, subject) {
+				return n
+			}
 		}
 	}
 	return n
@@ -774,6 +802,26 @@ func modelRun(t *testing.T, seed int64) (steps []modelStep, outs []DetectorActio
 	subjects := []string{"n1", "n2", "n3", "n4"}
 	observers := []string{"n1", "n2", "n3", "n4"}
 	var queue []modelStep // events the generator owes (bursts, DownApplied)
+	// dropped is the subject currently out of the probe set (BUG-1089: dead, removed, joining).
+	dropped, onFollower := "", false
+	rebuild := func() {
+		cfg = base
+		if onFollower {
+			cfg = followers
+		}
+		if dropped != "" {
+			keep := func(ids []string) []string {
+				var out []string
+				for _, id := range ids {
+					if id != dropped {
+						out = append(out, id)
+					}
+				}
+				return out
+			}
+			cfg.MemberIDs, cfg.VoterIDs = keep(cfg.MemberIDs), keep(cfg.VoterIDs)
+		}
+	}
 
 	emit := func(ev DetectorEvent) {
 		steps = append(steps, modelStep{ev, cfg})
@@ -822,12 +870,24 @@ func modelRun(t *testing.T, seed int64) (steps []modelStep, outs []DetectorActio
 			emit(answered(subject, now))
 			emit(ProbeTick{At: now + 1})
 		case k < 97: // leader change
-			if cfg.Leader == "n1" {
-				cfg = followers
+			onFollower = !onFollower
+			rebuild()
+			if onFollower {
 				emit(LeaderChanged{LeaderID: "n2", At: now})
 			} else {
-				cfg = base
 				emit(LeaderChanged{LeaderID: "n1", At: now})
+			}
+		case k == 97: // a member leaves the probe set (dead, removed or joining)
+			dropped = subject
+			rebuild()
+			emit(ProbeTick{At: now})
+		case k == 98: // it comes back, or a new life of a member is committed
+			if dropped != "" && rng.Intn(2) == 0 {
+				dropped = ""
+				rebuild()
+				emit(ProbeTick{At: now})
+			} else {
+				emit(SubjectRenewed{Subject: subject})
 			}
 		default: // a long quiet stretch so dead can come due
 			now += time.Duration(5000+rng.Intn(20000)) * ms
@@ -880,6 +940,33 @@ func checkInvariants(t *testing.T, seed int64, steps []modelStep, outs []Detecto
 			}
 			if !found {
 				t.Fatalf("seed %d step %d: down for %q without a second observer inside the window (the leader's own observation alone, or a stale or cancelled report)", seed, i, s)
+			}
+		}
+		for _, s := range out.Report {
+			// BUG-1089: a failure run ends at an answer, a renewal, or a tick that does not probe
+			// the subject, so a report needs Failures failures since the last of those.
+			run := 0
+			for j := i; j >= 0; j-- {
+				stop := false
+				switch e := steps[j].ev.(type) {
+				case ProbeResult:
+					if e.Subject == s {
+						stop = e.Answered
+						if !e.Answered {
+							run++
+						}
+					}
+				case SubjectRenewed:
+					stop = e.Subject == s
+				case ProbeTick:
+					stop = !refProbes(steps[j].cfg, s)
+				}
+				if stop {
+					break
+				}
+			}
+			if run < steps[i].cfg.Failures {
+				t.Fatalf("seed %d step %d: report for %q after %d fresh failures, want >= %d", seed, i, s, run, steps[i].cfg.Failures)
 			}
 		}
 		for _, s := range out.ProposeDead {
@@ -969,4 +1056,53 @@ func TestRecoveredNodeCancelsAPendingProposal(t *testing.T) {
 	wantAction(t, got, DetectorAction{Report: []string{"n2"}}) // no proposal from the stale report
 	wantAction(t, d.Apply(ReportReceived{Subject: "n2", Observer: "n4", At: 12600 * ms}, cfg),
 		DetectorAction{ProposeDown: []string{"n2"}})
+}
+
+// TestARejoinedMemberIsReportedAgainWhenItFailsAgain: BUG-1089. A member that was reported, then
+// left the probe set (dead or removed) and came back as a new life, is a new failure run. The
+// detector kept the first life's failure count and its "reported" flag, so the second life's
+// failures never produced a report and the leader never saw a second observer.
+func TestARejoinedMemberIsReportedAgainWhenItFailsAgain(t *testing.T) {
+	var d DetectorState
+	cfg := followerCfg() // n1 observes; n2 leads; n3 is the subject
+	for i, at := range []time.Duration{0, 1000 * ms, 2000 * ms} {
+		act := d.Apply(failed("n3", at), cfg)
+		if i < 2 {
+			wantAction(t, act, DetectorAction{})
+			continue
+		}
+		wantAction(t, act, DetectorAction{Report: []string{"n3"}})
+	}
+	gone := cfg
+	gone.MemberIDs = []string{"n1", "n2", "n4"}
+	gone.VoterIDs = []string{"n1", "n2"}
+	d.Apply(ProbeTick{At: 3000 * ms}, gone) // n3 is removed: not probed
+	d.Apply(ProbeTick{At: 4000 * ms}, cfg)  // n3 is back as a new life, killed before any probe answered
+	for i, at := range []time.Duration{5000 * ms, 6000 * ms, 7000 * ms} {
+		act := d.Apply(failed("n3", at), cfg)
+		if i < 2 {
+			wantAction(t, act, DetectorAction{})
+			continue
+		}
+		wantAction(t, act, DetectorAction{Report: []string{"n3"}})
+	}
+}
+
+// TestARenewedSubjectIsReportedAgainWithoutLeavingTheProbeSet: BUG-1089, the committed state
+// skipped the unprobed interval, so the only sign of a new life is its incarnation.
+func TestARenewedSubjectIsReportedAgainWithoutLeavingTheProbeSet(t *testing.T) {
+	var d DetectorState
+	cfg := followerCfg()
+	for _, at := range []time.Duration{0, 1000 * ms, 2000 * ms} {
+		d.Apply(failed("n3", at), cfg)
+	}
+	d.Apply(SubjectRenewed{Subject: "n3"}, cfg)
+	for i, at := range []time.Duration{3000 * ms, 4000 * ms, 5000 * ms} {
+		act := d.Apply(failed("n3", at), cfg)
+		if i < 2 {
+			wantAction(t, act, DetectorAction{})
+			continue
+		}
+		wantAction(t, act, DetectorAction{Report: []string{"n3"}})
+	}
 }

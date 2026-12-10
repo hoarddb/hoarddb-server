@@ -118,6 +118,20 @@ func TestBannerLeaseLapsedWarning(t *testing.T) {
 	}
 }
 
+// TestBannerNoQuorumWarningNamesNodes (BUG-1066): a member restarted with the other voters down
+// now reports no_quorum while it is still loading, so the warning must say no leader is known
+// and name 'nodes' to find the members that are down, not only how many voters the cluster has.
+// Break: keep the voter-count-only warning.
+func TestBannerNoQuorumWarningNamesNodes(t *testing.T) {
+	session, _ := u84Session(u84NotServing("no_quorum"))
+	got := u84Greeting(session, true)
+	for _, want := range []string{"no leader", "'nodes'"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the no-quorum banner does not name %q:\n%s", want, got)
+		}
+	}
+}
+
 // TestBannerLinesAreAllTheSameWidthForRingFacts: whatever the node reports, every line of the box is as wide
 // as the frame, and a long value is cut with an ellipsis (v1.0's narrow rules). [GUARD the ring rows go through
 // the shared cells.]

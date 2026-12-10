@@ -92,7 +92,7 @@ func TestRestoreOfACorruptFileNeverContactsTheServer(t *testing.T) {
 // TestRestorePrintsTheDumpsConsistencyStatementFirst: the first line a restore prints is the
 // statement the header's word maps to, before any server contact.
 func TestRestorePrintsTheDumpsConsistencyStatementFirst(t *testing.T) {
-	addr, _ := newRingTestHost(t)
+	addr, _ := newRingDriverHost(t)
 	path := writeVerifyTestDump(t, dumpVerifyTestRecords(t, "hashStore"), dumpVerifyTestCounts)
 	_, _, stderr := restoreOnHost(t, addr, path)
 	lines := strings.Split(stderr, "\n")
@@ -105,7 +105,7 @@ func TestRestorePrintsTheDumpsConsistencyStatementFirst(t *testing.T) {
 // right after the statement, that claimed and dead-lettered messages are not in it; a dump
 // without one does not.
 func TestRestoreSaysQueueMessagesAreNotRestored(t *testing.T) {
-	addr, _ := newRingTestHost(t)
+	addr, _ := newRingDriverHost(t)
 	queue := writeVerifyTestDump(t, dumpVerifyTestRecords(t, "fifoStore"), dumpVerifyTestCounts)
 	_, _, stderr := restoreOnHost(t, addr, queue)
 	lines := strings.Split(stderr, "\n")

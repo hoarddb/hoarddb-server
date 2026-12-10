@@ -1,41 +1,63 @@
 # User management
 
 hoardDB authenticates a user per connection and authorizes every operation
-against the roles that user holds. Where the users live depends on how the node
-runs:
-
-- **A node started without `cluster.enabled`** keeps its users in `users.json`
-  beside its data directory; they survive restarts.
-- **A cluster member** (`cluster.enabled` on) keeps no `users.json`. Its users,
-  roles and grants are part of the cluster's replicated state: a user created,
-  changed or dropped through any member takes effect on every member.
+against the roles that user holds. Every node is a cluster member, and a node
+you start with no arguments is a cluster of one. Its users, roles and grants are
+part of the cluster's replicated state, kept in the `ring` directory of the data
+directory: a user created, changed or dropped through any member takes effect on
+every member, and they survive restarts.
 
 This page is the operator's view. It assumes a running server and a CLI session;
 [getting-started.md](getting-started.md) covers both. The user and role statements
 run over the same connection as every other statement.
 
+## How a login works
+
+A login is a challenge-response exchange, so the password never crosses the wire and
+the server stores nothing that can log in.
+
+- The driver (or the CLI) derives a key from the password with Argon2id **once per
+  process**, wipes the password and keeps only the key. A pool of connections, to
+  one node or to many, derives once.
+- **Each connection proves it holds the key** by answering a fresh challenge from
+  the node, and the node proves back that it holds the account's stored record. The
+  client checks that proof before it sends anything else.
+- The server keeps, per user, a salt and two derived values masked under its
+  password key. Neither can be presented as a login, so a copy of the user store logs
+  nobody in.
+- **One login per connection.** A second login on an authenticated connection is
+  refused; open a new connection to log in as someone else.
+- **A node catches up before it answers.** A login at a node that has not yet applied
+  a user you just created or a password you just changed waits for the node to catch
+  up with the cluster's leader, so it works at once on every node. A node cut off
+  from the majority of the cluster refuses the login.
+- After a password change, or after an account is dropped and created again, a
+  program that already derived its key from the old password reports `the password
+  for user "<name>" changed; reconnect with the new password` and needs a new client.
+
+The other side, the settings and what is and is not protected:
+[Security](security.md#users-and-authentication).
+
 ## Where user changes run
 
-**On a node without a cluster** a user change runs on that node and changes its
-`users.json`.
-
-**In a cluster** a user change is a cluster command. Send it to any data member:
+A user change is a cluster command, also on a cluster of one node. Send it to any data member:
 that member passes it to the cluster, every member applies it in the same order,
 and the answer comes once the member you asked shows the change, so a login on
 that member right after the answer sees it. A change needs a majority of the
-cluster's voters; a login does not, and is checked against the member's own copy
-of the users. What that means:
+cluster's voters. A login needs the majority too: before a member answers one it
+catches up with the leader on users, and a member cut off from the majority refuses
+it. What that means:
 
 - **When no majority answers**, a change ends with one of two texts, and both
   name what to run next. "was not applied ... so nothing changed" means no leader
   took it; run the statement again once a majority is up. "may or may not have
   been applied" means the member sent it and the answer was lost: look at the user
   (`user describe <name>`) before running it again.
-- **A member cut off from the others** keeps accepting logins from its own copy,
-  including logins of an account dropped, disabled or given a new password on the
-  other side. Its sessions of that account end when it rejoins and applies the
-  change. On a healthy cluster a change reaches every member a moment after it
-  is answered.
+- **A member cut off from the majority** refuses every login, so it cannot accept
+  a password the other side has changed. A session already open on it ends when it
+  rejoins and applies a drop, a disable or a new password. On a healthy cluster a
+  change reaches every member a moment after it is answered, and a login that
+  arrives first at a member still behind waits for it to catch up.
 - **The CLI's user and role statements work on any data member**: they send the
   same commands as a program does (see
   [Managing users from a program](#managing-users-from-a-program)).
@@ -46,8 +68,8 @@ The first data node of a new cluster, started with `HOARDDB_ROOT_PASSWORD` (or
 `HOARDDB_ROOT_PASSWORD_FILE`, or the password it asks for on its first start from
 a terminal), creates the cluster's first administrator, `root` on every database,
 once it has started, and logs `created the cluster's first administrator`. Only
-the password's hash is kept, in the cluster's state; the password is not stored
-and not logged.
+a salt and two derived values, masked under the cluster's password key, are kept
+in the cluster's state; the password is not stored and not logged.
 
 - A node of a cluster that already has users ignores a root password, and logs
   and prints `HOARDDB_ROOT_PASSWORD was not used: this cluster already has users.
@@ -63,21 +85,49 @@ and not logged.
 
 ### Keep two administrators
 
-In a cluster, keep at least two enabled accounts that hold user-manager or root,
-with different people or vaults holding their passwords. A cluster cannot reset a
-password offline: `hoarddb-server -reset-password` refuses on a node with
-`cluster.enabled`, writes nothing, and says to log in on any node as another
-administrator and run `alter user <name> password` (or, from a program,
-the Go driver's `AlterUser` with a new password).
+Keep at least two enabled accounts that hold user-manager or root, with different
+people or vaults holding their passwords, also on a cluster of one node. A cluster
+with two or more voters cannot reset a password offline: `hoarddb-server -reset-password`
+refuses, writes nothing, and says to log in on any node as another administrator and run
+`alter user <name> password` (or, from a program, the Go driver's `AlterUser` with
+a new password).
 
-If every administrator is locked out, the cluster's users cannot be recovered and
+A cluster whose only voter is one node can reset a password with that node stopped.
+Run the reset on that node, with the same configuration and data directory the server
+uses (and the same keystore options when encryption at rest is on):
+
+```
+hoarddb-server -reset-password root
+```
+
+It asks for the new password twice, without echo, and changes it through the cluster's
+own log, as an enabled administrator: the account itself when it is one, otherwise the
+lowest-named enabled administrator whose roles cover the account's. It refuses, before
+it asks for anything, when the server is running, when another process holds the data
+directory, when the cluster has more than one voter, when this node is not the voter,
+when `auth.cluster.pepper` is missing or is not the cluster's key, and when no
+administrator can act for the account. If the cluster has other data members it also
+refuses unless you add `--force`: the change reaches them when they next connect. The
+change ends every session of that account, and the command prints one audit line with the
+account, the administrator it acted as and the log index.
+
+On a cluster of one node the cluster's password key is in one file only,
+`auth.cluster.pepper` in the data directory, and it is the only copy while the
+node is alone. Back it up with the data directory: a dump does not carry users,
+and without that file the users cannot be read again. A second data node that joins
+fetches a copy.
+
+On a cluster of one node there is no other administrator, so losing the root password
+is losing the users. If every administrator is locked out, the cluster's users
+cannot be recovered and
 the cluster must be rebuilt: stop every node, start each on a new, empty data
-directory (a new `ring` directory, `auth.token.key` and `auth.cluster.pepper`),
+directory (a new `ring` directory and a new `auth.cluster.pepper`),
 with `HOARDDB_ROOT_PASSWORD` set on one data node, join the others, and load the
 data again with `hoarddb restore` from a dump taken earlier. A dump needs a
 login, so take dumps while an administrator can still log in: the old data
 directories keep the data, but no account can read it. The rebuilt cluster
-refuses every token of the old one.
+holds none of the old accounts: log in as the administrator you seeded and
+create the others again.
 
 ### Logging in to a cluster member
 
@@ -91,33 +141,16 @@ every password login, before it checks anything, and says why:
   member meanwhile);
 - the member is a witness, which serves no logins: connect to a data member.
 
-A member started with a `users.json` in its data directory refuses to start: the
-file is never read in a cluster. Move it aside as the refusal says (`mv <path>
-<path>.not-clustered`) and start the member again. Users of a node that ran
-without a cluster are not carried into a cluster; create them again.
+## Encryption at rest and the user store
 
-## The user store on disk
+The users are in the cluster's state under `ring/`, and the cluster's password key is
+in `auth.cluster.pepper`. With encryption at rest on (`encryption.mode` `on` or
+`require`) that file and the ring store are sealed under the node master key, which
+the keystore protects and which is not in the data directory. With it off, a copy of
+the whole data directory can read them. See "Encryption at rest" in
+[Configuration](configuration.md#encryption-at-rest).
 
-On a node without a cluster, `users.json` sits in the data directory, mode
-`0600`. A cluster member has no such file; the rest of this section is about the
-file.
-
-The file is **encrypted** with AES-256-GCM, so it cannot be edited to inject a
-user or revive a disabled one. Which key seals it depends on whether the node
-runs with encryption at rest (see "Encryption at rest" in
-`docs/user/configuration.md`):
-
-- **Encryption at rest on** (`encryption.mode` `on` or `require`): the file is
-  sealed under the node master key, which the keystore protects and which is not
-  in the data directory. A copy of the data directory does not hand out password
-  hashes.
-- **Encryption at rest off** (the default): the file is sealed under the node's
-  auth signing key, which *is* in the data directory: `auth.token.key`, on a
-  standalone node and on a ring cluster node alike. A copy of
-  the whole data directory can read it.
-
-What the two modes mean, in this version (the full account is in
-[Configuration](configuration.md#encryption-at-rest)):
+What the modes mean:
 
 - Encryption at rest is **per node** and **off by default**. It is decided when a node's data
   directory is first started and cannot be switched afterwards.
@@ -125,7 +158,7 @@ What the two modes mean, in this version (the full account is in
 - An encrypted node seals `blob` payload files too: content of 64 KiB and over is written to
   encrypted files, and smaller content is stored inside the node's encrypted store.
 - A `dump` is plaintext whatever the mode.
-- There is no key rotation command yet. The node master can be exported and imported with
+- There is no key-rotation command. The node master can be exported and imported with
   `hoarddb-server -export-key <file>` and `-import-key <file>` while the server is stopped.
 - If the wrapped node master (`keys/node-master.key.wrapped`) is missing from a data directory
   that holds sealed data, the server refuses to start rather than create a new one. Restore the
@@ -135,20 +168,12 @@ That makes the key part of the store's durability, not only its security:
 
 - **Keep the key with your backups.** With encryption at rest on, that is the
   keystore's KEK, kept apart from the data directory; a node started without it
-  refuses to start. With it off, it is the key file above, and a
-  node that has lost it refuses to start with:
-
-      users.json is encrypted with key <kid>, but that key is not in the keyring
-      — restore the original auth.token.key or lose the users
-
-- **`--reset-password` is not a recovery path for that case.** It reads the same
-  file and fails the same way; it can only rewrite a store it can already read.
-- **Decommissioning a node means deleting its `users.json`**: the copy is
-  readable by that node and by anyone holding its key material.
-
-A `users.json` written before this encryption existed is plain JSON and still
-loads as-is: the format is detected from the file itself, so there is no
-migration step and no flag to set.
+  refuses to start. With it off, it is `auth.cluster.pepper` in the data directory:
+  back it up with the data directory.
+- **`--reset-password` is not a recovery path for that case.** It needs the same
+  `auth.cluster.pepper` and refuses without it; see "Keep two administrators" above.
+- **Decommissioning a node means deleting its data directory**: the copy is
+  readable by anyone holding its key material.
 
 ## Create a user
 
@@ -197,8 +222,9 @@ because it may be a password; remove it from the script.
 There is no `--password` flag on any user command: a password on a command line
 is visible in `ps` and shell history, and a pre-hashed credential is an
 offline-crackable artifact of a password people reuse. The server never receives
-the plaintext on this path — the CLI derives the Argon2id hash locally and sends
-only the salt, hash and parameters, which the server peppers before storing.
+the plaintext on this path — the CLI derives the Argon2id credential locally and sends
+only the salt, the derived value and the parameters, from which the server computes the
+two values it stores and masks them under its password key before storing.
 Because the server never sees the password, the CLI applies the server's minimum
 length (`HOARDDB_PASSWORD_MIN_LENGTH`, which the server reports at login) and
 refuses a shorter password, naming the minimum, before it sends anything.
@@ -249,12 +275,8 @@ Refusals, the server log and the audit log name these roles (`lacks "writer"`,
 what the role is called. Granting the same role on the same database twice stores
 it once, and one `revoke role` removes it.
 
-A `users.json` that holds one of those spellings is not loaded. The server
-refuses to start on it and names each one with the role to use.
-`users.json` is sealed, so it cannot be edited by hand, and `--reset-password`
-refuses it too. To recover, stop the server, move `users.json` aside, and start
-it again with `HOARDDB_ROOT_PASSWORD` set, which creates the root user afresh.
-That drops every other account; create them again with the role names above.
+A role spelled another way in the cluster's users is not accepted: the statement is
+refused and names the role to use.
 
 ## Read users back
 
@@ -262,14 +284,14 @@ That drops every other account; create them again with the role names above.
 [h]oardDB> user list
 USERS (revision 2)
 ---
-admin: enabled, roles [root@*], epoch 0
-alice: enabled, roles [reader@logs, writer@app], epoch 0
+admin: enabled, roles [root@*], login_generation 0
+alice: enabled, roles [reader@logs, writer@app], login_generation 0
 
 [h]oardDB> user describe alice
 user:  alice
 status: enabled
 roles:  [reader@logs, writer@app]
-epoch:  0
+login_generation: 0
 created: 2026-09-19T06:45:01Z
 password changed: 2026-09-19T06:45:01Z
 ```
@@ -317,8 +339,10 @@ Repeat new password:
 user "alice" altered (revision 8)
 ```
 
-A password change bumps the user's `epoch`, which refuses every token minted
-before it at the next refresh. The old password stops working immediately.
+A password change bumps the user's `login_generation`, which is how every node
+sees that the old password and the keys a driver derived from it no longer fit.
+The old password stops working immediately; a program that holds the old one
+reports `the password for user "alice" changed` and needs a new client.
 
 If a session changes **its own** password (`alter user` naming the account it is
 logged in as), the server answers first and then ends the session, because a
@@ -344,14 +368,12 @@ does not count. A lockout is not recoverable through the CLI.
 
 - **Role changes, grants and revokes** apply at the user's **next AUTH**. An
   already authenticated connection is not terminated and keeps the roles it
-  authenticated with; a token refresh picks up the narrowed or widened set.
+  authenticated with; open a new connection to pick up the narrowed or widened set.
 - **Disable, drop and a password change** close that user's existing sessions
   on the node that takes the change, at once. A request on such a connection is
   refused with `NOT_AUTHENTICATED` and the connection is closed; the client must
-  log in again (and, after a drop or disable, is refused). On a node without a
-  cluster, sessions the same user has open on other nodes are not touched. In a
-  cluster every member ends its own sessions of that user when it applies the
-  change.
+  log in again (and, after a drop or disable, is refused). In a cluster every member
+  ends its own sessions of that user when it applies the change.
 - **The session that makes such a change to its own account** is answered first
   and ended after that answer: it reads the success line, then `session ended:
   ...`, and the CLI stops with exit 0. The rest of a piped script does not run;
@@ -365,9 +387,8 @@ writes with: `CreateUser`, `AlterUser`, `DropUser`, `GrantRole`, `RevokeRole`,
 `root@*`; a grant on one database is not enough. The password never leaves the
 program: the client derives an Argon2id credential from it and sends only that.
 
-On a node started without `cluster.enabled` these calls change the node's own
-users, as the statements above do; on a cluster member they change the cluster's
-users, on every member. The refusals are the same:
+These calls change the cluster's users, on every member, as the statements above do.
+The refusals are the same:
 
 ```go
 list, err := client.ShowUsers(ctx)
@@ -387,9 +408,8 @@ _, err = client.CreateUser(ctx, "ada", password,
 - `AlterUser`, `DropUser`, `GrantRole` and `RevokeRole` take an optional
   revision (`Revision` from `ShowUsers` or `DescribeUser`). With one, a change to
   a user that changed since it was read is refused (`CONFLICT`), and the refusal
-  says to describe the user and repeat the change against what it shows. In a
-  cluster a user's revision moves only when that user changes; on a node without
-  a cluster it moves with any change to any user.
+  says to describe the user and repeat the change against what it shows. A user's
+  revision moves only when that user changes.
 - Granting a role the user holds, and revoking one it does not hold, succeed and
   change nothing. Dropping a name that does not exist is refused (`NOT_FOUND`).
   Creating a name that exists is refused `USER_EXISTS`; dropping or disabling the

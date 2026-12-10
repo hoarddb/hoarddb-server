@@ -90,7 +90,7 @@ docs-links:
 	@bash $(SCRIPTS)/docs-link-check.sh
 
 ifneq ($(PRIVATE_TREE),)
-.PHONY: perf-gate leak-lint docs-fast docs-check docs-sync docs-selftest docs-audience docs-defaults docs-env docs-names docs-store-layout binary-names docs-all hygiene docker-smoke-selftest publish-tree-check export-tool-selftest encryption-acceptance-selftest ring-encryption-acceptance-selftest durability-drill durability-drill-selftest test-shards test-shards-selftest check check-selftest vectors vectors-check bson-vectors bson-vectors-check trust-vectors trust-vectors-check routing-vectors routing-vectors-check bug-close-check bug-close-check-selftest cluster-fault-seeds cluster-fault-nightly cluster-fault-seeds-selftest
+.PHONY: perf-gate leak-lint install-path docs-fast docs-check docs-sync docs-selftest docs-audience docs-defaults docs-env docs-names docs-store-layout binary-names docs-all hygiene docker-smoke-selftest publish-tree-check export-tool-selftest encryption-acceptance-selftest ring-encryption-acceptance-selftest durability-drill durability-drill-selftest test-shards test-shards-selftest check check-selftest vectors vectors-check bson-vectors bson-vectors-check trust-vectors trust-vectors-check routing-vectors routing-vectors-check scram-vectors scram-vectors-check bug-close-check bug-close-check-selftest cluster-fault-seeds cluster-fault-nightly cluster-fault-seeds-selftest touches-cluster touches-cluster-selftest ringroll-selftest
 
 # The driver wire vectors (clients/handbook/testing.md section 1): regenerate
 # clients/testdata/driver-vectors/v1.json: the ring vectors are built from the
@@ -139,6 +139,15 @@ routing-vectors:
 routing-vectors-check:
 	go run ./cmd/gen-testvectors -routing-check ../clients/testdata/driver-vectors/ring-routing.json
 
+# The scram-argon2id login corpus: the RFC 7677 vector,
+# hoardDB's Argon2id rows with their masks, and the client window, written by
+# authscram with no server. TestScramVectorFileCurrent checks it in go test.
+scram-vectors:
+	go run ./cmd/gen-testvectors -scram-out ../clients/testdata/driver-vectors
+
+scram-vectors-check:
+	go run ./cmd/gen-testvectors -scram-check ../clients/testdata/driver-vectors/scram-argon2id.json
+
 # --- Private tree only: the gate list and the internal doc gates ---
 
 # The full gate set (REL-1). scripts/ci.sh is the normative definition -
@@ -157,6 +166,12 @@ test-shards:
 # Proves the shard runner cannot lose a test or swallow a failure (~5 s).
 test-shards-selftest:
 	@bash $(SCRIPTS)/test-shards-selftest.sh
+
+# The rolling-upgrade rehearsal's acceptance test (docs/specs/ru6-note.md; gate 18's first
+# step): three local runs of scripts/ringroll/roll.sh side by side, the store anchors, the
+# tamper cases and the mutation table. ~15 to 20 minutes; no VM.
+ringroll-selftest:
+	@bash $(SCRIPTS)/ringroll-selftest.sh
 
 # The fast check (docs/internals/process/fast-check-tier.md): what the change since
 # the base can have broken, in a minute or two. NOT a push gate; scripts/ci.sh is.
@@ -217,9 +232,21 @@ binary-names:
 	@bash $(SCRIPTS)/binary-name-check.sh
 	@bash $(SCRIPTS)/binary-name-check-selftest.sh
 
-# read_back retries instead of reading once (BUG-0185); needs no Docker.
+# read_back retries instead of reading once (BUG-0185); needs no Docker. The second line is the
+# first-five-minutes gate's selftest (no Docker): its case 9 also checks that the real quickstart
+# and installation pages still carry valid markers, so a page that no longer matches the gate
+# fails here, not in the release run.
 docker-smoke-selftest:
 	@bash $(SCRIPTS)/docker-smoke-selftest.sh
+	@bash $(SCRIPTS)/first-five-gate-selftest.sh
+
+# The install path is `git clone` + `make build` + a Docker image the user
+# builds: no served install script and no registry image (owner, 2026-12-09,
+# INSTALL-PATH). Milliseconds, and it lives in hygiene for the same reason the
+# leak lint does — a leftover is caught in the author's worktree.
+install-path:
+	@bash $(SCRIPTS)/install-path-check-selftest.sh
+	@bash $(SCRIPTS)/install-path-check.sh
 
 # ci's gate 7 runs these two too; running them here catches a fixed address or a
 # stale citation in the author's own worktree, in seconds, instead of stopping a
@@ -236,6 +263,7 @@ else
 	@if [ -f $(SCRIPTS)/cluster-sleep-lint.sh ]; then $(MAKE) --no-print-directory cluster-sleep-lint; fi
 	@if [ -f $(SCRIPTS)/perf-gate-selftest.sh ]; then bash $(SCRIPTS)/perf-gate-selftest.sh >/dev/null || { bash $(SCRIPTS)/perf-gate-selftest.sh | grep -v '^PASS'; exit 1; }; fi
 	@if [ -f $(SCRIPTS)/public-leak-lint.sh ]; then $(MAKE) --no-print-directory leak-lint; fi
+	@if [ -f $(SCRIPTS)/install-path-check.sh ]; then $(MAKE) --no-print-directory install-path; fi
 endif
 
 # Internal words and private places in a file the export ships (scripts/public-leak-lint.sh):
@@ -268,6 +296,15 @@ cluster-fault-nightly:
 
 cluster-fault-seeds-selftest:
 	@bash $(SCRIPTS)/cluster-fault-seeds-selftest.sh
+
+# Does this branch touch cluster code, and so owe the fault gate (scripts/touches-cluster.sh;
+# docs/specs/fault-gates-note.md, "Pre-merge use")? Exits 0 and prints the paths when it does:
+#   make touches-cluster ARGS=next
+touches-cluster:
+	@bash $(SCRIPTS)/touches-cluster.sh $(ARGS)
+
+touches-cluster-selftest:
+	@bash $(SCRIPTS)/touches-cluster-selftest.sh
 
 # The performance gate (ci.sh gate 16): one loopback node on a real disk, a seed
 # and a 20 s leg, several minutes. Not part of docs-all or lint.

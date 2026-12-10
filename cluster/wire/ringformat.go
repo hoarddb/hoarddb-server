@@ -16,17 +16,18 @@ import (
 // The ring directory's format marker (storage-format spec §5.1): one line in
 // <data_dir>/ring/FORMAT, written durably before the first Badger or log write and read
 // first at every open. A directory that holds a store and no marker is format 1 by
-// definition. The first release (1.1) wrote format 9 and 1.2 format 14; a 1.1 directory is taken
+// definition. The first release (1.1) wrote format 9 and 1.2 format 14; 1.3 reads formats 15 and 16 (a 1.2 directory is
+// a RingFormatV12Refusal), and a 1.1 directory was taken
 // across to 1.2 with dump and restore. From 1.2 on, a build reads the format of every level in the
 // state range it declares (RU-1 rule M1), marks a fresh directory with the format of its lowest
 // level (M3), and raises the marker when the cluster version it applies rises (M4, raiseRingFormat),
 // so a directory of the release before opens in place. The format moves with every state level
 // (TestEveryStateLevelBumpBumpsTheRingFormat).
 const (
-	ringFormat       = 14
+	ringFormat       = 16
 	ringFormatFile   = "FORMAT"
 	ringFormatPrefix = "hoarddb ring format "
-	ringFormatLine   = ringFormatPrefix + "14\n"
+	ringFormatLine   = ringFormatPrefix + "16\n"
 )
 
 // ringFormatOfLevel is the ring FORMAT number of each state level (contract appendix A, step 3).
@@ -43,6 +44,8 @@ var ringFormatOfLevel = map[uint8]int{
 	4: 12,
 	5: 13,
 	6: 14,
+	7: 15,
+	8: 16,
 }
 
 // RingFormatOfLevel returns the ring format the build's table records for level, and whether it
@@ -128,6 +131,28 @@ func formatSpan(reads []int) string {
 	return fmt.Sprintf("%d to %d", reads[0], reads[len(reads)-1])
 }
 
+// RingFormatV12Refusal is why OpenNode refused a ring directory that hoardDB 1.2 wrote (FORMAT names
+// the format of level 6). There is no v1.2 to v1.3 path, so one text serves a single node and a
+// member, and it never offers replace-node: every 1.3 node refuses a 1.2 directory, so no
+// member could run it. Nothing in the directory was read, changed or deleted.
+type RingFormatV12Refusal struct {
+	// Dir is the ring directory.
+	Dir string
+}
+
+// Error implements error.
+func (r *RingFormatV12Refusal) Error() string {
+	return fmt.Sprintf("the ring data directory %[1]s was written by hoardDB 1.2 (ring format %[3]d), and hoardDB 1.3 cannot open it: "+
+		"logins became a challenge-response exchange and the cluster state changed, and there is no upgrade path from 1.2. "+
+		"Nothing in the directory was read, changed or deleted. Start this node on an empty data directory (move %[2]s aside; keep it "+
+		"if you want the data, which only hoardDB 1.2 can read), set HOARDDB_ROOT_PASSWORD, and create the other accounts again. "+
+		"In a cluster, do this on every node and form the cluster again; the replace-node command cannot help, because every 1.3 node "+
+		"refuses a 1.2 directory", r.Dir, filepath.Dir(r.Dir), ringFormatOfLevel[v12Level])
+}
+
+// v12Level is the state level hoardDB 1.2 shipped at.
+const v12Level uint8 = 6
+
 // RingFormatBehindRefusal is why OpenNode refused a directory whose FORMAT is a format of the
 // rolling line (1.2's or later) below the format of the lowest level this node declares (RU-1
 // 2.3). No local file judges the lower bound: the directory may be a
@@ -209,8 +234,11 @@ func ringFormatLineOf(format int) string {
 // cluster version's text (4.4), unless its FORMAT marker names an older or unreadable format: that
 // directory keeps OpenNode's format refusal, which decides everything else
 // (TestAFormat8DirectoryIsRefusedForItsFormatWhateverClusterVersionItHolds), and the start reaches
-// it as before. A directory that does not exist, or holds no marker, is judged by the cluster
-// version alone. The start runs the build's own range, so the rule is the build's.
+// it as before. The one exception is a 1.2 marker, refused here: a 1.2 directory's start used to
+// read a format-1 users file first, whose advice was to start again on the same directory, which
+// the ring then refused (BUG-1056). A directory that does not exist, or holds no
+// marker, is judged by the cluster version alone. The start runs the build's own range, so the
+// rule is the build's.
 func RefuseFinalizedRingDir(dir string) error {
 	return refuseFinalizedRingDirFor(dir, cluster.BuildStateRange(), ringFormatOfLevel)
 }
@@ -229,6 +257,13 @@ func refuseFinalizedRingDirFor(dir string, levels cluster.StateRange, rows map[u
 		_, checkErr := checkRingMarker(dir, string(raw), rule)
 		var refusal *RingFormatRefusal
 		var behind *RingFormatBehindRefusal
+		var v12 *RingFormatV12Refusal
+		if errors.As(checkErr, &v12) {
+			// Refused here, not left to OpenNode: the users file is loaded before the node opens,
+			// and its format-1 text sends the operator to a start on this same directory, which
+			// the ring refuses (BUG-1056). Read-only: the marker was all that was read.
+			return checkErr
+		}
 		if errors.As(checkErr, &behind) || (errors.As(checkErr, &refusal) && !refusal.newerThanThisBuild()) {
 			return nil
 		}
@@ -329,6 +364,9 @@ func checkRingMarker(dir, content string, rule ringFormatRule) (int, error) {
 	}
 	if slices.Contains(rule.reads, number) {
 		return number, nil
+	}
+	if number == ringFormatOfLevel[v12Level] {
+		return 0, &RingFormatV12Refusal{Dir: dir}
 	}
 	if firstRolling, ok := rule.rows[cluster.FirstRollingLevel()]; ok && number >= firstRolling && number < rule.fresh() {
 		return 0, &RingFormatBehindRefusal{Dir: dir, Format: number, Release: rule.releaseBehind(), reads: rule.reads}

@@ -33,6 +33,15 @@ type LeaseConfig struct {
 // near the quorum bound (also three heartbeats) as defence in depth.
 const tickGapHeartbeats = 3
 
+// clockLatchTicks is how many consecutive good ticks a clock-rule void needs before a renewal can
+// renew the lease again (BUG-0851). The renewer ticks and then asks in one pass, so without a latch
+// a grant read on the same stopped or disagreeing clock would re-arm the lease at once. Three
+// matches the quorum bound in heartbeats: one good tick can be luck, three in a row span a full
+// grant round, and at one tick per heartbeat the lease is back within about half a second of a
+// clock that behaves. A tick-gap void (a pause) is not latched: its next tick is already measured
+// against a fresh reading, and the grant that follows is a new round trip on a clock that advanced.
+const clockLatchTicks = 3
+
 // TickGapLimit is the longest gap between two ticks that keeps the lease.
 func (c LeaseConfig) TickGapLimit() time.Duration { return tickGapHeartbeats * c.Heartbeat }
 
@@ -101,6 +110,10 @@ type LeaseState struct {
 	Term      uint64        // this node's Raft term, set by the caller
 	Epoch     uint64        // the epoch of the last accepted grant
 	Behind    bool          // a higher-epoch grant said the cluster moved
+	// ClockLatch is the number of good ticks still needed after a void by the stopped-clock or
+	// wall-clock row; while it is above zero no grant or own quorum renews the lease. A good tick
+	// advances the boot clock, within the gap limit, with the wall clock in agreement.
+	ClockLatch int
 	// LapsedAt and Cause record the lapse in progress: the reading at which the machine ended
 	// validity (Until for an expiry) and the first condition that did. They are written only by the
 	// machine, only while no lapse is open, and cleared by the renewal that ends the lapse.
@@ -185,6 +198,9 @@ type LeaseDecision struct {
 //     vacuously; the expiry and renewal-progress rows still apply.
 //   - A held lease whose Tick is not after the last renewal (At <= RenewedAt)
 //     has seen no progress since it and is voided.
+//   - A Tick whose clock did not advance, or whose wall delta disagrees with its boot delta, sets
+//     ClockLatch; a grant or OwnQuorum changes nothing while it is above zero, and each good tick
+//     lowers it by one (BUG-0851). A tick-gap void does not set it.
 //   - SendRequest is decided on every Tick, valid or not, so a node with no
 //     lease asks for one.
 //   - OwnQuorum is an accepted grant at its own RTT only after the same checks
@@ -280,7 +296,7 @@ func (s *LeaseState) tick(e Tick, cfg LeaseConfig) LeaseDecision {
 		if elapsed <= 0 {
 			// The clock did not advance: TickAt stays at its high-water mark.
 			s.lapse(wasHeld, LapseClockStopped, e.At)
-			s.Held = false
+			s.Held, s.ClockLatch = false, clockLatchTicks
 			return s.withRequest(s.decide(wasHeld, false), e.At, cfg)
 		}
 		wallOff := (e.Wall - s.TickWall) - elapsed
@@ -291,9 +307,16 @@ func (s *LeaseState) tick(e Tick, cfg LeaseConfig) LeaseDecision {
 		case elapsed > cfg.TickGapLimit():
 			clocksOK = false
 			s.lapse(wasHeld, LapseTickGap, e.At)
+			if s.ClockLatch > 0 {
+				s.ClockLatch = clockLatchTicks // a bad tick inside a latch restarts the count
+			}
 		case cfg.WallClock && wallOff > cfg.Heartbeat:
 			clocksOK = false
 			s.lapse(wasHeld, LapseWallClock, e.At)
+			s.ClockLatch = clockLatchTicks
+		}
+		if clocksOK && s.ClockLatch > 0 {
+			s.ClockLatch--
 		}
 	}
 	s.TickAt, s.TickWall = e.At, e.Wall
@@ -323,7 +346,7 @@ func (s *LeaseState) grant(e GrantReceived, cfg LeaseConfig) LeaseDecision {
 		d := s.decide(wasHeld, false)
 		d.Behind = true
 		return d
-	case s.RenewedAt != 0 && e.At <= s.RenewedAt:
+	case s.ClockLatch > 0, s.RenewedAt != 0 && e.At <= s.RenewedAt:
 		return s.standing(e.At)
 	case e.RTT >= cfg.StepDown:
 		s.lapse(wasHeld, LapseRoundTooSlow, e.At)
@@ -343,7 +366,7 @@ func (s *LeaseState) ownQuorum(e OwnQuorum, cfg LeaseConfig) LeaseDecision {
 		s.lapse(wasHeld, LapseQuorumFailed, e.At)
 		s.Held = false
 		return s.decide(wasHeld, false)
-	case e.Term < s.Term, e.RTT < 0, s.RenewedAt != 0 && e.At <= s.RenewedAt:
+	case e.Term < s.Term, e.RTT < 0, s.ClockLatch > 0, s.RenewedAt != 0 && e.At <= s.RenewedAt:
 		return s.standing(e.At)
 	case e.RTT >= cfg.StepDown:
 		s.lapse(wasHeld, LapseRoundTooSlow, e.At)

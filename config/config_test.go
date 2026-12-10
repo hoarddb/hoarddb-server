@@ -39,74 +39,8 @@ func TestAuthDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.Auth.TokenExpiry != 0 {
-		t.Errorf("deprecated token_expiry_hours default = %d, want 0 (unset sentinel)", cfg.Auth.TokenExpiry)
-	}
-	if cfg.Auth.TokenTTLSeconds != 900 {
-		t.Errorf("token_ttl_seconds = %d, want 900", cfg.Auth.TokenTTLSeconds)
-	}
-	if cfg.Auth.TokenMaxLifetimeHours != 12 {
-		t.Errorf("token_max_lifetime_hours = %d, want 12", cfg.Auth.TokenMaxLifetimeHours)
-	}
-	if cfg.Auth.AuthSkewSeconds != 60 {
-		t.Errorf("auth_skew_seconds = %d, want 60", cfg.Auth.AuthSkewSeconds)
-	}
 	if cfg.Auth.AuthMaxDerivations != runtime.GOMAXPROCS(0) {
 		t.Errorf("auth_max_derivations = %d, want GOMAXPROCS=%d", cfg.Auth.AuthMaxDerivations, runtime.GOMAXPROCS(0))
-	}
-	if cfg.Auth.AuthKeyringWindowSeconds != 1800 {
-		t.Errorf("auth_keyring_window_seconds = %d, want max(2*900s, 15m) = 1800", cfg.Auth.AuthKeyringWindowSeconds)
-	}
-}
-
-func TestDeprecatedTokenExpiryHonouredWhenAlone(t *testing.T) {
-	cfg, err := Load(writeYAML(t, "auth:\n  token_expiry_hours: 48\n"))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Auth.TokenMaxLifetimeHours != 48 {
-		t.Fatalf("token_max_lifetime_hours = %d, want the deprecated value 48", cfg.Auth.TokenMaxLifetimeHours)
-	}
-}
-
-func TestNewMaxLifetimeBeatsDeprecated(t *testing.T) {
-	cfg, err := Load(writeYAML(t, "auth:\n  token_expiry_hours: 48\n  token_max_lifetime_hours: 6\n"))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Auth.TokenMaxLifetimeHours != 6 {
-		t.Fatalf("token_max_lifetime_hours = %d, want the new key's 6", cfg.Auth.TokenMaxLifetimeHours)
-	}
-}
-
-func TestEnvMaxLifetimeBeatsDeprecated(t *testing.T) {
-	t.Setenv("HOARDDB_TOKEN_MAX_LIFETIME", "5")
-	cfg, err := Load(writeYAML(t, "auth:\n  token_expiry_hours: 48\n"))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Auth.TokenMaxLifetimeHours != 5 {
-		t.Fatalf("token_max_lifetime_hours = %d, want env 5", cfg.Auth.TokenMaxLifetimeHours)
-	}
-}
-
-func TestKeyringWindowTracksExplicitTTL(t *testing.T) {
-	cfg, err := Load(writeYAML(t, "auth:\n  token_ttl_seconds: 60\n"))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Auth.AuthKeyringWindowSeconds != 900 {
-		t.Fatalf("keyring window = %d, want max(2*60s, 15m) = 900", cfg.Auth.AuthKeyringWindowSeconds)
-	}
-}
-
-func TestKeyringWindowZeroDisablesOverlap(t *testing.T) {
-	cfg, err := Load(writeYAML(t, "auth:\n  auth_keyring_window_seconds: 0\n"))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Auth.AuthKeyringWindowSeconds != 0 {
-		t.Fatalf("keyring window = %d, want the explicit 0 (overlap disabled)", cfg.Auth.AuthKeyringWindowSeconds)
 	}
 }
 
@@ -183,12 +117,12 @@ func TestANonIntegerEnvironmentValueIsRefused(t *testing.T) {
 // one restart per typo.
 func TestEveryBadEnvironmentValueIsReportedAtOnce(t *testing.T) {
 	t.Setenv("HOARDDB_MAX_CONNS", "many")
-	t.Setenv("HOARDDB_TOKEN_TTL", "1h")
+	t.Setenv("HOARDDB_AUTH_MAX_DERIVATIONS", "1h")
 	_, err := Load("")
 	if err == nil {
 		t.Fatal("Load accepted two bad variables")
 	}
-	for _, want := range []string{"HOARDDB_MAX_CONNS", "HOARDDB_TOKEN_TTL"} {
+	for _, want := range []string{"HOARDDB_MAX_CONNS", "HOARDDB_AUTH_MAX_DERIVATIONS"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not name %s", err.Error(), want)
 		}
@@ -260,98 +194,6 @@ func TestCustomTLSModeIsRefusedOrServesTheConfiguredCertificate(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestValidateRefusesOutOfRangeArgon2Settings keeps a mistyped auth.argon2_*
-// key from starting the server and failing only when the first user record is
-// seeded or saved (BUG-0228). The bounds are the credential validator's
-// (server/users.go:validateCredentialMaterial, server/users.go:maxArgon2Parallelism):
-// memory [65536, 1048576] KiB, iterations [3, 16], parallelism [1, 16]. One
-// subtest per key checks just below and just above the range, and that the
-// refusal names the key and the range so the message explains the fix.
-func TestValidateRefusesOutOfRangeArgon2Settings(t *testing.T) {
-	keys := []struct {
-		name string
-		// below and above are one step outside the permitted range.
-		below, above func(*Config)
-		wantRange    string
-	}{
-		{
-			name:      "auth.argon2_memory",
-			below:     func(c *Config) { c.Auth.Argon2Memory = 65535 },
-			above:     func(c *Config) { c.Auth.Argon2Memory = 1048577 },
-			wantRange: "[65536, 1048576]",
-		},
-		{
-			name:      "auth.argon2_iterations",
-			below:     func(c *Config) { c.Auth.Argon2Iterations = 2 },
-			above:     func(c *Config) { c.Auth.Argon2Iterations = 17 },
-			wantRange: "[3, 16]",
-		},
-		{
-			name:      "auth.argon2_parallelism",
-			below:     func(c *Config) { c.Auth.Argon2Parallelism = 0 },
-			above:     func(c *Config) { c.Auth.Argon2Parallelism = 17 },
-			wantRange: "[1, 16]",
-		},
-	}
-	for _, key := range keys {
-		t.Run(key.name, func(t *testing.T) {
-			for _, side := range []struct {
-				name   string
-				mutate func(*Config)
-			}{{"below", key.below}, {"above", key.above}} {
-				cfg := DefaultConfig()
-				side.mutate(cfg)
-				err := cfg.Validate()
-				if err == nil {
-					t.Fatalf("%s %s the range: Validate accepted it; the server would start and fail at the first user record", key.name, side.name)
-				}
-				for _, want := range []string{key.name, key.wantRange} {
-					if !strings.Contains(err.Error(), want) {
-						t.Errorf("%s %s the range: refusal %q does not contain %q", key.name, side.name, err, want)
-					}
-				}
-			}
-		})
-	}
-}
-
-// TestDefaultArgon2SettingsPassValidate pins that the built-in work factor is
-// inside the range Validate enforces: the two must not drift apart, or the
-// zero-config start fails before it opens its store.
-func TestDefaultArgon2SettingsPassValidate(t *testing.T) {
-	if err := DefaultConfig().Validate(); err != nil {
-		t.Fatalf("DefaultConfig().Validate() = %v; the built-in work factor must pass the range check", err)
-	}
-}
-
-// TestValidateRefusesAnArgon2HashLengthTheClampWouldRefuse keeps a configured
-// auth.argon2_hash_length the credential validator would refuse from starting
-// the node and then refusing every credential it makes (BUG-0739). The clamp
-// accepts only 32 (server/users.go:validateCredentialClamp against
-// server/auth.go:defaultArgon2HashLen), so the refusal must name the key and
-// that value, and the default and 32 must still start.
-func TestValidateRefusesAnArgon2HashLengthTheClampWouldRefuse(t *testing.T) {
-	cfg := DefaultConfig()
-	cfg.Auth.Argon2HashLen = 48
-	err := cfg.Validate()
-	if err == nil {
-		t.Fatal("auth.argon2_hash_length 48: Validate accepted it; the node would start and refuse every credential it makes")
-	}
-	for _, want := range []string{"auth.argon2_hash_length", "32"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal %q does not contain %q", err, want)
-		}
-	}
-
-	for _, length := range []int{DefaultConfig().Auth.Argon2HashLen, 32} {
-		cfg := DefaultConfig()
-		cfg.Auth.Argon2HashLen = length
-		if err := cfg.Validate(); err != nil {
-			t.Errorf("auth.argon2_hash_length %d: Validate refused it: %v", length, err)
-		}
 	}
 }
 

@@ -74,6 +74,10 @@ func TestFlushFailureHelperProcess(t *testing.T) {
 	cfg.Storage.DataDir = dataDir
 	cfg.Storage.MemtableMB = config.MinMemtableMB
 	cfg.Server.ReplicationFactor = 1
+	cfg.Server.NodeID = "flush-failure"
+	// Every start is a one-node cluster now. Nothing listens here: this child drives the
+	// service layer the handlers call.
+	cfg.Cluster.Enabled = true
 	service, err := NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("creating server: %v", err)

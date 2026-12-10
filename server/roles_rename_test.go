@@ -1,11 +1,7 @@
 package server
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -115,7 +111,7 @@ func TestNewRoleNamesAreEnforced(t *testing.T) {
 }
 
 func roleTestMaterial(name string) CredentialMaterial {
-	return CredentialMaterial{Algo: "argon2id", Salt: testSalt(name), Hash: testHash(name), Params: defaultArgon2Params()}
+	return testMaterial(name, name, defaultArgon2Params())
 }
 
 func grantsOf(t *testing.T, am *AuthManager, username string) []UserRole {
@@ -211,105 +207,6 @@ func TestUnknownRoleIsRefusedWithTheValidNames(t *testing.T) {
 	}
 	if len(grantsOf(t, am, "alice")) != 0 {
 		t.Error("alice holds a role after refused changes")
-	}
-}
-
-// oldNamesUsersFile writes a users.json from an earlier development build:
-// root plus one user per retired role name.
-func oldNamesUsersFile(t *testing.T, withRoot bool) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), UsersFileName)
-	cfg := validUsersConfig()
-	var users []UserRecord
-	if withRoot {
-		users = append(users, rootRecord("root"))
-	}
-	for oldName := range oldRoleNames {
-		record := rootRecord("u-" + oldName)
-		record.Credentials.Salt = testSalt(oldName)
-		record.Roles = []Grant{{Role: oldName, DB: "app"}}
-		users = append(users, record)
-	}
-	cfg.Users = users
-	// Save validates, so the fixture is written raw.
-	raw, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	return path
-}
-
-// TestOldNameUsersFileIsRefusedAtLoad: the file is not loaded, not rewritten,
-// and the message names every retired role with its replacement.
-func TestOldNameUsersFileIsRefusedAtLoad(t *testing.T) {
-	for _, withRoot := range []bool{true, false} {
-		path := oldNamesUsersFile(t, withRoot)
-		before, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read: %v", err)
-		}
-		am := newTestAuthManager(t, discardLogger())
-		_, _, loadErr := am.LoadUsers(path, nil, nil)
-		if loadErr == nil {
-			t.Fatalf("withRoot=%v: a users.json holding retired role names was loaded", withRoot)
-		}
-		for oldName, newName := range oldRoleNames {
-			for _, want := range []string{`"` + oldName + `"`, `"` + newName + `"`} {
-				if !strings.Contains(loadErr.Error(), want) {
-					t.Errorf("withRoot=%v: load error %q does not contain %s", withRoot, loadErr, want)
-				}
-			}
-		}
-		for _, want := range []string{path + " cannot be loaded: it uses role names this release does not have: ",
-			"HOARDDB_ROOT_PASSWORD", "move " + path + " aside", "drops every other account", "recreate them with the role names this release uses"} {
-			if !strings.Contains(loadErr.Error(), want) {
-				t.Errorf("withRoot=%v: load error %q does not give the recovery %q", withRoot, loadErr, want)
-			}
-		}
-		requireNoOtherBuild(t, loadErr.Error())
-		if strings.Contains(loadErr.Error(), "Rename them") {
-			t.Errorf("withRoot=%v: load error %q tells the operator to edit a sealed file", withRoot, loadErr)
-		}
-		after, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read: %v", err)
-		}
-		if !bytes.Equal(before, after) {
-			t.Errorf("withRoot=%v: the refused file was rewritten", withRoot)
-		}
-	}
-}
-
-// TestPushedOldNameConfigIsRefused: a push carrying a retired name is refused
-// whole, like any config that fails validation.
-func TestPushedOldNameConfigIsRefused(t *testing.T) {
-	am := newTestAuthManager(t, discardLogger())
-	seedUser(t, am, "root")
-	pushed := validUsersConfig()
-	pushed.Term, pushed.Version = 9, 9
-	operator := rootRecord("operator")
-	operator.Credentials.Salt = testSalt("operator")
-	operator.Roles = []Grant{{Role: "dbAdmin", DB: "app"}}
-	pushed.Users = append(pushed.Users, operator)
-	err := am.ApplyConfig(pushed)
-	if err == nil {
-		t.Fatal("a push holding a retired role name was applied")
-	}
-	if want := `refusing pushed auth config: it uses role names this release does not have: "dbAdmin" is called "db-manager". ` +
-		"The node that pushed it runs a different build: stop every node of the cluster and start them all on the same release"; err.Error() != want {
-		t.Errorf("the push refusal is not the whole text:\n got: %s\nwant: %s", err, want)
-	}
-	requireNoOtherBuild(t, err.Error())
-	for _, unwanted := range []string{"HOARDDB_ROOT_PASSWORD", "users.json", "recreate"} {
-		if strings.Contains(err.Error(), unwanted) {
-			t.Errorf("push refusal %q sends the operator to local recovery (%s)", err, unwanted)
-		}
-	}
-	if _, ok := am.UserInfo("operator"); ok {
-		t.Error("a refused push installed a user")
 	}
 }
 

@@ -33,6 +33,22 @@ type MemberDown struct {
 	At time.Time
 }
 
+// stopNote is a clean stop of node that returned at at, and whether its drain ended with every copy
+// holding what the node had acknowledged.
+type stopNote struct {
+	node    string
+	at      time.Time
+	drained bool
+}
+
+// NoteStop records a clean stop. A drained stop leaves the node's tail on every copy, so the loss
+// rule no longer excuses an acknowledgement the node gave before the stop returned.
+func (w *MemberWatch) NoteStop(node string, at time.Time, drained bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.stops = append(w.stops, stopNote{node: node, at: at, drained: drained})
+}
+
 // memberWatchEvery is the poll interval. A member that is committed down returns only after it
 // has learned of the commit and asked the leader to activate it, a Raft round trip and a log
 // sync, so a down state lasts several polls.
@@ -49,6 +65,7 @@ type MemberWatch struct {
 	epoch    int64
 	states   map[string]cluster.MemberState
 	downs    []MemberDown
+	stops    []stopNote
 	missed   []int64
 	// parted are the times some member was not active, in order; the last one is open (its end
 	// is the zero time) while a member still is not.
@@ -234,6 +251,11 @@ func (w *MemberWatch) lostWithADownOwner(ack Ack, lease, repair time.Duration) (
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	for _, stop := range w.stops {
+		if stop.drained && stop.node == ack.ServedBy && ack.At.Before(stop.at) {
+			return "", false
+		}
+	}
 	for _, down := range w.downs {
 		if down.Node != ack.ServedBy || down.At.Before(ack.At.Add(-lease)) {
 			continue

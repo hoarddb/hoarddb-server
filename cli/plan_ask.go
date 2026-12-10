@@ -71,7 +71,7 @@ func planPlacementQuestion(choice string, owner PlanKind, store PlanStoreField, 
 		Trace:  planEvidenceText(signals, store.Source, "T1", "T2", "T3", "T4", "T5", "T6"),
 		Options: []planOption{
 			{"store-field", fmt.Sprintf("%s %s on %s", store.Name, word, owner.Name), "one seek per owner; a read of " + store.Source + " across owners is not possible"},
-			{"bucket", "bucket " + bucket, "both reads work; each owner's list is a scan: indexes are not available yet"},
+			{"bucket", "bucket " + bucket, "both reads work; each owner's list is a scan: " + planUnavailableEntry(planUnavailableIndex).Sentence()},
 			{"both", fmt.Sprintf("%s %s on %s, and a %s bucket the application writes twice", store.Name, word, owner.Name, bucket), "two writes per element; the application keeps them consistent"},
 		},
 	}

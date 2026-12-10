@@ -29,7 +29,7 @@ func newRingTestHostOn(t *testing.T, reserve func() (string, error)) (addr strin
 	var err error
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	t.Cleanup(cancel)
-	client, err = ringclient.Dial(ctx, ringclient.Options{Addr: addr, User: "root", Password: "live-test-password", Insecure: true})
+	client, err = ringclient.Dial(ctx, ringclient.Options{Addr: addr, Login: ringclient.NewLogin("root", "live-test-password"), Insecure: true})
 	if err != nil {
 		t.Fatal(err)
 	}

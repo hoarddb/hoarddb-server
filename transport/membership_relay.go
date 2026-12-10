@@ -51,15 +51,15 @@ const (
 )
 
 // MembershipRelay is MEMBERSHIP_RELAY: [requestID:16][cmd:1][flags:1][idLen:1][node_id][addrLen:1][data_addr].
-// The flags byte's bit 0 is witness (join only) and bit 1 is accept_loss (replace_node only,
-// BUG-0870); bits 2 to 7 are refused. The sender's identity is the handshake's, never a field here,
+// The flags byte's bit 0 is witness (join only) and bit 1 is accept_loss (replace_node and
+// remove_node only); bits 2 to 7 are refused. The sender's identity is the handshake's, never a field here,
 // and there is no hop count because the leader never forwards.
 type MembershipRelay struct {
 	RequestID [RelayRequestIDLen]byte
 	Cmd       byte
 	Witness   bool
-	// AcceptLoss is replace-node's --accept-loss: the operator accepts that the pairs only the
-	// replaced node held lose their documents.
+	// AcceptLoss is --accept-loss of replace-node and remove-node: the operator accepts that the
+	// pairs only that node held lose their documents.
 	AcceptLoss bool
 	NodeID     string
 	DataAddr   string
@@ -109,8 +109,8 @@ func checkMembershipRelay(m MembershipRelay) error {
 	if m.Witness && m.Cmd != MembershipJoin {
 		return fmt.Errorf("%w: MEMBERSHIP_RELAY command %d takes no witness flag, which only join takes", ErrControlBody, m.Cmd)
 	}
-	if m.AcceptLoss && m.Cmd != MembershipReplaceNode {
-		return fmt.Errorf("%w: MEMBERSHIP_RELAY command %d takes no accept_loss flag, which only replace_node takes", ErrControlBody, m.Cmd)
+	if m.AcceptLoss && m.Cmd != MembershipReplaceNode && m.Cmd != MembershipRemoveNode {
+		return fmt.Errorf("%w: MEMBERSHIP_RELAY command %d takes no accept_loss flag, which only replace_node and remove_node take", ErrControlBody, m.Cmd)
 	}
 	if err := membershipText("node id", m.NodeID, 1); err != nil {
 		return err

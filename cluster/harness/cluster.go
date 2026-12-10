@@ -54,15 +54,20 @@ type Options struct {
 	// NoProbes commits a one-hour probe interval so the failure detector never probes during
 	// the test: nothing but the replicator's own retry can notice that a copy came back.
 	NoProbes bool
-	// RaftTimeout is the Raft heartbeat and election timeout; 0 takes 150 ms. A test that
+	// RaftTimeout is the Raft heartbeat and election timeout; 0 takes 150 ms with a lease of the same
+	// length, and a value set here takes a lease of half of it. A test that
 	// stalls a peer raises it so the stall is not also a leadership flap.
 	RaftTimeout time.Duration
 	// WCTimeout is replication.wc_timeout_ms for every node; 0 takes 500 ms.
 	WCTimeout time.Duration
+	// StopDrain is replication.stop_drain_ms for every node; 0, the default here, does not wait, so a
+	// clean stop behaves as it did before the drain unless a test or a schedule sets it.
+	StopDrain time.Duration
 	// ClientAddr names the client address a node registers, given its id and its data address
 	// (the cluster refuses a client address on any other host); nil registers none.
 	ClientAddr func(id, dataAddr string) string
-	// Seed is the replication.seed_* bounds of every node; zero fields take the defaults.
+	// Seed is the replication.seed_* bounds of every node; zero fields take the defaults, except
+	// DiskUsedPct, which reads 0 so the host disk does not pause a pull.
 	Seed wire.SeedOptions
 	// Late is how many extra identities are keyed and pinned at the start but not opened:
 	// AddNode opens and joins them one at a time, the way a node is added to a running
@@ -88,6 +93,10 @@ type Options struct {
 	// HoldPromotionRetry stops the leader's retry of a joiner's promotion, so only the promotion the
 	// activation makes is seen.
 	HoldPromotionRetry bool
+	// AfterJoinerAdded runs on the leader after it added a joining node to the Raft configuration and
+	// before it proposes the node's REGISTER_MEMBER, with the node's id. A test uses it to commit a
+	// cluster version move inside that window.
+	AfterJoinerAdded func(id string)
 	// HoldSeedReports stops every node's seed reporter from sending SEEDED and RETIRE, so
 	// state_seq moves only when the test moves it. A test that builds a command on an exact
 	// state_seq, or counts the steps state_seq took, sets it; a test about the reporter
@@ -166,10 +175,12 @@ type Cluster struct {
 }
 
 type member struct {
-	id    string
-	dir   string
-	addr  string
-	trust *peer.Trust
+	id   string
+	dir  string
+	addr string
+	// advertise is the data address the node tells its peers (SetAdvertise); empty advertises addr.
+	advertise string
+	trust     *peer.Trust
 	// key is the node's own key, the one its certificate carries.
 	key    ed25519.PrivateKey
 	fp     string
@@ -177,6 +188,8 @@ type member struct {
 	acks   *ackFault
 	node   *wire.Node
 	killed bool
+	// stopResult is what the drain of the member's last clean stop found.
+	stopResult wire.StopDrainResult
 	// slowStep is how long each supervisor step of the node waits before its control calls.
 	slowStep atomic.Int64
 	// slowStepOutlastsStop makes that wait ignore the node's stop (HoldStop).
@@ -198,6 +211,12 @@ func NewCluster(tb testing.TB, n int, opts Options) *Cluster {
 	}
 	if opts.WCTimeout == 0 {
 		opts.WCTimeout = 500 * time.Millisecond
+	}
+	if opts.Seed.DiskUsedPct == nil {
+		// The disk the nodes sit on is the host's, and a host above seed_disk_high_water_pct pauses
+		// every pull for ever: a test judges the cluster, not the host (BUG-1096). A test that is
+		// about a full disk sets its own reader.
+		opts.Seed.DiskUsedPct = func() (int, error) { return 0, nil }
 	}
 	c := &Cluster{tb: tb, root: tb.TempDir(), opts: opts, faults: newFaults(), members: map[string]*member{}, spare: map[string]string{}}
 	tb.Cleanup(c.close)
@@ -426,6 +445,37 @@ func (c *Cluster) DataDir(id string) string {
 // enters on that member.
 func (c *Cluster) Membership(id string) wire.MembershipOps { return wire.NewMembership(c.Node(id)) }
 
+// SetAdvertise makes node id advertise addr the next time it opens (a Restart, or a late node not
+// yet opened), as HOARDDB_CLUSTER_ADVERTISE does, while it keeps listening where it listens. Every
+// dial of addr in the harness reaches that listener, so a test can give a node a routable-looking
+// address (a documentation address such as 192.0.2.7:4433) with no second network interface.
+func (c *Cluster) SetAdvertise(id, addr string) {
+	c.tb.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, ok := c.members[id]
+	if !ok {
+		c.tb.Fatalf("harness: no node %q", id)
+	}
+	m.advertise = addr
+	c.faults.advertise(id, addr, m.addr)
+}
+
+// DataAddr is the internode address node id advertises: what a join of it types and what its
+// member row holds. It is Addr unless SetAdvertise gave the node another.
+func (c *Cluster) DataAddr(id string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.dataAddrLocked(c.members[id])
+}
+
+func (c *Cluster) dataAddrLocked(m *member) string {
+	if m.advertise != "" {
+		return m.advertise
+	}
+	return m.addr
+}
+
 // Addr is the internode address node id listens on.
 func (c *Cluster) Addr(id string) string {
 	c.mu.Lock()
@@ -633,6 +683,9 @@ func (c *Cluster) openErr(id string, listener net.Listener, join bool) error {
 	m := c.members[id]
 	// A node that is being opened is alive again: its own dials during the open must go out.
 	c.faults.setDead(id, false)
+	c.mu.Lock()
+	advertised := m.advertise
+	c.mu.Unlock()
 	if listener == nil {
 		var err error
 		for range 50 {
@@ -646,7 +699,7 @@ func (c *Cluster) openErr(id string, listener net.Listener, join bool) error {
 		}
 	}
 	node, err := wire.OpenNode(context.Background(), wire.NodeConfig{
-		Dir: filepath.Join(m.dir, "data"), NodeID: id, NodeKey: m.key, Anchor: cluster.AnchorFile{Path: filepath.Join(m.dir, cluster.AnchorFileName)}, ClientAddr: c.clientAddrOf(id, m.addr), Voters: c.opts.Voters, Witness: slices.Contains(c.opts.Witnesses, id),
+		Dir: filepath.Join(m.dir, "data"), NodeID: id, NodeKey: m.key, Anchor: cluster.AnchorFile{Path: filepath.Join(m.dir, cluster.AnchorFileName)}, ClientAddr: c.clientAddrOf(id, c.DataAddr(id)), Advertise: advertised, Voters: c.opts.Voters, Witness: slices.Contains(c.opts.Witnesses, id),
 		ReclaimKeysPerSecond: c.opts.ReclaimKeysPerSecond, AtRest: c.atRestOf(id), DocumentCacheMB: c.opts.DocumentCacheMB, MemTableMB: c.opts.MemTableMB[id],
 		Cluster: &wire.ClusterOptions{
 			MembershipLocked: slices.Contains(c.opts.LockMembership, id), HoldActivation: !c.opts.JoinerActivation, HoldSeedReports: c.opts.HoldSeedReports,
@@ -654,7 +707,7 @@ func (c *Cluster) openErr(id string, listener net.Listener, join bool) error {
 			StateRange:                   c.stateRangeOf(id),
 			RingFormats:                  standInRingFormats(c.stateRangeOf(id)),
 			Listener:                     m.trust.Listener(listener), TLS: func(_, addr string) (*tls.Config, error) { return m.trust.ClientConfig(addr) }, TLSAny: m.trust.ClientConfigAny, BindTrust: m.trust.BindCommitted, Dial: c.faults.dialer(id, m.trust), Join: join,
-			WCTimeout: c.opts.WCTimeout, RaftTimeout: c.raftTimeout(), RaftLogger: c.raftLogger(),
+			WCTimeout: c.opts.WCTimeout, StopDrain: c.opts.StopDrain, RaftHeartbeat: c.raftTimeout(), RaftElection: c.raftTimeout(), RaftLease: c.raftLease(), RaftLogger: c.raftLogger(),
 			WrapLog:  func(log wire.Log) wire.Log { return faultyLog{Log: log, fault: m.disk} },
 			WrapLink: func(link wire.Link) wire.Link { return ackFaultLink{Link: link, fault: m.acks} },
 			OnError:  c.recordError, Seed: c.opts.Seed, ProposalBudget: c.opts.ProposalBudget, CatchUpChunkRecords: c.opts.CatchUpChunkRecords,
@@ -782,6 +835,17 @@ func (c *Cluster) raftTimeout() time.Duration {
 	return 150 * time.Millisecond
 }
 
+// raftLease is the leader lease: the whole heartbeat timeout unless a test set RaftTimeout, which
+// keeps the library's half of it. Five nodes share one process, and under -race that process stops
+// for 50 to 80 ms whenever the heap grows (BUG-1088), which a 75 ms lease cannot ride out: the
+// leader stepped down with four of five voters answering.
+func (c *Cluster) raftLease() time.Duration {
+	if c.opts.RaftTimeout > 0 {
+		return c.raftTimeout() / 2
+	}
+	return c.raftTimeout()
+}
+
 func (c *Cluster) recordError(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -830,6 +894,11 @@ func (c *Cluster) close() {
 		}
 	}
 	c.mu.Unlock()
+	// A stalled node's reads block until it is unstalled, and a test that fails while one is
+	// stalled would hang its own cleanup.
+	for _, id := range c.ids {
+		c.faults.Stall(id, false)
+	}
 	for _, n := range nodes {
 		// Abruptly: a test that ends is not a restart, and a handover per leader would only
 		// make every multi-node test's end slower.
@@ -918,6 +987,26 @@ func (c *Cluster) awaitWhile(what func() string, timeout time.Duration, cond fun
 	}
 }
 
+// AwaitSeedPassesCurrent waits until every running data member's seeding driver has finished a
+// pass over the state it holds. A node that is stopped inside a pass is not stopped where a real
+// stop leaves it: it has no record of the pairs the pass had not reached, so on its return it pulls
+// each one as a down member (BUG-1011), which takes tens of seconds and is not what a test about
+// a stop or a kill is judging. A witness runs no pass and is not waited for.
+func (c *Cluster) AwaitSeedPassesCurrent(timeout time.Duration) {
+	c.tb.Helper()
+	c.Await("every running member's seeding pass to cover its committed state", timeout, func() bool {
+		for _, id := range c.Running() {
+			node := c.Node(id)
+			for _, member := range node.State().Members {
+				if member.ID == id && !member.Witness && node.SeedPassedSeq() < uint64(node.State().StateSeq) {
+					return false
+				}
+			}
+		}
+		return true
+	})
+}
+
 // AwaitLeader waits for a leader among the running nodes and returns its id.
 func (c *Cluster) AwaitLeader(timeout time.Duration) string {
 	c.tb.Helper()
@@ -932,6 +1021,41 @@ func (c *Cluster) AwaitLeader(timeout time.Duration) string {
 		return false
 	})
 	return leader
+}
+
+// ProposeAsLeader sends a cluster command through the node that leads the cluster now and,
+// when the refusal says nothing was changed, asks which node leads and sends again through that
+// one, until within is spent. It is the bounded condition for a test step that needs a leader: a
+// leader of five voters steps down for an instant after a member is killed and again after its
+// dead row commits (BUG-1088), and the node found before that no longer leads and may not even
+// know who does, so it refuses every command it cannot relay (BUG-1103).
+func (c *Cluster) ProposeAsLeader(within time.Duration, send func(ctx context.Context, leader *wire.Node) error) error {
+	c.tb.Helper()
+	deadline := time.Now().Add(within)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	for {
+		err := send(ctx, c.Node(c.AwaitLeader(time.Until(deadline))))
+		if err == nil {
+			return nil
+		}
+		if !mayPassOnRetry(err) || !time.Now().Before(deadline) {
+			return err
+		}
+		// sleep-lint:allow polling interval inside a loop that already has the failover budget as its deadline
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// mayPassOnRetry reports whether err is a refusal that says nothing was changed and asks for a
+// retry: UNAVAILABLE (no leader is elected yet, a leader that stepped down, a node that could
+// not relay the command), LEASE_LAPSED and NO_QUORUM.
+func mayPassOnRetry(err error) bool {
+	if IsTransientRefusal(err) {
+		return true
+	}
+	var refusal *cluster.Error
+	return errors.As(err, &refusal) && refusal.Code == cluster.CodeUnavailable
 }
 
 // AwaitConverged waits until every running node has applied the same state_seq and epoch.
@@ -1087,6 +1211,9 @@ func (c *Cluster) FailRegistrations(count int) { c.registrationFailures.Store(in
 // failRegistration is the nodes' BeforeJoinerRegistration: it fails while FailRegistrations has
 // failures left.
 func (c *Cluster) failRegistration(id string) error {
+	if hook := c.opts.AfterJoinerAdded; hook != nil {
+		hook(id)
+	}
 	for {
 		left := c.registrationFailures.Load()
 		if left <= 0 {
@@ -1166,6 +1293,27 @@ func (c *Cluster) Stop(id string) {
 	c.stop(id, (*wire.Node).Close, false)
 }
 
+// StoppingNode is the node a Stop is closing. Node refuses it from the moment Stop begins, and the
+// drain is the time a test wants to talk to it: its reads and its refusals are what the drain is about.
+func (c *Cluster) StoppingNode(id string) *wire.Node {
+	c.tb.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, ok := c.members[id]
+	if !ok || m.node == nil {
+		c.tb.Fatalf("harness: node %q was never opened", id)
+	}
+	return m.node
+}
+
+// StopDrainResult is what the drain of node id's last Stop found: the zero value when the node was
+// killed, or stopped with no drain to run.
+func (c *Cluster) StopDrainResult(id string) wire.StopDrainResult {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.members[id].stopResult
+}
+
 // stop closes node id with closeNode. A died process (died) is dead to its peers before the
 // close begins; a stop that hands over is cut off only once the close has returned.
 func (c *Cluster) stop(id string, closeNode func(*wire.Node) error, died bool) {
@@ -1184,7 +1332,11 @@ func (c *Cluster) stop(id string, closeNode func(*wire.Node) error, died bool) {
 		c.faults.setDead(id, true)
 		c.faults.sever(involves)
 	}
-	if err := closeNode(node); err != nil {
+	err := closeNode(node)
+	c.mu.Lock()
+	m.stopResult = node.StopDrainResult()
+	c.mu.Unlock()
+	if err != nil {
 		// A TLS close-notify on a connection the kill already tore down is not a failure.
 		if !strings.Contains(err.Error(), "closeNotify") {
 			c.tb.Fatalf("harness: stopping %s: %v", id, err)
@@ -1209,6 +1361,31 @@ func (c *Cluster) Restart(id string) {
 	c.restartWhile(id, func() {})
 }
 
+// RestartFounder is Restart for a node a zero-config server restarts: it opens as the founder it
+// was (no seed list), the way a server with no seeds does, instead of in join mode. A founder that
+// is the sole member then moves its own address when its advertise changed (Raft.UpdateOwnAddress).
+func (c *Cluster) RestartFounder(id string) {
+	c.tb.Helper()
+	c.reopenAs(id, false)
+	c.awaitConvergedWhile(30*time.Second, func() {})
+	c.awaitLeasesWhile(30*time.Second, func() {})
+}
+
+// TryRestartFounder is TryRestart for a node opened as the founder it was (see RestartFounder): it
+// returns the node's refusal, or the error an update of its own address ends with, and leaves the
+// node killed.
+func (c *Cluster) TryRestartFounder(id string) error {
+	c.tb.Helper()
+	c.mu.Lock()
+	m := c.members[id]
+	killed := m != nil && m.node != nil && m.killed
+	c.mu.Unlock()
+	if !killed {
+		c.tb.Fatalf("harness: node %q is running; kill it before restarting", id)
+	}
+	return c.openErr(id, nil, false)
+}
+
 // restartWhile is Restart that calls waiting between two looks at the cluster (see awaitWhile).
 func (c *Cluster) restartWhile(id string, waiting func()) {
 	c.tb.Helper()
@@ -1223,6 +1400,12 @@ func (c *Cluster) restartWhile(id string, waiting func()) {
 // cluster refuses (another build) would wait forever.
 func (c *Cluster) reopen(id string) {
 	c.tb.Helper()
+	c.reopenAs(id, true)
+}
+
+// reopenAs is reopen in join mode or as a founder.
+func (c *Cluster) reopenAs(id string, join bool) {
+	c.tb.Helper()
 	c.mu.Lock()
 	m := c.members[id]
 	if m.node == nil || !m.killed {
@@ -1230,7 +1413,7 @@ func (c *Cluster) reopen(id string) {
 		c.tb.Fatalf("harness: node %q is running; kill it before restarting", id)
 	}
 	c.mu.Unlock()
-	c.open(id, nil, true)
+	c.open(id, nil, join)
 }
 
 // TryRestart reopens a killed node on its own directory and returns the node's refusal, if it
@@ -1279,13 +1462,23 @@ func (c *Cluster) NewKey(id string) {
 	c.mu.Unlock()
 }
 
-// WipeRing kills node id and removes its ring directory (its Badger store, its log and its Raft
+// WipeRing kills node id (if it runs) and removes its ring directory (its Badger store, its log and its Raft
 // state) while keeping its key, its pin on every member and its address: the start the vouched-cut
 // and encryption refusals once advised ("move the ring directory aside, keep keys/"). The node stays
 // killed; RestartUnsynced starts it again on the empty directory (BUG-0870).
 func (c *Cluster) WipeRing(id string) {
 	c.tb.Helper()
-	c.Kill(id)
+	// A node killed already (a member removed while it was down) has only its directory to wipe.
+	c.mu.Lock()
+	member, known := c.members[id]
+	running := known && member.node != nil && !member.killed
+	c.mu.Unlock()
+	if !known {
+		c.tb.Fatalf("harness: WipeRing of %s: no such node", id)
+	}
+	if running {
+		c.Kill(id)
+	}
 	dir := c.DataDir(id)
 	if err := os.RemoveAll(dir); err != nil {
 		c.tb.Fatalf("harness: removing the ring directory of %s: %v", id, err)

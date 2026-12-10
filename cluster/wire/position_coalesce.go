@@ -19,7 +19,10 @@ type positionBatcher interface {
 // replicator's catch-up flight, and Replicator.runCatchUp marks a pair current on those answers.
 // A query joins the next round to its peer and database, never one already out: the round that
 // answers it is sent after it asked, so the answer is what its own POSITION_QUERY would have been
-// told at that moment or later, and the evidence the current mark rests on is unchanged.
+// told at that moment or later, and the evidence the current mark rests on is unchanged. The
+// handoff's Tick hands its catch-ups the positions its own batch brought (Node.catchUpSource,
+// BUG-1049), so the queries that reach here are a copy's catch-up, a member the batch did not
+// answer for, and the asks before a source is chosen.
 //
 // Cost: one sending goroutine per (peer, database) while queries to it are pending, which ends
 // when none is; nothing per bucket, nothing at rest.

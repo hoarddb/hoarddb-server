@@ -55,8 +55,9 @@ type AuditEntry struct {
 	Event  string    `json:"event"`
 	User   string    `json:"user,omitempty"`
 	Result string    `json:"result,omitempty"`
-	// AuthMethod is "password" or "token" on auth events; it is what makes
-	// Identity.Resumed a read field rather than decoration (spec 2.5).
+	// AuthMethod is "scram" (the login exchange), "password" (the plaintext
+	// login the exchange is replacing, and the node identity) or "token" (a
+	// refused AUTH that still carried one) on auth events.
 	AuthMethod    string `json:"auth_method,omitempty"`
 	SourceIP      string `json:"source_ip,omitempty"`
 	Target        string `json:"target,omitempty"`

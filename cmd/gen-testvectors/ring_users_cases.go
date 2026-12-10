@@ -5,8 +5,8 @@ import (
 	"sync"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
-	"golang.org/x/crypto/argon2"
 
+	"github.com/hoarddb/hoarddb-server/authscram"
 	hc "github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 	"github.com/hoarddb/hoarddb-server/transport"
@@ -15,8 +15,9 @@ import (
 // The user-administration vectors are the seven user commands of RING_ADMIN
 // (entry-ring-admin-wire.md section 10). A credential is derived here the way a driver must
 // derive it: Argon2id, version 0x13, 64 MiB, three passes, four lanes, a 16-byte salt and a
-// 32-byte hash, sent as raw binary. A salt is a fixed byte pattern so two generations are
-// identical. A vector never carries the password.
+// 32-byte SaltedPassword, from which RFC 5802's StoredKey and ServerKey are made and sent as raw
+// binary; SaltedPassword and ClientKey never go on the wire. A salt is a fixed byte pattern so two
+// generations are identical. A vector never carries the password.
 
 // userPassword is the password every derived credential of the vectors hides.
 const userPassword = "vectors-user-password"
@@ -35,14 +36,18 @@ func ringCredential(seed byte) *wire.RingUserCredential {
 		return cached
 	}
 	salt := bytes.Repeat([]byte{seed}, 16)
-	credential := &wire.RingUserCredential{Algo: hc.UserAlgo, Salt: salt, Hash: argon2.IDKey([]byte(userPassword), salt, 3, 65536, 4, 32),
+	keys, err := authscram.Derive([]byte(userPassword), salt, authscram.Params{Iterations: 3, MemoryKiB: 65536, Parallelism: 4})
+	if err != nil {
+		panic("deriving the vectors' credential: " + err.Error()) // invariant: the work factor is a literal inside the window
+	}
+	credential := &wire.RingUserCredential{Algo: wire.RingCredentialAlgo, Salt: salt, StoredKey: keys.StoredKey[:], ServerKey: keys.ServerKey[:],
 		Memory: 65536, Iterations: 3, Parallelism: 4}
 	ringCredentialCache[seed] = credential
 	return credential
 }
 
 // ringUserReplyFields are the members of the user replies (admin-wire section 10.2).
-var ringUserReplyFields = []string{"cmd", "name", "revision", "result", "user_drop_seq", "users[].name", "users[].roles", "users[].enabled", "users[].epoch",
+var ringUserReplyFields = []string{"cmd", "name", "revision", "result", "user_drop_seq", "users[].name", "users[].roles", "users[].enabled", "users[].login_generation",
 	"users[].created_ms", "users[].password_changed_ms", "users[].revision", "user"}
 
 // userVectors are the seven user commands: a request and its reply each, the refusals a driver
@@ -57,7 +62,7 @@ func (b *ringBuilder) userVectors() {
 	reader := []wire.RingUserGrant{{Role: "reader", DB: "app"}}
 	create := b.must(wire.EncodeRingAdmin(wire.RingAdminRequest{Cmd: wire.AdminCreateUser,
 		User: &wire.RingUserRequest{Name: "ada", ExpectDropSeq: 3, Roles: &reader, Credential: ringCredential(1)}}))
-	b.exchange("ring admin: create_user", "create_user takes name, expect_drop_seq, roles and credential, in that order, all required. The credential is Argon2id derived on the client (algo, salt and hash as binary, memory, iterations, parallelism); no member carries a password. "+
+	b.exchange("ring admin: create_user", "create_user takes name, expect_drop_seq, roles and credential, in that order, all required. The credential is derived on the client: Argon2id, then StoredKey and ServerKey (algo scram-argon2id, salt, stored_key and server_key as binary, memory, iterations, parallelism); no member carries a password, and none carries SaltedPassword or anything a login proof could be built from. "+
 		"expect_drop_seq is user_drop_seq from the last show_users or describe_user reply: the server refuses the create CONFLICT when a user was dropped since, so a retry, which resends the first attempt's request id and the same expect_drop_seq, never brings back a dropped account. The reply is name, revision (what a later change sends as expect_seq) and one result line.",
 		transport.OpRingAdmin, fields, create, replyFields, change(wire.AdminCreateUser, "ada", `user "ada" created`))
 	alter := b.must(wire.EncodeRingAdmin(wire.RingAdminRequest{Cmd: wire.AdminAlterUser, User: &wire.RingUserRequest{Name: "ada", Credential: ringCredential(2)}}))
@@ -79,10 +84,10 @@ func (b *ringBuilder) userVectors() {
 	revoke := b.must(wire.EncodeRingAdmin(wire.RingAdminRequest{Cmd: wire.AdminRevokeRole, User: &wire.RingUserRequest{Name: "ada", Grant: wire.RingUserGrant{Role: "writer", DB: "app"}}}))
 	b.exchange("ring admin: revoke_role", "revoke_role has grant_role's members. Revoking a grant that is not held succeeds and changes nothing.",
 		transport.OpRingAdmin, fields, revoke, replyFields, change(wire.AdminRevokeRole, "ada", `revoked writer@app from "ada"`))
-	row := wire.RingUserRow{Name: "ada", Roles: reader, Enabled: true, Epoch: 1, CreatedMs: 1_767_225_600_000, PasswordChangedMs: 1_767_225_600_000, Revision: 4}
-	admin := wire.RingUserRow{Name: "admin", Roles: []wire.RingUserGrant{{Role: "root", DB: "*"}}, Enabled: true, Epoch: 1, CreatedMs: 1_767_225_000_000, PasswordChangedMs: 1_767_225_000_000, Revision: 4}
+	row := wire.RingUserRow{Name: "ada", Roles: reader, Enabled: true, LoginGeneration: 1, CreatedMs: 1_767_225_600_000, PasswordChangedMs: 1_767_225_600_000, Revision: 4}
+	admin := wire.RingUserRow{Name: "admin", Roles: []wire.RingUserGrant{{Role: "root", DB: "*"}}, Enabled: true, LoginGeneration: 1, CreatedMs: 1_767_225_000_000, PasswordChangedMs: 1_767_225_000_000, Revision: 4}
 	show := b.must(wire.EncodeRingAdmin(wire.RingAdminRequest{Cmd: wire.AdminShowUsers}))
-	b.exchange("ring admin: show_users", "show_users takes no member. The reply is revision (the store's), user_drop_seq (what the next create_user sends as expect_drop_seq) and every account ordered by name, each with roles, enabled, epoch, created_ms, password_changed_ms (Unix milliseconds) and revision. No salt, hash or key id is in any reply.",
+	b.exchange("ring admin: show_users", "show_users takes no member. The reply is revision (the store's), user_drop_seq (what the next create_user sends as expect_drop_seq) and every account ordered by name, each with roles, enabled, login_generation, created_ms, password_changed_ms (Unix milliseconds) and revision. No salt, key or key id is in any reply.",
 		transport.OpRingAdmin, fields, show, replyFields, b.must(wire.EncodeRingAdminReply(wire.RingAdminReply{Cmd: wire.AdminShowUsers, Users: &wire.RingAdminUsers{Revision: 4, DropSeq: 3, Users: []wire.RingUserRow{admin, row}}})))
 	describe := b.must(wire.EncodeRingAdmin(wire.RingAdminRequest{Cmd: wire.AdminDescribeUser, User: &wire.RingUserRequest{Name: "ada"}}))
 	b.exchange("ring admin: describe_user", "describe_user takes name. The reply is user_drop_seq and user, one account in show_users's row shape. An absent name is NOT_FOUND.",
@@ -108,7 +113,7 @@ func (b *ringBuilder) userVectors() {
 		wire.RingError{Code: hc.CodeUnavailable, Message: `drop user "ada" was not applied: no leader of the cluster answered within 20 seconds, so nothing changed. Run 'nodes' to see which members are down, and run the statement again when a majority is up.`},
 		"nothing changed")
 
-	cred := ringDoc("algo", hc.UserAlgo, "salt", ringCredential(1).Salt, "hash", ringCredential(1).Hash, "memory", int64(65536), "iterations", int64(3), "parallelism", int32(4))
+	cred := ringDoc("algo", wire.RingCredentialAlgo, "salt", ringCredential(1).Salt, "stored_key", ringCredential(1).StoredKey, "server_key", ringCredential(1).ServerKey, "memory", int64(65536), "iterations", int64(3), "parallelism", int32(4))
 	grants := []any{ringDocValue("role", "reader", "db", "app")}
 	b.refusal("ring admin refused: create_user without the drop fence", "create_user requires expect_drop_seq; the refusal names it and where to read it.", transport.OpRingAdmin, "request", fields,
 		ringDoc("cmd", wire.AdminCreateUser, "name", "ada", "roles", grants, "credential", ringRawDoc(cred)))

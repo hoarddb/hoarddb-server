@@ -429,8 +429,9 @@ func equalTables(a, b machine.FieldTable) bool {
 	return string(store.EncodeFieldTable(a)) == string(store.EncodeFieldTable(b))
 }
 
-// TestAlterRepeatedIsIdempotent: the same alter twice gives the same table, commits one
-// bump, and the second writes nothing.
+// TestAlterRepeatedIsIdempotent: the same alter twice gives the same table, and the second
+// writes nothing to the ring. The repeat commits one bump of its own: it cannot tell an alter
+// that finished from one whose table another bucket's bump put in force (BUG-1051).
 func TestAlterRepeatedIsIdempotent(t *testing.T) {
 	r := newU40Rig(t)
 	first := r.run(u40Add("Email", "string"))
@@ -442,15 +443,15 @@ func TestAlterRepeatedIsIdempotent(t *testing.T) {
 	if len(r.sender.sent) != writes {
 		t.Fatal("a repeat of a finished alter wrote to the ring again")
 	}
-	if got := r.node.topology.Published(r.dbID); got != 2 {
-		t.Fatalf("published = %d after a repeat, want 2: a repeat commits no bump", got)
+	if got := r.node.topology.Published(r.dbID); got != 3 {
+		t.Fatalf("published = %d after a repeat, want 3: the alter's bump and the repeat's one", got)
 	}
 	drop := r.run(AlterChange{Drop: []string{"Age"}})
 	if again := r.run(AlterChange{Drop: []string{"Age"}}); !equalTables(drop, again) {
 		t.Fatal("a repeated drop built another table")
 	}
-	if got := r.node.topology.Published(r.dbID); got != 3 {
-		t.Fatalf("published = %d, want 3", got)
+	if got := r.node.topology.Published(r.dbID); got != 5 {
+		t.Fatalf("published = %d, want 5: one bump for the drop and one for its repeat", got)
 	}
 }
 

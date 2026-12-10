@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 	"github.com/hoarddb/hoarddb-server/version"
 )
 
@@ -104,10 +104,6 @@ type ringDumpFlags struct {
 	parallel int
 	// members are the --member client addresses of cluster members that publish none.
 	members ringMemberAddresses
-	// leaveLegacyStoreData lets a dump go on when a node also holds data in its earlier
-	// single-node store, which a ring dump does not carry; the run then says so at its start
-	// and its end.
-	leaveLegacyStoreData bool
 	// settleQueues returns the messages of abandoned leases before each queue field is listed
 	// (spec 4.1). It writes to the ring, so it needs the writer role.
 	settleQueues bool
@@ -145,9 +141,6 @@ type ringDumpJSON struct {
 	// not in the file (section 3.1, rev 7). The text is the sentence the run printed.
 	QueueMessagesLeftOut     bool   `json:"queue_messages_left_out,omitempty"`
 	QueueMessagesLeftOutText string `json:"queue_messages_left_out_text,omitempty"`
-	// EarlierStoreLeftOut holds the lines the run printed for members whose earlier single-node
-	// store holds buckets this file does not carry.
-	EarlierStoreLeftOut []string `json:"earlier_store_left_out,omitempty"`
 	// Users is the source record's users word and how many accounts the file holds.
 	Users ringDumpJSONUsers `json:"users"`
 	// LeftOut is the totals record's list of what the file does not carry, never null.
@@ -210,9 +203,8 @@ func runRingDumpWithSource(ctx context.Context, args []string, env ringDumpEnv, 
 		return refuseRingDump(env, flags, err)
 	}
 	var members *ringMemberSet
-	var earlierStore, earlierHolders []string
 	if source == nil {
-		client, dialedUser, options, _, exit := dialRingForMembers(ctx, env.stderr, flags.flagSet, flags.connection)
+		client, dialedUser, options, exit := dialDriverForMembers(ctx, env.stderr, flags.flagSet, flags.connection)
 		if client == nil {
 			return exit
 		}
@@ -225,30 +217,19 @@ func runRingDumpWithSource(ctx context.Context, args []string, env ringDumpEnv, 
 		}
 		defer opened.close()
 		members = opened
-		var holders []string
-		earlierStore, holders = earlierStoreNotes(ctx, opened)
-		if len(holders) > 0 && !flags.leaveLegacyStoreData {
-			// Refused by default: a backup that leaves data behind is a choice
-			// the operator makes with the flag, not something a log line reports afterwards.
-			run := &ringDumpRun{ctx: ctx, stderr: inertWriter{env.stderr}, flags: flags}
-			return run.fail(env, &RingError{Exit: ExitRefused, Message: earlierStoreRefusal(holders, earlierStore)})
-		}
 		source, user = ringFanoutSource{ringClientSource: ringClientSource{client: client}, members: opened}, dialedUser
-		earlierHolders = holders
 	}
 	// Every call is guarded: a server of another release that does not know a request is
 	// refused by name, not with the server's own text (spec 2.1).
 	source = ringDumpOldServerGuard{inner: source, versions: new(string)}
 	run := &ringDumpRun{
-		members:        members,
-		earlierStore:   earlierStore,
-		earlierHolders: earlierHolders,
-		ctx:            ctx,
-		source:         source,
-		stderr:         inertWriter{env.stderr},
-		flags:          flags,
-		user:           user,
-		parallel:       flags.parallel,
+		members:  members,
+		ctx:      ctx,
+		source:   source,
+		stderr:   inertWriter{env.stderr},
+		flags:    flags,
+		user:     user,
+		parallel: flags.parallel,
 	}
 	return run.execute(env)
 }
@@ -276,7 +257,6 @@ func parseRingDumpArgs(args []string, env ringDumpEnv) (*ringDumpFlags, error) {
 	// unsupported.
 	fs.Lookup("fingerprint").Usage = "pin a server's certificate fingerprint, SHA256:<64 hex>; each server prints its own when it starts. On a cluster the dump reads every member, so repeat it once per member (or pass -insecure for nodes you started yourself)"
 	fs.Var(&parsed.members, "member", ringMemberFlagUsage)
-	fs.BoolVar(&parsed.leaveLegacyStoreData, leaveLegacyStoreFlag, false, "dump the ring even when a node also holds data in its earlier single-node store; that data is not in the file, and the run says so")
 	fs.BoolVar(&parsed.settleQueues, "settle-queues", false, "give back the messages of queue leases that ran out before each queue field is read, so they are normally in the file (some may still be missing). Stop consumers first and wait out the longest lease. It writes to the ring (needs the writer role on every database) and costs one replicated write per queue field per round; for an upgrade run, not nightly backups")
 	fs.StringVar(&parsed.out, "out", ringDefaultDumpName(time.Now()), "the file to write; a plain name goes in the current directory")
 	fs.Var(&parsed.databases, "db", "dump only this database; repeat for more than one")
@@ -290,7 +270,7 @@ func parseRingDumpArgs(args []string, env ringDumpEnv) (*ringDumpFlags, error) {
 		if errors.Is(err, flag.ErrHelp) {
 			_, _ = io.WriteString(env.stdout, ringDumpUsage())
 			fs.SetOutput(env.stdout)
-			fs.PrintDefaults()
+			printFlagDefaults(fs)
 			return nil, flag.ErrHelp
 		}
 		return parsed, &dumpUsageError{Message: fmt.Sprintf("%s. Run 'hoarddb dump --help' for the flags and examples.", firstLine(usage.String(), err))}
@@ -344,10 +324,6 @@ type ringDumpRun struct {
 	// members is the cluster's member set the source reads, nil for a source a test supplies.
 	// The run checks at its end that no member's view changed (ringmembers.go).
 	members *ringMemberSet
-	// earlierStore is one line per member whose earlier single-node store holds buckets: that
-	// data is not read by any ring request, so it is not in the file, and the run says so at its
-	// start and its end. earlierHolders are those members' ids, the earlier-store entry's places.
-	earlierStore, earlierHolders []string
 	// servers is every member the run reads, from describe_node, for the source record.
 	servers []dumpServer
 	// leftOut is what the file does not carry, written in the totals record, printed at the
@@ -369,10 +345,6 @@ func (r *ringDumpRun) execute(env ringDumpEnv) int {
 	}
 	r.servers = servers
 	if err := r.checkDatabases(); err != nil {
-		// A ring with nothing to dump can still hold the earlier store's data: say so.
-		for _, line := range r.earlierStore {
-			_, _ = fmt.Fprintln(r.stderr, line)
-		}
 		return r.fail(env, err)
 	}
 	if err := r.writeFile(); err != nil {
@@ -445,7 +417,6 @@ func (r *ringDumpRun) printJSON(env ringDumpEnv) {
 		object.QueueMessagesLeftOut = true
 		object.QueueMessagesLeftOutText = dumpQueueLeftOutLine
 	}
-	object.EarlierStoreLeftOut = r.earlierStore
 	object.Users = ringDumpJSONUsers{Word: dumpUsersNotAsked}
 	object.LeftOut = r.leftOut.list()
 	writeRingDumpJSON(env, object)
@@ -465,7 +436,7 @@ func (r *ringDumpRun) checkDatabases() error {
 	sawAny := false
 	var cursor []byte
 	for {
-		page, err := r.source.ShowDatabases(r.ctx, ringclient.PageRequest{Limit: ringDumpDatabasePageSize, Cursor: cursor})
+		page, err := r.source.ShowDatabases(r.ctx, ring.PageRequest{Limit: ringDumpDatabasePageSize, Cursor: cursor})
 		if err != nil {
 			return fmt.Errorf("listing the databases this session may see: %w", err)
 		}
@@ -520,9 +491,6 @@ func (r *ringDumpRun) writeFile() error {
 	// The statement goes before the first progress line, and the end line repeats it after
 	// the last one (section 3.1, "What the tool prints").
 	_, _ = fmt.Fprintln(r.stderr, dumpStartStatement)
-	for _, line := range r.earlierStore {
-		_, _ = fmt.Fprintln(r.stderr, line)
-	}
 	if err := r.writeHeader(); err != nil {
 		return r.abandon(err)
 	}
@@ -579,9 +547,6 @@ func (r *ringDumpRun) writeHeader() error {
 	if err := r.writer.WriteRecord(source); err != nil {
 		return fmt.Errorf("writing the dump's source record: %w", err)
 	}
-	for _, holder := range r.earlierHolders {
-		r.leftOut.add(leftOutEarlierStore, leftOutEarlierStoreWhy, leftOutEarlierStoreFix, holder)
-	}
 	if whole {
 		// A whole dump is the backup of a cluster, and its accounts are not in it: the file
 		// says so rather than letting a restore look complete (spec 3.2, the users entry).
@@ -618,9 +583,6 @@ func ringDumpScope(databases []string, bucket string) string {
 func (r *ringDumpRun) printEnd() {
 	_, _ = fmt.Fprintf(r.stderr, "Dumped what user %q may see. Databases that user may not see are not in this file.\n", r.user)
 	_, _ = fmt.Fprintf(r.stderr, dumpEndStatementFormat+"\n", r.writer.finalPath, r.counters.Entities, r.counters.Elements)
-	for _, line := range r.earlierStore {
-		_, _ = fmt.Fprintln(r.stderr, line)
-	}
 	// The list follows the end line: every entry the totals record holds, the queue sentence
 	// among them for a dump that holds a queue field (spec 4.5).
 	entries := r.leftOut.list()
@@ -629,56 +591,4 @@ func (r *ringDumpRun) printEnd() {
 		return
 	}
 	printLeftOut(r.stderr, leftOutHeading, entries)
-}
-
-// earlierStoreLineFormat says that a member's earlier single-node store holds data this file
-// does not (review F5): the legacy opcodes write there, and no ring request reads it.
-const earlierStoreLineFormat = "Node %s also holds %s in its earlier single-node store, which programs using the earlier driver interface write to (the public Node and Python drivers, the Go driver's root package). A dump reads only the ring, so that data is NOT in this file, and no command in this release copies it into the ring. Keep that node's data directory until you have moved the data yourself."
-
-// earlierStoreUncheckedFormat is the line for a member that did not answer the question.
-const earlierStoreUncheckedFormat = "Could not ask node %s whether its earlier single-node store holds data (%s); if programs using the earlier driver interface wrote to it, that data is not in this file."
-
-// leaveLegacyStoreFlag is the flag that lets a dump leave the earlier store's data behind.
-const leaveLegacyStoreFlag = "leave-legacy-store-data"
-
-// earlierStoreRefusal is the refusal of a dump that found data in a node's earlier store: it
-// names the nodes, says the data is not carried, and names the flag that proceeds.
-func earlierStoreRefusal(holders, lines []string) string {
-	subject := "Node " + holders[0] + " holds data in its earlier single-node store, or could not say whether it does."
-	if len(holders) > 1 {
-		subject = "Nodes " + strings.Join(holders, ", ") + " hold data in their earlier single-node stores, or could not say whether they do."
-	}
-	return fmt.Sprintf("%s %s "+
-		"That data is not part of a ring dump: dump and restore do not carry it, so this file would not be a whole backup of these nodes. "+
-		"To dump the ring and leave that data behind, run the same command again with --%s, and keep the data directory of each node named here until you have moved that data yourself",
-		subject, strings.Join(lines, " "), leaveLegacyStoreFlag)
-}
-
-// earlierStoreNotes asks every member how many buckets its earlier store holds and returns one
-// line for each member where the answer is not zero or could not be had, and those members' ids.
-func earlierStoreNotes(ctx context.Context, members *ringMemberSet) (lines, holders []string) {
-	for _, member := range members.members {
-		buckets, err := member.client.EarlierStoreBuckets(ctx)
-		id := terminalSafeText(member.id)
-		if line, holds := earlierStoreLine(id, buckets, err); holds {
-			lines = append(lines, line)
-			holders = append(holders, id)
-		}
-	}
-	return lines, holders
-}
-
-// earlierStoreLine is the line one member adds to a dump's notes, and whether that member counts
-// as a holder: one whose earlier store holds buckets, or that could not say. A member with none
-// adds nothing.
-func earlierStoreLine(id string, buckets int64, err error) (line string, holds bool) {
-	switch {
-	case err != nil:
-		return fmt.Sprintf(earlierStoreUncheckedFormat, id, terminalSafeText(err.Error())), true
-	case buckets == 1:
-		return fmt.Sprintf(earlierStoreLineFormat, id, "1 bucket"), true
-	case buckets > 1:
-		return fmt.Sprintf(earlierStoreLineFormat, id, formatCount(buckets)+" buckets"), true
-	}
-	return "", false
 }

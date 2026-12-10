@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/clusterpepper"
@@ -21,30 +20,25 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The credential files of an encrypted node: the standalone signing key
-// (auth.token.key), the cluster token (cluster.token), the TLS private key
-// (keys/server.key) and the ring cluster's password key (auth.cluster.pepper).
-// With encryption at rest on, each is sealed under the node master, whose key
-// is not in the data directory, so a copy of the directory alone does not hold
-// them in a usable form.
+// The credential files of an encrypted node: the TLS private key (keys/server.key), the ring
+// cluster's password key (auth.cluster.pepper) and the founder's anchor (cluster.anchor.key).
+// With encryption at rest on, each is sealed under the node master, whose key is not in the data
+// directory, so a copy of the directory alone does not hold them in a usable form.
 
 // Purpose bytes the credential envelopes carry (at-rest-encryption spec §2.3).
 // They are spelled out here, not taken from the sealed package, so the test
 // pins the on-disk value.
 const (
-	authKeyPurposeByte      = 0x09
-	clusterTokenPurposeByte = 0x0A
-	tlsKeyPurposeByte       = 0x0B
+	tlsKeyPurposeByte = 0x0B
 )
 
 // credentialSecrets is what a node's credential files hold in the clear when
 // they are not sealed.
 type credentialSecrets struct {
-	authKey      []byte
-	clusterToken string
-	tlsSeed      []byte
+	tlsSeed []byte
 	// clusterPepper is auth.cluster.pepper's key when the directory holds one; nil when it does
-	// not (a node outside a cluster never writes it).
+	// not. The fixture writes it, because a start writes it only when it has to ask for it, and
+	// an unstarted service never does.
 	clusterPepper []byte
 	// clusterAnchor is cluster.anchor.key's seed when the directory holds one: only the node
 	// that founded a cluster writes it.
@@ -53,25 +47,6 @@ type credentialSecrets struct {
 
 // clusterAnchorPurposeByte is the envelope purpose of cluster.anchor.key.
 const clusterAnchorPurposeByte = 0x0D
-
-// liveCredentialSecrets reads the secrets out of a running service's memory,
-// which is the only place a test can learn them once the files are sealed.
-func liveCredentialSecrets(t *testing.T, qs *Service) credentialSecrets {
-	t.Helper()
-	token, err := qs.core.RequestClusterToken()
-	if err != nil {
-		t.Fatalf("reading the node's cluster token: %v", err)
-	}
-	privateKey, ok := qs.tlsCfg.Certificates[0].PrivateKey.(ed25519.PrivateKey)
-	if !ok {
-		t.Fatalf("the node's TLS key is %T, want ed25519", qs.tlsCfg.Certificates[0].PrivateKey)
-	}
-	return credentialSecrets{
-		authKey:      append([]byte(nil), qs.core.auth.keyring.Current().Bytes...),
-		clusterToken: token,
-		tlsSeed:      privateKey.Seed(),
-	}
-}
 
 // assertSealedCredential fails unless the file at path opens with the sealed
 // envelope header for purpose and none of the secrets appears in it, raw, as
@@ -108,7 +83,7 @@ func firstBytes(contents []byte, count int) []byte {
 // assertNoTemporaries fails if a credential write left a temporary file.
 func assertNoTemporaries(t *testing.T, dataDir string) {
 	t.Helper()
-	for _, rel := range []string{"auth.token.key.tmp", "cluster.token.tmp", filepath.Join("keys", "server.key.tmp"), clusterpepper.FileName + ".tmp"} {
+	for _, rel := range []string{filepath.Join("keys", "server.key.tmp"), clusterpepper.FileName + ".tmp"} {
 		if _, err := os.Stat(filepath.Join(dataDir, rel)); err == nil {
 			t.Errorf("%s was left in the data directory", rel)
 		}
@@ -117,8 +92,6 @@ func assertNoTemporaries(t *testing.T, dataDir string) {
 
 func assertCredentialFilesSealed(t *testing.T, dataDir string, secrets credentialSecrets) {
 	t.Helper()
-	assertSealedCredential(t, filepath.Join(dataDir, "auth.token.key"), authKeyPurposeByte, secrets.authKey)
-	assertSealedCredential(t, filepath.Join(dataDir, "cluster.token"), clusterTokenPurposeByte, []byte(secrets.clusterToken))
 	assertSealedCredential(t, filepath.Join(dataDir, "keys", "server.key"), tlsKeyPurposeByte, secrets.tlsSeed)
 	if secrets.clusterPepper != nil {
 		assertSealedCredential(t, filepath.Join(dataDir, clusterpepper.FileName), clusterPepperPurposeByte, secrets.clusterPepper)
@@ -129,42 +102,33 @@ func assertCredentialFilesSealed(t *testing.T, dataDir string, secrets credentia
 	assertNoTemporaries(t, dataDir)
 }
 
-func knownClusterToken(fill byte) string {
-	return hex.EncodeToString(bytes.Repeat([]byte{fill}, 32))
+// clusterSeal composes seal with enableClusterForTest: a sealed service on this
+// tree is a cluster member's, not the cluster-off node the mode is being ported
+// away from (cluster-always-on spec 7.3).
+func clusterSeal(t *testing.T, seal func(*config.Config)) func(*config.Config) {
+	t.Helper()
+	return func(cfg *config.Config) {
+		seal(cfg)
+		enableClusterForTest(t, cfg)
+	}
 }
 
-// TestEncryptedNodeKeepsCredentialFilesSealed: a node started with encryption
-// at rest writes its signing key and TLS key sealed, and seals the cluster
-// token the first start found beside them.
+// TestEncryptedNodeKeepsCredentialFilesSealed: a node started with encryption at rest writes its
+// TLS key sealed and seals the credential files it finds beside it.
 func TestEncryptedNodeKeepsCredentialFilesSealed(t *testing.T) {
 	dataDir := t.TempDir()
-	token := knownClusterToken(0x3C)
-	if err := SaveClusterToken(dataDir, ClusterToken{Token: token, CreatedAt: time.Now()}); err != nil {
-		t.Fatalf("saving the cluster token: %v", err)
-	}
-	qs := newCapacityServiceAt(t, dataDir, sealEdit(t, "require"))
-	secrets := liveCredentialSecrets(t, qs)
-	if secrets.clusterToken != token {
-		t.Fatalf("the node reads cluster token %q, want the one it was given", secrets.clusterToken)
-	}
+	original, _ := plaintextCredentialDir(t, dataDir)
+	qs := newCapacityServiceAt(t, dataDir, clusterSeal(t, sealEdit(t, "require")))
 	if err := qs.Stop(); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
-	assertCredentialFilesSealed(t, dataDir, secrets)
+	assertCredentialFilesSealed(t, dataDir, original)
 }
 
 // plaintextCredentialDir writes the four credential files the way a node
 // without sealed credentials left them, and returns what they hold.
 func plaintextCredentialDir(t *testing.T, dataDir string) (credentialSecrets, string) {
 	t.Helper()
-	authKey := bytes.Repeat([]byte{0x5A}, 32)
-	if err := os.WriteFile(filepath.Join(dataDir, "auth.token.key"), authKey, 0o600); err != nil {
-		t.Fatalf("writing auth.token.key: %v", err)
-	}
-	token := knownClusterToken(0x6E)
-	if err := SaveClusterToken(dataDir, ClusterToken{Token: token, CreatedAt: time.Now()}); err != nil {
-		t.Fatalf("saving the cluster token: %v", err)
-	}
 	paths, fingerprint, err := transport.GenerateEd25519Keys(filepath.Join(dataDir, "keys"))
 	if err != nil {
 		t.Fatalf("generating TLS keys: %v", err)
@@ -193,7 +157,7 @@ func plaintextCredentialDir(t *testing.T, dataDir string) (credentialSecrets, st
 	if err := os.WriteFile(filepath.Join(dataDir, cluster.AnchorFileName), cluster.EncodeAnchorFile(anchor), 0o600); err != nil {
 		t.Fatalf("writing %s: %v", cluster.AnchorFileName, err)
 	}
-	return credentialSecrets{authKey: authKey, clusterToken: token, tlsSeed: parsed.(ed25519.PrivateKey).Seed(), clusterPepper: pepper.Bytes(), clusterAnchor: anchor.Seed()}, fingerprint
+	return credentialSecrets{tlsSeed: parsed.(ed25519.PrivateKey).Seed(), clusterPepper: pepper.Bytes(), clusterAnchor: anchor.Seed()}, fingerprint
 }
 
 // assertSameCredentials fails unless the running node uses the credentials the
@@ -201,12 +165,6 @@ func plaintextCredentialDir(t *testing.T, dataDir string) (credentialSecrets, st
 // token, change the cluster secret, or change the node's TLS identity.
 func assertSameCredentials(t *testing.T, qs *Service, want credentialSecrets, wantFingerprint string) {
 	t.Helper()
-	if got, wantKid := qs.core.auth.keyring.Current().ID, newSigningKey(want.authKey).ID; got != wantKid {
-		t.Errorf("the node signs with key %s, want %s from the original auth.token.key", got, wantKid)
-	}
-	if token, err := qs.core.RequestClusterToken(); err != nil || token != want.clusterToken {
-		t.Errorf("the node reads cluster token %q (err %v), want the original", token, err)
-	}
 	if qs.core.fingerprint != wantFingerprint {
 		t.Errorf("the node's TLS fingerprint is %s, want the original %s", qs.core.fingerprint, wantFingerprint)
 	}
@@ -221,14 +179,14 @@ func TestEncryptedNodeSealsPlaintextCredentialFilesInPlace(t *testing.T) {
 	original, fingerprint := plaintextCredentialDir(t, dataDir)
 	seal := sealEdit(t, "require")
 
-	first := newCapacityServiceAt(t, dataDir, seal)
+	first := newCapacityServiceAt(t, dataDir, clusterSeal(t, seal))
 	assertSameCredentials(t, first, original, fingerprint)
 	if err := first.Stop(); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
 	assertCredentialFilesSealed(t, dataDir, original)
 
-	second := newCapacityServiceAt(t, dataDir, seal)
+	second := newCapacityServiceAt(t, dataDir, clusterSeal(t, seal))
 	assertSameCredentials(t, second, original, fingerprint)
 	if err := second.Stop(); err != nil {
 		t.Fatalf("Stop: %v", err)
@@ -252,7 +210,7 @@ func TestEncryptedNodeRecoversFromAnInterruptedCredentialSeal(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()
 			original, fingerprint := plaintextCredentialDir(t, dataDir)
-			for _, rel := range []string{"auth.token.key", "cluster.token", filepath.Join("keys", "server.key"), clusterpepper.FileName} {
+			for _, rel := range []string{filepath.Join("keys", "server.key"), clusterpepper.FileName} {
 				plaintext, err := os.ReadFile(filepath.Join(dataDir, rel))
 				if err != nil {
 					t.Fatalf("reading %s: %v", rel, err)
@@ -261,7 +219,7 @@ func TestEncryptedNodeRecoversFromAnInterruptedCredentialSeal(t *testing.T) {
 					t.Fatalf("writing %s.tmp: %v", rel, err)
 				}
 			}
-			qs := newCapacityServiceAt(t, dataDir, sealEdit(t, "require"))
+			qs := newCapacityServiceAt(t, dataDir, clusterSeal(t, sealEdit(t, "require")))
 			assertSameCredentials(t, qs, original, fingerprint)
 			if err := qs.Stop(); err != nil {
 				t.Fatalf("Stop: %v", err)
@@ -278,14 +236,18 @@ func TestEncryptedNodeRemovesAPlaintextTemporaryBesideASealedCredential(t *testi
 	dataDir := t.TempDir()
 	original, fingerprint := plaintextCredentialDir(t, dataDir)
 	seal := sealEdit(t, "require")
-	first := newCapacityServiceAt(t, dataDir, seal)
+	first := newCapacityServiceAt(t, dataDir, clusterSeal(t, seal))
 	if err := first.Stop(); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(dataDir, "auth.token.key.tmp"), original.authKey, 0o600); err != nil {
+	sealedKey, err := os.ReadFile(filepath.Join(dataDir, "keys", "server.key"))
+	if err != nil {
+		t.Fatalf("reading the sealed TLS key: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "keys", "server.key.tmp"), sealedKey, 0o600); err != nil {
 		t.Fatalf("writing the stale temporary: %v", err)
 	}
-	second := newCapacityServiceAt(t, dataDir, seal)
+	second := newCapacityServiceAt(t, dataDir, clusterSeal(t, seal))
 	assertSameCredentials(t, second, original, fingerprint)
 	if err := second.Stop(); err != nil {
 		t.Fatalf("Stop: %v", err)
@@ -298,12 +260,9 @@ func TestEncryptedNodeRemovesAPlaintextTemporaryBesideASealedCredential(t *testi
 // master. The start is refused, naming the file and the fix, and the file is
 // left as it was: no new key is minted over it.
 func TestEncryptedNodeRefusesACredentialFileItsNodeMasterDoesNotOpen(t *testing.T) {
-	for _, rel := range []string{"auth.token.key", "cluster.token", filepath.Join("keys", "server.key"), clusterpepper.FileName} {
+	for _, rel := range []string{filepath.Join("keys", "server.key"), clusterpepper.FileName} {
 		t.Run(rel, func(t *testing.T) {
 			donorDir, nodeDir := t.TempDir(), t.TempDir()
-			if err := SaveClusterToken(donorDir, ClusterToken{Token: knownClusterToken(0x2E), CreatedAt: time.Now()}); err != nil {
-				t.Fatalf("saving the donor's cluster token: %v", err)
-			}
 			// A node outside a cluster never writes the pepper, so the donor is given one to seal.
 			donorPepper, err := clusterpepper.Generate()
 			if err != nil {
@@ -312,12 +271,12 @@ func TestEncryptedNodeRefusesACredentialFileItsNodeMasterDoesNotOpen(t *testing.
 			if err := newClusterPepperFile(CredentialKeys{}, donorDir).Store(donorPepper); err != nil {
 				t.Fatalf("writing the donor's auth.cluster.pepper: %v", err)
 			}
-			donor := newCapacityServiceAt(t, donorDir, sealEdit(t, "require"))
+			donor := newCapacityServiceAt(t, donorDir, clusterSeal(t, sealEdit(t, "require")))
 			if err := donor.Stop(); err != nil {
 				t.Fatalf("Stop: %v", err)
 			}
 			seal := sealEditWithKEK(t, "require", bytes.Repeat([]byte{0x2D}, 32))
-			node := newCapacityServiceAt(t, nodeDir, seal)
+			node := newCapacityServiceAt(t, nodeDir, clusterSeal(t, seal))
 			if err := node.Stop(); err != nil {
 				t.Fatalf("Stop: %v", err)
 			}
@@ -334,6 +293,7 @@ func TestEncryptedNodeRefusesACredentialFileItsNodeMasterDoesNotOpen(t *testing.
 			cfg.Metrics.Enabled = false
 			cfg.Audit.Enabled = false
 			seal(cfg)
+			enableClusterForTest(t, cfg)
 			refused, err := NewService(cfg, discardLogger())
 			if err == nil {
 				_ = refused.Stop()
@@ -399,7 +359,7 @@ func TestAnEncryptedStartSealsThePepperInPlaceAndLeavesItsWrongCopiesAlone(t *te
 	}
 
 	seal := sealEdit(t, "on")
-	qs := newCapacityServiceAt(t, dataDir, seal)
+	qs := newCapacityServiceAt(t, dataDir, clusterSeal(t, seal))
 	assertSameCredentials(t, qs, original, fingerprint)
 	if err := qs.Stop(); err != nil {
 		t.Fatalf("Stop: %v", err)
@@ -409,6 +369,7 @@ func TestAnEncryptedStartSealsThePepperInPlaceAndLeavesItsWrongCopiesAlone(t *te
 	cfg := config.DefaultConfig()
 	cfg.Storage.DataDir = dataDir
 	seal(cfg)
+	enableClusterForTest(t, cfg)
 	keys, err := OpenCredentialKeys(cfg)
 	if err != nil {
 		t.Fatalf("OpenCredentialKeys: %v", err)
@@ -426,7 +387,7 @@ func TestAnEncryptedStartSealsThePepperInPlaceAndLeavesItsWrongCopiesAlone(t *te
 
 	otherDir := t.TempDir()
 	other := sealEditWithKEK(t, "on", bytes.Repeat([]byte{0x2D}, 32))
-	node := newCapacityServiceAt(t, otherDir, other)
+	node := newCapacityServiceAt(t, otherDir, clusterSeal(t, other))
 	if err := node.Stop(); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
@@ -443,6 +404,7 @@ func TestAnEncryptedStartSealsThePepperInPlaceAndLeavesItsWrongCopiesAlone(t *te
 	otherCfg.Metrics.Enabled = false
 	otherCfg.Audit.Enabled = false
 	other(otherCfg)
+	enableClusterForTest(t, otherCfg)
 	refused, err := NewService(otherCfg, discardLogger())
 	if err == nil {
 		_ = refused.Stop()

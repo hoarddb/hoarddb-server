@@ -202,40 +202,6 @@ func TestEveryWriteOpcodeIsInEveryTable(t *testing.T) {
 		}
 	})
 
-	t.Run("uniquePrecheck", func(t *testing.T) {
-		s := newTestServer(t)
-		if _, err := s.CreateDatabase("app"); err != nil {
-			t.Fatalf("CreateDatabase: %v", err)
-		}
-		created, err := s.CreateBucket(CreateBucketRequest{Database: "app", Name: "Account", Type: BucketTypeHash,
-			Options: map[string]interface{}{"placement": "whole", "indices": []interface{}{map[string]interface{}{"field": "Email", "unique": true}}}})
-		if err != nil || !created.Success {
-			t.Fatalf("creating Account: %+v, %v", created, err)
-		}
-		mustInsert(t, s, "app", "Account", "first", map[string]interface{}{"Email": "a@example.test"})
-		cluster := &Cluster{s: s}
-
-		single := marshalRequest(t, InsertRequest{Database: "app", Bucket: "Account", Key: "second", Data: map[string]interface{}{"Email": "a@example.test"}})
-		if _, refused := cluster.uniquePrecheck(ReplEntry{Op: int32(transport.OpUpsert), Bucket: "Account", Payload: single}); !refused {
-			t.Error("uniquePrecheck let a duplicate unique value through on UPSERT: it would be logged, applied and shipped")
-		}
-		batch := marshalRequest(t, BatchInsertRequest{Database: "app", Bucket: "Account", Data: []map[string]interface{}{
-			{"_id_": "third", "Email": "b@example.test"}, {"_id_": "fourth", "Email": "a@example.test"},
-		}})
-		refusal, refused := cluster.uniquePrecheck(ReplEntry{Op: int32(transport.OpBatchUpsert), Bucket: "Account", Payload: batch})
-		if !refused {
-			t.Fatal("uniquePrecheck let a duplicate unique value through on BATCH_UPSERT")
-		}
-		var answer ErrorResponse
-		if err := bson.Unmarshal(refusal.Payload, &answer); err != nil || !strings.Contains(answer.Message, "a@example.test") {
-			t.Errorf("the BATCH_UPSERT refusal = %q (%v), want it to name the duplicate value", answer.Message, err)
-		}
-		documents, err := precheckedDocuments(transport.OpBatchUpsert, batch)
-		if err != nil || len(documents) != 2 || documents[1].position != 2 || documents[1].key != "fourth" {
-			t.Errorf("precheckedDocuments(BATCH_UPSERT) = %+v, %v; want two documents, the second at position 2", documents, err)
-		}
-	})
-
 	t.Run("isDataWrite", func(t *testing.T) {
 		for _, op := range writeOpcodesOfTheVerbs {
 			if !isDataWrite(op) {
@@ -248,25 +214,6 @@ func TestEveryWriteOpcodeIsInEveryTable(t *testing.T) {
 		applied := &applyOutcome{overBound: &batchTooLargeRefusal{}}
 		if !isOverBoundReply(transport.OpBatchUpsertOK, applied) {
 			t.Error("isOverBoundReply(BATCH_UPSERT_OK) = false: an over-bound batch would be answered as a success")
-		}
-	})
-
-	t.Run("writeOpcodeFeatures", func(t *testing.T) {
-		for _, op := range writeOpcodesOfTheVerbs {
-			if feature, present := writeOpcodeFeatures[op]; !present || feature != everyBuildHasIt {
-				t.Errorf("writeOpcodeFeatures[%s] = %q (present %t), want everyBuildHasIt", op, feature, present)
-			}
-		}
-	})
-
-	t.Run("batchKeyFloor and batchTooLargeReason", func(t *testing.T) {
-		payload := marshalRequest(t, BatchInsertRequest{Database: "app", Bucket: "docs", Data: []map[string]interface{}{{"_id_": "a"}, {"_id_": "b"}, {"_id_": "c"}}})
-		entry := ReplEntry{Op: int32(transport.OpBatchUpsert), Bucket: "docs", Payload: payload}
-		if got := batchKeyFloor(entry); got != 8 {
-			t.Errorf("batchKeyFloor(BATCH_UPSERT of 3) = %d, want 8 (two keys per document and two more)", got)
-		}
-		if reason := batchTooLargeReason(64, entry); !strings.Contains(reason, " keys") {
-			t.Errorf("batchTooLargeReason(BATCH_UPSERT) = %q, want the batch reason that sizes the keys", reason)
 		}
 	})
 

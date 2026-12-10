@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-go/ring"
-	"golang.org/x/crypto/argon2"
 
+	"github.com/hoarddb/hoarddb-server/authscram"
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 	"github.com/hoarddb/hoarddb-server/server"
@@ -26,8 +26,9 @@ import (
 // so a frame the driver sends on its own (a topology poll) cannot hang the test. It lets a test
 // read the credential the driver's own derivation put on the wire.
 type credentialStub struct {
-	mu       sync.Mutex
-	requests []wire.RingAdminRequest
+	mu        sync.Mutex
+	requests  []wire.RingAdminRequest
+	loginKeys authscram.Keys
 }
 
 func (s *credentialStub) recorded() []wire.RingAdminRequest {
@@ -47,7 +48,7 @@ func startCredentialStub(t *testing.T) (*credentialStub, *ring.Client) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stub := &credentialStub{}
+	stub := &credentialStub{loginKeys: stubKeysFor(t, "pw")}
 	var connections sync.WaitGroup
 	var open sync.Map
 	connections.Add(1)
@@ -84,13 +85,14 @@ func startCredentialStub(t *testing.T) (*credentialStub, *ring.Client) {
 
 func (s *credentialStub) serve(t *testing.T, conn net.Conn) {
 	reader := bufio.NewReader(conn)
+	login := &stubLogin{keys: s.loginKeys}
 	for {
 		frame, err := transport.DecodeFrame(reader)
 		if err != nil {
 			return
 		}
-		if frame.Opcode == transport.OpAuth {
-			if err := transport.WriteFrame(conn, transport.NewFrameWithID(transport.OpAuthOK, frame.RequestID, nil)); err != nil {
+		if handled, err := login.answer(conn, frame); handled {
+			if err != nil {
 				return
 			}
 			continue
@@ -124,26 +126,31 @@ func (s *credentialStub) serve(t *testing.T, conn net.Conn) {
 }
 
 // checkDefaultCredential asserts the credential is what the server derives by default, and that
-// its hash is Argon2id of password at those factors, recomputed here.
+// its StoredKey and ServerKey are the keys of password at those factors, recomputed here with
+// authscram, never the Argon2id output they come from.
 func checkDefaultCredential(t *testing.T, label, password string, credential *wire.RingUserCredential) {
 	t.Helper()
 	if credential == nil {
 		t.Fatalf("%s: the request carries no credential", label)
 	}
 	defaults := server.DefaultArgon2Params()
-	if credential.Algo != cluster.UserAlgo {
-		t.Errorf("%s: algo %q, want %q", label, credential.Algo, cluster.UserAlgo)
+	if credential.Algo != wire.RingCredentialAlgo {
+		t.Errorf("%s: algo %q, want %q", label, credential.Algo, wire.RingCredentialAlgo)
 	}
 	if credential.Memory != int64(defaults.Memory) || credential.Iterations != int64(defaults.Iterations) || credential.Parallelism != int32(defaults.Parallelism) {
 		t.Errorf("%s: memory %d KiB, %d passes, %d lanes; the server's default is %d KiB, %d passes, %d lanes",
 			label, credential.Memory, credential.Iterations, credential.Parallelism, defaults.Memory, defaults.Iterations, defaults.Parallelism)
 	}
-	if len(credential.Salt) != defaults.SaltLen || len(credential.Hash) != defaults.HashLen {
-		t.Errorf("%s: salt %d bytes, hash %d bytes; want %d and %d", label, len(credential.Salt), len(credential.Hash), defaults.SaltLen, defaults.HashLen)
+	if len(credential.Salt) != defaults.SaltLen || len(credential.StoredKey) != defaults.HashLen || len(credential.ServerKey) != defaults.HashLen {
+		t.Errorf("%s: salt %d bytes, stored_key %d bytes, server_key %d bytes; want %d, %d and %d", label, len(credential.Salt),
+			len(credential.StoredKey), len(credential.ServerKey), defaults.SaltLen, defaults.HashLen, defaults.HashLen)
 	}
-	want := argon2.IDKey([]byte(password), credential.Salt, defaults.Iterations, defaults.Memory, defaults.Parallelism, uint32(defaults.HashLen))
-	if !bytes.Equal(credential.Hash, want) {
-		t.Errorf("%s: the hash is not Argon2id of the password at the server's default factors", label)
+	want, err := authscram.Derive([]byte(password), credential.Salt, authscram.Params{Iterations: defaults.Iterations, MemoryKiB: defaults.Memory, Parallelism: defaults.Parallelism})
+	if err != nil {
+		t.Fatalf("%s: %v", label, err)
+	}
+	if !bytes.Equal(credential.StoredKey, want.StoredKey[:]) || !bytes.Equal(credential.ServerKey, want.ServerKey[:]) {
+		t.Errorf("%s: the keys are not the keys of the password at the server's default factors", label)
 	}
 }
 

@@ -11,9 +11,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 
-	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/storage"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // The index and TTL measurements. A cost claim
@@ -127,16 +125,13 @@ func BenchmarkSearchCompoundIndex(b *testing.B) {
 // newIndexBenchServer is newTestServer for a benchmark.
 func newIndexBenchServer(b *testing.B) *Server {
 	b.Helper()
-	cfg, err := config.Load("")
-	if err != nil {
-		b.Fatalf("config.Load: %v", err)
-	}
-	cfg.Storage.DataDir = b.TempDir()
+	cfg, ports := clusterTestConfig(b)
 	cfg.Server.ReplicationFactor = 1
 	qs, err := NewService(cfg, discardLogger())
 	if err != nil {
 		b.Fatalf("NewService: %v", err)
 	}
+	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
 	b.Cleanup(func() { _ = qs.Stop() })
 	if _, err := qs.core.CreateDatabase("bench"); err != nil {
 		b.Fatalf("CreateDatabase: %v", err)
@@ -183,7 +178,7 @@ func TestMeasureUpgradeRebuildRate(t *testing.T) {
 // one node (Step 17).
 func TestMeasureSweepDrainRateStandalone(t *testing.T) {
 	count := measurementSize(t, 20_000)
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	now := time.Now()
 	createUniqueBucket(t, s, "app", "sessions", ttlDeclaration("CreatedAt", 3600))
 	seedDocuments(t, s, "app", "sessions", count, func(int) map[string]interface{} {
@@ -205,48 +200,12 @@ func TestMeasureSweepDrainRateStandalone(t *testing.T) {
 	t.Logf("MEASURE sweep drain, standalone: %d expiries in %v = %.0f documents/s", deleted, elapsed, float64(deleted)/elapsed.Seconds())
 }
 
-// TestMeasureSweepDrainRateRF3: the same on the owner of a three-node RF 3
-// cluster, where each expiry is appended, applied and shipped.
-func TestMeasureSweepDrainRateRF3(t *testing.T) {
-	count := measurementSize(t, 5_000)
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-	now := time.Now()
-	tc.ok(0, transport.OpCreateDB, CreateDatabaseRequest{Name: testDatabase})
-	tc.ok(0, transport.OpCreateBucket, CreateBucketRequest{Database: testDatabase, Name: "sessions", Type: BucketTypeHash,
-		Options: map[string]interface{}{"indices": []interface{}{ttlDeclaration("CreatedAt", 3600)}}})
-	for start := 0; start < count; start += 500 {
-		var batch []map[string]interface{}
-		for i := start; i < start+500 && i < count; i++ {
-			batch = append(batch, map[string]interface{}{"_id_": fmt.Sprintf("s%07d", i),
-				"CreatedAt": primitive.NewDateTimeFromTime(now.Add(-2 * time.Hour))})
-		}
-		tc.ok(0, transport.OpBatchPut, BatchInsertRequest{Database: testDatabase, Bucket: "sessions", Data: batch})
-	}
-	owner, err := tc.nodes[0].server.core.cluster.Owner(placementOf(testDatabase, "sessions"))
-	if err != nil {
-		t.Fatalf("Owner: %v", err)
-	}
-	ownerCore := tc.nodes[nodeIndexByAddr(t, tc.addrs, owner.ID)].server.core
-	started := time.Now()
-	deleted := 0
-	for {
-		pass := ownerCore.sweepTTL(context.Background(), now)
-		deleted += pass.deleted
-		if !pass.exhausted {
-			break
-		}
-	}
-	elapsed := time.Since(started)
-	t.Logf("MEASURE sweep drain, RF 3 owner: %d expiries in %v = %.0f documents/s", deleted, elapsed, float64(deleted)/elapsed.Seconds())
-}
-
 // TestMeasureStoreAfterMassExpiry: whether the node store shrinks after every
 // document of a bucket expires, and on what horizon (spec §6.6, Q6). It
 // samples BadgerKV.Size across the horizon; nothing here forces a compaction.
 func TestMeasureStoreAfterMassExpiry(t *testing.T) {
 	count := measurementSize(t, 200_000)
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	kv, ok := s.kv.(*storage.BadgerKV)
 	if !ok {
 		t.Skipf("the node store is %T, not Badger", s.kv)

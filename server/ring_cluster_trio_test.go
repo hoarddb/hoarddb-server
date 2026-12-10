@@ -35,6 +35,9 @@ type trioNode struct {
 	// the host can take it in between; build hands it to the service and clears it. A restart binds
 	// the address again, as the node's own restart does.
 	driverLn net.Listener
+	// peerLn is the same hand-over for the peer port: held from newTrio until the node's first
+	// start, then cleared so a restart binds the address again.
+	peerLn net.Listener
 }
 
 // trio is the host.
@@ -65,7 +68,8 @@ func newTrio(t *testing.T, ids []string, edit func(id string, cfg *config.Config
 			t.Fatal(err)
 		}
 		driver := listener.Addr().String()
-		tr.nodes[id] = &trioNode{id: id, keyID: fingerprint, listen: ringClusterPorts(t), driver: driver, driverLn: listener, logs: &ringClusterBuffer{}, operator: &ringClusterBuffer{}}
+		peer := ringClusterPeerPort(t)
+		tr.nodes[id] = &trioNode{id: id, keyID: fingerprint, listen: peer.addr, driver: driver, driverLn: listener, peerLn: peer.listener, logs: &ringClusterBuffer{}, operator: &ringClusterBuffer{}}
 	}
 	first := ids[0]
 	for _, id := range ids {
@@ -75,18 +79,8 @@ func newTrio(t *testing.T, ids []string, edit func(id string, cfg *config.Config
 		cfg.Metrics.Enabled, cfg.Audit.Enabled = false, false
 		cfg.Server.NodeID, cfg.Server.Listen, cfg.TCP.Listen = id, node.listen, node.driver
 		cfg.Cluster.Enabled = true
-		// Every member pins every other member's key, so any two can elect a leader without the
-		// first.
-		for _, other := range ids {
-			if other != id {
-				cfg.HashRing.SeedFingerprints = append(cfg.HashRing.SeedFingerprints, other+"="+fingerprints[other])
-			}
-		}
 		if id != first {
 			cfg.HashRing.SeedNodes = []string{first + "@" + tr.nodes[first].listen}
-			if _, _, err := (CredentialKeys{}).InitClusterToken(cfg.Storage.DataDir); err != nil {
-				t.Fatal(err)
-			}
 		}
 		if edit != nil {
 			edit(id, cfg)
@@ -99,10 +93,14 @@ func newTrio(t *testing.T, ids []string, edit func(id string, cfg *config.Config
 				_ = node.qs.Stop()
 				node.qs = nil
 			}
-			// A node that was never started still holds its driver port.
+			// A node that was never started still holds its driver port and its peer port.
 			if node := tr.nodes[id]; node.driverLn != nil {
 				_ = node.driverLn.Close()
 				node.driverLn = nil
+			}
+			if node := tr.nodes[id]; node.peerLn != nil {
+				_ = node.peerLn.Close()
+				node.peerLn = nil
 			}
 		}
 	})
@@ -123,9 +121,12 @@ func (tr *trio) build(id, rootPassword string) *Service {
 	if node.driverLn != nil {
 		qs.driverListener, node.driverLn = node.driverLn, nil
 	}
+	if node.peerLn != nil {
+		qs.peerListener, node.peerLn = node.peerLn, nil
+	}
 	qs.SetOperatorOutput(node.operator)
-	if err := qs.BootstrapUsersFrom("root", rootPassword, node.cfg.Auth.AuthBootstrapRoot, "HOARDDB_ROOT_PASSWORD"); err != nil {
-		tr.t.Fatalf("%s: BootstrapUsersFrom: %v", id, err)
+	if err := qs.BootstrapUsers("root", rootPassword, node.cfg.Auth.AuthBootstrapRoot, "HOARDDB_ROOT_PASSWORD"); err != nil {
+		tr.t.Fatalf("%s: BootstrapUsers: %v", id, err)
 	}
 	return qs
 }

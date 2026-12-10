@@ -70,7 +70,9 @@ type BarrierPair struct {
 	// retransmitted HANDOFF_REQ is answered with READY again.
 	ReadySent bool
 	// ReadyRecv is true once the sending side got the HANDOFF_READY that ended
-	// its hold (the drain latch).
+	// its hold. Its caller latches a drain for it only when the READY named this
+	// pair alone and its position is not of a later epoch than the one drained
+	// (BUG-1057).
 	ReadyRecv bool
 	// Held is the operations parked by the open hold, in arrival order.
 	Held []HeldOp
@@ -222,7 +224,12 @@ type BarrierAction struct {
 //	CatchUpDone      C1 awaiting: copied, READY if both facts   C2 else: ignored
 //	DrainDeadline    D1 nothing
 //	HandoffReady     R1 sending, from Peer, same ToEpoch, covers DrainTo: hold
-//	                 ends, held ops forwarded   R2 anything else: ignored
+//	                 ends, held ops forwarded. A position of a later epoch
+//	                 passes as covering whatever its sender holds of the
+//	                 drained epoch, and a position shared by several pairs
+//	                 may be another pair's: either ends the hold and proves
+//	                 no drain, so the caller latches none for it (BUG-1057)
+//	                 R2 anything else: ignored
 //	RetryTick        T1 sending: send both   T2 awaiting, Bound elapsed since
 //	                 Rank1At: StopProved, READY if current   T3 else: nothing
 //	WriteArrived     W1 hold open: held   W2 else: nothing

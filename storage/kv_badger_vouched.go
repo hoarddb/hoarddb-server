@@ -37,6 +37,10 @@ type vouchedState struct {
 	report      VouchedOpenReport
 	// floorSource samples the log floor (§3.6); nil until the node sets it.
 	floorSource atomic.Pointer[func() uint64]
+	// logBarrier makes the node's log durable through every entry a commit in this store depends on;
+	// nil until the node sets it (SetLogBarrier). Buffered durability: a commit may be applied before
+	// its log entry is fsynced, so neither the marker nor a named table may vouch it before then.
+	logBarrier  atomic.Pointer[func() error]
 	syncs       atomic.Uint64
 	advances    atomic.Uint64
 	markerWrite atomic.Int64 // nanoseconds spent writing the marker, in all
@@ -225,6 +229,23 @@ func (kv *BadgerKV) SetLogFloorSource(f func() uint64) {
 	kv.vouched.floorSource.Store(&f)
 }
 
+// SetLogBarrier sets the function that makes the node's log durable through every entry applied so
+// far: every later store sync calls it after Badger's sync and before the sync marker advances, and
+// every memtable flush calls it before its table is named (badger.DB.SetFlushBarrier). An error from
+// it poisons the store's syncs as a failed Badger sync does. nil removes it. It has no effect on a
+// store opened without the vouched cut.
+func (kv *BadgerKV) SetLogBarrier(barrier func() error) {
+	if !kv.vouched.on {
+		return
+	}
+	if barrier == nil {
+		kv.vouched.logBarrier.Store(nil)
+	} else {
+		kv.vouched.logBarrier.Store(&barrier)
+	}
+	kv.db.SetFlushBarrier(barrier)
+}
+
 // VouchedCounts returns the store syncs that succeeded, the marker advances, and the time the
 // marker writes took in all, since the store opened.
 func (kv *BadgerKV) VouchedCounts() (syncs, advances uint64, markerWrite time.Duration) {
@@ -257,6 +278,15 @@ func (kv *BadgerKV) syncAndVouch() error {
 	if !kv.vouched.on {
 		kv.vouched.syncs.Add(1)
 		return nil
+	}
+	// The barrier runs after the sync and before the marker: every commit at or below the version the
+	// sync read was applied before this call reads the log's highest acknowledged entry, so the
+	// barrier covers each one's entry. Outside the mutex, so a log fsync never holds up another
+	// sync's marker comparison.
+	if barrier := kv.vouched.logBarrier.Load(); barrier != nil {
+		if err := (*barrier)(); err != nil {
+			return kv.poisonSync(fmt.Errorf("making the log durable before the store's sync marker could advance: %w", err))
+		}
 	}
 	kv.vouched.mu.Lock()
 	defer kv.vouched.mu.Unlock()

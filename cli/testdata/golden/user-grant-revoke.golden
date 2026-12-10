@@ -4,7 +4,7 @@ granted writer@app to "bob" (config version 3)
 user:  bob
 status: enabled
 roles:  [reader@app, writer@app]
-epoch:  1
+login_generation: 1
 created: <TIMESTAMP>
 password changed: <TIMESTAMP>
 > revoke role writer@app from bob

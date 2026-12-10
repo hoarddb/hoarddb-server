@@ -17,9 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/argon2"
-
 	"github.com/hoarddb/hoarddb-server/authrules"
+	"github.com/hoarddb/hoarddb-server/authscram"
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 	"github.com/hoarddb/hoarddb-server/clusterpepper"
@@ -122,7 +121,7 @@ func TestTwoRootTasksRacingCreateOneAdministrator(t *testing.T) {
 	qs := tr.qs("node-a")
 	var tasks []*rootTask
 	for _, name := range []string{"root", "admin"} {
-		root, err := newClusterRoot(name, rootTestPassword, "HOARDDB_ROOT_PASSWORD", qs.core.auth.argon2)
+		root, err := qs.core.auth.newClusterRoot(name, rootTestPassword, "HOARDDB_ROOT_PASSWORD")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -225,7 +224,7 @@ func (nowInstalled) awaitInstalled(context.Context, int64) error { return nil }
 // what it told the operator.
 func runFakeRootTask(t *testing.T, node *fakeRootNode, timeout time.Duration) (logs, operator string, ended bool) {
 	t.Helper()
-	root, err := newClusterRoot("root", rootTestPassword, "HOARDDB_ROOT_PASSWORD", Argon2Params{})
+	root, err := NewAuthManager(AuthOptions{}, discardLogger()).newClusterRoot("root", rootTestPassword, "HOARDDB_ROOT_PASSWORD")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,11 +377,17 @@ func TestARealBootstrapLogsNoPasswordHashOrPepper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clientHash := argon2.IDKey([]byte(rootTestPassword), row.Salt, uint32(row.Iterations), uint32(row.Memory), uint8(row.Parallelism), uint32(len(row.Hash)))
-	if !pepper.Key(clusterID).Verify(clientHash, row.Hash) {
-		t.Fatal("the recomputed client hash does not verify: the scan would look for the wrong bytes")
+	material := clusterUserRecord(row).Credentials
+	salted, err := authscram.SaltedPassword([]byte(rootTestPassword), row.Salt, scramParams(material.Params))
+	if err != nil {
+		t.Fatal(err)
 	}
-	secrets := map[string][]byte{"root password": []byte(rootTestPassword), "client hash": clientHash, "pepper": pepper.Bytes(), "pepper key": key}
+	keys := authscram.KeysFromSaltedPassword(salted)
+	if matches, err := passwordMatches(pepper.Key(clusterID).Mask, material, rootTestPassword); err != nil || !matches {
+		t.Fatalf("the recomputed keys do not match the row (%v): the scan would look for the wrong bytes", err)
+	}
+	secrets := map[string][]byte{"root password": []byte(rootTestPassword), "SaltedPassword": salted[:], "StoredKey": keys.StoredKey[:],
+		"ServerKey": keys.ServerKey[:], "ClientKey": keys.ClientKey[:], "pepper": pepper.Bytes(), "pepper key": key}
 	health := map[string]string{}
 	for _, id := range ids {
 		report, err := tr.qs(id).core.HealthCheck()
@@ -415,7 +420,7 @@ func TestARealBootstrapLogsNoPasswordHashOrPepper(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			for name, secret := range map[string][]byte{"root password": secrets["root password"], "client hash": clientHash, "pepper": secrets["pepper"], "pepper key": key} {
+			for name, secret := range secrets {
 				if bytes.Contains(contents, secret) {
 					t.Errorf("%s holds the %s", path, name)
 				}
@@ -463,7 +468,7 @@ func TestTheRootTaskAuditsTheBootstrapWhenItsCommitIsKnown(t *testing.T) {
 		f.applied(body, 4)
 		return cluster.Result{StateSeq: 4}, nil
 	}}
-	root, err := newClusterRoot("root", rootTestPassword, "HOARDDB_ROOT_PASSWORD", Argon2Params{})
+	root, err := NewAuthManager(AuthOptions{}, discardLogger()).newClusterRoot("root", rootTestPassword, "HOARDDB_ROOT_PASSWORD")
 	if err != nil {
 		t.Fatal(err)
 	}

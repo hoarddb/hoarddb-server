@@ -40,7 +40,7 @@ func describeHandler(t *testing.T, decl, seen *atomic.Int64) func(*fakeConn, *tr
 }
 
 func TestDialRefusesAConnectionThatTrustsNothing(t *testing.T) {
-	_, err := Dial(testContext(t), Options{Addr: "127.0.0.1:1", User: "root", Password: "pw"})
+	_, err := Dial(testContext(t), Options{Addr: "127.0.0.1:1", Login: NewLogin("root", "pw")})
 	if err == nil {
 		t.Fatal("Dial connected with neither a fingerprint nor Insecure")
 	}
@@ -68,7 +68,7 @@ func TestDialPinsTheServerFingerprint(t *testing.T) {
 
 func TestDialInsecureConnects(t *testing.T) {
 	server := startFakeServer(t, func(*fakeConn, *transport.Frame) {})
-	client, err := Dial(testContext(t), Options{Addr: server.addr(), User: "root", Password: "pw", Insecure: true})
+	client, err := Dial(testContext(t), Options{Addr: server.addr(), Login: NewLogin("root", "pw"), Insecure: true})
 	if err != nil {
 		t.Fatal(err)
 	}

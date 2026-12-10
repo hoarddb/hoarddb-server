@@ -115,12 +115,13 @@ func Complete(st cluster.ClusterState, kind byte, body []byte) []byte {
 			return body
 		}
 		return with(sigs(st, cluster.LedgerEntry{Kind: cluster.LedgerVoter, ID: id, Voting: voting.Boolean()}))
-	case cluster.CommandRemoveMember:
-		if has("sigs") {
-			return body
-		}
-		return with(sigs(st, cluster.LedgerEntry{Kind: cluster.LedgerRemove, ID: id}))
 	case cluster.CommandSetMemberState:
+		if text(doc, "state") == cluster.MemberRemoved.String() {
+			if has("sigs") {
+				return body
+			}
+			return with(sigs(st, cluster.LedgerEntry{Kind: cluster.LedgerRemove, ID: id}))
+		}
 		key, known := st.MemberKey(id)
 		if !known || !has("incarnation") || has("public_key") {
 			return body

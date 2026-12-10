@@ -86,16 +86,20 @@ func TestTheReplayGateLetsAWaitingNodeBeInspected(t *testing.T) {
 // the boot wait are tested in cmd/server (TestRunServiceRegistersSignalsBeforeStart).
 func TestASignalReceivedBeforeWaitForExitStopsTheServer(t *testing.T) {
 	dataDir := t.TempDir()
+	ports := reserveNodePorts(t)
 	cfg := config.DefaultConfig()
 	cfg.Storage.DataDir = dataDir
 	cfg.Server.NodeID = "n1"
-	cfg.Server.Listen = "127.0.0.1:0"
-	cfg.TCP.Listen = "127.0.0.1:0"
+	cfg.Server.Listen = ports.ringAddr
+	cfg.TCP.Listen = ports.driverAddr
+	// Every start is a one-node cluster now.
+	cfg.Cluster.Enabled = true
 	cfg.Metrics.Enabled = false
 	qs, err := NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
+	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
 	if err := qs.Start(); err != nil {
 		t.Fatal(err)
 	}

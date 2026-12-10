@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
@@ -52,6 +53,14 @@ type ClusterState struct {
 	Databases   []Database
 	SeedBitmaps []SeedBitmap
 	Settings    Settings
+	// PriorStopBoundMs is the largest stop bound (step_down_ms + heartbeat_ms, in milliseconds)
+	// that was in force before the latest lowering of it, 0 when none is remembered, and
+	// PriorStopBoundSeq is the state_seq of that lowering. A lease is as long as the step_down_ms
+	// its holder had applied when it accepted the grant, so a node that is handed only this state
+	// (a restart, a restored snapshot) needs the larger value to wait out leases granted under it
+	// (BUG-0814). Nothing here is a time: the restored node counts the window on its own clock.
+	PriorStopBoundMs  int64
+	PriorStopBoundSeq int64
 	// Users is the user table, sorted by name (ring user store spec 4.1). clone shares it: only a
 	// user command replaces it, with a new slice, so a non-user command never copies it.
 	Users []UserRow
@@ -114,6 +123,51 @@ type Database struct {
 	RF            int32
 	SchemaVersion int64
 	Storage       byte // StorageDisk or StorageMemory; fixed at create
+	// Durability is DurabilityDurable or DurabilityBuffered; set at create, and a buffered row can
+	// only become durable (buffered-durability spec 3.0).
+	Durability byte
+}
+
+const (
+	// DurabilityDurable is the default: every acknowledged write is on the fsynced log.
+	DurabilityDurable byte = 0
+	// DurabilityBuffered acknowledges before the log fsync; a database of one copy only.
+	DurabilityBuffered byte = 1
+	// DurabilityWordDurable is the word a developer writes and the wire carries for DurabilityDurable.
+	DurabilityWordDurable = "durable"
+	// DurabilityWordBuffered is the word a developer writes and the wire carries for DurabilityBuffered.
+	DurabilityWordBuffered = "buffered"
+)
+
+// DurabilityWord is "durable" or "buffered".
+func (d Database) DurabilityWord() string {
+	if d.Durability == DurabilityBuffered {
+		return DurabilityWordBuffered
+	}
+	return DurabilityWordDurable
+}
+
+// durabilityWord pairs a durability word with its byte.
+type durabilityWord struct {
+	word       string
+	durability byte
+}
+
+// durabilityWordTable is every word ParseDurabilityWord accepts. It is the only place a word is
+// added, and the vocabulary golden records it, so a new word cannot ship without a StateLevel bump.
+func durabilityWordTable() []durabilityWord {
+	return []durabilityWord{{DurabilityWordDurable, DurabilityDurable}, {DurabilityWordBuffered, DurabilityBuffered}}
+}
+
+// ParseDurabilityWord returns the byte for "durable" or "buffered"; any other word is an
+// INVALID_ARGUMENT error (R7 of the buffered-durability spec).
+func ParseDurabilityWord(word string) (byte, error) {
+	for _, accepted := range durabilityWordTable() {
+		if accepted.word == word {
+			return accepted.durability, nil
+		}
+	}
+	return 0, &Error{Code: CodeInvalidArgument, Message: fmt.Sprintf("create_database: durability is %q and a durability is durable or buffered. Leave durability out for durable.", word)}
 }
 
 const (
@@ -176,6 +230,43 @@ type Settings struct {
 	ProbeIntervalMs int64
 	ProbeTimeoutMs  int64
 	ProbeFailures   int32
+}
+
+// StopBound is step_down_ms + heartbeat_ms: how long a lease granted under these settings can
+// still run after its grant (conventions section 15). The failover barrier waits it, and
+// ClusterState.PriorStopBoundMs is a value of it.
+func (s Settings) StopBound() time.Duration {
+	return time.Duration(s.StepDownMs+s.HeartbeatMs) * time.Millisecond
+}
+
+// noteStopBound keeps the history behind PriorStopBoundMs after a command changed the settings
+// of a state whose stop bound was before. A lowering remembers the larger bound, with the
+// state_seq the command is about to take; a later change that leaves the bound at or above the
+// remembered one clears it, because every lease granted under the old value is then covered by
+// the bound in force. Nothing here reads a clock: the state machine must give every node the
+// same bytes, and a window cannot be counted in log positions.
+func (s *ClusterState) noteStopBound(before time.Duration) {
+	after := s.Settings.StopBound()
+	if after < before {
+		s.PriorStopBoundMs = max(s.PriorStopBoundMs, before.Milliseconds())
+		s.PriorStopBoundSeq = s.StateSeq + 1
+	}
+	if s.PriorStopBoundMs <= after.Milliseconds() {
+		s.PriorStopBoundMs, s.PriorStopBoundSeq = 0, 0
+	}
+}
+
+// checkStopBoundHistory refuses a history no command writes: a bound with no lowering behind it,
+// a lowering that is not a committed state_seq, or a negative bound. The encoder and the decoder
+// hold the same rule.
+func checkStopBoundHistory(boundMs, seq, stateSeq int64) error {
+	if boundMs < 0 {
+		return stateRefusal("cluster state prior_stop_bound_ms %d is negative: it is a number of milliseconds, 0 for none", boundMs)
+	}
+	if (boundMs == 0) != (seq == 0) || seq < 0 || seq > stateSeq {
+		return stateRefusal("cluster state prior_stop_bound_seq %d does not match prior_stop_bound_ms %d at state_seq %d: both are 0, or the seq is the state_seq (1 to %d) of the command that lowered the bound", seq, boundMs, stateSeq, stateSeq)
+	}
+	return nil
 }
 
 func stateRefusal(format string, args ...any) error {
@@ -257,6 +348,9 @@ func EncodeClusterState(st ClusterState) ([]byte, error) {
 		return nil, err
 	}
 	sorted.Users = users
+	if err := checkStopBoundHistory(st.PriorStopBoundMs, st.PriorStopBoundSeq, st.StateSeq); err != nil {
+		return nil, err
+	}
 	for i, b := range sorted.SeedBitmaps {
 		if len(b.Bits) != seedBitmapBytes {
 			return nil, stateRefusal("seed bitmap for node %q database %d is %d bytes, want %d (8192 bits)", b.Node, b.DBID, len(b.Bits), seedBitmapBytes)
@@ -265,7 +359,12 @@ func EncodeClusterState(st ClusterState) ([]byte, error) {
 			return nil, stateRefusal("seed bitmap for node %q database %d appears twice in the cluster state", b.Node, b.DBID)
 		}
 	}
-	return encodeClusterStateInGivenOrder(sorted), nil
+	at := snapshotVocabularyOf(sorted.ClusterVersion)
+	raw := encodeClusterStateWriting(sorted, at)
+	if at.refused != nil {
+		return nil, at.refused
+	}
+	return raw, nil
 }
 
 // checkMemberRow refuses a row the wire or the voter flag could not carry: an id or data address over
@@ -287,20 +386,136 @@ func checkMemberRow(m Member) error {
 	return nil
 }
 
+// snapshotVocabulary is what a snapshot encode knows of the build's vocabulary table: the snapshot
+// paths the state's cluster version does not carry, and the first field that holds a value at one of
+// them anyway. A nil vocabulary writes every field: it is the raw writer of
+// encodeClusterStateInGivenOrder, which tests use to build bytes the canonical encoder never writes.
+type snapshotVocabulary struct {
+	version uint8
+	table   map[string]Feature
+	refused error
+}
+
+// snapshotPathPrefix starts every snapshot path of the table (cluster/testdata/state-vocabulary.txt).
+const snapshotPathPrefix = "snapshot."
+
+// snapshotVocabularyOf returns the snapshot paths version does not carry: every snapshot item of the
+// table whose level is above it. The table is empty in v1.3, so this build's encoder reads every
+// path, and a test is the only caller that sees a row here.
+func snapshotVocabularyOf(version uint8) *snapshotVocabulary {
+	at := &snapshotVocabulary{version: version, table: map[string]Feature{}}
+	for item, feature := range vocabularyLevels {
+		if feature.Level > version && strings.HasPrefix(item.Path, snapshotPathPrefix) {
+			at.table[item.Path] = feature
+		}
+	}
+	return at
+}
+
+// gated reports whether path is a field the state's cluster version does not carry, and the item to
+// name when the state holds a value there anyway.
+func (at *snapshotVocabulary) gated(path string) (Feature, bool) {
+	if at == nil {
+		return Feature{}, false
+	}
+	feature, below := at.table[path]
+	return feature, below
+}
+
+// refuse records the refusal of a field the version does not carry that holds a value: dropping it
+// would lose data the state holds, and writing it would hand an older build a field it cannot read.
+func (at *snapshotVocabulary) refuse(feature Feature) {
+	if at.refused == nil {
+		at.refused = RequireFeature(at.version, feature)
+	}
+}
+
+// lastSegment is the document key a snapshot path names: "incarnation" for
+// "snapshot.members[].incarnation". Deriving the key from the path keeps the two from disagreeing.
+func lastSegment(path string) string {
+	return path[strings.LastIndexByte(path, '.')+1:]
+}
+
+// The appendGated helpers write one field of the snapshot unless the state's cluster version does
+// not carry its path: such a field is left out of the document when it holds its Go zero value and
+// refused otherwise, so a snapshot never carries a field its own decoder at that version would
+// refuse. They take the buffer they append to, so they write a top-level field, a settings field, a
+// member row, a database row and a bitmap row alike.
+func appendGatedInt64(out []byte, at *snapshotVocabulary, path string, value int64) []byte {
+	if feature, below := at.gated(path); below {
+		if value != 0 {
+			at.refuse(feature)
+		}
+		return out
+	}
+	return bsoncore.AppendInt64Element(out, lastSegment(path), value)
+}
+
+func appendGatedInt32(out []byte, at *snapshotVocabulary, path string, value int32) []byte {
+	if feature, below := at.gated(path); below {
+		if value != 0 {
+			at.refuse(feature)
+		}
+		return out
+	}
+	return bsoncore.AppendInt32Element(out, lastSegment(path), value)
+}
+
+func appendGatedBool(out []byte, at *snapshotVocabulary, path string, value bool) []byte {
+	if feature, below := at.gated(path); below {
+		if value {
+			at.refuse(feature)
+		}
+		return out
+	}
+	return bsoncore.AppendBooleanElement(out, lastSegment(path), value)
+}
+
+func appendGatedString(out []byte, at *snapshotVocabulary, path, value string) []byte {
+	if feature, below := at.gated(path); below {
+		if value != "" {
+			at.refuse(feature)
+		}
+		return out
+	}
+	return bsoncore.AppendStringElement(out, lastSegment(path), value)
+}
+
+func appendGatedBinary(out []byte, at *snapshotVocabulary, path string, value []byte) []byte {
+	if feature, below := at.gated(path); below {
+		if len(value) != 0 {
+			at.refuse(feature)
+		}
+		return out
+	}
+	return bsoncore.AppendBinaryElement(out, lastSegment(path), bsontype.BinaryGeneric, value)
+}
+
 // encodeClusterStateInGivenOrder writes the arrays in the order given,
-// without sorting or checking. Only EncodeClusterState and tests call it;
-// tests use it to build bytes the canonical encoder would never write.
+// without sorting or checking, and writes every field it knows. Only
+// tests and the canonical encoder write a state this way; tests use it to
+// build bytes the canonical encoder would never write.
 func encodeClusterStateInGivenOrder(st ClusterState) []byte {
+	return encodeClusterStateWriting(st, nil)
+}
+
+// encodeClusterStateWriting is encodeClusterStateInGivenOrder with the snapshot vocabulary at: a
+// field the state's cluster version does not carry is left out, and one that holds a value there is
+// recorded in at and left out too, so the state's bytes are never handed to an older build.
+func encodeClusterStateWriting(st ClusterState, at *snapshotVocabulary) []byte {
 	var body []byte
 	body = bsoncore.AppendInt32Element(body, "v", stateVersion)
 	// Second, directly after v: a reader of a later build's snapshot finds it before any field it
 	// may not know, so the open check can name the version (cluster-version spec 3 and 4.4).
 	body = bsoncore.AppendInt32Element(body, "cluster_version", int32(st.ClusterVersion))
-	body = bsoncore.AppendBinaryElement(body, "cluster_id", bsontype.BinaryGeneric, st.ClusterID[:])
-	body = bsoncore.AppendInt64Element(body, "epoch", st.Epoch)
-	body = bsoncore.AppendInt64Element(body, "state_seq", st.StateSeq)
-	body = bsoncore.AppendInt64Element(body, "next_database_id", st.NextDatabaseID)
+	body = appendGatedBinary(body, at, "snapshot.cluster_id", st.ClusterID[:])
+	body = appendGatedInt64(body, at, "snapshot.epoch", st.Epoch)
+	body = appendGatedInt64(body, at, "snapshot.state_seq", st.StateSeq)
+	body = appendGatedInt64(body, at, "snapshot.next_database_id", st.NextDatabaseID)
 
+	// The arrays (voters, members, databases, seed_bitmaps) and the settings document are containers:
+	// a row names a field inside one, so the rule covers their fields and not the containers
+	// themselves.
 	voters := make([][]byte, len(st.Voters))
 	for i, id := range st.Voters {
 		voters[i] = bsoncore.AppendStringElement(nil, strconv.Itoa(i), id)
@@ -310,21 +525,21 @@ func encodeClusterStateInGivenOrder(st ClusterState) []byte {
 	members := make([][]byte, len(st.Members))
 	for i, m := range st.Members {
 		var row []byte
-		row = bsoncore.AppendStringElement(row, "id", m.ID)
-		row = bsoncore.AppendInt64Element(row, "incarnation", m.Incarnation)
-		row = bsoncore.AppendStringElement(row, "data_addr", m.DataAddr)
+		row = appendGatedString(row, at, "snapshot.members[].id", m.ID)
+		row = appendGatedInt64(row, at, "snapshot.members[].incarnation", m.Incarnation)
+		row = appendGatedString(row, at, "snapshot.members[].data_addr", m.DataAddr)
 		if m.ClientAddr != "" {
 			// Written only when set: a cluster that publishes none pays nothing for the field.
-			row = bsoncore.AppendStringElement(row, "client_addr", m.ClientAddr)
+			row = appendGatedString(row, at, "snapshot.members[].client_addr", m.ClientAddr)
 		}
-		row = bsoncore.AppendStringElement(row, "state", m.State.String())
-		row = bsoncore.AppendStringElement(row, "suffrage", m.Suffrage)
-		row = bsoncore.AppendBooleanElement(row, "witness", m.Witness)
-		row = bsoncore.AppendInt64Element(row, "joined_epoch", m.JoinedEpoch)
-		row = bsoncore.AppendInt64Element(row, "joined_state_seq", m.JoinedStateSeq)
+		row = appendGatedString(row, at, "snapshot.members[].state", m.State.String())
+		row = appendGatedString(row, at, "snapshot.members[].suffrage", m.Suffrage)
+		row = appendGatedBool(row, at, "snapshot.members[].witness", m.Witness)
+		row = appendGatedInt64(row, at, "snapshot.members[].joined_epoch", m.JoinedEpoch)
+		row = appendGatedInt64(row, at, "snapshot.members[].joined_state_seq", m.JoinedStateSeq)
 		if len(m.PublicKey) != 0 {
 			// Written only when set, like client_addr: every row a command writes has one.
-			row = bsoncore.AppendBinaryElement(row, "public_key", bsontype.BinaryGeneric, m.PublicKey)
+			row = appendGatedBinary(row, at, "snapshot.members[].public_key", m.PublicKey)
 		}
 		members[i] = bsoncore.AppendDocumentElement(nil, strconv.Itoa(i), bsoncore.BuildDocument(nil, row))
 	}
@@ -333,11 +548,28 @@ func encodeClusterStateInGivenOrder(st ClusterState) []byte {
 	databases := make([][]byte, len(st.Databases))
 	for i, d := range st.Databases {
 		var row []byte
-		row = bsoncore.AppendStringElement(row, "name", d.Name)
-		row = bsoncore.AppendInt64Element(row, "id", d.ID)
-		row = bsoncore.AppendInt32Element(row, "rf", d.RF)
-		row = bsoncore.AppendInt64Element(row, "schema_version", d.SchemaVersion)
-		row = bsoncore.AppendStringElement(row, "storage", d.StorageWord())
+		row = appendGatedString(row, at, "snapshot.databases[].name", d.Name)
+		row = appendGatedInt64(row, at, "snapshot.databases[].id", d.ID)
+		row = appendGatedInt32(row, at, "snapshot.databases[].rf", d.RF)
+		row = appendGatedInt64(row, at, "snapshot.databases[].schema_version", d.SchemaVersion)
+		// The word, not the byte, is the field: a row's Go zero is StorageDisk, which the decoder
+		// also reads from an absent element, so the zero is written as its word and omitted below.
+		if feature, below := at.gated("snapshot.databases[].storage"); below {
+			if d.Storage != StorageDisk {
+				at.refuse(feature)
+			}
+		} else {
+			row = bsoncore.AppendStringElement(row, "storage", d.StorageWord())
+		}
+		// Written only for a buffered row, so a state with no buffered database is the bytes of the
+		// level before: a durable row is the decoder's default for an absent element.
+		if d.Durability != DurabilityDurable {
+			if feature, below := at.gated("snapshot.databases[].durability"); below {
+				at.refuse(feature)
+			} else {
+				row = bsoncore.AppendStringElement(row, "durability", d.DurabilityWord())
+			}
+		}
 		databases[i] = bsoncore.AppendDocumentElement(nil, strconv.Itoa(i), bsoncore.BuildDocument(nil, row))
 	}
 	body = bsoncore.AppendArrayElement(body, "databases", bsoncore.BuildDocument(nil, bytes.Join(databases, nil)))
@@ -345,24 +577,26 @@ func encodeClusterStateInGivenOrder(st ClusterState) []byte {
 	bitmaps := make([][]byte, len(st.SeedBitmaps))
 	for i, b := range st.SeedBitmaps {
 		var row []byte
-		row = bsoncore.AppendStringElement(row, "node", b.Node)
-		row = bsoncore.AppendInt64Element(row, "db_id", b.DBID)
-		row = bsoncore.AppendBinaryElement(row, "bits", bsontype.BinaryGeneric, b.Bits)
+		row = appendGatedString(row, at, "snapshot.seed_bitmaps[].node", b.Node)
+		row = appendGatedInt64(row, at, "snapshot.seed_bitmaps[].db_id", b.DBID)
+		row = appendGatedBinary(row, at, "snapshot.seed_bitmaps[].bits", b.Bits)
 		bitmaps[i] = bsoncore.AppendDocumentElement(nil, strconv.Itoa(i), bsoncore.BuildDocument(nil, row))
 	}
 	body = bsoncore.AppendArrayElement(body, "seed_bitmaps", bsoncore.BuildDocument(nil, bytes.Join(bitmaps, nil)))
 
 	s := st.Settings
 	var settings []byte
-	settings = bsoncore.AppendBooleanElement(settings, "stale_reads", s.StaleReads)
-	settings = bsoncore.AppendInt64Element(settings, "heartbeat_ms", s.HeartbeatMs)
-	settings = bsoncore.AppendInt64Element(settings, "step_down_ms", s.StepDownMs)
-	settings = bsoncore.AppendInt64Element(settings, "failover_ms", s.FailoverMs)
-	settings = bsoncore.AppendInt64Element(settings, "dead_ms", s.DeadMs)
-	settings = bsoncore.AppendInt64Element(settings, "probe_interval_ms", s.ProbeIntervalMs)
-	settings = bsoncore.AppendInt64Element(settings, "probe_timeout_ms", s.ProbeTimeoutMs)
-	settings = bsoncore.AppendInt32Element(settings, "probe_failures", s.ProbeFailures)
+	settings = appendGatedBool(settings, at, "snapshot.settings.stale_reads", s.StaleReads)
+	settings = appendGatedInt64(settings, at, "snapshot.settings.heartbeat_ms", s.HeartbeatMs)
+	settings = appendGatedInt64(settings, at, "snapshot.settings.step_down_ms", s.StepDownMs)
+	settings = appendGatedInt64(settings, at, "snapshot.settings.failover_ms", s.FailoverMs)
+	settings = appendGatedInt64(settings, at, "snapshot.settings.dead_ms", s.DeadMs)
+	settings = appendGatedInt64(settings, at, "snapshot.settings.probe_interval_ms", s.ProbeIntervalMs)
+	settings = appendGatedInt64(settings, at, "snapshot.settings.probe_timeout_ms", s.ProbeTimeoutMs)
+	settings = appendGatedInt32(settings, at, "snapshot.settings.probe_failures", s.ProbeFailures)
 	body = bsoncore.AppendDocumentElement(body, "settings", bsoncore.BuildDocument(nil, settings))
+	body = appendGatedInt64(body, at, "snapshot.prior_stop_bound_ms", st.PriorStopBoundMs)
+	body = appendGatedInt64(body, at, "snapshot.prior_stop_bound_seq", st.PriorStopBoundSeq)
 	body = appendUsers(body, st.Users, st.PepperKID, st.UserDropSeq, st.UserRequests)
 	if len(st.Genesis) != 0 {
 		// The trust chain, written together or not at all: a state BOOTSTRAP built always has it.
@@ -380,6 +614,12 @@ type stateFields struct {
 	where string
 	elems []bsoncore.Element
 	pos   int
+	// snapshotPath and version judge a field the table places above the document's cluster version: a
+	// reader built with them (newSnapshotFields) leaves such a field at its Go zero when it is absent
+	// and refuses it when the document carries it. A reader with an empty path (the trust chain, the
+	// user rows, a document that is not the state) reads every field it knows.
+	snapshotPath string
+	version      uint8
 }
 
 func newStateFields(where string, doc bsoncore.Document) (*stateFields, error) {
@@ -391,6 +631,150 @@ func newStateFields(where string, doc bsoncore.Document) (*stateFields, error) {
 		return nil, stateRefusal("%s cannot be read (%v): it must be written by EncodeClusterState", where, err)
 	}
 	return &stateFields{where: where, elems: elems}, nil
+}
+
+// newSnapshotFields is newStateFields for a document whose own cluster version decides which fields
+// it carries: pathPrefix is its snapshot path ("snapshot." at the top level, "snapshot.members[]."
+// in a member row), so a gated field names its item without the reader repeating its family at every
+// call (cluster-version spec 4.6).
+func newSnapshotFields(where string, doc bsoncore.Document, pathPrefix string, version uint8) (*stateFields, error) {
+	f, err := newStateFields(where, doc)
+	if err != nil {
+		return nil, err
+	}
+	f.snapshotPath, f.version = pathPrefix, version
+	return f, nil
+}
+
+// gated reports the item the table places at the element key of this document's snapshot path, and
+// whether the document's cluster version carries it.
+func (f *stateFields) gated(key string) (Feature, bool) {
+	if f.snapshotPath == "" {
+		return Feature{}, true
+	}
+	feature, listed := vocabularyLevels[vocabularyItem{Path: f.snapshotPath + key}]
+	return feature, !listed || feature.Level <= f.version
+}
+
+// atNext reports whether the next element of the document is key.
+func (f *stateFields) atNext(key string) bool {
+	return f.pos < len(f.elems) && f.elems[f.pos].Key() == key
+}
+
+// The gated accessors read a field the document's cluster version may not carry (spec 4.6): a
+// version that carries the item requires the element exactly as the plain accessor does; one that
+// does not leaves the field at its Go zero, and a document that carries the element anyway is
+// tolerated when it holds that zero and refused by the item's name when it holds anything else.
+// Absent and zero are the same state, which is what makes the encoder's omission round-trip exactly,
+// and the zero tolerance is what lets one member row carry a zero the next one omits. A carried
+// field that is absent is still refused by the plain accessor, so a truncated snapshot stops the
+// reader instead of restoring a zero (M3).
+func (f *stateFields) gatedInt64(key string) (int64, error) {
+	feature, carried := f.gated(key)
+	if !carried && !f.atNext(key) {
+		return 0, nil
+	}
+	n, err := f.int64(key)
+	if err != nil || carried || n == 0 {
+		return n, err
+	}
+	return 0, RequireFeature(f.version, feature)
+}
+
+func (f *stateFields) gatedInt32(key string) (int32, error) {
+	feature, carried := f.gated(key)
+	if !carried && !f.atNext(key) {
+		return 0, nil
+	}
+	n, err := f.int32(key)
+	if err != nil || carried || n == 0 {
+		return n, err
+	}
+	return 0, RequireFeature(f.version, feature)
+}
+
+func (f *stateFields) gatedBool(key string) (bool, error) {
+	feature, carried := f.gated(key)
+	if !carried && !f.atNext(key) {
+		return false, nil
+	}
+	b, err := f.boolean(key)
+	if err != nil || carried || !b {
+		return b, err
+	}
+	return false, RequireFeature(f.version, feature)
+}
+
+// gatedStr reads a string field and reports whether the document carried a value there: a string the
+// version does not carry and the document does not hold leaves the caller with the empty string,
+// which some readers (a member's state word) must tell apart from a word the document carried.
+func (f *stateFields) gatedStr(key string) (string, bool, error) {
+	feature, carried := f.gated(key)
+	if !carried && !f.atNext(key) {
+		return "", false, nil
+	}
+	text, err := f.str(key)
+	if err != nil {
+		return "", false, err
+	}
+	if carried {
+		return text, true, nil
+	}
+	if text != "" {
+		return "", false, RequireFeature(f.version, feature)
+	}
+	return "", false, nil
+}
+
+// gatedBinary reads a fixed-size binary field. Its zero is no bytes at all, which the size check
+// refuses, so a document that carries one at a version that does not is always a value.
+func (f *stateFields) gatedBinary(key string, size int) ([]byte, error) {
+	feature, carried := f.gated(key)
+	if !carried && !f.atNext(key) {
+		return nil, nil
+	}
+	if !carried {
+		return nil, RequireFeature(f.version, feature)
+	}
+	return f.binary(key, size)
+}
+
+// gatedStorage reads the storage element of a database row, whose zero is StorageDisk rather than the
+// empty string: absent, or present as disk, the row is a disk database; present as any other word,
+// the version must carry it.
+func (f *stateFields) gatedStorage() (byte, error) {
+	feature, carried := f.gated("storage")
+	if !carried && !f.atNext("storage") {
+		return StorageDisk, nil
+	}
+	word, err := f.str("storage")
+	if err != nil {
+		return 0, err
+	}
+	storage, err := ParseStorageWord(word)
+	if err != nil || carried || storage == StorageDisk {
+		return storage, err
+	}
+	return StorageDisk, RequireFeature(f.version, feature)
+}
+
+// gatedDurability reads the optional durability element of a database row: absent is durable (the
+// writer leaves it out for a durable row), and a buffered word is refused by the item's name when the
+// document's version does not carry it.
+func (f *stateFields) gatedDurability() (byte, error) {
+	if !f.atNext("durability") {
+		return DurabilityDurable, nil
+	}
+	feature, carried := f.gated("durability")
+	word, err := f.str("durability")
+	if err != nil {
+		return 0, err
+	}
+	durability, err := ParseDurabilityWord(word)
+	if err != nil || carried || durability == DurabilityDurable {
+		return durability, err
+	}
+	return DurabilityDurable, RequireFeature(f.version, feature)
 }
 
 func (f *stateFields) take(key string, want bsontype.Type) (bsoncore.Value, error) {
@@ -484,12 +868,20 @@ func (f *stateFields) str(key string) (string, error) {
 // set, so a written empty value or one over MaxClientAddrBytes is a second spelling and is
 // refused.
 func (f *stateFields) optClientAddr() (string, error) {
-	if f.pos >= len(f.elems) || f.elems[f.pos].Key() != "client_addr" {
+	if !f.atNext("client_addr") {
 		return "", nil
 	}
+	feature, carried := f.gated("client_addr")
 	text, err := f.str("client_addr")
 	if err != nil {
 		return "", err
+	}
+	if !carried {
+		// The encoder writes the field only when it is set, so only the empty value is its zero.
+		if text != "" {
+			return "", RequireFeature(f.version, feature)
+		}
+		return "", nil
 	}
 	if text == "" || len(text) > MaxClientAddrBytes {
 		return "", stateRefusal("%s field \"client_addr\" is %d bytes: it is written only when set, and holds at most %d bytes", f.where, len(text), MaxClientAddrBytes)
@@ -588,18 +980,21 @@ func DecodeClusterState(raw []byte) (ClusterState, error) {
 	if st.ClusterVersion, err = decodeClusterVersion(top); err != nil {
 		return st, err
 	}
-	id, err := top.binary("cluster_id", len(st.ClusterID))
+	// From here the document is judged at the version its own bytes declare: every field the
+	// table places above it may only be absent.
+	top.snapshotPath, top.version = snapshotPathPrefix, st.ClusterVersion
+	id, err := top.gatedBinary("cluster_id", len(st.ClusterID))
 	if err != nil {
 		return st, err
 	}
 	copy(st.ClusterID[:], id)
-	if st.Epoch, err = top.int64("epoch"); err != nil {
+	if st.Epoch, err = top.gatedInt64("epoch"); err != nil {
 		return st, err
 	}
-	if st.StateSeq, err = top.int64("state_seq"); err != nil {
+	if st.StateSeq, err = top.gatedInt64("state_seq"); err != nil {
 		return st, err
 	}
-	if st.NextDatabaseID, err = top.int64("next_database_id"); err != nil {
+	if st.NextDatabaseID, err = top.gatedInt64("next_database_id"); err != nil {
 		return st, err
 	}
 
@@ -622,7 +1017,7 @@ func DecodeClusterState(raw []byte) (ClusterState, error) {
 	}
 
 	err = top.rows("members", bson.TypeEmbeddedDocument, func(i int, raw []byte) error {
-		m, err := decodeStateMember(raw)
+		m, err := decodeStateMember(raw, st.ClusterVersion)
 		if err != nil {
 			return fmt.Errorf("members[%d]: %w", i, err)
 		}
@@ -640,7 +1035,7 @@ func DecodeClusterState(raw []byte) (ClusterState, error) {
 	}
 
 	err = top.rows("databases", bson.TypeEmbeddedDocument, func(i int, raw []byte) error {
-		d, err := decodeStateDatabase(raw)
+		d, err := decodeStateDatabase(raw, st.ClusterVersion)
 		if err != nil {
 			return fmt.Errorf("databases[%d]: %w", i, err)
 		}
@@ -658,7 +1053,7 @@ func DecodeClusterState(raw []byte) (ClusterState, error) {
 	}
 
 	err = top.rows("seed_bitmaps", bson.TypeEmbeddedDocument, func(i int, raw []byte) error {
-		b, err := decodeStateBitmap(raw)
+		b, err := decodeStateBitmap(raw, st.ClusterVersion)
 		if err != nil {
 			return fmt.Errorf("seed_bitmaps[%d]: %w", i, err)
 		}
@@ -679,7 +1074,16 @@ func DecodeClusterState(raw []byte) (ClusterState, error) {
 	if err != nil {
 		return st, err
 	}
-	if st.Settings, err = decodeStateSettings(sv.Data); err != nil {
+	if st.Settings, err = decodeStateSettings(sv.Data, st.ClusterVersion); err != nil {
+		return st, err
+	}
+	if st.PriorStopBoundMs, err = top.gatedInt64("prior_stop_bound_ms"); err != nil {
+		return st, err
+	}
+	if st.PriorStopBoundSeq, err = top.gatedInt64("prior_stop_bound_seq"); err != nil {
+		return st, err
+	}
+	if err := checkStopBoundHistory(st.PriorStopBoundMs, st.PriorStopBoundSeq, st.StateSeq); err != nil {
 		return st, err
 	}
 	if err := decodeUsers(top, &st); err != nil {
@@ -717,8 +1121,11 @@ func decodeTrust(top *stateFields, st *ClusterState) error {
 
 // optPublicKey reads public_key when the next field is that one; it is written only when set.
 func (f *stateFields) optPublicKey() ([]byte, error) {
-	if f.pos >= len(f.elems) || f.elems[f.pos].Key() != "public_key" {
+	if !f.atNext("public_key") {
 		return nil, nil
+	}
+	if feature, carried := f.gated("public_key"); !carried {
+		return nil, RequireFeature(f.version, feature)
 	}
 	return f.binary("public_key", trustKeyBytes)
 }
@@ -736,41 +1143,43 @@ func decodeClusterVersion(top *stateFields) (uint8, error) {
 	return uint8(version), nil
 }
 
-func decodeStateMember(raw []byte) (Member, error) {
+func decodeStateMember(raw []byte, version uint8) (Member, error) {
 	var m Member
-	f, err := newStateFields("member", bsoncore.Document(raw))
+	f, err := newSnapshotFields("member", bsoncore.Document(raw), "snapshot.members[].", version)
 	if err != nil {
 		return m, err
 	}
-	if m.ID, err = f.str("id"); err != nil {
+	if m.ID, _, err = f.gatedStr("id"); err != nil {
 		return m, err
 	}
-	if m.Incarnation, err = f.int64("incarnation"); err != nil {
+	if m.Incarnation, err = f.gatedInt64("incarnation"); err != nil {
 		return m, err
 	}
-	if m.DataAddr, err = f.str("data_addr"); err != nil {
+	if m.DataAddr, _, err = f.gatedStr("data_addr"); err != nil {
 		return m, err
 	}
 	if m.ClientAddr, err = f.optClientAddr(); err != nil {
 		return m, err
 	}
-	word, err := f.str("state")
+	word, hasWord, err := f.gatedStr("state")
 	if err != nil {
 		return m, err
 	}
-	if m.State, err = decodeStateWord(word); err != nil {
+	if hasWord {
+		if m.State, err = decodeStateWord(word); err != nil {
+			return m, err
+		}
+	}
+	if m.Suffrage, _, err = f.gatedStr("suffrage"); err != nil {
 		return m, err
 	}
-	if m.Suffrage, err = f.str("suffrage"); err != nil {
+	if m.Witness, err = f.gatedBool("witness"); err != nil {
 		return m, err
 	}
-	if m.Witness, err = f.boolean("witness"); err != nil {
+	if m.JoinedEpoch, err = f.gatedInt64("joined_epoch"); err != nil {
 		return m, err
 	}
-	if m.JoinedEpoch, err = f.int64("joined_epoch"); err != nil {
-		return m, err
-	}
-	if m.JoinedStateSeq, err = f.int64("joined_state_seq"); err != nil {
+	if m.JoinedStateSeq, err = f.gatedInt64("joined_state_seq"); err != nil {
 		return m, err
 	}
 	if m.PublicKey, err = f.optPublicKey(); err != nil {
@@ -782,44 +1191,43 @@ func decodeStateMember(raw []byte) (Member, error) {
 	return m, f.finish()
 }
 
-func decodeStateDatabase(raw []byte) (Database, error) {
+func decodeStateDatabase(raw []byte, version uint8) (Database, error) {
 	var d Database
-	f, err := newStateFields("database", bsoncore.Document(raw))
+	f, err := newSnapshotFields("database", bsoncore.Document(raw), "snapshot.databases[].", version)
 	if err != nil {
 		return d, err
 	}
-	if d.Name, err = f.str("name"); err != nil {
+	if d.Name, _, err = f.gatedStr("name"); err != nil {
 		return d, err
 	}
-	if d.ID, err = f.int64("id"); err != nil {
+	if d.ID, err = f.gatedInt64("id"); err != nil {
 		return d, err
 	}
-	if d.RF, err = f.int32("rf"); err != nil {
+	if d.RF, err = f.gatedInt32("rf"); err != nil {
 		return d, err
 	}
-	if d.SchemaVersion, err = f.int64("schema_version"); err != nil {
+	if d.SchemaVersion, err = f.gatedInt64("schema_version"); err != nil {
 		return d, err
 	}
-	word, err := f.str("storage")
-	if err != nil {
+	if d.Storage, err = f.gatedStorage(); err != nil {
 		return d, err
 	}
-	if d.Storage, err = ParseStorageWord(word); err != nil {
+	if d.Durability, err = f.gatedDurability(); err != nil {
 		return d, err
 	}
 	return d, f.finish()
 }
 
-func decodeStateBitmap(raw []byte) (SeedBitmap, error) {
+func decodeStateBitmap(raw []byte, version uint8) (SeedBitmap, error) {
 	var b SeedBitmap
-	f, err := newStateFields("seed bitmap", bsoncore.Document(raw))
+	f, err := newSnapshotFields("seed bitmap", bsoncore.Document(raw), "snapshot.seed_bitmaps[].", version)
 	if err != nil {
 		return b, err
 	}
-	if b.Node, err = f.str("node"); err != nil {
+	if b.Node, _, err = f.gatedStr("node"); err != nil {
 		return b, err
 	}
-	if b.DBID, err = f.int64("db_id"); err != nil {
+	if b.DBID, err = f.gatedInt64("db_id"); err != nil {
 		return b, err
 	}
 	if b.Bits, err = f.binary("bits", seedBitmapBytes); err != nil {
@@ -828,13 +1236,13 @@ func decodeStateBitmap(raw []byte) (SeedBitmap, error) {
 	return b, f.finish()
 }
 
-func decodeStateSettings(raw []byte) (Settings, error) {
+func decodeStateSettings(raw []byte, version uint8) (Settings, error) {
 	var s Settings
-	f, err := newStateFields("settings", bsoncore.Document(raw))
+	f, err := newSnapshotFields("settings", bsoncore.Document(raw), "snapshot.settings.", version)
 	if err != nil {
 		return s, err
 	}
-	if s.StaleReads, err = f.boolean("stale_reads"); err != nil {
+	if s.StaleReads, err = f.gatedBool("stale_reads"); err != nil {
 		return s, err
 	}
 	for _, field := range []struct {
@@ -844,11 +1252,11 @@ func decodeStateSettings(raw []byte) (Settings, error) {
 		{"heartbeat_ms", &s.HeartbeatMs}, {"step_down_ms", &s.StepDownMs}, {"failover_ms", &s.FailoverMs},
 		{"dead_ms", &s.DeadMs}, {"probe_interval_ms", &s.ProbeIntervalMs}, {"probe_timeout_ms", &s.ProbeTimeoutMs},
 	} {
-		if *field.dst, err = f.int64(field.key); err != nil {
+		if *field.dst, err = f.gatedInt64(field.key); err != nil {
 			return s, err
 		}
 	}
-	if s.ProbeFailures, err = f.int32("probe_failures"); err != nil {
+	if s.ProbeFailures, err = f.gatedInt32("probe_failures"); err != nil {
 		return s, err
 	}
 	return s, f.finish()

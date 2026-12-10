@@ -301,8 +301,8 @@ func TestRefusedBeforeApplyStampsOnlyWhatNothingReached(t *testing.T) {
 }
 
 // TestEveryClientWriteVerbIsADataWriteOrNamedOtherwise: a write opcode added
-// to the protocol must be placed. isDataWrite's verbs are writes that tell a
-// client how many copies hold them (carriesWriteOutcome), and every other
+// to the protocol must be placed. isDataWrite's verbs are the writes whose
+// refusal says whether the write happened, and every other
 // opcode that is not a read is DDL, user or cluster management, restore,
 // session plumbing or a response, named here. A new write verb left out of
 // both would answer its refusals without an outcome.
@@ -326,7 +326,8 @@ func TestEveryClientWriteVerbIsADataWriteOrNamedOtherwise(t *testing.T) {
 		// their own channels, never as a client's bucket write.
 		transport.OpClusterProbe: true, transport.OpClusterProbeReply: true,
 		transport.OpRingKeyed: true, transport.OpRingAdmin: true, transport.OpRingReply: true, transport.OpRingBatch: true,
-		transport.OpAuth: true, transport.OpAuthOK: true, transport.OpAuthFail: true, transport.OpPong: true, transport.OpError: true,
+		transport.OpAuth: true, transport.OpAuthChallenge: true, transport.OpAuthProof: true, transport.OpAuthOK: true, transport.OpAuthFail: true,
+		transport.OpPong: true, transport.OpError: true,
 		transport.OpStreamOpen: true, transport.OpStreamData: true, transport.OpStreamAck: true, transport.OpStreamEnd: true,
 		// Response opcodes: a server's answer, never a client's request.
 		transport.OpGetResponse: true, transport.OpExistsResponse: true, transport.OpBatchPutOK: true,
@@ -340,7 +341,7 @@ func TestEveryClientWriteVerbIsADataWriteOrNamedOtherwise(t *testing.T) {
 			continue
 		}
 		switch {
-		case isDataWrite(op) && (op.IsReadOnly() || !carriesWriteOutcome(op) || notDataWrites[op]):
+		case isDataWrite(op) && (op.IsReadOnly() || notDataWrites[op]):
 			t.Errorf("%s is a data write and also a read, DDL or named not a data write", op)
 		case !isDataWrite(op) && !op.IsReadOnly() && !notDataWrites[op]:
 			t.Errorf("%s is a write that is neither a data write (isDataWrite) nor named here: place it", op)

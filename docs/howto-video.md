@@ -12,7 +12,7 @@ same shape serves a podcast catalogue, a course library and a photo archive.
 | Read or write | How often | Shape |
 | --- | --- | --- |
 | The watch page: the video, a page of its comments, the viewer's resume position | every play | three keyed reads on two entities |
-| Count a view | every play | one hot counter on one video |
+| Count a view | every play | one increment on one video |
 | Post a comment, like a video | often | one write on the video, one on the viewer for a like |
 | The channel page: uploads newest first | often | one channel's list |
 | Subscribe to a channel | sometimes | two writes, one per side |
@@ -67,12 +67,18 @@ removed by the viewer who gave it. Both live on the video document, so the watch
 page's comment page is one read of one entity with no other video's comments in
 the way.
 
-**Why `Views` is a plain field.** The view count is the hottest write in the
-application and the one that other layouts solve with a server-side increment.
-Today the application reads the document and writes it back with the new count,
-which is correct for one writer and loses increments under many. An atomic
-increment on the server is not available yet; this page says so because
-a page that hid it would be wrong at the first popular video.
+**Why `Views` is a plain field with `$inc`.** The view count is the hottest write
+in the application, and the increment is one statement:
+
+```
+db.Video.update({_id_: "v17", $inc: {Views: 1}})
+```
+
+The owner of that document applies the increment to the stored value under the
+bucket's lock, so two viewers counted at once both land and neither is lost. The
+lock is one per bucket, so every update to the bucket queues behind it: one video
+viewed thousands of times a second is bounded by one node's update rate, and
+that is the ceiling for the whole bucket, not just that video.
 
 **Why `Uploads` is a LIFO on the channel.** The channel page shows the newest
 upload first. A LIFO returns the most recent element first with `peek` and
@@ -102,9 +108,7 @@ use of a btree for order rather than for time.
   moves.
 - A subscription is two writes the application sequences. A crash between them
   is repaired by the retry, and both sides carry the subscription date.
-- The view counter is read and written back by the application until the
-  server-side increment ships, so a very popular video should count views in the
-  application's own aggregation until then.
+- Counting a view is one `$inc`, not a read and a write back.
 - Progress and history are written on the viewer, which is the entity that
   changes most and reads least.
 
@@ -122,14 +126,15 @@ document and its stores, not the other videos in the library.
 - A trending or most-viewed ranking across the kind. That is a sort of every
   video by a field, which no store here provides; an application keeps its own
   ranking from the counters it reads.
-- A single hot counter under thousands of concurrent viewers, until the atomic
-  increment ships.
+- A single hot counter at a rate above one node's updates to that bucket. Every
+  update to a bucket queues on the lock its owner takes, so the bucket has one
+  update rate however many documents it holds.
 - A comment thread that is itself the product, with threads of thousands of
   replies read by rank. That is a different layout, with each thread its own
   entity.
 
-If one of those is on your hot path, this is not the layout for it, and the
-[Limitations](limitations.md) page is the honest next read.
+If one of those is on your hot path, this is not the layout for it; the
+[Limitations](limitations.md) page lists what the layout does around it.
 
 ## Try it
 
@@ -162,8 +167,7 @@ and the prose is not.
 
 Watching: the viewer's position is a put on the viewer keyed by the video, a
 comment is a push on the video, a like is a put keyed by the viewer, and the view
-count is read and written back, which is the honest form until a server-side
-increment exists.
+count is one `$inc`.
 
 ```
 [h]oardDB [scenarios_video]> db.Viewer["w5"].Progress.put("v17", {position: 600, watched_at: 1700400000})
@@ -174,7 +178,7 @@ OK  put "v17": Progress now holds 11 elements
 OK  pushed: Comments now holds 9 elements
 [h]oardDB [scenarios_video]> db.Video["v17"].Likes.put("w5", {at: 1700400070})
 OK  put "w5": Likes now holds 6 elements
-[h]oardDB [scenarios_video]> db.Video.update({_id_: "v17", $set: {Views: 80633}})
+[h]oardDB [scenarios_video]> db.Video.update({_id_: "v17", $inc: {Views: 1}})
 OK  updated id=v17
 [h]oardDB [scenarios_video]> db.Video["v17"].get({fields: ["Title", "Views"]})
 {"Title": "bnnb ulmco tt ofweupcvr", "Views": 80633, "_id_": "v17"}
@@ -182,9 +186,8 @@ OK  updated id=v17
 
 The like did not raise the count: this viewer had already liked the video, and a
 `put` under the same key replaces the element, so a viewer counts once however
-many times they click. The view count went from 80632 to 80633 because one
-process read it and wrote it back; two processes doing that at once would lose
-one, which is exactly the case a server-side increment is for.
+many times they click. The view count went from 80632 to 80633, and a second
+process counting at the same moment would not undo that.
 
 The channel page and the subscription written on both sides.
 

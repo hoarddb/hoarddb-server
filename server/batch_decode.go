@@ -8,6 +8,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-bson/bson/bsontype"
 
+	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -396,13 +397,9 @@ func bsonTypeName(t bsontype.Type) string {
 	return t.String()
 }
 
-// articled puts "a" or "an" before a type name.
-func articled(name string) string {
-	if strings.ContainsAny(name[:1], "aeiou") {
-		return "an " + name
-	}
-	return "a " + name
-}
+// articled puts "a" or "an" before a type name, from the one rule every
+// refusal text uses (cluster.Articled).
+func articled(name string) string { return cluster.Articled(name) }
 
 // CheckBatch applies the server's decode rules and limits to a BATCH request
 // a client is about to send, with the server's own refusal texts: the CLI

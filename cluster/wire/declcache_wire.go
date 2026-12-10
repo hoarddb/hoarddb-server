@@ -23,6 +23,12 @@ func refetchCode(err error) cluster.Code {
 	case errors.Is(err, ErrBucketDropping):
 		return cluster.CodeBucketDropping
 	}
+	var refusal *cluster.Error
+	if errors.As(err, &refusal) && refusal.Code == cluster.CodeUnavailable {
+		// The declaration's owner could not say the document is absent (BUG-0981): the code a
+		// driver retries, not the DECL_UNAVAILABLE of an owner that did not answer at all.
+		return cluster.CodeUnavailable
+	}
 	return cluster.CodeDeclUnavailable
 }
 
@@ -43,6 +49,11 @@ func (e *codedLookupError) Unwrap() []error { return []error{e.refusal, e.cause}
 // text. Without it the ring wire answers the bare sentinel as UNAVAILABLE, and a driver cannot
 // tell an unreachable declaration from any other failure.
 func codedLookup(failed error) error {
+	if refusal, silent := silentHolderRefusal(failed); silent {
+		// The holder did not answer: its refusal already says what could not be read and where it
+		// is stored, and the caller's own prefix would only bury the member's name (BUG-1042).
+		return &codedLookupError{refusal: refusal, cause: failed}
+	}
 	return &codedLookupError{refusal: &cluster.Error{Code: refetchCode(failed), Message: failed.Error()}, cause: failed}
 }
 

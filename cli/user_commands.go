@@ -2,6 +2,7 @@ package cli
 
 import (
 	"crypto/rand"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"sort"
@@ -40,12 +41,15 @@ func (h *CommandHandler) newUserCredential(username string) (server.UserCredenti
 	if err := h.checkPasswordMinimum(username, password); err != nil {
 		return server.UserCredential{}, err
 	}
-	material, err := server.NewCredential(password, server.DefaultArgon2Params())
+	salted, err := server.NewRingCredential(password)
 	if err != nil {
 		return server.UserCredential{}, fmt.Errorf("deriving the credential for user %q: %w", username, err)
 	}
+	params := server.DefaultArgon2Params()
 	return server.UserCredential{
-		Algo: material.Algo, Salt: material.Salt, Hash: material.Hash, Params: material.Params,
+		Algo: server.CredentialAlgo, Salt: base64.StdEncoding.EncodeToString(salted.Salt),
+		StoredKey: base64.StdEncoding.EncodeToString(salted.StoredKey), ServerKey: base64.StdEncoding.EncodeToString(salted.ServerKey),
+		Params: params,
 	}, nil
 }
 
@@ -167,7 +171,7 @@ func (h *CommandHandler) printUserInfo(user server.UserInfo, indent string) {
 	if len(roles) == 0 {
 		roles = []string{"(none)"}
 	}
-	h.printf("%s%s: %s, roles [%s], epoch %d\n", indent, terminalSafe(user.Username), status, terminalSafe(strings.Join(roles, ", ")), user.Epoch)
+	h.printf("%s%s: %s, roles [%s], login_generation %d\n", indent, terminalSafe(user.Username), status, terminalSafe(strings.Join(roles, ", ")), user.LoginGeneration)
 }
 
 // handleUserList prints every user, the master, and the config version.
@@ -209,7 +213,7 @@ func (h *CommandHandler) handleUserDescribe(cmd *Cmd) error {
 	}
 	sort.Strings(roles)
 	h.printf("roles:  [%s]\n", terminalSafe(strings.Join(roles, ", ")))
-	h.printf("epoch:  %d\n", resp.User.Epoch)
+	h.printf("login_generation: %d\n", resp.User.LoginGeneration)
 	h.printf("created: %s\n", resp.User.CreatedAt.Format("2006-01-02T15:04:05Z07:00"))
 	h.printf("password changed: %s\n", resp.User.PasswordChangedAt.Format("2006-01-02T15:04:05Z07:00"))
 	return nil

@@ -235,6 +235,10 @@ type SeedSourceConfig struct {
 	// Deferred reports whether the pair's boot replay has not finished (BUG-0760): a cut taken
 	// now would pin a position below records this node acknowledged. Nil means never.
 	Deferred func(slot uint16, db uint64) bool
+	// LogBarrier, when set, makes the node's log durable through every write acknowledged so far; the cut
+	// calls it after it is taken and before the pin answers, so a seed never carries a write whose log
+	// entry is not on disk (buffered durability, spec 3.4). Nil is a node with no buffered window.
+	LogBarrier func() error
 	// RetiredIntact reports that this node's own record of the pair is retired and its range
 	// is whole: it left the copy set from ready in this process and its range delete has not
 	// started (machine.SlotRecord.RetiredIntact). It reads false after a restart.
@@ -553,12 +557,12 @@ func (s *SeedSource) register(from string, req transport.Message) (*transport.Me
 	}
 	refused, detail, retired := s.sourceRefusal(slot, db, from)
 	if refused != 0 {
-		s.dropPinOf(reg.SeedID, from)
+		s.dropPinsOf(reg.SeedID, from, slot, db)
 		return s.refuse(env, reg.SeedID, refused, detail)
 	}
 	owner, known := s.cfg.Owner(slot, db)
 	if !known {
-		s.dropPinOf(reg.SeedID, from)
+		s.dropPinsOf(reg.SeedID, from, slot, db)
 		return s.refuse(env, reg.SeedID, seedRefusedNotCurrent, fmt.Sprintf(
 			"slot %d of database %d has no owner at epoch %d, so no node can say which position is current. Run 'nodes' to see which members are down, then retry", slot, db, s.cfg.Committed()))
 	}
@@ -567,13 +571,13 @@ func (s *SeedSource) register(from string, req transport.Message) (*transport.Me
 		// stays retired when its node comes back into the copy set before the gate passes,
 		// and the owner comes from the topology alone, so this node can be the owner again;
 		// its range then stops where it retired and misses every write acknowledged since.
-		s.dropPinOf(reg.SeedID, from)
+		s.dropPinsOf(reg.SeedID, from, slot, db)
 		return s.refuse(env, reg.SeedID, seedRefusedNotCurrent, fmt.Sprintf(
 			"%s owns slot %d of database %d at epoch %d, but its record of the pair is retired: its copy stops where it left the copy set and misses the writes acknowledged since, so it is not a seed source until it is ready again. Seed from a ready copy; 'nodes' lists the members", s.cfg.Self, slot, db, s.cfg.Committed()))
 	}
 	if owner != s.cfg.Self && owner != from {
 		// Seeding 5: normally the owner is the source. The requester follows this once.
-		s.dropPinOf(reg.SeedID, from)
+		s.dropPinsOf(reg.SeedID, from, slot, db)
 		payload, err := transport.EncodeSeedRedirect(transport.SeedRedirect{Header: s.header(env), SeedID: reg.SeedID, Source: owner})
 		if err != nil {
 			return nil, fmt.Errorf("encoding SEED_REDIRECT to %s: %w", owner, err)
@@ -744,7 +748,11 @@ func (s *SeedSource) pinFor(from string, env transport.Envelope, reg transport.S
 	// the flag drops before the first delete batch, so reading it intact after the snapshot
 	// opened proves the snapshot holds the whole range.
 	pin.epochAtReg = s.cfg.Committed()
-	s.takeCut(pin)
+	if err := s.takeCut(pin); err != nil {
+		pin.mu.Unlock()
+		s.dropPin(reg.SeedID)
+		return nil, err
+	}
 	if !s.holdsRole(pin) {
 		pin.mu.Unlock()
 		s.dropPin(reg.SeedID)
@@ -776,11 +784,19 @@ func (s *SeedSource) pinFor(from string, env transport.Envelope, reg transport.S
 
 // takeCut opens the snapshot and reads the cut under the pair's lock. The argument is in
 // the comment at the top of this file.
-func (s *SeedSource) takeCut(pin *seedPin) {
+func (s *SeedSource) takeCut(pin *seedPin) error {
 	s.cfg.Pairs.With(pin.slot, pin.db, func(pair *cluster.Pair) {
 		pin.snapshot = s.cfg.KV.NewSnapshot()
 		pin.cut = pair.AppliedPos
 	})
+	// The cut and the snapshot hold applied state, which may include writes acknowledged before their
+	// fsync. Their log entries are made durable before the cut is offered to a copier.
+	if s.cfg.LogBarrier != nil {
+		if err := s.cfg.LogBarrier(); err != nil {
+			return fmt.Errorf("making the log durable before the seed's cut of slot %d database %d could be offered: %w", pin.slot, pin.db, err)
+		}
+	}
+	return nil
 }
 
 // resume answers a registration of a known seed_id: the pinned cut, resume=1, and the
@@ -815,20 +831,25 @@ func (s *SeedSource) resume(env transport.Envelope, pin *seedPin, reg transport.
 	return s.accept(env, pin, true)
 }
 
-// dropPinOf drops the pin of id only when requester registered it, so a refusal to one
-// node never ends another node's seed.
-func (s *SeedSource) dropPinOf(id [16]byte, requester string) {
+// dropPinsOf drops the pins requester holds here for the pair, and the pin of id when requester
+// registered it, so a refusal to one node never ends another node's seed. A requester that
+// registers a pair again with a new seed_id has abandoned its earlier attempt, as pinFor already
+// assumes when it serves the new one; a refusal or a redirect must end the old attempt too. A
+// pin past its final chunk is exempt from the eviction grace, so one left behind held its place
+// for the whole resume hold, and a joiner's restarted pairs filled both surviving sources with
+// them after a leader change (BUG-1097).
+func (s *SeedSource) dropPinsOf(id [16]byte, requester string, slot uint16, db uint64) {
 	s.mu.Lock()
-	pin := s.pins[id]
-	if pin != nil && pin.requester != requester {
-		pin = nil
-	}
-	if pin != nil {
-		delete(s.pins, id)
-		s.credit.Forget(id)
+	var gone []*seedPin
+	for held, pin := range s.pins {
+		if pin.requester == requester && (held == id || pin.slot == slot && pin.db == db) {
+			gone = append(gone, pin)
+			delete(s.pins, held)
+			s.credit.Forget(held)
+		}
 	}
 	s.mu.Unlock()
-	if pin != nil {
+	for _, pin := range gone {
 		pin.release()
 	}
 }

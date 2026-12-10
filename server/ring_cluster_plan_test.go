@@ -1,10 +1,15 @@
 package server
 
 import (
+	"context"
 	"crypto/tls"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/hoarddb/hoarddb-bson/bson"
 
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/transport"
@@ -62,7 +67,7 @@ func TestRingClusterBootstrapsOnlyWithNoOtherSeed(t *testing.T) {
 // TestRingClusterBootstrapAndJoinLeaveDifferentState: [GUARD the decision reaches the node: a
 // bootstrapping node commits a cluster of one, a joining node commits nothing and waits].
 func TestRingClusterBootstrapAndJoinLeaveDifferentState(t *testing.T) {
-	bootstrapped := ringClusterService(t, ringClusterPorts(t), nil, nil)
+	bootstrapped := ringClusterService(t, ringClusterPeerPort(t), nil, nil)
 	ringClusterStart(t, bootstrapped)
 	if members := bootstrapped.ringNode.State().Members; len(members) != 1 {
 		t.Fatalf("a node with no seeds committed members %+v, want itself", members)
@@ -70,7 +75,7 @@ func TestRingClusterBootstrapAndJoinLeaveDifferentState(t *testing.T) {
 	if notice, _ := ringStartNotice(false, 1, bootstrapped.ringNode.State().StateSeq, "node-a", ringPlanSelf); notice == "" {
 		t.Fatalf("a freshly minted cluster (state_seq %d) gets no notice", bootstrapped.ringNode.State().StateSeq)
 	}
-	joining := ringClusterService(t, ringClusterPorts(t), nil, func(cfg *config.Config) {
+	joining := ringClusterService(t, ringClusterPeerPort(t), nil, func(cfg *config.Config) {
 		cfg.HashRing.SeedNodes = []string{"node-b@127.0.0.1:1"}
 	})
 	ringClusterStart(t, joining)
@@ -112,25 +117,81 @@ func TestRingClusterRefusesAWitnessThatWouldBootstrap(t *testing.T) {
 }
 
 // TestRingClusterModeRunsNoLegacyRing: [GUARD with cluster.enabled the seed list drives the
-// entry-ring cluster only: the earlier hash ring, its log and its gossip are not built].
+// entry-ring cluster only: the earlier hash ring, its log and its gossip are not built]. It reads
+// what an operator can see of that ring: its files in the data directory, the node listing, the
+// write-ahead-log block of the health answer and, once the node runs, its log lines.
 func TestRingClusterModeRunsNoLegacyRing(t *testing.T) {
-	qs := ringClusterService(t, ringClusterPorts(t), nil, func(cfg *config.Config) {
-		cfg.HashRing.SeedNodes = []string{"node-b@127.0.0.1:1"}
+	assertNoEarlierRing := func(t *testing.T, qs *Service) {
+		t.Helper()
+		for _, name := range []string{"wal", "membership.json", "cluster.token"} {
+			if _, err := os.Stat(filepath.Join(qs.config.Storage.DataDir, name)); err == nil {
+				t.Errorf("cluster mode left %s in the data directory: the earlier ring's file", name)
+			}
+		}
+		reply, err := qs.handler(context.Background(), transport.NewFrame(transport.OpListNodes, nil))
+		if err != nil {
+			t.Fatalf("node listing: %v", err)
+		}
+		var listing NodeListResponse
+		if err := bson.Unmarshal(reply.Payload, &listing); err != nil {
+			t.Fatalf("decoding the node listing %s %q: %v", reply.Opcode, reply.Payload, err)
+		}
+		if !listing.Standalone || listing.MemberCount != 0 || listing.Epoch != 0 {
+			t.Errorf("cluster mode built the earlier hash ring from the same seed list: the node listing says standalone=%v, %d members, epoch %d",
+				listing.Standalone, listing.MemberCount, listing.Epoch)
+		}
+		health, err := qs.core.HealthCheck()
+		if err != nil {
+			t.Fatalf("HealthCheck: %v", err)
+		}
+		if health.WAL != nil {
+			t.Errorf("cluster mode opened the earlier ring's write-ahead log: health reports %+v", health.WAL)
+		}
+		if health.Membership != "" {
+			t.Errorf("cluster mode reports the earlier ring's membership line %q", health.Membership)
+		}
+		// The earlier ring kept its gauges in a registry of its own, gathered only when it was built.
+		for family := range exposedMetricFamilies(t, qs.core) {
+			if !slices.Contains(ringNodeSeries, family) {
+				t.Errorf("cluster mode exposes the metric family %s, which no ring node has: the earlier ring's registry is gathered", family)
+			}
+		}
+	}
+
+	t.Run("a seed list naming another node, built", func(t *testing.T) {
+		qs := ringClusterService(t, ringClusterPeerPort(t), nil, func(cfg *config.Config) {
+			cfg.HashRing.SeedNodes = []string{"node-b@127.0.0.1:1"}
+		})
+		assertNoEarlierRing(t, qs)
 	})
-	if qs.core.cluster != nil {
-		t.Fatal("cluster mode built the earlier hash ring from the same seed list")
-	}
-	if qs.core.wal != nil {
-		t.Fatal("cluster mode opened the earlier ring's write-ahead log")
-	}
+	t.Run("a seed list naming itself, started", func(t *testing.T) {
+		peer := ringClusterPeerPort(t)
+		logs := &ringClusterBuffer{}
+		qs := ringClusterService(t, peer, logs, func(cfg *config.Config) {
+			cfg.HashRing.SeedNodes = []string{"node-a@" + peer.addr}
+		})
+		ringClusterStart(t, qs)
+		assertNoEarlierRing(t, qs)
+		if err := qs.Stop(); err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+		for _, line := range strings.Split(logs.String(), "\n") {
+			if strings.Contains(strings.ToLower(line), "gossip") {
+				t.Errorf("cluster mode logged the earlier ring's gossip: %s", line)
+			}
+		}
+		if logs.String() == "" {
+			t.Error("the started node logged nothing; the test no longer reads its log")
+		}
+	})
 }
 
 // TestRingClusterSeedListNamingOnlyItselfBootstraps: [GUARD the headline rule through Start: a
 // seed list that names only this node starts a cluster of one, it does not wait to be joined].
 func TestRingClusterSeedListNamingOnlyItselfBootstraps(t *testing.T) {
-	listen := ringClusterPorts(t)
-	qs := ringClusterService(t, listen, nil, func(cfg *config.Config) {
-		cfg.HashRing.SeedNodes = []string{"node-a@" + listen}
+	peer := ringClusterPeerPort(t)
+	qs := ringClusterService(t, peer, nil, func(cfg *config.Config) {
+		cfg.HashRing.SeedNodes = []string{"node-a@" + peer.addr}
 	})
 	ringClusterStart(t, qs)
 	if members := qs.ringNode.State().Members; len(members) != 1 {

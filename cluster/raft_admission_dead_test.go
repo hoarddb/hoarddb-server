@@ -222,14 +222,36 @@ func TestAPeerIsVerifiedFromCommittedStateNotConfig(t *testing.T) {
 		t.Fatalf("n2's new key was refused after the row committed it: %v", err)
 	}
 
-	// The row is deleted: the next connection is refused, under either key.
+	// The row is marked removed: the next connection is refused, under either key. The key stays
+	// in the committed row (a removal writes no ledger entry); the refusal is the row's state.
 	if _, err := proposeRemoval(r, "n2"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.AdmitPeer(hello, true); err == nil {
 		t.Fatal("n2 was admitted after its row was removed")
 	}
-	if _, known := r.KeyOf("n2"); known {
-		t.Fatal("a key is still held for n2 after its row was removed")
+}
+
+// TestARemovedMemberIsRefusedOnEveryChannelTheRaftChannelIncluded: [a member whose committed row
+// is removed is refused on the Raft channel too, unlike a dead one, which still votes: it holds no
+// vote and no election can need it, and the refusal says it was removed and how it returns. The
+// row's key stays in the committed row, so the refusal is the row's state and not an unknown key].
+// BREAK: let a removed row through the Raft channel as a dead one is.
+func TestARemovedMemberIsRefusedOnEveryChannelTheRaftChannelIncluded(t *testing.T) {
+	r := pinnedRaft(t)
+	commitMember(t, r, "n2", MemberDown)
+	if _, err := proposeRemoval(r, "n2"); err != nil {
+		t.Fatal(err)
+	}
+	for _, channel := range admissionChannels {
+		err := r.AdmitPeer(pinnedHello(r, channel, "n2"), channel != transport.HandshakeChannelRaft)
+		if err == nil {
+			t.Fatalf("the %s channel admitted n2, whose committed row is removed", transport.Channel(channel))
+		}
+		for _, want := range []string{"refused n2: it was removed from this cluster", "empty ring directory"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("the %s refusal lacks %q: %v", transport.Channel(channel), want, err)
+			}
+		}
 	}
 }

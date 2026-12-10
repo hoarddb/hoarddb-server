@@ -10,7 +10,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // TestLeftOutPlacesAreCapped is T11: an entry names at most leftOutPlaceCap places and counts
@@ -50,35 +50,35 @@ func leftOutStub(t *testing.T) *dumpStub {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries := []ringclient.Entry{{ID: "u1", Body: bson.Raw(body)}}
+	entries := []ring.Entry{{ID: "u1", Body: bson.Raw(body)}}
 	return &dumpStub{
 		servers:       []dumpServer{{ID: "node-a", Version: "1.1.0"}, {ID: "node-b", Version: "1.1.0"}, {ID: "node-c", Version: "1.1.1"}},
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 500),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 500),
+		bucketPages: map[string][]ring.BucketPage{
+			"app": dumpStubBucketPages([]ring.BucketSummary{
 				{Name: "Files", State: "active"}, {Name: "Old", State: "dropping"},
 				{Name: "Orders", State: "active"}, {Name: "Users", State: "active"},
 			}, 500),
 		},
-		descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		declarations: map[string]ringclient.BucketInfo{
-			"app/Files": {Database: "app", Name: "Files", State: "active", Fields: []ringclient.FieldInfo{
+		descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		declarations: map[string]ring.BucketInfo{
+			"app/Files": {Database: "app", Name: "Files", State: "active", Fields: []ring.FieldInfo{
 				{Name: dumpBucketIDField, Type: "string"}, {Name: "Name", Type: "string"}, {Name: "Data", Type: "blobStore"},
 			}},
-			"app/Orders": {Database: "app", Name: "Orders", State: "active", Fields: []ringclient.FieldInfo{
+			"app/Orders": {Database: "app", Name: "Orders", State: "active", Fields: []ring.FieldInfo{
 				{Name: dumpBucketIDField, Type: "string"}, {Name: "Name", Type: "string"}, {Name: "Lines", Type: "fifoStore"},
 			}},
-			"app/Users": {Database: "app", Name: "Users", State: "active", Fields: []ringclient.FieldInfo{
+			"app/Users": {Database: "app", Name: "Users", State: "active", Fields: []ring.FieldInfo{
 				{Name: dumpBucketIDField, Type: "string"}, {Name: "Name", Type: "string"}, {Name: "Friends", Type: "hashStore"},
 			}},
 		},
-		documentPages: map[string][]ringclient.EntryPage{
+		documentPages: map[string][]ring.EntryPage{
 			"app/Files":  dumpStubDocumentPages(entries, ringDumpListPageSize),
 			"app/Orders": dumpStubDocumentPages(entries, ringDumpListPageSize),
 			"app/Users":  dumpStubDocumentPages(entries, ringDumpListPageSize),
 		},
-		elementPages: map[string][]ringclient.ElementPage{
-			"app/Orders/u1/Lines": dumpStubElementPages(ringclient.ElementPage{Elements: []bson.Raw{bson.Raw(element)}}, 1000),
+		elementPages: map[string][]ring.ElementPage{
+			"app/Orders/u1/Lines": dumpStubElementPages(ring.ElementPage{Elements: []bson.Raw{bson.Raw(element)}}, 1000),
 		},
 	}
 }

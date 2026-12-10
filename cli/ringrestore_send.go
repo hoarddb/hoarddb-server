@@ -3,11 +3,13 @@ package cli
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -61,7 +63,7 @@ type restoreOp struct {
 	key      string
 	priority int64
 	element  bson.Raw
-	fields   ringclient.Doc
+	fields   ring.Doc
 	// size is what the operation counts against a frame's byte cap.
 	size int
 }
@@ -87,7 +89,7 @@ type restoreTransport interface {
 }
 
 // clientRestoreTransport is the restoreTransport of a live client.
-type clientRestoreTransport struct{ client *ringclient.Client }
+type clientRestoreTransport struct{ client *ring.Client }
 
 // NextRequestID implements restoreTransport.
 func (t clientRestoreTransport) NextRequestID() [16]byte { return t.client.NextRequestID() }
@@ -119,17 +121,74 @@ func (t clientRestoreTransport) Send(ctx context.Context, ops []restoreOp, id [1
 			return answers, nil
 		}
 	}
-	result, err := batch.Send(ctx, ringclient.WithRequestID(id))
+	result, err := batch.Send(ctx, ring.WithRequestID(id))
 	if err != nil {
 		return nil, err
 	}
 	return restoreAnswersOf(result), nil
 }
 
+// ringFrameUnknown reports whether err is the failure of a frame that was written and whose
+// outcome the ring never confirmed, so the server may or may not have applied it. It is the
+// question a sender asks before it sends the frame again, and it is the driver's own predicate
+// (ring.IsUnknownOutcome) rather than a phrase in the text: a refusal is an answer, and a frame
+// that never left this process cannot have been applied.
+var ringFrameUnknown = ring.IsUnknownOutcome
+
+// writeCatchUpPrefix is the pinned opening of the one refusal a member that has not applied a
+// just-created database answers (cluster/wire/ringserve.go:ringDenied). The CLI matches this
+// prefix and the PERMISSION_DENIED code, and nothing else: the sentence after it is also the
+// genuine no-role denial's, which is why writeCatchUpFix() says what is possible and not what
+// happened.
+const writeCatchUpPrefix = "this session cannot use that bucket: no bucket has the id the request carried"
+
+// writeCatchUpFix is the sentence a restore or an ingest adds to that one refusal. It states only
+// what the CLI knows: the refusal has two causes and it cannot tell them apart, so it offers the
+// possibility, names both, names the command that shows the members, and leaves the server's own
+// 'describe bucket' and 'grant role' advice standing.
+func writeCatchUpFix() string {
+	return "If this write was refused because a member has not yet applied the database this run just created, wait a few seconds and run the same command again: 'nodes' shows the members and what each has applied. If the login holds no role on the bucket's database, the server's own sentence above names the 'describe bucket <bucket> in <db>' and 'grant role <reader or writer>@<database> to <user>' commands that fix it. Nothing needs cleaning up either way."
+}
+
+// ringWriteTransient reports whether one operation's answer is a refusal that clears by waiting:
+// a slot that is moving, an owner that answers UNAVAILABLE, and the PERMISSION_DENIED a member
+// that has not applied a just-created database answers for a bucket of it. The answer wrote
+// nothing, so the frame may be sent again whole under the same request id, where the operations
+// that were applied answer Deduped. The last case is matched by writeCatchUpPrefix and by its
+// code, never by the rest of the sentence: the same words are also a genuine no-role denial's.
+func ringWriteTransient(err error) bool {
+	code, isRefusal := ringRefusalCodeOf(err)
+	if !isRefusal {
+		return false
+	}
+	switch code {
+	case ringwire.CodeUnavailable, ringwire.CodeNoQuorum, ringwire.CodeLeaseLapsed, ringwire.CodeDeclUnavailable:
+		return true
+	case ringwire.Code(cluster.CodeStopping):
+		// A node that drains before it stops wrote nothing; the wire module has no name for the code yet.
+		return true
+	case ringwire.CodeOwnerDown, ringwire.CodeNotOwner, ringwire.CodeStaleEpoch, ringwire.CodeStateMoved:
+		// The slot moved or the driver's view of its owner is stale: the same write goes to the
+		// new owner, and nothing was applied by the refusal.
+		return true
+	case ringwire.CodePermissionDenied:
+		return ringCatchUpRefusal(err)
+	}
+	return false
+}
+
+// ringCatchUpRefusal reports whether err is the one PERMISSION_DENIED a member that has not
+// applied a just-created database answers: the code and the pinned prefix, never the rest of
+// the sentence, which is also the genuine no-role denial's.
+func ringCatchUpRefusal(err error) bool {
+	refusal, isRefusal := ringRefusalOf(err)
+	return isRefusal && refusal.Code == ringwire.CodePermissionDenied && strings.HasPrefix(refusal.Message, writeCatchUpPrefix)
+}
+
 // restoreAnswersOf turns a batch result into the answers the sender judges: a refusal stays
 // a refusal, and a write the owner did not decide becomes one that clears by waiting. The
 // transport and its test both call it, so the conversion cannot go untested.
-func restoreAnswersOf(result ringclient.BatchResult) []ringDocAnswer {
+func restoreAnswersOf(result ring.BatchResult) []ringDocAnswer {
 	answers := make([]ringDocAnswer, len(result.Answers))
 	for index, answer := range result.Answers {
 		answers[index] = ringDocAnswer{Err: answer.Err, Deduped: answer.Write.Deduped}
@@ -145,52 +204,35 @@ func restoreAnswersOf(result ringclient.BatchResult) []ringDocAnswer {
 // it would go into a document this restore may not have created. The frame is then sent again
 // under the same request id, which asks the owner to repeat its recorded decision, and if it
 // is still undecided after the resends the restore stops with the outcome unknown.
-func restoreUnconfirmed(write ringclient.WriteResult) error {
+func restoreUnconfirmed(write ring.WriteResult) error {
 	if write.Outcome != "unknown" {
 		return nil
 	}
-	return &ringclient.Error{Code: cluster.CodeUnavailable, Message: "the owner did not confirm this write, so its outcome is unknown"}
+	return &ring.Error{Code: ringwire.CodeUnavailable, Message: "the owner did not confirm this write, so its outcome is unknown"}
 }
 
-// restoreSender sends frames and keeps each frame's request id for its whole life: on a
-// lost connection it dials again, builds the same frame from the same operations and sends
-// it under that id, so the owner answers Deduped for what it had already applied
-// (section 3.4 step 6).
+// restoreSender sends frames and keeps each frame's request id for its whole life: when the
+// ring did not confirm a frame it sends the same operations again under that id, so the owner
+// answers Deduped for what it had already applied (section 3.4 step 6).
 type restoreSender struct {
 	transport restoreTransport
-	// redial returns a transport on a fresh connection.
-	redial func(ctx context.Context) (restoreTransport, error)
 	// pause waits before resend number attempt; a test replaces it.
 	pause func(ctx context.Context, attempt int) error
-	// redialed are the transports this sender opened, closed by close.
-	redialed []restoreTransport
 	// resends counts frames sent again, for the report.
 	resends int
 	// lastResent says the frame of the latest send call went out more than once.
 	lastResent bool
 }
 
-// newRestoreSender sends through client and dials again through redial.
-func newRestoreSender(client *ringclient.Client, redial ringRedial) *restoreSender {
-	return &restoreSender{
-		transport: clientRestoreTransport{client},
-		redial: func(ctx context.Context) (restoreTransport, error) {
-			fresh, err := redial(ctx)
-			if err != nil {
-				return nil, err
-			}
-			return clientRestoreTransport{fresh}, nil
-		},
-		pause: pauseBeforeResend,
-	}
+// newRestoreSender sends through client. The driver's pool redials its own links, so a lost
+// connection is retried on the same client rather than on a second one.
+func newRestoreSender(client *ring.Client) *restoreSender {
+	return &restoreSender{transport: clientRestoreTransport{client}, pause: pauseBeforeResend}
 }
 
-// close closes the connections the sender opened itself. The caller owns the first one.
+// close closes the transport. The caller owns the client.
 func (s *restoreSender) close() {
-	for _, transport := range s.redialed {
-		_ = transport.close()
-	}
-	s.redialed = nil
+	_ = s.transport.close()
 }
 
 // restoreUnknownError says a frame was sent and never answered, even after the resends: the
@@ -228,7 +270,7 @@ func (s *restoreSender) send(ctx context.Context, ops []restoreOp) ([]ringDocAns
 			// An answer that clears by waiting (a slot that is moving, an owner that is down,
 			// an operation the frame's deadline never reached) is not a refusal: the frame is
 			// sent again whole under the same id, and what was applied answers Deduped.
-			if attempt < ringMaxResends && anyTransient(answers) {
+			if attempt < ringMaxResends && restoreAnyTransient(answers) {
 				// A whole-frame resend runs the operation that was not applied after the
 				// ones that were, so a transient answer in front of an applied operation
 				// of a store frame could invert a queue's order (a batch goes on after a
@@ -241,29 +283,20 @@ func (s *restoreSender) send(ctx context.Context, ops []restoreOp) ([]ringDocAns
 				continue
 			}
 			return answers, nil
-		case isLostConnection(err):
+		case ringFrameUnknown(err):
+			// The frame was written and its outcome was never confirmed: it may or may not have
+			// been applied. It goes again whole under the same id, where the owner answers
+			// Deduped for what it applied and runs the rest at the same positions, and after
+			// the resends the only honest report is that the outcome is unknown.
 			lost = err
 			if attempt < ringMaxResends {
-				if redialErr := s.reconnect(ctx); redialErr != nil {
-					lost = redialErr
-				}
+				continue
 			}
 		default:
 			return nil, err
 		}
 	}
 	return nil, &restoreUnknownError{operations: len(ops), first: ops[0], cause: lost}
-}
-
-// reconnect replaces the dead connection with a fresh one.
-func (s *restoreSender) reconnect(ctx context.Context) error {
-	fresh, err := s.redial(ctx)
-	if err != nil {
-		return err
-	}
-	s.transport = fresh
-	s.redialed = append(s.redialed, fresh)
-	return nil
 }
 
 // transientBeforeApplied reports whether some operation answered with a refusal that clears
@@ -277,7 +310,7 @@ func (s *restoreSender) reconnect(ctx context.Context) error {
 // a put of the same key twice would not.
 func transientBeforeApplied(ops []restoreOp, answers []ringDocAnswer) bool {
 	for first, answer := range answers {
-		if answer.Err == nil || !anyTransient([]ringDocAnswer{answer}) {
+		if answer.Err == nil || !ringWriteTransient(answer.Err) {
 			continue
 		}
 		for later := first + 1; later < len(answers); later++ {
@@ -303,6 +336,17 @@ func restoreOrderMatters(earlier, later restoreOp) bool {
 		return later.kind == earlier.kind
 	case restorePut:
 		return later.kind == restorePut && later.key == earlier.key
+	}
+	return false
+}
+
+// restoreAnyTransient reports whether one of a frame's answers is a refusal that clears by
+// waiting, so the frame is sent again whole under the same id.
+func restoreAnyTransient(answers []ringDocAnswer) bool {
+	for _, answer := range answers {
+		if ringWriteTransient(answer.Err) {
+			return true
+		}
 	}
 	return false
 }

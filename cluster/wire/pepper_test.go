@@ -68,8 +68,7 @@ func (pt *pepperRaftTest) bootstrapUsers(p clusterpepper.Pepper) {
 	var request [cluster.UserRequestIDLen]byte
 	request[0], request[1] = 0xBE, pt.next
 	salt := bytes.Repeat([]byte{0x31}, authrules.MinSaltLen)
-	hash := p.Key(pt.raft.State().ClusterID).Hash(bytes.Repeat([]byte{0x42}, authrules.Argon2HashLen))
-	cred := cluster.UserCredential{Salt: salt, Hash: hash, Memory: authrules.MinArgon2MemoryKiB, Iterations: authrules.MinArgon2Iterations, Parallelism: 4, PepperKID: p.KID()}
+	cred := maskedTestCredential(pt.t, p.Key(pt.raft.State().ClusterID), p.KID(), salt, 0x42)
 	pt.propose(cluster.CommandUserBootstrap, cluster.UserBootstrapBody{Request: request, Name: "root", Credential: cred, CreatedMs: 1}.Encode())
 }
 
@@ -131,10 +130,9 @@ func TestTheProposerOfUserBootstrapGeneratesThePepper(t *testing.T) {
 	if err != nil || kid != p.KID() {
 		t.Fatalf("PasswordKey after the bootstrap: kid %q, %v", kid, err)
 	}
-	clientHash := bytes.Repeat([]byte{0x42}, authrules.Argon2HashLen)
 	root, _ := pt.raft.Users().User("root")
-	if !key.Verify(clientHash, root.Hash) {
-		t.Fatal("the node's key does not verify the hash its bootstrap committed")
+	if !unmasksTo(t, key, root, 0x42) {
+		t.Fatal("the node's key does not unmask the keys its bootstrap committed")
 	}
 }
 
@@ -697,5 +695,41 @@ func TestFirstAdministratorReadyNeedsItsOwnCommittedDataRow(t *testing.T) {
 	leaving.node.cfg.NodeID = "data2"
 	if _, ok := leaving.node.FirstAdministratorReady(); ok {
 		t.Fatal("a leaving member is ready")
+	}
+}
+
+// TestPepperLineForASoleMemberNamesTheFile (A1a-8): with one data node the pepper file is the only
+// copy, so the line says which file it is and to back it up; a second member keeps the old line.
+func TestPepperLineForASoleMemberNamesTheFile(t *testing.T) {
+	sole := bareNode(openDivergedRaft(t, t.TempDir()))
+	soleFile := clusterpepper.File{Path: filepath.Join(t.TempDir(), clusterpepper.FileName)}
+	keeper, err := newPepperKeeper(soleFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sole.cl.pepper = keeper
+	if members := len(sole.State().Members); members != 1 {
+		t.Fatalf("the sole-member fixture has %d members, want 1", members)
+	}
+	var soleLines []string
+	keeper.log = func(line string) { soleLines = append(soleLines, line) }
+	if _, err := sole.BootstrapPepper(); err != nil {
+		t.Fatalf("BootstrapPepper: %v", err)
+	}
+	joined := strings.Join(soleLines, "\n")
+	for _, want := range []string{"auth.cluster.pepper", "back it up", "the only copy"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("a sole member's line %q lacks %q", joined, want)
+		}
+	}
+
+	pt := newPepperRaftTest(t)
+	var plain []string
+	pt.node.cl.pepper.log = func(line string) { plain = append(plain, line) }
+	if _, err := pt.node.BootstrapPepper(); err != nil {
+		t.Fatalf("BootstrapPepper with other members: %v", err)
+	}
+	if text := strings.Join(plain, "\n"); strings.Contains(text, "back it up") || !strings.Contains(text, "one copy until another data node fetches it") {
+		t.Errorf("a member with peers must keep the old line, got %q", text)
 	}
 }

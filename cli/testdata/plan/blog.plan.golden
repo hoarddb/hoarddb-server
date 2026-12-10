@@ -121,9 +121,9 @@ create bucket User { email string, name string, Avatar blobStore }
 
 ## Next
 
-1. In a hoardDB shell, pick a database: `create database app`, then `use app`.
+1. In a hoardDB shell, pick a database: `create database blog`, then `use blog`.
 2. Run the statement you picked for each bucket.
 3. Load the files, one command each, with your connection flags added:
-   - `hoarddb ingest <posts-file> --into app.Post`
+   - `hoarddb ingest <posts-file> --into blog.Post`
    - comments (<comments-file>) has no ingest target: it becomes the Comments field of Post, and ingest loads documents into buckets, not elements into a store field. Add its elements from your application, or choose the design that makes it its own bucket and load it into that bucket
-   - `hoarddb ingest <users-file> --into app.User`
+   - `hoarddb ingest <users-file> --into blog.User`

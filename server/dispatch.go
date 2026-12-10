@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
@@ -20,10 +20,9 @@ import (
 func NewHandler(s *Server) transport.RequestHandler {
 	return func(ctx context.Context, frame *transport.Frame) (*transport.Frame, error) {
 		// The raw payload is validated first, before anything below reads it:
-		// the node-to-node handlers decode their request to find the cluster
-		// token, the authorization gate decodes it to find the bucket and
-		// database it names, and cluster routing, the write path and every
-		// handler decode it again (server/nesting_depth.go). Bytes Validate
+		// the authorization gate decodes it to find the bucket and database
+		// it names, and the write path and every handler decode it again
+		// (server/nesting_depth.go). Bytes Validate
 		// refuses are answered without being decoded by any of them. The
 		// handlers below take the frame, so they read the validated bytes as
 		// frame.Payload, not as the Document.
@@ -34,35 +33,6 @@ func NewHandler(s *Server) transport.RequestHandler {
 			return refusedBeforeApply(frame.Opcode, errorFrame(frame, err), nil), nil
 		}
 
-		// Node-to-node traffic is handled next: these frames authenticate
-		// with the cluster token and are never treated as client requests.
-		// Nothing in this switch meets opRules, so an opcode belongs here
-		// only when the driver listener refuses it by name and its handler
-		// checks the cluster token; an opcode an operator sends from a user
-		// session goes below the gate.
-		// TestNoOpcodeIsDispatchedBeforeAuthorizeWithoutARecordedGate holds
-		// both conditions for every case.
-		switch frame.Opcode {
-		case transport.OpGossip:
-			return handleGossip(ctx, frame, s)
-		case transport.OpReplPush:
-			return handleReplPush(ctx, frame, s)
-		case transport.OpClusterPropose:
-			return handleClusterPropose(ctx, frame, s)
-		case transport.OpMembershipChange:
-			return handleMembershipChange(ctx, frame, s)
-		case transport.OpMigrateStart:
-			return handleMigrateStart(ctx, frame, s)
-		case transport.OpMigrateData:
-			return handleMigrateData(ctx, frame, s)
-		case transport.OpMigrateDone:
-			return handleMigrateDone(ctx, frame, s)
-		case transport.OpVersionedGet:
-			return handleVersionedGet(ctx, frame, s)
-		case transport.OpAuthConfigPush:
-			return handleAuthConfigPush(ctx, frame, s)
-		}
-
 		// DEAD_RESTORE is a restore's own write, routed by Server.routeWrite,
 		// which never passes this handler. A client that sends it, whatever
 		// its role, is refused before routing (claim-ack-spec 7.3).
@@ -70,17 +40,24 @@ func NewHandler(s *Server) transport.RequestHandler {
 			return errorResponse(frame, withOutcome(outcomeNotApplied, ErrDeadRestoreOnly))
 		}
 
-		// Authorization gate: one check, before dispatch. It sits above
-		// cluster routing and the user handlers, and below the node-to-node
-		// switch (a peer session is exempt by session, not by opcode). It
-		// must NOT live in s.dispatch: WAL replay and replicated entries
-		// funnel through there by design, so a gate there would refuse
-		// replay after a restart and the node would never come back
-		// (TestGateDoesNotRunOnWALReplay).
-		// A data write it refuses was never routed or applied: not_applied,
-		// on a cluster node as on a standalone one (BUG-0514).
+		// Authorization gate: one check, before dispatch, and nothing is
+		// dispatched above it
+		// (TestNoOpcodeIsDispatchedBeforeAuthorizeWithoutARecordedGate). It
+		// must NOT live in s.dispatch: a restore's own writes and the spread
+		// router's parts funnel through there by design, already authorized
+		// at this door.
+		// A data write it refuses was never routed or applied: not_applied
+		// (BUG-0514).
 		if err := s.authorize(ctx, frame); err != nil {
 			return refusedBeforeApply(frame.Opcode, errorFrame(frame, err), nil), nil
+		}
+
+		// The opcodes of the earlier cluster mode have no handler: each is
+		// answered with the same refusal, after the gate (an operator's
+		// opcode from a user without the cluster role is a permission
+		// refusal first, as it was) and before anything reads the payload.
+		if oldClusterOpcodes[frame.Opcode] {
+			return errorResponse(frame, fmt.Errorf("opcode %s: %w", frame.Opcode, ErrOldClusterOpcode))
 		}
 
 		// No client frame may name a part: a part name holds the separator no
@@ -122,19 +99,10 @@ func NewHandler(s *Server) transport.RequestHandler {
 			return s.handleBatch(ctx, frame)
 		}
 
-		// The operator's membership and rebalancing verbs and user management
-		// are handled before cluster bucket routing: these frames are not
-		// bucket-scoped and must not be forwarded to a bucket owner. The
-		// cluster verbs act on the node that receives them; user mutations
-		// enforce master-only themselves (spec 5.4), and list and get are
-		// served by any node.
+		// User management is not bucket-scoped. User mutations enforce
+		// master-only themselves (spec 5.4), and list and get are served by
+		// any node.
 		switch frame.Opcode {
-		case transport.OpClusterAdd:
-			return handleClusterAdd(ctx, frame, s)
-		case transport.OpClusterRemove:
-			return handleClusterRemove(ctx, frame, s)
-		case transport.OpMigrate:
-			return handleMigrate(ctx, frame, s)
 		case transport.OpUserCreate:
 			return handleUserCreate(ctx, frame, s)
 		case transport.OpUserAlter:
@@ -151,20 +119,6 @@ func NewHandler(s *Server) transport.RequestHandler {
 			return handleUserRevoke(ctx, frame, s)
 		}
 
-		// On a cluster node every frame is routed: bucket-scoped mutations go
-		// to the bucket's owner and are acknowledged only once the write
-		// concern is met, and reads are answered locally when this node holds
-		// a copy. A standalone node dispatches straight through.
-		//
-		// A removed node comes in by the routed door whatever its ring holds:
-		// removed from a two-node cluster its ring has one member and Enabled
-		// is false, and its reads were answered from copies that stopped
-		// changing at the removal (BUG-0628). The routed door forwards them to
-		// a member, as it does for a node removed from a larger cluster. Two
-		// atomic loads per frame, nothing per bucket.
-		if s.cluster != nil && (s.cluster.Enabled() || s.cluster.removed()) {
-			return s.cluster.handleClientFrame(ctx, frame)
-		}
 		// A read commits nothing, and is kept out of the writes a sync
 		// waits to gather (ackSyncGroup).
 		if frame.Opcode.IsReadOnly() {
@@ -223,6 +177,7 @@ func init() {
 		transport.OpAuth: func(ctx context.Context, frame *transport.Frame, s *Server) (*transport.Frame, error) {
 			return handleAuth(ctx, frame, s.auth, s, s.logger)
 		},
+		transport.OpAuthProof:     handleAuthProof,
 		transport.OpGet:           handleGet,
 		transport.OpGetFast:       handleGetFast,
 		transport.OpConsistentGet: handleConsistentGet,
@@ -347,10 +302,11 @@ func (s *Server) dispatch(ctx context.Context, frame *transport.Frame) (*transpo
 	return handle(ctx, frame, s)
 }
 
-// handleAuth processes an AUTH request. The transport layer owns session
-// state; this validates credentials or a resumption token, sets the session
-// identity through the context, and returns a token plus a reason code on
-// every failure path.
+// handleAuth processes an AUTH request: the login exchange's client-first, or,
+// on the internode listener only, the node identity with the cluster token.
+// The transport layer owns session
+// state; this checks the request, sets the session identity through the
+// context, and returns a reason code on every failure path.
 func handleAuth(ctx context.Context, frame *transport.Frame, authMgr *AuthManager, s *Server, logger *slog.Logger) (*transport.Frame, error) {
 	var req AuthRequest
 	if err := bson.Unmarshal(frame.Payload, &req); err != nil {
@@ -384,233 +340,73 @@ func handleAuth(ctx context.Context, frame *transport.Frame, authMgr *AuthManage
 	// transport never imports server (spec 3.7).
 	sess, _ := transport.SessionFromContext(ctx)
 
-	// The internode listener is for cluster members, which present the node
-	// identity and the cluster token. A user's password or resumption token
-	// is refused here before any derivation, the mirror of refusing cluster
-	// credentials on the driver listener: a session on this port is exempt
-	// from the user gate, so a user account must never become one.
-	if sess != nil && sess.Peer && (req.Token != "" || req.Username != NodeUser) {
+	// Resumption tokens are gone: an AUTH that still carries one is refused
+	// as EXCHANGE, before anything is checked, and whatever else it carries is
+	// not looked at.
+	if carriesToken(frame.Payload) {
+		logger.Warn("AUTH with a resumption token refused", "addr", remoteAddr(sess))
+		s.audit.Log(AuditEntry{Event: EventAuthFailure, User: loggedUser, Result: "token sent", AuthMethod: "token"})
+		return uncheckedAuthFail(frame, transport.AuthFailExchange, exchangeRefusal("the AUTH frame carries a token")), nil
+	}
+
+	// A frame naming a mechanism or carrying a message is the login
+	// exchange's client-first.
+	if req.Mechanism != "" || req.Message != "" {
+		return s.handleClientFirst(ctx, frame, req, authMgr, sess), nil
+	}
+
+	// Anything else is the username and password AUTH, which only the node
+	// identity sent, on the internode listener. A user's password on the
+	// driver port is refused before it is looked at, and not counted: the
+	// client is one of an earlier version, not a guesser.
+	if sess == nil || !sess.Peer {
+		logger.Warn("plaintext password AUTH refused on the driver port", "addr", remoteAddr(sess))
+		s.audit.Log(AuditEntry{Event: EventAuthFailure, User: loggedUser, Result: "password sent", AuthMethod: "password"})
+		return uncheckedAuthFail(frame, transport.AuthFailExchange, exchangeRefusal("the AUTH frame carries a password")), nil
+	}
+
+	// The internode listener was for the earlier cluster mode's members,
+	// which presented the node identity. A user's password is refused here
+	// before anything is checked: a user account must never become a session
+	// of this port.
+	if req.Username != NodeUser {
 		logger.Warn("user credentials on internode listener", "addr", remoteAddr(sess))
-		s.audit.Log(AuditEntry{Event: EventAuthFailure, User: loggedUser, Result: "user credentials on internode port", AuthMethod: authMethodOf(req)})
+		s.audit.Log(AuditEntry{Event: EventAuthFailure, User: loggedUser, Result: "user credentials on internode port", AuthMethod: "password"})
 		return authFailFrame(frame, transport.AuthFailCredentials,
 			"user accounts are not accepted on the internode listener; connect to the driver port (HOARDDB_TCP_LISTEN, 7433 by default)"), nil
 	}
 
-	// A node still waiting for its first config, or a follower past the
-	// staleness bound, refuses logins and token refreshes. Node credentials on
-	// the internode port are exempt: a joining node authenticates with the
-	// cluster token before it has any user config (spec 5.3.4, 5.3.5).
-	if req.Username != NodeUser && (sess == nil || !sess.Peer) {
-		if reason := s.authConfigUnavailableReason(authMgr); reason != "" {
-			logger.Warn("AUTH refused: auth config unavailable", "username", loggedUser, "reason", reason)
-			return uncheckedAuthFail(frame, transport.AuthFailInternal, reason), nil
-		}
-	}
-
-	// A cluster member that holds no cluster password key cannot check any
-	// password: it says why, before the connection's one password attempt is
-	// spent and before any Argon2 runs (ring user store spec 5.5, 6.2).
-	if req.Token == "" && req.Username != NodeUser {
-		if reason := authMgr.passwordLoginRefusal(); reason != "" {
-			logger.Warn("password AUTH refused: no cluster password key on this node", "username", loggedUser, "reason", reason)
-			return uncheckedAuthFail(frame, transport.AuthFailInternal, reason), nil
-		}
-	}
-
-	// A non-empty Token means token semantics and the Password in the same
-	// frame is ignored entirely. There is no in-frame fallback: that is the
-	// driver's job on the next frame, and an in-frame fallback would make
-	// every reason code meaningless and let one frame cost a validation plus
-	// a 33 ms derivation.
-	if req.Token != "" {
-		return handleTokenAuth(frame, req, authMgr, s, sess, logger)
-	}
-
-	// Password AUTH is accepted once per connection. The claim is taken before
-	// the derivation runs so concurrent pipelined AUTH frames cannot each pay
-	// for one, and an already-authenticated connection is refused instead of
-	// re-deriving (spec 3.8). Token AUTH is exempt: a refresh is allowed.
-	if sess != nil && !sess.BeginPasswordAuth() {
-		logger.Warn("password AUTH on an already-claimed connection", "addr", sess.RemoteAddr)
+	// The node identity is accepted once per connection, like a login
+	// exchange (spec 3.8).
+	if !sess.BeginExchange() {
+		logger.Warn("node AUTH on an already-claimed connection", "addr", sess.RemoteAddr)
 		s.audit.Log(AuditEntry{Event: EventAuthFailure, User: loggedUser, Result: "already authenticated", AuthMethod: "password"})
 		return authFailFrame(frame, transport.AuthFailAlreadyAuthed,
 			"connection is already authenticated; reuse the session instead of sending a password again"), nil
 	}
-
-	// Password semantics. standing is the account's login standing, taken
-	// with the credentials checked; the node identity has none.
-	var username string
-	var standing *transport.LoginStanding
-	if req.Username == NodeUser {
-		// Cluster credentials authenticate on the internode listener and
-		// nowhere else (spec 10.2).
-		if sess == nil || !sess.Peer {
-			logger.Warn("node credentials on driver listener", "addr", remoteAddr(sess))
-			s.audit.Log(AuditEntry{Event: EventAuthFailure, User: req.Username, Result: "cluster credentials on driver port", AuthMethod: "password"})
-			return authFailFrame(frame, transport.AuthFailCredentials,
-				"cluster credentials are only accepted on the internode listener"), nil
-		}
-		if s.cluster == nil || !s.cluster.ValidateToken(req.Password) {
-			logger.Warn("node auth failed", "reason", "invalid cluster token")
-			s.audit.Log(AuditEntry{Event: EventAuthFailure, User: req.Username, Result: "invalid cluster token", AuthMethod: "password"})
-			return authFailFrame(frame, transport.AuthFailCredentials, "invalid cluster token"), nil
-		}
-		username = req.Username
-	} else {
-		// One derivation at a time process-wide, so MaxConnsPerIP cannot
-		// multiply 64 MiB by the connection count (spec 3.8). The slot is
-		// released as soon as VerifyUser returns; the Argon2 call itself is
-		// the only thing that runs under it.
-		if !authMgr.acquireDerivation() {
-			// No password was checked, so the refusal must not spend the
-			// connection's one attempt. The transport sees the
-			// RATE_LIMITED reason and keeps it out of the per-IP ledger.
-			if sess != nil {
-				sess.AbandonPasswordAuth()
-			}
-			logger.Warn("AUTH derivation rate limited", "username", loggedUser)
-			s.audit.Log(AuditEntry{Event: EventAuthFailure, User: loggedUser, Result: "derivation rate limited", AuthMethod: "password"})
-			return authFailFrame(frame, transport.AuthFailRateLimited, authMgr.busyRefusalMessage()), nil
-		}
-		var err error
-		standing, err = authMgr.verifyLogin(req.Username, req.Password)
-		authMgr.releaseDerivation()
-		if err != nil {
-			logger.Warn("auth failed", "username", loggedUser, "error", err)
-			s.audit.Log(AuditEntry{Event: EventAuthFailure, User: loggedUser, Result: err.Error(), AuthMethod: "password"})
-			return authFailFrame(frame, transport.AuthFailCredentials, "invalid username or password"), nil
-		}
-		username = req.Username
-	}
-
-	var minted TokenClaims
-	var record *UserRecord
-	if username == NodeUser {
-		// The node identity is not a user record; mint its claims from a
-		// synthetic record so the node path does not go through ClaimsFor.
-		record = &UserRecord{
-			Username: NodeUser,
-			Roles:    []Grant{{Role: "admin", DB: "*"}},
-		}
-		minted = authMgr.MintClaims(record, nil, time.Now())
-	} else {
-		var err error
-		record, err = authMgr.recordFor(username)
-		if err != nil {
-			return authFailFrame(frame, transport.AuthFailInternal, "could not mint claims: "+err.Error()), nil
-		}
-		record.standing = standing
-		minted = authMgr.MintClaims(record, nil, time.Now())
-	}
-	return finishAuth(frame, authMgr, s, sess, record, minted, false)
+	// No node of this build accepts the node identity: the cluster token that
+	// proved it went with the earlier cluster mode, and a ring member is
+	// authenticated by its key in the ring's own handshake, not here. The
+	// frame is refused whatever password it carries, and the session is given
+	// no identity (TestRingNodeRefusesNodeAuth).
+	logger.Warn("node auth failed", "reason", "invalid cluster token")
+	s.audit.Log(AuditEntry{Event: EventAuthFailure, User: req.Username, Result: "invalid cluster token", AuthMethod: "password"})
+	return authFailFrame(frame, transport.AuthFailCredentials, "invalid cluster token"), nil
 }
 
-// handleTokenAuth validates a resumption token, re-derives claims from the
-// record intersected with the presented token, and refreshes the session.
-func handleTokenAuth(frame *transport.Frame, req AuthRequest, authMgr *AuthManager,
-	s *Server, sess *transport.Session, logger *slog.Logger) (*transport.Frame, error) {
-
-	// The staleness bound applies to refreshes as much as to fresh logins
-	// (spec 5.3.5): otherwise a dropped user's 900 s token on a node that has
-	// not heard the epoch bump is renewable indefinitely. This is also the
-	// refresh half of the config-less bootstrap block.
-	if reason := s.authConfigUnavailableReason(authMgr); reason != "" {
-		logger.Warn("token refresh refused: auth config unavailable", "reason", reason)
-		return uncheckedAuthFail(frame, transport.AuthFailInternal, reason), nil
-	}
-
-	claims, err := authMgr.ValidateToken(req.Token)
+// carriesToken reports whether an AUTH payload holds a token field, in any letter case: the
+// request codec matches field names case-insensitively, so "Token" is a token as much as "token".
+func carriesToken(payload []byte) bool {
+	elements, err := bson.Raw(payload).Elements()
 	if err != nil {
-		reason := transport.AuthFailTokenInvalid
-		if errors.Is(err, ErrTokenExpired) {
-			reason = transport.AuthFailTokenExpired
+		return false
+	}
+	for _, element := range elements {
+		if strings.EqualFold(element.Key(), "token") {
+			return true
 		}
-		logger.Warn("token auth failed", "reason", err)
-		s.audit.Log(AuditEntry{Event: EventAuthFailure, User: boundedIdentifier(claims.Subject), Result: err.Error(), AuthMethod: "token"})
-		return authFailFrame(frame, reason, tokenFailureMessage(reason)), nil
 	}
-
-	// A non-empty Username that disagrees with the token subject is a driver
-	// bug and is refused cheaply, before any derivation.
-	if req.Username != "" && req.Username != claims.Subject {
-		return authFailFrame(frame, transport.AuthFailTokenInvalid,
-			"username does not match the token subject"), nil
-	}
-	standing, err := authMgr.verifyClaimsStanding(claims)
-	if err != nil {
-		logger.Warn("token auth failed", "username", claims.Subject, "error", err)
-		return authFailFrame(frame, transport.AuthFailTokenInvalid,
-			"token is no longer valid; authenticate again with a password"), nil
-	}
-
-	if tokenRefreshGapHook != nil {
-		tokenRefreshGapHook()
-	}
-	record, err := authMgr.recordFor(claims.Subject)
-	if err != nil {
-		return authFailFrame(frame, transport.AuthFailTokenInvalid,
-			"token subject is not a known user"), nil
-	}
-	// The account may have been dropped and created again, revoked or disabled between the check
-	// above and this read: the token is minted from this record, so it must still stand for it
-	// (M2b review F-1).
-	if err := authMgr.claimsHoldFor(claims, record); err != nil {
-		logger.Warn("token auth failed", "username", claims.Subject, "error", err)
-		return authFailFrame(frame, transport.AuthFailTokenInvalid,
-			"token is no longer valid; authenticate again with a password"), nil
-	}
-	record.standing = standing
-	minted := authMgr.MintClaims(record, &claims, time.Now())
-	return finishAuth(frame, authMgr, s, sess, record, minted, true)
-}
-
-// finishAuth mints the response token, records the session identity and
-// returns OpAuthOK with both expiry numbers and the auth_token capability.
-// The scoped grant set is rebuilt from the record and frozen on the session
-// here, because the token claims are flat and cannot carry the pairing.
-func finishAuth(frame *transport.Frame, authMgr *AuthManager, s *Server,
-	sess *transport.Session, record *UserRecord, claims TokenClaims, resumed bool) (*transport.Frame, error) {
-
-	token, err := authMgr.GenerateToken(claims)
-	if err != nil {
-		return authFailFrame(frame, transport.AuthFailInternal, "could not mint token: "+err.Error()), nil
-	}
-	if sess != nil {
-		sess.SetIdentity(transport.Identity{
-			Username:       claims.Subject,
-			Roles:          claims.Roles,
-			Databases:      claims.Databases,
-			Grants:         sessionGrants(record, claims.Roles, claims.Databases),
-			TokenExpiresAt: time.Unix(claims.ExpiresAt, 0),
-			Resumed:        resumed,
-			Standing:       record.standing,
-			Incarnation:    claims.Incarnation,
-		})
-	}
-
-	resp := AuthResponse{
-		Success:         true,
-		Token:           token,
-		TokenExpiresAt:  claims.ExpiresAt,
-		TokenDeadline:   claims.Deadline,
-		ProtocolVersion: uint32(transport.ProtocolMajor),
-		ServerVersion:   Version,
-		Capabilities:    serverCapabilities(),
-		// The client that derives a new credential applies the minimum,
-		// because this server never sees the plaintext (BUG-0493).
-		PasswordMinLength: authMgr.passwordMinLength,
-	}
-	payload, err := bson.Marshal(resp)
-	if err != nil {
-		return authFailFrame(frame, transport.AuthFailInternal,
-			fmt.Sprintf("could not encode the AUTH_OK response: %v", err)), nil
-	}
-	method := "password"
-	if resumed {
-		method = "token"
-	}
-	s.audit.Log(AuditEntry{Event: EventAuthLogin, User: claims.Subject, Result: "ok", AuthMethod: method})
-	return transport.NewFrameWithID(transport.OpAuthOK, frame.RequestID, payload), nil
+	return false
 }
 
 // remoteAddr names a session's peer for logs, tolerating a nil session (the
@@ -639,17 +435,6 @@ func uncheckedAuthFail(frame *transport.Frame, reason transport.AuthFailReason, 
 	refusal := authFailFrame(frame, reason, message)
 	refusal.MarkCredentialUnchecked()
 	return refusal
-}
-
-// tokenFailureMessage returns a server message for a token failure that says
-// what to do about it.
-func tokenFailureMessage(reason transport.AuthFailReason) string {
-	switch reason {
-	case transport.AuthFailTokenExpired:
-		return "AUTH token expired; authenticate again with a password"
-	default:
-		return "AUTH token is invalid; authenticate again with a password"
-	}
 }
 
 // handleScan processes a bounded bucket scan request. It is a single
@@ -1084,43 +869,15 @@ func handleListNodes(ctx context.Context, frame *transport.Frame, s *Server) (*t
 		nodes = append(nodes, &n)
 	}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].NodeID < nodes[j].NodeID })
-	if s.cluster.Enabled() {
-		now := time.Now()
-		for _, n := range nodes {
-			if s.cluster.instances.liveDuplicate(n.NodeID, now) {
-				n.Duplicate = duplicateNodeMark
-			}
-		}
-	}
 
-	resp := &NodeListResponse{Nodes: nodes}
-	// The count is the epoch record's, not len(nodes): the table is a cache of
-	// who has gossiped, and nothing keeps it equal to the member set.
-	if s.cluster == nil {
-		resp.Standalone = true
-	} else {
-		// One read, so the count and the epoch come from the same view.
-		epoch, members := s.cluster.epochMembers()
-		resp.MemberCount, resp.Epoch = len(members), epoch
-	}
-	if s.cluster.Enabled() {
-		resp.SchemaChanges = s.cluster.schemaChangesReport()
-	}
+	// A node with no cluster is standalone: it holds no membership, so the
+	// member count, epoch, schema-change report and epoch history the old
+	// replicated mode answered here went with the mode (slice 6a).
+	resp := &NodeListResponse{Nodes: nodes, Standalone: true}
 	if req.History {
 		resp.HistoryReported = true
-		if s.cluster != nil {
-			resp.MembershipHistory = s.cluster.historyAbove(0)
-		}
 	}
 	return respond(frame, transport.OpGetResponse, resp)
-}
-
-// authMethodOf names the credential an AUTH frame carries, for the audit log.
-func authMethodOf(req AuthRequest) string {
-	if req.Token != "" {
-		return "token"
-	}
-	return "password"
 }
 
 // refuseClientAdmitted is E-12: a client request carrying the admitted flag

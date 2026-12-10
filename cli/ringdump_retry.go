@@ -5,22 +5,24 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // ringDumpPageTries is how many times a dump asks for one data page in all when the ring
-// answers STATE_MOVED or OWNER_DOWN: the first call and the retries (section 3.5, "A
-// membership change during a dump").
+// refuses it because a slot moved or the reader's view is stale: the first call and the retries
+// (section 3.5, "A membership change during a dump").
 const ringDumpPageTries = 5
 
-// ringDumpPageRetryWait is how long a dump waits between two attempts at a refused page.
-// It is a variable only so a test can shorten it; a shipped run waits one second.
-var ringDumpPageRetryWait = time.Second
+// ringDumpPageRetryWait is how long a dump waits between two attempts at a refused page: one
+// driver view-refresh throttle plus a second. It is a variable only so a test can shorten
+// it; a shipped run waits six seconds.
+var ringDumpPageRetryWait = 6 * time.Second
 
 // retryMovedPage runs one data-page call and retries it while the ring refuses it because
-// a slot moved or its owner is down. what names the page in the failure text; call closes
-// over the request, so every attempt asks for the same cursor.
+// a slot moved, its owner is down, or the driver's view of the owner is behind the cluster.
+// what names the page in the failure text; call closes over the request, so every attempt asks
+// for the same cursor.
 //
 // This is the only retry a dump makes, and it is a retry of a call that returned nothing:
 // an entity already written to the file is never read again (section 3.2 item 7). Any
@@ -37,7 +39,7 @@ func (r *ringDumpRun) retryMovedPage(what string, call func() error) error {
 			return err
 		}
 		if attempt >= ringDumpPageTries {
-			// The text is a *RingError rather than the ringclient.Error itself, because
+			// The text is a *RingError rather than the driver's error itself, because
 			// ringFailure prints a refusal's own message and would hide the fix and the
 			// count. Its Err keeps the refusal in the chain, so errors.As still finds it and
 			// the exit stays the code's own class (8).
@@ -56,18 +58,44 @@ func (r *ringDumpRun) retryMovedPage(what string, call func() error) error {
 	}
 }
 
-// ringDumpPageRefusal reports whether a page read was refused because the ring is moving
-// the slot that holds it, and with which code. It reads the code, never the text: a
-// retried page is one the ring answered STATE_MOVED or OWNER_DOWN.
-func ringDumpPageRefusal(err error) (cluster.Code, bool) {
-	var refusal *ringclient.Error
-	if !errors.As(err, &refusal) {
-		return 0, false
-	}
-	if refusal.Code != cluster.CodeStateMoved && refusal.Code != cluster.CodeOwnerDown {
+// ringRefusalCodeOf is the refusal code a ring refusal carries, and whether err is one at all.
+// A setup or encoding failure is not a refusal, so it answers 0 and false; no caller branches on
+// any other error value, so a non-refusal has no error to carry. The code is found through
+// errors.As and never by a type assertion on the error itself: every admin call the dump makes
+// is answered by ring/admin.go:Client.adminWithID, which wraps the refusal
+// ("describe_bucket: BUCKET_DROPPING: ...").
+func ringRefusalCodeOf(err error) (ringwire.Code, bool) {
+	refusal, isRefusal := ringRefusalOf(err)
+	if !isRefusal {
 		return 0, false
 	}
 	return refusal.Code, true
+}
+
+// ringRefusalOf is the driver's refusal and whether err carries one at all: the two sites that
+// quote the server's own words read the message off it, and everything else reads only the code.
+func ringRefusalOf(err error) (*ring.Error, bool) {
+	var refusal *ring.Error
+	if !errors.As(err, &refusal) {
+		return nil, false
+	}
+	return refusal, true
+}
+
+// ringDumpPageRefusal reports whether a page read was refused because the ring is moving the
+// slot that holds it or the driver's view of the owner is stale, and with which code. It reads
+// the code, never the text. The driver never resends NOT_OWNER or STALE_EPOCH by itself: it only
+// asks its watcher for a fresh view, which the wait in waitForPageRetry outlasts.
+func ringDumpPageRefusal(err error) (ringwire.Code, bool) {
+	code, isRefusal := ringRefusalCodeOf(err)
+	if !isRefusal {
+		return 0, false
+	}
+	switch code {
+	case ringwire.CodeStateMoved, ringwire.CodeOwnerDown, ringwire.CodeNotOwner, ringwire.CodeStaleEpoch:
+		return code, true
+	}
+	return 0, false
 }
 
 // waitForPageRetry waits one retry interval. The select on the run's context is what makes
@@ -84,12 +112,12 @@ func (r *ringDumpRun) waitForPageRetry() error {
 	}
 }
 
-// ringDumpPageWaitText is the wait as the refusal text says it: "1 second" for the shipped
-// interval, and the duration's own text otherwise, so a test that shortens the wait is not
-// told a figure the run never used.
+// ringDumpPageWaitText is the wait as the refusal text says it: "6 seconds" for the shipped
+// interval, and the duration's own text otherwise, so a test that shortens the wait is not told
+// a figure the run never used.
 func ringDumpPageWaitText() string {
-	if ringDumpPageRetryWait == time.Second {
-		return "1 second"
+	if ringDumpPageRetryWait == 6*time.Second {
+		return "6 seconds"
 	}
 	return ringDumpPageRetryWait.String()
 }

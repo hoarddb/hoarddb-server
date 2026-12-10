@@ -18,10 +18,10 @@ import (
 // that seals it is on disk beside the other keys, and a restart reads the blob
 // back.
 func TestSealedNodeWritesNoPlaintextBlobPayload(t *testing.T) {
-	dataDir := newClusteredTestDataDir(t)
+	dataDir := t.TempDir()
 	keyPath := makeKeyFile(t, t.TempDir(), 0x40)
 	content := sealedTestContent()
-	cfg := sealedServiceConfig(dataDir, keyPath, "require")
+	cfg := sealedClusterConfig(t, dataDir, keyPath, "require")
 
 	first, err := NewService(cfg, quietLogger())
 	if err != nil {
@@ -98,8 +98,8 @@ func TestNewServiceHoldsABlobKeySourceOnASealedNodeOnly(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			dataDir := newClusteredTestDataDir(t)
-			cfg := sealedServiceConfig(dataDir, keyPath, tc.mode)
+			dataDir := t.TempDir()
+			cfg := sealedClusterConfig(t, dataDir, keyPath, tc.mode)
 			cfg.Encryption.Keystore = tc.keystore
 			if tc.keystore == "off" {
 				cfg.Encryption.KeyFile = ""

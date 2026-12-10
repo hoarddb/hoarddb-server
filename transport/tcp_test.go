@@ -523,12 +523,12 @@ func TestAuthAttemptLimiterRefusalAndDecay(t *testing.T) {
 		t.Fatal("attempt inside the refusal window must be refused")
 	}
 
-	// A password login that was admitted before the window opened still
-	// settles inside it.
+	// A login that was admitted before the window opened still settles
+	// inside it, and clears nothing: only time forgets failures (BUG-1020).
 	a.failures["192.0.2.1"].inflight++
-	a.settle("192.0.2.1", authLedgerClear)
-	if got := judged("192.0.2.1"); got.refused || got.failures != 0 {
-		t.Fatalf("success should clear the ledger; got %+v", got)
+	a.settle("192.0.2.1", authLedgerUntouched)
+	if got := judged("192.0.2.1"); !got.refused || got.failures != 20 {
+		t.Fatalf("a login must not clear the ledger; got %+v", got)
 	}
 
 	// Decay: an entry whose last failure is older than the interval is

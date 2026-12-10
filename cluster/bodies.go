@@ -94,12 +94,6 @@ func SetVotersBody(id string, voting bool, sigs []LedgerSignature) []byte {
 	)
 }
 
-// RemoveMemberBody is the body of REMOVE_MEMBER; sigs are the voters' signatures over the removal
-// as the next ledger entry.
-func RemoveMemberBody(id string, sigs []LedgerSignature) []byte {
-	return bodyDoc(bsoncore.AppendStringElement(nil, "id", id), LedgerSigsElement(sigs))
-}
-
 // SeedBitmapBody is the body of SEEDED and RETIRE: the (node, database) row of
 // ClusterState.seed_bitmaps the command writes and the 1,024-byte bitmap of slots it
 // names. SEEDED sets every named bit and RETIRE clears every named bit, so either

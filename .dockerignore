@@ -1,0 +1,9 @@
+.git
+.ci-tools
+data
+dist
+docs
+scripts
+hoarddb-server
+hoarddb
+*.md

@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/server"
 	"github.com/hoarddb/hoarddb-server/transport"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
@@ -160,30 +159,46 @@ func TestAllowedFieldsAreTheRequestTypes(t *testing.T) {
 	}
 	checked := 0
 	for _, v := range file.Vectors {
-		// A request with payload_hex and no payload_json is raw bytes on
-		// purpose: GET_FAST's compact form, or a payload that is not BSON.
-		if v.Kind != "exchange" || v.Request == nil || len(v.Request.PayloadJSON) == 0 && v.Request.PayloadHex != "" {
+		if v.Kind != "exchange" {
 			continue
 		}
-		want, known := allowedFieldsFor(transport.Opcode(v.Request.Opcode))
-		if !known {
-			t.Errorf("vector %q: no request type is mapped for %s", v.Name, v.Request.OpcodeName)
-			continue
+		requests := []*vectorRequest{v.Request}
+		if v.Proof != nil {
+			requests = append(requests, v.Proof.Request)
 		}
-		if !slices.Equal(v.Request.AllowedFields, want) {
-			t.Errorf("vector %q: allowed_fields %v, the request type's wire names are %v", v.Name, v.Request.AllowedFields, want)
-		}
-		sent, err := topLevelNames(v.Request.PayloadHex)
-		if err != nil {
-			t.Errorf("vector %q: %v", v.Name, err)
-			continue
-		}
-		for _, name := range sent {
-			if !slices.Contains(want, name) {
-				t.Errorf("vector %q sends %q, which is not an allowed field", v.Name, name)
+		for _, request := range requests {
+			// A request with payload_hex and no payload_json is raw bytes on
+			// purpose: GET_FAST's compact form, or a payload that is not BSON.
+			if request == nil || len(request.PayloadJSON) == 0 && request.PayloadHex != "" {
+				continue
 			}
+			want, known := allowedFieldsFor(transport.Opcode(request.Opcode))
+			if !known {
+				t.Errorf("vector %q: no request type is mapped for %s", v.Name, request.OpcodeName)
+				continue
+			}
+			if !slices.Equal(request.AllowedFields, want) {
+				t.Errorf("vector %q: allowed_fields %v, the request type's wire names are %v", v.Name, request.AllowedFields, want)
+			}
+			sent, err := topLevelNames(request.PayloadHex)
+			if err != nil {
+				t.Errorf("vector %q: %v", v.Name, err)
+				continue
+			}
+			// A refused field is one the vector sends on purpose to show the server
+			// refusing it; it is never an allowed one.
+			for _, name := range sent {
+				if !slices.Contains(want, name) && !slices.Contains(request.RefusedFields, name) {
+					t.Errorf("vector %q sends %q, which is not an allowed field", v.Name, name)
+				}
+			}
+			for _, name := range request.RefusedFields {
+				if slices.Contains(want, name) {
+					t.Errorf("vector %q refuses %q, which is an allowed field", v.Name, name)
+				}
+			}
+			checked++
 		}
-		checked++
 	}
 	if checked == 0 {
 		t.Fatal("no request vectors were checked")
@@ -311,44 +326,6 @@ func TestNotesDoNotPromiseUnlandedWork(t *testing.T) {
 	}
 }
 
-// TestTheOwnershipMovedVectorCarriesTheServersMessage: the decode vector's
-// message is a hand copy in static.go (BUG-0575), and nothing compared it with
-// server/write_path.go:ownershipMovedErr, so BUG-0528 changed the behaviour
-// and left the vector describing the old one. The vector must carry the
-// server's current text, built from server.OwnershipMovedMessage.
-func TestTheOwnershipMovedVectorCarriesTheServersMessage(t *testing.T) {
-	const vectorName = "unavailable with an unknown write outcome"
-	const database, bucket = "v000", "users"
-	// The shipped file is what a driver reads, so the test checks the frame
-	// there (the generator's decode vectors need a live capture for G17).
-	file, err := decodeVectorFile(committedVectors(t))
-	if err != nil {
-		t.Fatalf("reading the committed vectors: %v", err)
-	}
-	for _, v := range file.Vectors {
-		if v.Name != vectorName {
-			continue
-		}
-		raw, err := hex.DecodeString(v.FrameHex)
-		if err != nil {
-			t.Fatalf("vector %q: decoding frame_hex: %v", vectorName, err)
-		}
-		frame, err := transport.DecodeFrame(bytes.NewReader(raw))
-		if err != nil {
-			t.Fatalf("vector %q: decoding the frame: %v", vectorName, err)
-		}
-		var answered server.ErrorResponse
-		if err := bson.Unmarshal(frame.Payload, &answered); err != nil {
-			t.Fatalf("vector %q: decoding its error payload: %v", vectorName, err)
-		}
-		if want := server.OwnershipMovedMessage(database, bucket); answered.Message != want {
-			t.Errorf("vector %q carries a message the server no longer sends:\n  vector: %q\n  server: %q", vectorName, answered.Message, want)
-		}
-		return
-	}
-	t.Fatalf("no %q vector in the decode vectors", vectorName)
-}
-
 // TestCommittedVectorsCarryNoServerCommit: the corpus is public (it ships in the bson library) and the
 // server's git history is private, so server_commit is the word "unknown".
 func TestCommittedVectorsCarryNoServerCommit(t *testing.T) {
@@ -391,6 +368,35 @@ func rowIdentity(row vector) [3]string {
 
 // retiredRows are the published single-engine rows retired on 2026-11-28 (testdata/retired-single-engine-rows.txt):
 // the only published rows allowed to be gone.
+// replacedByTheExchange are the published login rows the challenge-response exchange replaced:
+// the password, token and reason-4 rows. Their successors carry new names
+// ("auth exchange: ...", "auth refused: unknown reason 2..4"); the guards below accept their
+// absence and nothing else about them.
+var replacedByTheExchange = []string{
+	"auth with a password",
+	"auth with a resumption token",
+	"auth refused: wrong password",
+	"auth refused: unknown user",
+	"auth refused: invalid token",
+	"auth refused: expired token",
+	"auth refused: a second password on one connection",
+	"auth refused: tokens unsupported",
+}
+
+// goneOnPurpose are the rows whose absence is not a moved row: the retired single-engine rows
+// and the rows the exchange replaced.
+func goneOnPurpose(t *testing.T) map[string]bool {
+	t.Helper()
+	gone := retiredRows(t)
+	for _, name := range replacedByTheExchange {
+		gone[name] = true
+	}
+	return gone
+}
+
+// retiredRows are the published rows allowed to be gone (testdata/retired-single-engine-rows.txt):
+// the 254 single-engine rows retired on 2026-11-28 and the four decode rows dropped on 2026-12-03
+// because no ring node produces those shapes, so they were never captures the ring refuses.
 func retiredRows(t *testing.T) map[string]bool {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/retired-single-engine-rows.txt")
@@ -406,6 +412,16 @@ func retiredRows(t *testing.T) map[string]bool {
 	return retired
 }
 
+// reviewedIdentityChanges are the published rows whose identity a later, reviewed change rewrote on purpose,
+// with the identity the tree now carries. The pin file keeps what v0.8.1 published, so an entry here records a
+// change instead of hiding one: a second change to the same row fails both pin tests, because it no longer
+// matches the recorded identity. The oversize row's header now names RING_LIST rather than the retired BATCH_PUT
+// (the ring-only vectors plan, owner decision 2026-12-03), and the server's refusal quotes the
+// opcode's name, so the answer's text changed with the header.
+var reviewedIdentityChanges = map[string][3]string{
+	"an oversize request is answered by its request ID": {"-", "-", "8ae0b40738e937e2fd1fb868d80d41340bbf2cffe6c4636a01555ff9015dbef9"},
+}
+
 // movedRows lists the rows of before that are gone from after (and not retired) or whose identity changed.
 func movedRows(before []vector, after map[string]vector, retired map[string]bool) []string {
 	var moved []string
@@ -418,6 +434,9 @@ func movedRows(before []vector, after map[string]vector, retired map[string]bool
 			continue
 		}
 		if was, now := rowIdentity(row), rowIdentity(current); was != now {
+			if reviewed, ok := reviewedIdentityChanges[row.Name]; ok && now == reviewed {
+				continue
+			}
 			moved = append(moved, fmt.Sprintf("%q: request id, response id and frame sha were %v and are now %v", row.Name, was, now))
 		}
 	}
@@ -446,7 +465,7 @@ func TestPublishedRowsKeepTheirIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	current := committedRowsByName(t)
-	retired := retiredRows(t)
+	retired := goneOnPurpose(t)
 	pinned := 0
 	var moved []string
 	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
@@ -464,6 +483,9 @@ func TestPublishedRowsKeepTheirIdentity(t *testing.T) {
 				moved = append(moved, fmt.Sprintf("%q is gone", fields[0]))
 			}
 		} else if got := rowIdentity(row); got != [3]string{fields[1], fields[2], fields[3]} {
+			if reviewed, ok := reviewedIdentityChanges[fields[0]]; ok && got == reviewed {
+				continue
+			}
 			moved = append(moved, fmt.Sprintf("%q: pinned %v, now %v", fields[0], fields[1:], got))
 		}
 	}
@@ -486,7 +508,7 @@ func TestRowsOnNextKeepTheirIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("next's corpus: %v", err)
 	}
-	if moved := movedRows(before.Vectors, committedRowsByName(t), retiredRows(t)); len(moved) > 0 {
+	if moved := movedRows(before.Vectors, committedRowsByName(t), goneOnPurpose(t)); len(moved) > 0 {
 		t.Fatalf("%d rows that exist on next changed (put new vector builders after every existing one in ringVectors):\n  %s", len(moved), joinLines(moved))
 	}
 }

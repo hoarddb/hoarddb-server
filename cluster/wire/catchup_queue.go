@@ -1,10 +1,12 @@
 package wire
 
 import (
+	"cmp"
 	"container/heap"
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -151,9 +153,9 @@ type catchUpQueueConfig struct {
 	CheckGap func(key pairKey) catchUpVerdict
 	// Note receives the progress lines; nil drops them.
 	Note func(line string)
-	// Run is the catch-up itself (Replicator.CatchUpAsCopy); Current says whether it left the
-	// pair current (Replicator.IsCurrent).
-	Run     func(ctx context.Context, key pairKey) error
+	// Run is the catch-up itself (Replicator.CatchUpAsCopyFrom) and the member it read from, ""
+	// when it chose none; Current says whether it left the pair current (Replicator.IsCurrent).
+	Run     func(ctx context.Context, key pairKey) (source string, err error)
 	Current func(key pairKey) bool
 	// Applied is the copy's applied position for the pair (cluster.Pair.AppliedPos): a run that
 	// moved it got records from the owner, whatever it returned. nil reads none, for a test's
@@ -173,7 +175,21 @@ type catchUpEntry struct {
 	index   int32
 	gap     bool
 	again   bool
+	// why is what the pair last waited on, for the progress line (BUG-1061); one byte in the
+	// entry's padding.
+	why catchUpWhy
 }
+
+// catchUpWhy is what a queued pair last waited on: none until a run or a wait puts it back.
+type catchUpWhy uint8
+
+const (
+	whyNone          catchUpWhy = iota
+	whyBarrier                  // a handoff or restart hold of the pair on this node
+	whyOwnerSilent              // its owner, or the member it read from, did not answer
+	whyRunFailed                // its last run returned an error
+	whyRanNotCurrent            // its last run returned no error and left it not current
+)
 
 // catchUpDue is the heap of queued entries, the earliest due first.
 type catchUpDue []*catchUpEntry
@@ -345,6 +361,7 @@ hand:
 			if until, wait := q.ownerWaitLocked(owner, now, 0); wait {
 				heap.Pop(waiting)
 				entry.due = until
+				entry.why = whyOwnerSilent
 				deferred = append(deferred, entry)
 				continue
 			}
@@ -404,9 +421,38 @@ func (q *catchUpQueue) progressLocked(now time.Time) string {
 		if q.stats.Failed > episode.base.Failed {
 			line += fmt.Sprintf(" (last: %s). If the count does not fall, run 'nodes' to check that every member is up", q.stats.LastError)
 		}
-		return line
+		return line + q.blockedLocked()
 	}
 	return ""
+}
+
+// blockedLocked words what the pairs still queued last waited on, "" when none has waited on
+// anything yet (they are only waiting their turn). The "0 runs failed" of the progress line says
+// nothing about a pair that waits on a hold or ran without an error, which is how a node sat 36
+// minutes with 1381 pairs behind and nothing to act on (BUG-1061). It walks the queue once a
+// minute, under the lock.
+func (q *catchUpQueue) blockedLocked() string {
+	var count [whyRanNotCurrent + 1]int
+	for _, entry := range q.entries {
+		count[entry.why]++
+	}
+	var parts []string
+	if count[whyBarrier] > 0 {
+		parts = append(parts, fmt.Sprintf("%d of them wait on a handoff or restart hold of their own pair on this node, which ends by itself when the other copies have answered; run 'status' to see the held pairs", count[whyBarrier]))
+	}
+	if count[whyOwnerSilent] > 0 {
+		parts = append(parts, fmt.Sprintf("%d of them wait for a member that did not answer; run 'nodes' to see which is down", count[whyOwnerSilent]))
+	}
+	if count[whyRunFailed] > 0 {
+		parts = append(parts, fmt.Sprintf("%d of them failed their last run (the error above); run 'nodes' to check that every member is up", count[whyRunFailed]))
+	}
+	if count[whyRanNotCurrent] > 0 {
+		parts = append(parts, fmt.Sprintf("%d of them ran without an error and are still not current: another catch-up holds the pair, or its source holds nothing newer than this copy; run 'nodes' to check that every member is up, and report this line with the node's log if the count does not fall", count[whyRanNotCurrent]))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return ". Of the pairs still behind, " + strings.Join(parts, "; ")
 }
 
 // ownerWaitLocked says whether a pair of owner must wait now, and until when: its owner is failing
@@ -441,27 +487,45 @@ func (q *catchUpQueue) handOutLocked(owner string) {
 }
 
 // finishedLocked ends a handed pair of owner: ran says a run took place, answered and failed how it
-// ended. A failed run the owner did not answer opens the owner's wait, or doubles it while it stays
-// failing; a run the owner answered closes it.
-func (q *catchUpQueue) finishedLocked(owner string, ran, answered, failed bool) {
-	view := q.owners[owner]
-	if owner == "" || view == nil {
-		return
+// ended. The run's answer is the member it asked's: gated names it, the source the run read from, or
+// the owner when it chose none (BUG-1008). A failed run that member did not answer opens its wait,
+// or doubles it while it stays failing; a run it answered closes it. The lane count (handed) is
+// the owner's, because the pair was handed against its owner before any source was chosen.
+func (q *catchUpQueue) finishedLocked(owner, gated string, ran, answered, failed bool) {
+	if view := q.owners[owner]; owner != "" && view != nil {
+		view.handed--
 	}
-	view.handed--
-	switch {
-	case ran && answered:
-		view.failing, view.backoff = false, q.cfg.BackoffMin
-	case ran && failed:
-		if view.failing {
-			view.backoff = min(2*view.backoff, q.cfg.BackoffMax)
+	if gatedView := q.gateViewLocked(gated, ran && failed && !answered); gatedView != nil && ran {
+		switch {
+		case answered:
+			gatedView.failing, gatedView.backoff = false, q.cfg.BackoffMin
+		case failed:
+			if gatedView.failing {
+				gatedView.backoff = min(2*gatedView.backoff, q.cfg.BackoffMax)
+			}
+			gatedView.failing = true
+			gatedView.retryAt = q.cfg.Now().Add(gatedView.backoff).UnixNano()
 		}
-		view.failing = true
-		view.retryAt = q.cfg.Now().Add(view.backoff).UnixNano()
 	}
-	if view.handed == 0 && !view.failing {
-		delete(q.owners, owner)
+	for _, member := range []string{owner, gated} {
+		if view := q.owners[member]; member != "" && view != nil && view.handed == 0 && !view.failing {
+			delete(q.owners, member)
+		}
 	}
+}
+
+// gateViewLocked is member's view, made when create says a failing run is about to open its wait;
+// nil for no member, or when none exists and none is needed.
+func (q *catchUpQueue) gateViewLocked(member string, create bool) *catchUpOwner {
+	if member == "" {
+		return nil
+	}
+	view := q.owners[member]
+	if view == nil && create {
+		view = &catchUpOwner{backoff: q.cfg.BackoffMin}
+		q.owners[member] = view
+	}
+	return view
 }
 
 func (q *catchUpQueue) pushAllLocked(entries []*catchUpEntry) {
@@ -507,8 +571,9 @@ func (q *catchUpQueue) runOne(ctx context.Context, job catchUpJob) {
 	q.mu.Lock()
 	until, ownerWaits := q.ownerWaitLocked(job.owner, q.cfg.Now().UnixNano(), 1)
 	if ownerWaits {
-		q.finishedLocked(job.owner, false, false, false)
+		q.finishedLocked(job.owner, job.owner, false, false, false)
 		entry.due = until
+		entry.why = whyOwnerSilent
 		q.pushLocked(entry)
 	}
 	q.mu.Unlock()
@@ -528,7 +593,7 @@ func (q *catchUpQueue) runOne(ctx context.Context, job catchUpJob) {
 	switch verdict {
 	case catchUpDrop:
 		q.mu.Lock()
-		q.finishedLocked(job.owner, false, false, false)
+		q.finishedLocked(job.owner, job.owner, false, false, false)
 		again := entry.again
 		entry.again = false
 		q.mu.Unlock()
@@ -552,7 +617,7 @@ func (q *catchUpQueue) runOne(ctx context.Context, job catchUpJob) {
 	q.stats.PeakRunning = max(q.stats.PeakRunning, q.stats.Running)
 	q.mu.Unlock()
 	before := q.applied(entry.key)
-	err := q.cfg.Run(ctx, entry.key)
+	source, err := q.cfg.Run(ctx, entry.key)
 	reset := errors.Is(err, ErrResetAndSeed)
 	// A gap's run that returns without an error is done, as the gap path's own catch-up was: a
 	// nil also means the node owns the pair now or another flight (the handoff's, a reset) holds
@@ -562,10 +627,11 @@ func (q *catchUpQueue) runOne(ctx context.Context, job catchUpJob) {
 	// such a run says the owner is slow or the pair is not servable yet, not that the owner is
 	// silent, so it neither opens the owner's probe wait nor keeps one open (BUG-0993). The pair's
 	// own backoff still grows when it failed.
-	answered := done || before.Less(q.applied(entry.key)) || peerAnswered(err)
+	gated := cmp.Or(source, job.owner)
+	answered := done || before.Less(q.applied(entry.key)) || runAnswered(err, source, job.owner)
 	q.mu.Lock()
 	q.stats.Running--
-	q.finishedLocked(job.owner, true, answered, err != nil && !reset && ctx.Err() == nil)
+	q.finishedLocked(job.owner, gated, true, answered, err != nil && !reset && ctx.Err() == nil)
 	again := entry.again
 	entry.again = false
 	q.mu.Unlock()
@@ -604,6 +670,18 @@ func peerAnswered(err error) bool {
 	return errors.As(err, &frame) || errors.As(err, &coded) || errors.As(err, &stalled)
 }
 
+// runAnswered says whether the member a run asked answered it (BUG-1008). With a source chosen the
+// run's own error is that source's. Without one the member is the owner, and the error is the
+// source choice's, which carries every silent copy's reply: only the owner's own counts, so another
+// copy's error frame does not make a silent owner look alive.
+func runAnswered(err error, source, owner string) bool {
+	var choice *catchUpSourceError
+	if source == "" && errors.As(err, &choice) {
+		return choice.memberAnswered(owner)
+	}
+	return peerAnswered(err)
+}
+
 // rerun puts back a pair a gap was offered for while its run was out, due now and with its
 // backoff left alone: the run did not fail.
 func (q *catchUpQueue) rerun(entry *catchUpEntry) {
@@ -634,7 +712,8 @@ func (q *catchUpQueue) forget(entry *catchUpEntry, current bool) {
 func (q *catchUpQueue) wait(entry *catchUpEntry, owner string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.finishedLocked(owner, false, false, false)
+	q.finishedLocked(owner, owner, false, false, false)
+	entry.why = whyBarrier
 	entry.due = q.cfg.Now().Add(q.cfg.BackoffMin).UnixNano()
 	q.pushLocked(entry)
 	q.stats.Retried++
@@ -648,6 +727,10 @@ func (q *catchUpQueue) requeue(entry *catchUpEntry, err error) {
 	defer q.mu.Unlock()
 	entry.due = q.cfg.Now().Add(entry.backoff).UnixNano()
 	entry.backoff = min(2*entry.backoff, q.cfg.BackoffMax)
+	entry.why = whyRanNotCurrent
+	if err != nil {
+		entry.why = whyRunFailed
+	}
 	q.pushLocked(entry)
 	q.stats.Retried++
 	if err != nil {
@@ -670,6 +753,15 @@ func (q *catchUpQueue) Stats() CatchUpQueueStats {
 	return stats
 }
 
+// Behind is how many pairs the queue holds now, waiting or running: the copies not yet proven
+// current, the number its progress lines print. describe_node reads it (BUG-1046), so it takes
+// the queue's lock and nothing else.
+func (q *catchUpQueue) Behind() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.entries)
+}
+
 // newCatchUpQueue is the node's copy catch-up queue over its records, its committed table and its
 // replicator.
 func (n *Node) newCatchUpQueue() *catchUpQueue {
@@ -687,10 +779,10 @@ func (n *Node) newCatchUpQueue() *catchUpQueue {
 		Check:    func(key pairKey) catchUpVerdict { return catchUpVerdictFor(catchUpFactsFrom(lookups, key, true)) },
 		CheckGap: func(key pairKey) catchUpVerdict { return catchUpGapVerdictFor(catchUpGapFactsFrom(lookups, key)) },
 		Note:     c.noteCatchUp,
-		Run: func(ctx context.Context, key pairKey) error {
+		Run: func(ctx context.Context, key pairKey) (string, error) {
 			ctx, cancel := catchUpRunContext(ctx)
 			defer cancel()
-			return c.repl.CatchUpAsCopy(ctx, key.slot, key.db)
+			return c.repl.CatchUpAsCopyFrom(ctx, key.slot, key.db)
 		},
 		Current: func(key pairKey) bool { return c.repl.IsCurrent(key.slot, key.db) },
 		Applied: func(key pairKey) cluster.Position { return c.repl.cfg.Pairs.Snapshot(key.slot, key.db).AppliedPos },

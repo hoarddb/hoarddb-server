@@ -135,7 +135,8 @@ func withSealedVouchedTests(t *testing.T) {
 // TestTheVouchedNodeTestsPassSealed: [REGRESSION RUN, no guard: these tests pass with or without
 // keys, so none can turn red because of encryption alone] the vouched cut's node tests, each run as
 // written on a node whose store and log are sealed under the test keys: the acceptance tests (T1
-// and the large-value pair), the floor and anchor tests, the sweep and drop records across the
+// and the large-value pair), the floor and anchor tests including the zero-cursor pair's boot scan
+// cut short by a kill, the sweep and drop records across the
 // cut, the seed pull's power cuts, the ring store's refusal texts byte for byte, and the
 // empty-store guard with the single node's rebuild from its log. All passed sealed the first time
 // they ran with keys. requireValueMissing's search for a value's plaintext in the value log finds
@@ -151,10 +152,7 @@ func TestTheVouchedNodeTestsPassSealed(t *testing.T) {
 		{"TestLargeValueUnderAnUnfinishedSyncIsReplayedWhole", TestLargeValueUnderAnUnfinishedSyncIsReplayedWhole},
 		{"TestLargeValueVouchedByAFlushIsWhole", TestLargeValueVouchedByAFlushIsWhole},
 		{"TestAFirstWriteAboveTheCutIsReplayedWithoutAnAnchor", TestAFirstWriteAboveTheCutIsReplayedWithoutAnAnchor},
-		// TestAZeroCursorPairsFirstWriteIsReplayedWithoutAnAnchor stood here and is not run sealed: it
-		// was intermittent under -race in this list (restart-hold territory, which the freeze excludes
-		// from replication), so sealed zero-cursor replay is not covered. The comment is about that
-		// test, not the row below.
+		{"TestAZeroCursorPairsFirstWriteIsReplayedWithoutAnAnchor", TestAZeroCursorPairsFirstWriteIsReplayedWithoutAnAnchor},
 		{"TestTheFloorSampleIsReadInOrder", TestTheFloorSampleIsReadInOrder},
 		{"TestSweepRecordsSurviveTheCut", TestSweepRecordsSurviveTheCut},
 		{"TestADropsRecordsSurviveTheCutAtItsFirstSweptWrite", TestADropsRecordsSurviveTheCutAtItsFirstSweptWrite},

@@ -223,7 +223,7 @@ type gateShapeRow struct {
 // TestAuthorizeDecisionsBySessionLifecycle pins the shapes that are about a
 // session rather than about a role: an authenticated connection that never set
 // an identity, the node identity on a client connection, a peer connection
-// with no identity, a resumed token session, and an identity replaced
+// with no identity, and an identity replaced
 // mid-session. Every row records today's decision.
 func TestAuthorizeDecisionsBySessionLifecycle(t *testing.T) {
 	s := userTestServer(t)
@@ -231,19 +231,6 @@ func TestAuthorizeDecisionsBySessionLifecycle(t *testing.T) {
 	get := gateFrame(t, transport.OpGet)
 	migrate := gateFrame(t, transport.OpMigrate)
 	ping := transport.NewFrame(transport.OpPing, nil)
-
-	// resumedSession is a session that authenticated (by token when resumed is
-	// true, by password otherwise) holding exactly grants.
-	resumedSession := func(resumed bool, grants ...transport.ScopedGrant) func(*testing.T) *transport.Session {
-		return func(t *testing.T) *transport.Session {
-			identity := ident(grants...)
-			identity.Username = "alice"
-			identity.Resumed = resumed
-			sess := &transport.Session{}
-			sess.SetIdentity(identity)
-			return sess
-		}
-	}
 
 	// narrowedMidSession is a root session whose identity is replaced by a
 	// reader's before the gate sees it. The pre-narrow decision is asserted in
@@ -302,18 +289,6 @@ func TestAuthorizeDecisionsBySessionLifecycle(t *testing.T) {
 			allowed: true,
 		},
 		{
-			name:    "a resumed reader is refused a write, as a password reader is",
-			session: resumedSession(true, transport.ScopedGrant{Role: roleReader, DB: "app"}),
-			frame:   put,
-			want:    `lacks "writer"`,
-		},
-		{
-			name:    "a resumed root is allowed a write, as a password root is",
-			session: resumedSession(true, transport.ScopedGrant{Role: roleRoot, DB: "*"}),
-			frame:   put,
-			allowed: true,
-		},
-		{
 			name:    "an identity narrowed mid-session is followed at once: the write is refused",
 			session: narrowedMidSession,
 			frame:   put,
@@ -346,37 +321,6 @@ func TestAuthorizeDecisionsBySessionLifecycle(t *testing.T) {
 				t.Fatalf("%s denial = %q, want it to mention %q", row.frame.Opcode, err, row.want)
 			}
 		})
-	}
-
-	// Resumed is audit information; the gate reads Grants, never Resumed. A
-	// token session and a password session holding the same grants must make
-	// the same decision on every row, compared here so a rule that trusted a
-	// resumed session cannot pass by denying only some of them.
-	grantSets := [][]transport.ScopedGrant{
-		{{Role: roleReader, DB: "app"}},
-		{{Role: roleWriter, DB: "app"}},
-		{{Role: roleReader, DB: "logs"}, {Role: roleWriter, DB: "app"}},
-		{{Role: roleDBManager, DB: "app"}},
-		{{Role: roleRoot, DB: "*"}},
-	}
-	checks := []struct {
-		name  string
-		frame *transport.Frame
-	}{
-		{"read", get},
-		{"write", put},
-		{"cluster admin", migrate},
-		{"ping", ping},
-	}
-	for _, grants := range grantSets {
-		for _, check := range checks {
-			passwordErr := gateAuthorize(s, resumedSession(false, grants...)(t), check.frame)
-			resumedErr := gateAuthorize(s, resumedSession(true, grants...)(t), check.frame)
-			if (passwordErr == nil) != (resumedErr == nil) {
-				t.Errorf("%s with grants %v: the password session got %v but the resumed session got %v; a token session carries the same grants and must make the same decision",
-					check.name, grants, passwordErr, resumedErr)
-			}
-		}
 	}
 }
 

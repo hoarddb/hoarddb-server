@@ -19,7 +19,7 @@ func TestWriteConcernBothSpellingsAreAccepted(t *testing.T) {
 		}
 		level, err := decodeFrameMeta(payload).writeConcern()
 		if err != nil || level != WcMajority {
-			t.Errorf("field %q decoded to level %s (err=%v), want majority", field, level, err)
+			t.Errorf("field %q decoded to level %d (err=%v), want majority (%d)", field, level, err, WcMajority)
 		}
 	}
 }
@@ -43,7 +43,7 @@ func TestParseWriteConcernRejectsUnknown(t *testing.T) {
 	}
 	for spelling, want := range accepted {
 		if got, err := ParseWriteConcern(spelling); err != nil || got != want {
-			t.Errorf("ParseWriteConcern(%q) = %s, %v; want %s", spelling, got, err, want)
+			t.Errorf("ParseWriteConcern(%q) = %d, %v; want %d", spelling, got, err, want)
 		}
 	}
 }

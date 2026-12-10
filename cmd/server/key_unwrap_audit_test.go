@@ -41,9 +41,10 @@ func sealedNodeStartedWithTheWrongKey(t *testing.T, cfg *config.Config) (goodKEK
 	if err != nil {
 		t.Fatalf("first start with the right key: %v", err)
 	}
-	if err := first.Stop(); err != nil {
-		t.Fatalf("stopping the first service: %v", err)
-	}
+	// The node runs once: a prepared but never started one-node cluster has no state and no
+	// administrator, so the second prepare below would refuse for want of a root password before
+	// it ever reaches the node master (cluster-always-on spec 7.3, step A3-cmd).
+	startedOnce(t, first)
 
 	wrongPath := filepath.Join(t.TempDir(), "wrong-kek")
 	wrongKEK = writeTestKEKBytes(t, wrongPath, 0x80)

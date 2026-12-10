@@ -30,9 +30,15 @@ const (
 	// Authentication opcodes. 0x04 (formerly OpRetryAfter, a 0-RTT-only
 	// retry signal) is retired along with QUIC's 0-RTT model — TCP has no
 	// early data, so nothing was ever sent this opcode.
-	OpAuth     Opcode = 0x01 // Client authentication request
+	OpAuth     Opcode = 0x01 // Client authentication request: the login exchange's client-first
 	OpAuthOK   Opcode = 0x02 // Authentication successful
 	OpAuthFail Opcode = 0x03 // Authentication failed
+	// The login exchange's middle round trip: the server
+	// answers client-first with server-first, and the client proves itself
+	// with client-final, which OpAuthOK (carrying server-final) or OpAuthFail
+	// answers.
+	OpAuthChallenge Opcode = 0x05 // Server-first: the salt, work factor and server nonce
+	OpAuthProof     Opcode = 0x06 // Client-final: the client's proof
 
 	// Hash store opcodes.
 	OpPut            Opcode = 0x10 // Hash store put (key + BSON value)
@@ -270,6 +276,10 @@ func (op Opcode) String() string {
 		return "AUTH_OK"
 	case OpAuthFail:
 		return "AUTH_FAIL"
+	case OpAuthChallenge:
+		return "AUTH_CHALLENGE"
+	case OpAuthProof:
+		return "AUTH_PROOF"
 	case OpPut:
 		return "PUT"
 	case OpGet:

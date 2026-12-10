@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -13,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/hoarddb/hoarddb-go/ring"
 
 	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/server"
@@ -38,8 +41,50 @@ func startNode(t *testing.T) string {
 	}
 }
 
-// startNodeOnce is one try of startNode: an error is the service's refusal to start.
+// startNodeOnce is one try of startNode: a one-member cluster the way a zero-config node
+// starts one, on loopback ports reserved here and with
+// the first administrator from the node's root task. An error is the service's refusal to
+// start; the caller tries again on fresh ports and a fresh data directory.
 func startNodeOnce(t *testing.T) (string, error) {
+	t.Helper()
+	peerAddr, driverAddr := reserveNodeAddr(t), reserveNodeAddr(t)
+	cfg := config.DefaultConfig()
+	cfg.Storage.DataDir = t.TempDir()
+	cfg.Server.NodeID = "node-a"
+	cfg.Server.Listen = peerAddr
+	cfg.TCP.Listen = driverAddr
+	cfg.Cluster.Enabled = true
+	// Metrics and audit bind or write addresses of their own, and a load test needs
+	// neither; both stay off so the only ports are the ones reserved here.
+	cfg.Metrics.Enabled, cfg.Audit.Enabled = false, false
+	service, err := server.NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The cluster's first administrator comes from the node's root task, as cmd/server arms
+	// it; seeding root directly is refused on a cluster member.
+	if err := service.BootstrapUsers("root", "faultctl-test-password", true, "FAULTCTL_PASSWORD"); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Start(); err != nil {
+		// A service that never bound has nothing to leave running, and the next try starts
+		// on a fresh data directory.
+		if stopErr := service.Stop(); stopErr != nil {
+			t.Logf("stopping the node that failed to start: %v", stopErr)
+		}
+		return "", err
+	}
+	t.Cleanup(func() {
+		if err := service.Stop(); err != nil {
+			t.Errorf("stopping the faultctl one-node cluster: %v", err)
+		}
+	})
+	awaitNodeAdmin(t, driverAddr)
+	return driverAddr, nil
+}
+
+// reserveNodeAddr asks the kernel for a free loopback address and releases it.
+func reserveNodeAddr(t *testing.T) string {
 	t.Helper()
 	reserved, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -49,23 +94,30 @@ func startNodeOnce(t *testing.T) (string, error) {
 	if err := reserved.Close(); err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.DefaultConfig()
-	cfg.Storage.DataDir = t.TempDir()
-	cfg.Server.Listen = "127.0.0.1:0"
-	cfg.TCP.Listen = addr
-	service, err := server.NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err != nil {
-		t.Fatal(err)
+	return addr
+}
+
+// awaitNodeAdmin waits until the node's root task has created root and the driver port
+// answers its login: for a moment after the start the node answers that the cluster has no
+// users yet, and a load started then would write nothing.
+func awaitNodeAdmin(t *testing.T, addr string) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		client, err := ring.Dial(ctx, ring.Options{Addr: addr, User: "root", Password: "faultctl-test-password", Insecure: true})
+		cancel()
+		if err == nil {
+			if closeErr := client.Close(); closeErr != nil {
+				t.Fatalf("closing the login that proved the node serves: %v", closeErr)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the one-node cluster on %s did not answer a root login within 30 s: %v", addr, err)
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
-	// Registered before the start, so a service that failed to start is stopped too.
-	t.Cleanup(func() { _ = service.Stop() })
-	if err := service.SeedRootUser("root", "faultctl-test-password"); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.Start(); err != nil {
-		return "", err
-	}
-	return addr, nil
 }
 
 // writeCSV runs the two-client write load of seed against addr for duration and returns its CSV.

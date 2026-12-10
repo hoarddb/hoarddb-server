@@ -10,9 +10,10 @@ import (
 // StoreRefusesWritesError is the error every write gets while the node store
 // cannot persist what it is given: a memtable flush keeps failing, a full
 // memtable cannot be replaced (the directory is gone, the disk is full or
-// read-only, the device returns errors), or the store's directory was removed
-// or replaced under it (DirectoryGoneError). Acknowledging the write would promise
-// what the store cannot keep. Reads are still served.
+// read-only, the device returns errors), a compaction could not record its new
+// tables in the MANIFEST, or the store's directory was removed or replaced
+// under it (DirectoryGoneError). Acknowledging the write would promise what the
+// store cannot keep. Reads are still served.
 type StoreRefusesWritesError struct {
 	Dir   string // the store directory
 	Cause error  // Badger's refusal, naming the failure
@@ -35,6 +36,15 @@ func (e *StoreRefusesWritesError) Error() string {
 		return fmt.Sprintf("the node store at %s refuses writes: a file of it is damaged, and the merges that would make room "+
 			"for new writes fail on it (%v). Reads of undamaged data keep working%s", e.Dir, e.Cause, withRepairAdvice(e.Dir))
 	}
+	if errors.Is(e.Cause, badger.ErrCompactionNotNamed) {
+		// Every later compaction is refused until the store is reopened, so
+		// waiting or freeing space does not lift this (BUG-0875).
+		return fmt.Sprintf("the node store at %s refuses writes: a compaction could not record its new tables in the "+
+			"MANIFEST, so every later compaction is refused and the store cannot make room for new writes (%v). "+
+			"Writes stay refused until the node is restarted, and reads are still served. Check the disk (the kernel "+
+			"log, free space), then restart the node: the restart finds the files the compaction kept, or the tables "+
+			"the MANIFEST still names", e.Dir, e.Cause)
+	}
 	if errors.Is(e.Cause, badger.ErrFlushNotNamed) {
 		// The flush is not retried, so waiting or freeing space does not lift this (BUG-0868).
 		return fmt.Sprintf("the node store at %s refuses writes: %v. Writes stay refused until the node is restarted, "+
@@ -45,6 +55,7 @@ func (e *StoreRefusesWritesError) Error() string {
 		"Check that the directory exists, is writable and its disk has free space: the store accepts writes "+
 		"again once it can persist them, and a restart replays the memtable logs that are still on disk",
 		e.Dir, e.Cause)
+
 }
 
 func (e *StoreRefusesWritesError) Unwrap() error { return e.Cause }

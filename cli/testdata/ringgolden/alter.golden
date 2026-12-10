@@ -35,7 +35,7 @@ BUCKET app.User
 ---
 Id:                  <BUCKET-ID.....>
 State:               active
-Declaration version: 4
+Declaration version: 5
 Fields:              (in declaration order)
   Name         string
   Purchases    fifoStore
@@ -43,4 +43,4 @@ Fields:              (in declaration order)
   Orders       fifoStore
   Age          int
 [h]oardDB [app]> alter bucket User { }
-Error: PARSE_ERROR: cannot read the statement at character 21: found "}", expected "add", "drop" or "set". The form is 'alter bucket <name> [in <db>] { add <Field> <type>, … }'. For example 'alter bucket User { add Email string, drop Age }'. Run 'help alter' for every form
+Error: PARSE_ERROR: cannot read the statement at character 21: found "}", expected "add", "drop" or "set". The form is 'alter bucket <name> [in <db>] { add <Field> <type> | drop <Field>, … }'. For example 'alter bucket User { add Email string, drop Age }'. Run 'help alter' for every form

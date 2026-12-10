@@ -5,12 +5,14 @@ create — make a database or a bucket
 Create a database:
   create database <name> [{ <options> }]
 
-  create database app                            One copy (this node's default).
-  create database app { replication_factor: 1 }  Say how many copies.
+  create database app
+  create database app { replication_factor: 1, durability: buffered }
 
-  Options: { replication_factor: <n>, storage: disk }. More than one copy
-  needs that many data nodes: a factor the cluster cannot hold is refused
-  before anything is written. Every database is kept on disk in this build.
+  Options: { replication_factor: <n>, storage: disk, durability: durable }.
+  More than one copy needs that many data nodes: a factor the cluster cannot
+  hold is refused before anything is written. Every database is kept on disk
+  in this build. durability: buffered answers a write before it is on disk
+  and keeps one copy: a crash can lose the last second.
 
 Create a bucket:
   create bucket <name> [in <db>] { <Field> <type>, … }
@@ -33,17 +35,17 @@ Next: use app, then db.User.insert({_id_: "ada", Name: "Ada"})
 alter — change a database, a bucket or a user
 =============================================
 
-Change its replication factor:
+Change its copies or durability:
   alter database <name> { <options> }
 
   alter database app { replication_factor: 2 }
+  alter database app { durability: durable }
 
-  Raise a database's replication factor; the new copies are made in the
-  background and 'describe database' shows how many are ready. Lowering is
-  not available yet.
+  Raise the copies (made in the background), or end a buffered load with
+  durability: durable. One option per alter.
 
 Add or drop fields:
-  alter bucket <name> [in <db>] { add <Field> <type>, … }
+  alter bucket <name> [in <db>] { add <Field> <type> | drop <Field>, … }
 
   alter bucket User { add Email string, drop Age }
   alter bucket User in app { add Notes hashStore }
@@ -76,10 +78,12 @@ drop — delete a bucket or a user
   answering at once and the statement returns; its documents are deleted in
   the background, 'show buckets' lists it as dropping until they are gone,
   and the name is free to create again then (the new bucket is empty). There
-  is no prompt and no undo: run 'describe bucket <bucket> in <db>' first if
-  you are not sure which bucket this is. Repeating a drop of a dropping
-  bucket is safe, but a drop repeated after it finished and the name was
-  created again drops the new bucket.
+  is no prompt and no undo. The name you type is sent to the server as the
+  confirmation. The server refuses a drop whose confirmation is not the
+  bucket's name. Run 'describe bucket <bucket> in <db>' first if you are not
+  sure which bucket this is. Repeating a drop of a dropping bucket is safe,
+  but a drop repeated after it finished and the name was created again drops
+  the new bucket.
   Like SQL DROP TABLE.
 
 Also: help drop database, help drop user.
@@ -391,8 +395,25 @@ nodes — list the members
   epoch. Which members are witnesses is not shown yet.
 
 ##### help status
-status — slot pulls in progress
-===============================
+status — epoch, leader and lease
+================================
+
+Epoch, leader and lease:
+  status
+
+  status
+
+  Show this node's view: its epoch, the leader it knows, whether it is
+  serving, and the voters.
+
+Show what every member can run:
+  status upgrade
+
+  status upgrade
+
+  Ask every member which cluster versions its build can run, and show the
+  version the cluster runs, the newest version a member can run and a row
+  per member. Changes nothing. Needs the cluster-manager role.
 
 List the slots this node is copying:
   status seeding [<db> [<slot>]]
@@ -410,15 +431,20 @@ List the slots this node is copying:
   Add a database, and a slot, to narrow it; the slot is decimal or 0x hex.
   It lists up to 2000 rows. Needs the cluster-manager role.
 
-Epoch, leader and lease:
-  status
-
-  status
-
-  Show this node's view: its epoch, the leader it knows, whether it is
-  serving, and the voters.
-
 Next: seeding retry <db> <slot>, for a stalled row
+
+##### help finalize
+finalize — turn on a cluster version
+====================================
+
+  finalize to <n>
+
+  finalize to 8
+
+  Move the cluster to version <n> once every member can run it. This cannot
+  be undone: the way back is the copy of every data directory taken before
+  the upgrade. Run 'status upgrade' first. There is no prompt. Needs the
+  root role.
 
 ##### help seeding
 seeding — restart or forget a slot's pull
@@ -748,9 +774,10 @@ hoardDB Query Language (HQL) — Every Statement
 
 Schema Management:
   create database <name> [{ <options> }]        Make a database.
-  alter database <name> { <options> }           Change its replication factor.
+  alter database <name> { <options> }           Change its copies or durability.
   create bucket <name> [in <db>] { <Field> <type>, … }  Declare a bucket.
-  alter bucket <name> [in <db>] { add <Field> <type>, … }  Add or drop fields.
+  alter bucket <name> [in <db>] { add <Field> <type> | drop <Field>, … }
+                                                Add or drop fields.
   drop bucket <name> [in <db>]                  Drop a bucket.
 
 Read Operations:
@@ -791,6 +818,8 @@ Cluster Management:
                                                 Reseed a node that lost data.
   nodes                                         List the members.
   status seeding [<db> [<slot>]]                Slot pulls in progress.
+  status upgrade                                What each member can run.
+  finalize to <n>                               Turn on a cluster version.
   status                                        Epoch, leader and lease.
   seeding retry <db> <slot>                     Restart one slot's pull.
   seeding forget <db> <slot> [anyway]           Drop a retired slot's record.
@@ -811,24 +840,26 @@ create database — make a database
 
   create database <name> [{ <options> }]
 
-  create database app                            One copy (this node's default).
-  create database app { replication_factor: 1 }  Say how many copies.
+  create database app
+  create database app { replication_factor: 1, durability: buffered }
 
-  Options: { replication_factor: <n>, storage: disk }. More than one copy
-  needs that many data nodes: a factor the cluster cannot hold is refused
-  before anything is written. Every database is kept on disk in this build.
+  Options: { replication_factor: <n>, storage: disk, durability: durable }.
+  More than one copy needs that many data nodes: a factor the cluster cannot
+  hold is refused before anything is written. Every database is kept on disk
+  in this build. durability: buffered answers a write before it is on disk
+  and keeps one copy: a crash can lose the last second.
 
 ##### help alter database
-alter database — change its replication factor
-==============================================
+alter database — change its copies or durability
+================================================
 
   alter database <name> { <options> }
 
   alter database app { replication_factor: 2 }
+  alter database app { durability: durable }
 
-  Raise a database's replication factor; the new copies are made in the
-  background and 'describe database' shows how many are ready. Lowering is
-  not available yet.
+  Raise the copies (made in the background), or end a buffered load with
+  durability: durable. One option per alter.
 
 ##### help drop database
 drop database — drop a database
@@ -860,7 +891,7 @@ Next: use app, then db.User.insert({_id_: "ada", Name: "Ada"})
 alter bucket — add or drop fields
 =================================
 
-  alter bucket <name> [in <db>] { add <Field> <type>, … }
+  alter bucket <name> [in <db>] { add <Field> <type> | drop <Field>, … }
 
   alter bucket User { add Email string, drop Age }
   alter bucket User in app { add Notes hashStore }
@@ -891,10 +922,12 @@ drop bucket — drop a bucket
   answering at once and the statement returns; its documents are deleted in
   the background, 'show buckets' lists it as dropping until they are gone,
   and the name is free to create again then (the new bucket is empty). There
-  is no prompt and no undo: run 'describe bucket <bucket> in <db>' first if
-  you are not sure which bucket this is. Repeating a drop of a dropping
-  bucket is safe, but a drop repeated after it finished and the name was
-  created again drops the new bucket.
+  is no prompt and no undo. The name you type is sent to the server as the
+  confirmation. The server refuses a drop whose confirmation is not the
+  bucket's name. Run 'describe bucket <bucket> in <db>' first if you are not
+  sure which bucket this is. Repeating a drop of a dropping bucket is safe,
+  but a drop repeated after it finished and the name was created again drops
+  the new bucket.
   Like SQL DROP TABLE.
 
 Next: show buckets, to watch it leave the list
@@ -1277,9 +1310,51 @@ status seeding — slot pulls in progress
 
 Next: seeding retry <db> <slot>, for a stalled row
 
+##### help status upgrade
+status upgrade — what each member can run
+=========================================
+
+  status upgrade
+
+  status upgrade
+
+  Ask every member which cluster versions its build can run, and show the
+  version the cluster runs, the newest version a member can run and a row
+  per member. Changes nothing. Needs the cluster-manager role.
+
+##### help finalize to
+finalize to — turn on a cluster version
+=======================================
+
+  finalize to <n>
+
+  finalize to 8
+
+  Move the cluster to version <n> once every member can run it. This cannot
+  be undone: the way back is the copy of every data directory taken before
+  the upgrade. Run 'status upgrade' first. There is no prompt. Needs the
+  root role.
+
 ##### help status
-status — slot pulls in progress
-===============================
+status — epoch, leader and lease
+================================
+
+Epoch, leader and lease:
+  status
+
+  status
+
+  Show this node's view: its epoch, the leader it knows, whether it is
+  serving, and the voters.
+
+Show what every member can run:
+  status upgrade
+
+  status upgrade
+
+  Ask every member which cluster versions its build can run, and show the
+  version the cluster runs, the newest version a member can run and a row
+  per member. Changes nothing. Needs the cluster-manager role.
 
 List the slots this node is copying:
   status seeding [<db> [<slot>]]
@@ -1296,14 +1371,6 @@ List the slots this node is copying:
   statement that fixes it. Slots that are ready and serving are not listed.
   Add a database, and a slot, to narrow it; the slot is decimal or 0x hex.
   It lists up to 2000 rows. Needs the cluster-manager role.
-
-Epoch, leader and lease:
-  status
-
-  status
-
-  Show this node's view: its epoch, the leader it knows, whether it is
-  serving, and the voters.
 
 Next: seeding retry <db> <slot>, for a stalled row
 
@@ -1435,8 +1502,8 @@ integer, float, boolean and date are refused; the error names the word to use.
 Next: help create, help push.
 
 ##### help frobnicate
-Error: no help for "frobnicate". Topics: create, alter, drop, show, describe, db, get, list, count, insert, upsert, update, delete, grant, revoke, user, join, promote, replace-node, nodes, status, seeding, use, set, help, push, pop, peek, sum, nearest, take, put, inc, claim, ack, release, extend, types, all. Run 'help' for the first five minutes, or 'help all' for every statement.
+Error: no help for "frobnicate". Topics: create, alter, drop, show, describe, db, get, list, count, insert, upsert, update, delete, grant, revoke, user, join, promote, replace-node, nodes, status, finalize, seeding, use, set, help, push, pop, peek, sum, nearest, take, put, inc, claim, ack, release, extend, types, all. Run 'help' for the first five minutes, or 'help all' for every statement.
 
 ##### help fifo
-Error: no help for "fifo". Topics: create, alter, drop, show, describe, db, get, list, count, insert, upsert, update, delete, grant, revoke, user, join, promote, replace-node, nodes, status, seeding, use, set, help, push, pop, peek, sum, nearest, take, put, inc, claim, ack, release, extend, types, all. Try 'help types' for the stores.
+Error: no help for "fifo". Topics: create, alter, drop, show, describe, db, get, list, count, insert, upsert, update, delete, grant, revoke, user, join, promote, replace-node, nodes, status, finalize, seeding, use, set, help, push, pop, peek, sum, nearest, take, put, inc, claim, ack, release, extend, types, all. Try 'help types' for the stores.
 

@@ -114,7 +114,7 @@ func TestAlterDatabaseRequestRefusalsNameTheFix(t *testing.T) {
 		req  RingAdminRequest
 		want []string
 	}{
-		{"no rf", RingAdminRequest{Cmd: AdminAlterDatabase, Database: "app"}, []string{"alter_database", "rf", "Send"}},
+		{"no rf", RingAdminRequest{Cmd: AdminAlterDatabase, Database: "app"}, []string{"alter_database", "rf", "send"}},
 		{"rf zero", RingAdminRequest{Cmd: AdminAlterDatabase, Database: "app", RF: u75Int32(0)}, []string{"alter_database", "rf", "1 or more"}},
 		{"no database", RingAdminRequest{Cmd: AdminAlterDatabase, RF: u75Int32(2)}, []string{"alter_database", "database"}},
 		{"with a name", RingAdminRequest{Cmd: AdminAlterDatabase, Database: "app", Name: "x", RF: u75Int32(2)}, []string{"alter_database", "name", "Remove"}},
@@ -245,6 +245,18 @@ func TestDescribeDatabaseCountsCopiesFromTheCommittedBits(t *testing.T) {
 	reply := u75Reply(t, t6Serve(t, node, &t6Gate{}, RingAdminRequest{Cmd: AdminDescribeDatabase, Database: u30iDB}))
 	if reply.CopiesTotal != 0 || reply.CopiesReady != 0 {
 		t.Fatalf("a node with no cluster answered %d of %d copies, want no progress", reply.CopiesReady, reply.CopiesTotal)
+	}
+}
+
+// TestDescribeProgressShowsAFreshOneCopyDatabaseReady is BUG-1090 at the wire: describe database on a
+// one-copy database no member has reported yet answers every copy ready, not "copying". [BREAK: read
+// cluster.CopiesReadyOn in describeProgress]
+func TestDescribeProgressShowsAFreshOneCopyDatabaseReady(t *testing.T) {
+	st := alterFixture(t, 1)
+	st.SeedBitmaps = nil
+	ready, total := describeProgress(st, int64(reconDB), nil)
+	if total != 8192 || ready != total {
+		t.Fatalf("describeProgress on a fresh one-copy database = %d of %d, want 8192 of 8192", ready, total)
 	}
 }
 

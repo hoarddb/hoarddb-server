@@ -31,9 +31,9 @@ const (
 // is a file outside the store, so it is the one that would be in the clear if
 // the sealed blob path (inventory D2b) regressed.
 func TestEncryptedNodeLeavesNoPlaintext(t *testing.T) {
-	dataDir := newClusteredTestDataDir(t)
+	dataDir := t.TempDir()
 	keyPath := makeKeyFile(t, t.TempDir(), 0x40)
-	node, err := NewService(sealedServiceConfig(dataDir, keyPath, "on"), quietLogger())
+	node, err := NewService(sealedClusterConfig(t, dataDir, keyPath, "on"), quietLogger())
 	if err != nil {
 		t.Fatalf("NewService at encryption mode on: %v", err)
 	}

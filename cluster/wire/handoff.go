@@ -55,10 +55,17 @@ type HandoffLink interface {
 	QueryPositions(ctx context.Context, peer string, db uint64, slots []uint16) ([]PositionBatchEntry, error)
 }
 
+// PairPositions is what members answered for one pair's position, by member id.
+type PairPositions map[string]PositionReply
+
 // HandoffCatchUp is the replicator's catch-up half. *Replicator implements it.
 type HandoffCatchUp interface {
-	// CatchUp brings this node's copy of the pair to the source's tail.
-	CatchUp(ctx context.Context, slot uint16, db uint64, from cluster.Position, cursor uint64) error
+	// CatchUpKnowing brings this node's copy of the pair to the source's tail. known holds the
+	// positions the caller already has for the pair, nil when it has none: each was asked after the
+	// pair's old owner was proved stopped, for the hold the caller is advancing now. The catch-up
+	// asks the members known does not name, and asks every member again before it reads from one
+	// (BUG-1049).
+	CatchUpKnowing(ctx context.Context, slot uint16, db uint64, known PairPositions) error
 	// IsCurrent reports whether the last completed catch-up marked the pair current.
 	IsCurrent(slot uint16, db uint64) bool
 }
@@ -104,7 +111,25 @@ type HandoffConfig struct {
 	// (BUG-0760): its log holds acknowledged records above its applied position, so that
 	// position is neither counted as an answer nor sent in a HANDOFF_READY. Nil means never.
 	Deferred func(slot uint16, db uint64) bool
+	// Wake, when set, asks the node's supervisor to run its next step now instead of at its next
+	// heartbeat. The first caller parked on an awaiting hold calls it (at most every handoffWakeEvery), so
+	// the pair is advanced at once and a first read after a restart does not wait a heartbeat for
+	// the Tick that asks the copies for their positions (BUG-0959). It must not block and must take
+	// no lock: it runs under h.mu (wakeLocked).
+	Wake func()
+	// Barrier, when set, makes the node's log durable through every entry its applied positions rest
+	// on (the buffered window's barrier). It runs before a position is sent in a HANDOFF_READY or
+	// claimed by a catch-up, and a failure sends or claims nothing. Nil means every entry is already
+	// durable when it is applied.
+	Barrier func() error
 }
+
+// handoffWakeEvery is the least time between two wakes Hold asks of the supervisor. A reader that
+// touches one new pair after another parks on each, and every wake runs a whole step; this keeps
+// a burst of them to the cost of one step per 5 ms, never one per read. A wake that falls inside
+// the interval is not dropped: it is asked when the interval ends, so no parked caller is left
+// to wait for the heartbeat.
+const handoffWakeEvery = 5 * time.Millisecond
 
 // HeldRequest is one operation a hold parks (write path section 8, conventions section 8
 // check 2). It carries no position.
@@ -185,6 +210,9 @@ type handoffPair struct {
 	targetKnown bool
 	// caughtUp says a catch-up finished since the old owner was proved stopped.
 	caughtUp bool
+	// ownNotReady says the last catch-up left the pair behind while this node's own copy of it takes
+	// no record yet: the hold waits for the pair's seed, and the log line says so (BUG-1048).
+	ownNotReady bool
 	// restartWindow says the barrier opened inside the stop bound after this process booted.
 	restartWindow bool
 	// restartHold says RestartHold opened this barrier: it counts toward the restart wave the
@@ -223,6 +251,10 @@ type Handoff struct {
 	applied atomic.Uint64
 	table   *cluster.SlotTable
 	rf      map[uint64]int
+	// dbNames is the name of each database of the same committed state: the hold and handoff
+	// refusals name the database the developer created, not its id (BUG-0789). One entry per
+	// database, nothing per bucket.
+	dbNames map[uint64]string
 	// before is the table of the epoch before the current one, kept so a catch-up from a
 	// copy that has not yet applied the change is still served (CATCHUP_REQ role check).
 	before *cluster.SlotTable
@@ -232,6 +264,11 @@ type Handoff struct {
 	// same sum in the latest state fed at the current epoch, which a settings change commits
 	// without moving the epoch (BUG-0813). stopBound is the larger of the two.
 	epochBound, stateBound time.Duration
+	// lowered is the stop bound in force before the latest lowering of step_down_ms, and
+	// loweredUntil is when (boot clock) leases granted under it are all over: the time the
+	// lowering was fed plus lowered. A lease is as long as step_down_ms the holder had applied
+	// when it accepted the grant, and the grant does not carry the value (BUG-0814).
+	lowered, loweredUntil time.Duration
 	// fedSeq is the state_seq of the latest state fed (SawState).
 	fedSeq int64
 	// bootedAt is this process's start on the boot clock: the origin of the stop bound a
@@ -254,9 +291,17 @@ type Handoff struct {
 	restartWave       bool
 	restartWaveOpened int
 	restartWaveAt     time.Duration
+	// awaitingHolds is how many pairs the last Tick found in an awaiting hold: owned by this node
+	// and held until it has caught up to their copies. describe_node reads it without the lock
+	// (BUG-1046). One word per node.
+	awaitingHolds atomic.Int64
 	// heldNoted is when a refusal on a held pair was last written to the log, so a client
 	// retrying a hundred pairs a second writes one line, not a hundred (BUG-0974).
 	heldNoted time.Time
+	// wokeAt is when Hold last asked the supervisor to step (boot clock), 0 before the first;
+	// wakePending is set while a deferred ask is waiting for the interval to end (wakeLocked).
+	wokeAt      time.Duration
+	wakePending bool
 	// advanceAfter is the last pair a Tick advanced; the next Tick starts after it.
 	advanceAfter   pairKey
 	advanceStarted bool
@@ -287,13 +332,17 @@ type Handoff struct {
 	// lateNoted is when a late batch was last logged.
 	batchSent, batchLate, batchNotSent, batchFailed, batchLateSlots atomic.Uint64
 	lateNoted                                                       atomic.Int64
+	// batchWait is how long the next Tick waits for its position batches: handoffBatchWait (also
+	// when zero), raised after a late batch up to handoffBatchWaitMax (nextBatchWait). One word
+	// per node.
+	batchWait time.Duration
 }
 
 // HandoffBatchStats counts the position batches Ticks have sent since the node opened.
 type HandoffBatchStats struct {
 	// Sent is every POSITION_BATCH_QUERY a Tick sent.
 	Sent uint64
-	// Late is how many were sent and not answered within handoffBatchWait, NotSent how many could
+	// Late is how many were sent and not answered within the batch wait, NotSent how many could
 	// not be sent in that time (their peer's calls were all out), and LateSlots how many pairs both
 	// named: those pairs were asked with one POSITION_QUERY each instead.
 	Late, NotSent, LateSlots uint64
@@ -339,6 +388,11 @@ func (h *Handoff) HoldCounts(db uint64) HandoffHoldCounts {
 	}
 	return counts
 }
+
+// AwaitingHolds is how many pairs the last Tick found held until this node has caught up to their
+// copies, across every database: one atomic load, so describe_node can ask on every 'status'. It
+// is at most one Tick old, and a restart hold that no caller has opened yet is not in it.
+func (h *Handoff) AwaitingHolds() int64 { return h.awaitingHolds.Load() }
 
 // batchLateNoteEvery is the shortest gap between two log lines about late position batches.
 const batchLateNoteEvery = 10 * time.Second
@@ -432,6 +486,14 @@ func (h *Handoff) flush(ctx context.Context, out *handoffOut) error {
 		msg := HandoffStopped{ToEpoch: key.to, Bitmap: BitmapOfSlots(out.stops[key])}
 		if err := h.cfg.Link.SendHandoffStopped(ctx, key.peer, key.db, msg); err != nil {
 			errs = append(errs, fmt.Errorf("sending HANDOFF_STOPPED for database %d to %s: %w", key.db, key.peer, err))
+		}
+	}
+	if len(out.readies) > 0 && h.cfg.Barrier != nil {
+		// A buffered pair's applied position may rest on log entries not yet fsynced; a peer that
+		// latches its drain on it must never be told a position the log could still lose.
+		if err := h.cfg.Barrier(); err != nil {
+			errs = append(errs, fmt.Errorf("making the log durable before sending HANDOFF_READY: %w", err))
+			out.readies = nil
 		}
 	}
 	for _, key := range sortedKeys(out.readies) {
@@ -613,7 +675,8 @@ func (h *Handoff) OnEpoch(state cluster.ClusterState) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	epoch := uint64(state.Epoch)
-	bound := settingsBound(state.Settings)
+	bound := state.Settings.StopBound()
+	seenSeq := h.fedSeq
 	if h.table != nil && epoch <= h.epoch {
 		if epoch == h.epoch {
 			h.refreshDatabases(state)
@@ -629,7 +692,9 @@ func (h *Handoff) OnEpoch(state cluster.ClusterState) {
 			if state.StateSeq >= h.fedSeq {
 				h.seeded, h.deadAfter = state.SeedBitmaps, time.Duration(state.Settings.DeadMs)*time.Millisecond
 			}
+			h.rememberLowering(bound)
 			h.stateBound, h.fedSeq = bound, max(h.fedSeq, state.StateSeq)
+			h.adoptStopBoundHistory(state, seenSeq)
 		}
 		return
 	}
@@ -639,13 +704,18 @@ func (h *Handoff) OnEpoch(state cluster.ClusterState) {
 	h.before = h.table
 	h.table, h.epoch = cluster.BuildTable(state), epoch
 	h.rf = databaseRF(state)
+	// Names travel with the factors: a database is created or dropped under one id and keeps
+	// its name for that id's life, so the two can only change together (BUG-0789).
+	h.dbNames = databaseNames(state)
 	h.distrustAppeared(prev.rf)
 	h.states = make(map[string]cluster.MemberState, len(state.Members))
 	for _, member := range state.Members {
 		h.states[member.ID] = member.State
 	}
+	h.rememberLowering(bound)
 	h.epochBound, h.stateBound, h.fedSeq = bound, bound, max(h.fedSeq, state.StateSeq)
 	h.seeded, h.deadAfter = state.SeedBitmaps, time.Duration(state.Settings.DeadMs)*time.Millisecond
+	h.adoptStopBoundHistory(state, seenSeq)
 	if prev.table == nil {
 		return
 	}
@@ -655,18 +725,58 @@ func (h *Handoff) OnEpoch(state cluster.ClusterState) {
 	}
 }
 
-// settingsBound is step_down_ms + heartbeat_ms: how long a lease granted under settings can
-// still run after its grant (conventions 15).
-func settingsBound(settings cluster.Settings) time.Duration {
-	return time.Duration(settings.StepDownMs+settings.HeartbeatMs) * time.Millisecond
+// holdLowered keeps bound as the stop bound for one window of that length on this process's
+// boot clock, however low the settings fall meanwhile. Callers hold h.mu.
+func (h *Handoff) holdLowered(bound time.Duration) {
+	h.lowered, h.loweredUntil = bound, h.cfg.Clock.BootNow()+bound
+}
+
+// rememberLowering keeps the bound in force while newBound is below it, for as long as a
+// lease granted under it can run. Call it before the bounds are replaced. The first state fed
+// has nothing before it; what a restore or a jump over states cannot show is in the state's
+// own history (adoptStopBoundHistory, BUG-0814). Callers hold h.mu.
+//
+// A lowering is a state whose bound is below the one the settings fed so far put in force (the
+// epoch's and the latest state's). The bound of a window that is still open is not one of them:
+// measured against it, every state fed inside the window read as a lowering and started the
+// window again, so a node fed states faster than the old bound (a restarted member: its own
+// activation, then each commit after it) held the old bound for as long as they kept coming
+// (BUG-1024). A real lowering inside an open window still keeps the larger of the two.
+func (h *Handoff) rememberLowering(newBound time.Duration) {
+	if h.table == nil || newBound >= max(h.epochBound, h.stateBound) {
+		return
+	}
+	h.holdLowered(h.stopBound())
+}
+
+// adoptStopBoundHistory is rememberLowering for a lowering this handoff was never fed: the
+// state carries the bound in force before it (PriorStopBoundMs) and its state_seq, and seenSeq
+// is the newest state fed before this one, so a lowering at or below it was seen as it
+// happened and already holds its own window. The window starts now, on this process's own
+// boot clock: the snapshot carries a length and never a time, so a clock that differs from the
+// one that took the snapshot cannot be misread, and now is no earlier than the lowering, so the
+// window ends no earlier than the leases it covers. Call it after the bounds are replaced.
+// Callers hold h.mu.
+func (h *Handoff) adoptStopBoundHistory(state cluster.ClusterState, seenSeq int64) {
+	if state.PriorStopBoundMs == 0 || state.PriorStopBoundSeq <= seenSeq {
+		return
+	}
+	prior := time.Duration(state.PriorStopBoundMs) * time.Millisecond
+	h.holdLowered(max(prior, h.stopBound()))
 }
 
 // stopBound is the bound a barrier opened now waits. A step_down_ms raised after the epoch's
 // commit lengthens it, so a hold follows the committed value; one lowered after it does not
 // shorten it, because the owner before the commit took its last grant under the epoch's
-// value (BUG-0813). Callers hold h.mu.
+// value (BUG-0813), nor does one lowered shortly before the epoch moved, because a lease
+// accepted under the larger value runs until its length has passed since the lowering was fed (BUG-0814).
+// Callers hold h.mu.
 func (h *Handoff) stopBound() time.Duration {
-	return max(h.epochBound, h.stateBound)
+	bound := max(h.epochBound, h.stateBound)
+	if h.cfg.Clock.BootNow() < h.loweredUntil {
+		bound = max(bound, h.lowered)
+	}
+	return bound
 }
 
 // SawState reports whether the handoff has been fed the state at seq or a later one, so a
@@ -696,6 +806,7 @@ func (h *Handoff) refreshDatabases(state cluster.ClusterState) {
 		}
 	}
 	h.rf = databaseRF(state)
+	h.dbNames = databaseNames(state)
 	for key, hp := range h.pairs {
 		if _, listed := h.rf[key.db]; !listed {
 			h.release(key, hp)
@@ -726,6 +837,34 @@ func databaseRF(state cluster.ClusterState) map[uint64]int {
 		rfs[uint64(db.ID)] = int(db.RF)
 	}
 	return rfs
+}
+
+// databaseNames maps each database of a committed state to its name, for the refusal texts
+// that name it (BUG-0789).
+func databaseNames(state cluster.ClusterState) map[uint64]string {
+	names := make(map[uint64]string, len(state.Databases))
+	for _, db := range state.Databases {
+		names[uint64(db.ID)] = db.Name
+	}
+	return names
+}
+
+// slotOfDatabase opens a handoff refusal: the slot, and the database by the name the committed
+// state the handoff was fed holds for it. A database that state no longer lists is named by its
+// id, which is all the handoff has left. Callers hold h.mu.
+func (h *Handoff) slotOfDatabase(key pairKey) string {
+	if name := h.dbNames[key.db]; name != "" {
+		return fmt.Sprintf("slot %d of database %q", key.slot, name)
+	}
+	return fmt.Sprintf("slot %d of database %d", key.slot, key.db)
+}
+
+// slotOfDatabaseNow is slotOfDatabase for a refusal built after the operation left the hold,
+// where the caller holds no lock (released runs once the waiter is its own).
+func (h *Handoff) slotOfDatabaseNow(key pairKey) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.slotOfDatabase(key)
 }
 
 // affectedKeys is every pair with an entry plus every pair whose owner changed to or
@@ -1106,6 +1245,8 @@ func heldReason(hp *handoffPair) string {
 		return "the previous owner is not yet proved stopped"
 	case !hp.targetKnown:
 		return "the copies' positions are not all in yet"
+	case hp.ownNotReady:
+		return "this node's own copy of the pair is not ready yet: the pair opens once its seed has ended"
 	case !hp.caughtUp || !hp.barrier.Current:
 		return "the pair is catching up to its copies"
 	}
@@ -1158,7 +1299,8 @@ func (h *Handoff) Demand(slot uint16, db uint64) {
 // source's from shared rounds (BUG-0973), an advance is mostly waiting, so the cap is a whole
 // database's slots and the workers are many: at 1024 pairs and 16 workers a Tick, measured on the
 // harness with twelve databases, the cap and then the workers were what kept a restarted follower
-// held (9.3 s, against 3.7 s at 8192 and 64). The budget still bounds the Tick's time.
+// held (9.3 s, against 3.7 s at 8192 and 64). The batch wait and the budget still bound the
+// Tick's time.
 const (
 	handoffAdvancePerTick = 8192
 	handoffAdvanceBudget  = 250 * time.Millisecond
@@ -1167,11 +1309,18 @@ const (
 	// handoffDemandWorkers is how many of those workers demanded pairs may hold at once, so the
 	// rotation always has workers even while every demanded pair waits on a silent copy.
 	handoffDemandWorkers = handoffAdvanceWorkers / 2
-	// handoffBatchWait caps how long a Tick waits for its POSITION_BATCH_REPLY messages before it
-	// hands pairs out. A batch not back by then leaves its pairs to the single query, so a slow or
-	// hung peer, or a batch too large to answer in time, costs one wait and never holds a pair for
-	// good (BUG-0973 review R2).
+	// handoffBatchWait is how long a Tick waits for its POSITION_BATCH_REPLY messages before it
+	// hands pairs out, while the batches come back in time. A batch not back by then leaves its
+	// pairs to the single query, so a slow or hung peer, or a batch too large to answer in time,
+	// costs one wait and never holds a pair for good (BUG-0973 review R2).
 	handoffBatchWait = 100 * time.Millisecond
+	// handoffBatchWaitMax is the longest a Tick waits for its batches. A Tick whose batch was late
+	// doubles the next Tick's wait up to this (Handoff.batchWait): on a host short of CPU the
+	// batches of a restart came back in 110 to 190 ms, and each Tick that missed them by that
+	// little asked thousands of pairs one by one instead (BUG-1032). A peer that never answers
+	// costs each Tick this wait and no more; it is kept at the budget because Tick is the
+	// supervisor's last step and a longer one delays the failure detector.
+	handoffBatchWaitMax = 250 * time.Millisecond
 	// handoffBatchesPerPeer is how many batch calls of a Tick may be started toward one peer at once.
 	// The cap is per peer, so a peer that never answers can hold only its own calls (review R1). The
 	// calls ride the peer's main lane, which is one connection per peer (peer.Network), so in fact one
@@ -1191,13 +1340,15 @@ type batchCall struct {
 	slots   []uint16
 	entries []PositionBatchEntry
 	err     error
-	// late says the call was not sent, or not answered, within handoffBatchWait: its pairs ask with
-	// the single query.
+	// late says the call was not sent, or not answered, within the Tick's batch wait: its pairs ask
+	// with the single query.
 	late bool
+	// took is how long an answered call was out.
+	took time.Duration
 }
 
 // positionBatch is one Tick's batched position answers (BUG-0973). The Tick sends its batches, waits
-// for them up to handoffBatchWait, and only then hands pairs out, so the workers read it without a
+// for them up to its batch wait, and only then hands pairs out, so the workers read it without a
 // lock and no worker reads a pair's entry while the batch is out. A batch not back by then leaves its
 // pairs to the single query (review R2: without that fallback, one that never fitted the budget held
 // its pairs for good).
@@ -1206,7 +1357,7 @@ type batchCall struct {
 // further epoch fed meanwhile changes the copies to ask, and a pair freed and opened again while the
 // batch was out is a new entry whose gen starts again (review F1); either way its proof asks again.
 // Cost: one call per (peer, database) and one planned entry per batched pair, freed with the Tick;
-// one goroutine per call for at most handoffBatchWait.
+// one goroutine per call for at most handoffBatchWaitMax.
 type positionBatch struct {
 	planned map[pairKey]plannedPair
 	calls   map[batchPeer]*batchCall
@@ -1239,9 +1390,40 @@ func (b *positionBatch) answer(name string, key pairKey, hp *handoffPair, gen ui
 	return entry, true, err
 }
 
-// noteLateBatch logs a batch not sent or not answered within handoffBatchWait, at most once per
-// batchLateNoteEvery: its pairs ask with the single query, the slow path at thousands of pairs.
-func (h *Handoff) noteLateBatch(ask batchPeer, slots int) {
+// positionsOf lists the answers the batch holds for the pair's entry hp at gen, for the pair's
+// catch-up (BUG-1049). Like answer, it gives nothing for another entry or gen, so a further epoch
+// between the batch and the catch-up leaves every copy to be asked again. A batch that was late or
+// failed has no entries, so it gives none, and an entry with no position (the peer's boot replay
+// is unfinished) is left out: the catch-up asks those members itself, as it asked every member
+// before. Planned pairs are stop-proved (Tick), so every answer here was asked after the old owner
+// was proved stopped.
+func (b *positionBatch) positionsOf(key pairKey, hp *handoffPair, gen uint64) PairPositions {
+	if b == nil {
+		return nil
+	}
+	if planned, found := b.planned[key]; !found || planned.hp != hp || planned.gen != gen {
+		return nil
+	}
+	var known PairPositions
+	for ask, call := range b.calls {
+		if ask.db != key.db {
+			continue
+		}
+		index, asked := slices.BinarySearch(call.slots, key.slot)
+		if !asked || index >= len(call.entries) || call.entries[index].Slot != key.slot || call.entries[index].State == PositionBatchReplaying {
+			continue
+		}
+		if known == nil {
+			known = PairPositions{}
+		}
+		known[ask.peer] = PositionReply{Slot: key.slot, DB: key.db, State: call.entries[index].State, AppliedPos: call.entries[index].AppliedPos}
+	}
+	return known
+}
+
+// noteLateBatch logs a batch not sent or not answered within the Tick's batch wait, at most once
+// per batchLateNoteEvery: its pairs ask with the single query, the slow path at thousands of pairs.
+func (h *Handoff) noteLateBatch(ask batchPeer, slots int, wait time.Duration) {
 	now := time.Now().UnixNano()
 	last := h.lateNoted.Load()
 	if now-last < int64(batchLateNoteEvery) || !h.lateNoted.CompareAndSwap(last, now) {
@@ -1249,7 +1431,7 @@ func (h *Handoff) noteLateBatch(ask batchPeer, slots int) {
 	}
 	stats := h.BatchStats()
 	slog.Info("a position batch was not answered in time, so its pairs are asked one by one",
-		"peer", ask.peer, "db", ask.db, "slots", slots, "wait", handoffBatchWait,
+		"peer", ask.peer, "db", ask.db, "slots", slots, "wait", wait, "next_wait", min(2*wait, handoffBatchWaitMax),
 		"batches_sent", stats.Sent, "batches_late", stats.Late, "batches_not_sent", stats.NotSent, "late_slots", stats.LateSlots,
 		"hint", "a slow or loaded peer delays a restarted node's held pairs; run 'nodes' to see its state")
 }
@@ -1262,6 +1444,8 @@ func (h *Handoff) planBatch(keys []pairKey) (map[batchPeer][]uint16, map[pairKey
 	planned := map[pairKey]plannedPair{}
 	for _, key := range keys {
 		hp := h.pairs[key]
+		// Tick hands over stop-proved awaiting pairs only, so those two clauses do not fire today. They
+		// stay as defence: positionsOf rests on every planned pair being stop-proved (BUG-1049).
 		if hp == nil || hp.targetKnown || !hp.copiesKnown || hp.barrier.Hold != machine.HoldAwaiting || !hp.barrier.StopProved {
 			continue
 		}
@@ -1283,16 +1467,16 @@ func (h *Handoff) planBatch(keys []pairKey) (map[batchPeer][]uint16, map[pairKey
 }
 
 // askBatch sends the planned batches, at most handoffBatchesPerPeer to one peer at a time, and waits
-// for them for at most handoffBatchWait. A batch that failed, or whose reply does not name exactly the
+// for them for at most batchWait. A batch that failed, or whose reply does not name exactly the
 // slots asked, stands as that error for every pair it named: the peer is silent for those pairs, as a
 // failed single query is. One not sent or not answered by then is late, and its pairs ask with the
 // single query.
-func (h *Handoff) askBatch(ctx context.Context, asks map[batchPeer][]uint16, planned map[pairKey]plannedPair) *positionBatch {
+func (h *Handoff) askBatch(ctx context.Context, batchWait time.Duration, asks map[batchPeer][]uint16, planned map[pairKey]plannedPair) *positionBatch {
 	batch := &positionBatch{planned: planned, calls: make(map[batchPeer]*batchCall, len(asks))}
 	if len(asks) == 0 {
 		return batch
 	}
-	wait, cancel := context.WithTimeout(ctx, handoffBatchWait)
+	wait, cancel := context.WithTimeout(ctx, batchWait)
 	defer cancel()
 	perPeer := map[string]chan struct{}{}
 	var wg sync.WaitGroup
@@ -1310,24 +1494,25 @@ func (h *Handoff) askBatch(ctx context.Context, asks map[batchPeer][]uint16, pla
 			case senders <- struct{}{}:
 			case <-wait.Done():
 				h.batchNotSent.Add(1)
-				h.markLate(call, ask)
+				h.markLate(call, ask, batchWait)
 				return
 			}
 			defer func() { <-senders }()
 			h.batchSent.Add(1)
+			sent := time.Now()
 			entries, err := h.cfg.Link.QueryPositions(wait, ask.peer, ask.db, slots)
 			if err == nil {
 				err = matchPositionBatch(slots, entries)
 			}
 			switch {
 			case err == nil:
-				call.entries = entries
+				call.entries, call.took = entries, time.Since(sent)
 				return
 			case wait.Err() != nil || errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
 				// A deadline is lateness whichever timer fired first: the link's socket deadline often
 				// fires just before the context's (review N3), and a late batch's pairs ask singly.
 				h.batchLate.Add(1)
-				h.markLate(call, ask)
+				h.markLate(call, ask, batchWait)
 				return
 			}
 			h.batchFailed.Add(1)
@@ -1339,10 +1524,33 @@ func (h *Handoff) askBatch(ctx context.Context, asks map[batchPeer][]uint16, pla
 }
 
 // markLate sends a batch's pairs to the single query and counts and logs it.
-func (h *Handoff) markLate(call *batchCall, ask batchPeer) {
+func (h *Handoff) markLate(call *batchCall, ask batchPeer, wait time.Duration) {
 	call.late = true
 	h.batchLateSlots.Add(uint64(len(call.slots)))
-	h.noteLateBatch(ask, len(call.slots))
+	h.noteLateBatch(ask, len(call.slots), wait)
+}
+
+// nextBatchWait is how long the next Tick waits for its batches, given that this one waited wait
+// for batch. A late batch doubles it, up to handoffBatchWaitMax: asking again with the wait the
+// peer just missed would only send the same pairs to the single query again (BUG-1032). It stays
+// raised while an answered batch still took more than half of handoffBatchWait, so a peer that
+// answers at about the base wait does not swing between in time and late, and goes back to
+// handoffBatchWait once the answers are fast again. A Tick that sent no batch says nothing.
+func nextBatchWait(wait time.Duration, batch *positionBatch) time.Duration {
+	if len(batch.calls) == 0 {
+		return wait
+	}
+	slowest := time.Duration(0)
+	for _, call := range batch.calls {
+		if call.late {
+			return min(2*wait, handoffBatchWaitMax)
+		}
+		slowest = max(slowest, call.took)
+	}
+	if slowest > handoffBatchWait/2 {
+		return wait
+	}
+	return handoffBatchWait
 }
 
 // Tick is the retransmission clock. Call it once after each OnEpoch and then every
@@ -1366,12 +1574,15 @@ func (h *Handoff) Tick(ctx context.Context) error {
 		}
 		return keys[i].slot < keys[j].slot
 	})
-	restartOpen := 0
+	restartOpen, awaitingOpen := 0, int64(0)
 	for _, key := range keys {
 		hp := h.pairs[key]
 		act := h.apply(key, hp, machine.RetryTick{At: now})
 		if hp.restartHold && hp.barrier.Hold != machine.HoldNone {
 			restartOpen++
+		}
+		if hp.barrier.Hold == machine.HoldAwaiting {
+			awaitingOpen++
 		}
 		h.queue(key, hp, act, &out)
 		if hp.barrier.Hold == machine.HoldAwaiting && hp.barrier.StopProved {
@@ -1391,12 +1602,20 @@ func (h *Handoff) Tick(ctx context.Context) error {
 	// The positions every pair's Target needs are asked first, one POSITION_BATCH_QUERY per
 	// database and peer for the pairs this Tick can hand out (BUG-0973).
 	h.noteRestartReleased(restartOpen, now)
+	h.awaitingHolds.Store(awaitingOpen)
 	asks, planned := h.planBatch(slices.Concat(demanded[:min(len(demanded), handoffAdvancePerTick)], awaiting[:min(len(awaiting), handoffAdvancePerTick)]))
+	batchWait := max(h.batchWait, handoffBatchWait)
 	h.mu.Unlock()
 	var errs []error
+	batch := h.askBatch(ctx, batchWait, asks, planned)
+	h.mu.Lock()
+	h.batchWait = nextBatchWait(batchWait, batch)
+	h.mu.Unlock()
+	// The budget starts once the batches are in or given up: a wait raised after a late batch
+	// must not eat the time the pairs are handed out in. A Tick is bounded by the batch wait
+	// plus the budget, 500 ms at most, and by its workers' calls already out.
 	budget, cancel := context.WithTimeout(ctx, handoffAdvanceBudget)
 	defer cancel()
-	batch := h.askBatch(budget, asks, planned)
 	// A pair's advance is mostly waiting for the copies' positions, so a restart's thousands of
 	// holds are advanced handoffAdvanceWorkers at a time inside the same budget (BUG-0973). A pair
 	// is handed out only while the budget lasts, and each rotation's cursor follows the last pair
@@ -1541,24 +1760,38 @@ func (h *Handoff) advance(ctx context.Context, key pairKey, out *handoffOut, bat
 		}
 	}
 	if needCatchUp {
-		applied := h.cfg.Pairs.Snapshot(key.slot, key.db).AppliedPos
-		if err := h.cfg.CatchUp.CatchUp(ctx, key.slot, key.db, applied, 0); err != nil {
+		// The positions this Tick's batch brought for this hold, which also set its target above,
+		// stand for the catch-up's own asks: asking each copy again, pair by pair, was what bounded
+		// a restarted member's release on a loaded host (BUG-1049).
+		err := h.cfg.CatchUp.CatchUpKnowing(ctx, key.slot, key.db, batch.positionsOf(key, planned, gen))
+		if err != nil {
 			return fmt.Errorf("catching up slot %d of database %d before HANDOFF_READY: %w", key.slot, key.db, err)
 		}
 	}
 	current := h.cfg.CatchUp.IsCurrent(key.slot, key.db)
+	// A pair that is not current while this node's own copy takes no record waits for its seed, not
+	// for the catch-up, and the hold's log line says so (BUG-1048).
+	ownNotReady := !current && h.cfg.Ready != nil && !h.cfg.Ready(key.slot, key.db)
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	hp = h.pairs[key]
+	if hp == planned {
+		hp.ownNotReady = ownNotReady
+	}
 	// The same entry, not only the same gen: a pair freed and opened again meanwhile starts its gen
 	// again, and the catch-up above was run for the entry before it (review F1).
 	if hp != planned || hp.gen != gen || hp.barrier.Hold != machine.HoldAwaiting || !hp.targetKnown {
 		return nil
 	}
-	// The applied position is the pair's own record: it moves only after the record is
-	// fsynced in this node's log and applied, so it, and not the last chunk received, is
-	// what READY may claim.
+	// The applied position is the pair's own record: it moves only after the record is applied, and
+	// for a durable database after it is fsynced in this node's log; for a buffered one the barrier
+	// makes the log durable first. It, and not the last chunk received, is what READY may claim.
+	if h.cfg.Barrier != nil {
+		if err := h.cfg.Barrier(); err != nil {
+			return nil
+		}
+	}
 	applied := h.cfg.Pairs.Snapshot(key.slot, key.db).AppliedPos
 	act := h.apply(key, hp, machine.CatchUpDone{At: h.cfg.Clock.BootNow(), AppliedPos: applied, Target: hp.target, Current: current})
 	h.queue(key, hp, act, out)
@@ -1954,6 +2187,7 @@ func (h *Handoff) OnHandoffReq(from string, env transport.Envelope, msg HandoffR
 		hp := h.pairs[key]
 		if hp == nil {
 			if !ahead {
+				h.answerBootedOwner(key, from, msg, &out)
 				continue
 			}
 			hp = &handoffPair{rf: h.rf[env.DBID], fromEpoch: msg.FromEpoch}
@@ -1978,6 +2212,25 @@ func (h *Handoff) OnHandoffReq(from string, env transport.Envelope, msg HandoffR
 	}
 	h.mu.Unlock()
 	return h.flush(context.Background(), &out)
+}
+
+// answerBootedOwner answers a HANDOFF_REQ for a pair this node holds no entry for, at the epoch it
+// names and as the owner there, with READY at the position the pair holds. Such a node booted at that
+// epoch or later (its first state was the epoch, so no move was fed) or finished the pair, and it holds
+// no barrier for it. The old owner replayed the move and holds the pair sending, and without an answer
+// it would repeat the REQ for as long as the cluster stays at the epoch, with the pairs it copies from
+// this node's pair waiting behind the hold (BUG-1048). Nothing is opened here: the entry a restart
+// hold needs at the pair's first touch is not created, so the pair's own barrier still runs. The old
+// owner ends its hold only when the position covers what it appended, and latches no drain for an
+// answer of a later epoch (BUG-1057). A pair whose boot replay has not finished answers nothing.
+// Callers hold h.mu.
+func (h *Handoff) answerBootedOwner(key pairKey, from string, msg HandoffReq, out *handoffOut) {
+	// The caller reaches here only when ToEpoch is not ahead, and validReq refuses one behind, so
+	// validReq admits only a REQ of this node's epoch.
+	if !h.validReq(from, key, msg) || h.deferred(key.slot, key.db) {
+		return
+	}
+	out.addReady(outKey{peer: from, db: key.db, to: msg.ToEpoch}, key.slot, h.cfg.Pairs.Snapshot(key.slot, key.db).AppliedPos)
 }
 
 // validReq is the rank check of a HANDOFF_REQ the machine cannot make: this node is rank 1
@@ -2023,22 +2276,39 @@ func (h *Handoff) OnHandoffStopped(from string, env transport.Envelope, msg Hand
 
 // OnHandoffReady handles HANDOFF_READY from node from on the old owner. A pair whose
 // drainTo is above the message's applied position stays in sending (build SPEC-GAP G2);
-// every other pair ends its hold, latches the drain at the applied position and wakes its
-// parked callers, who go to the new owner.
+// every other pair ends its hold and wakes its parked callers, who go to the new owner.
+//
+// The drain is latched at the applied position only when that position says what the new
+// owner holds of this pair's log here, which takes two things (BUG-1057):
+//
+//   - The position is of the epoch the hold drains, or an earlier one. A position of a later
+//     epoch says the new owner is open and nothing about this node's log: a new owner that
+//     opened without this node's answer (this node was committed down) orders at the new epoch
+//     without this node's tail, and every READY it sends again carries its current position.
+//   - The READY names this pair alone. One READY carries the least position over the pairs it
+//     names (handoffOut.addReady), so in a READY of several pairs a position of the drained
+//     epoch may be another pair's, while this pair's own is of the new epoch, past a tail the
+//     new owner never held.
+//
+// Any other READY that covers drainTo still ends the hold and vouches for nothing, so a write
+// still waiting here is answered unknown (answer table row E) unless the new owner
+// acknowledged it as a copy. That includes a write the new owner does hold.
 func (h *Handoff) OnHandoffReady(from string, env transport.Envelope, msg HandoffReady) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err := h.checkEnvelope(env, kindHandoffReady, "HANDOFF_READY"); err != nil {
 		return err
 	}
-	for _, slot := range SlotsOfBitmap(msg.Bitmap) {
+	slots := SlotsOfBitmap(msg.Bitmap)
+	ownPosition := len(slots) == 1
+	for _, slot := range slots {
 		key := pairKey{slot, env.DBID}
 		hp := h.pairs[key]
 		if hp == nil {
 			continue
 		}
 		act := h.apply(key, hp, machine.HandoffReadyArrived{From: from, To: h.cfg.Self, ToEpoch: msg.ToEpoch, Slots: []uint16{slot}, AppliedPos: msg.AppliedPos})
-		if act.ClearHold && hp.barrier.ReadyRecv {
+		if act.ClearHold && hp.barrier.ReadyRecv && ownPosition && msg.AppliedPos.Epoch <= hp.fromEpoch {
 			h.cfg.Drain.NoteDrained(slot, env.DBID, msg.AppliedPos)
 		}
 		h.finish(key, hp)
@@ -2123,15 +2393,22 @@ func (h *Handoff) hold(ctx context.Context, req HeldRequest, write bool) (HoldRe
 	act := h.apply(key, hp, event)
 	if act.Refuse != 0 {
 		peer := hp.barrier.Peer
+		where := h.slotOfDatabase(key)
 		h.mu.Unlock()
 		return HoldRelease{}, true, &cluster.Error{Code: act.Refuse, Message: fmt.Sprintf(
-			"slot %d of database %d is changing owner and %s, the node it is changing from, does not answer, so this read cannot wait for it. Nothing was returned. Retry once %s answers, or once it is committed down after the cluster's failover_ms; run 'nodes' to see whether %s is up",
-			req.Slot, req.DB, peer, peer, peer)}
+			"%s is changing owner and %s, the node it is changing from, does not answer, so this read cannot wait for it. Nothing was returned. Retry once %s answers, or once it is committed down after the cluster's failover_ms; run 'nodes' to see whether %s is up",
+			where, peer, peer, peer)}
 	}
 	waiter := &holdWaiter{done: make(chan struct{})}
 	hp.waiters = append(hp.waiters, waiter)
 	if write {
 		h.parkedWrites++
+	}
+	// Only the hold's first waiter wakes the supervisor: the step it brings forward serves every
+	// later waiter of the same hold, and a wake per retry would run whole supervisor steps (detect,
+	// resends, position asks) back to back for as long as a copy stays silent.
+	if h.cfg.Wake != nil && hp.barrier.Hold == machine.HoldAwaiting && len(hp.waiters) == 1 {
+		h.wakeLocked()
 	}
 	h.mu.Unlock()
 
@@ -2157,6 +2434,29 @@ func (h *Handoff) hold(ctx context.Context, req HeldRequest, write bool) (HoldRe
 	return HoldRelease{}, true, h.overdue(key, hp, req)
 }
 
+// wakeLocked asks the supervisor to step now, or when handoffWakeEvery has passed since the last
+// ask when that is sooner than now allows; one deferred ask stands for every wake that falls
+// inside the interval. Wake never blocks and takes no lock, so it may run under h.mu. Callers
+// hold h.mu.
+func (h *Handoff) wakeLocked() {
+	if h.wakePending {
+		return
+	}
+	wait := handoffWakeEvery - (h.cfg.Clock.BootNow() - h.wokeAt)
+	if h.wokeAt == 0 || wait <= 0 {
+		h.wokeAt = h.cfg.Clock.BootNow()
+		h.cfg.Wake()
+		return
+	}
+	h.wakePending = true
+	time.AfterFunc(wait, func() {
+		h.mu.Lock()
+		h.wakePending, h.wokeAt = false, h.cfg.Clock.BootNow()
+		h.mu.Unlock()
+		h.cfg.Wake()
+	})
+}
+
 // leave is a released waiter's way out: its count is dropped and it is handed where it goes.
 func (h *Handoff) leave(key pairKey, waiter *holdWaiter, write bool) (HoldRelease, bool, error) {
 	if write {
@@ -2174,28 +2474,49 @@ func (h *Handoff) leave(key pairKey, waiter *holdWaiter, write bool) (HoldReleas
 // copy of the slot is at fault, and the command that lists what exists is 'show databases'.
 func (h *Handoff) released(key pairKey, rel HoldRelease, dropped bool) (HoldRelease, error) {
 	if rel.Owner == "" {
+		where := h.slotOfDatabaseNow(key)
 		if dropped {
 			return HoldRelease{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
-				"database %d was dropped, so slot %d has no owner to send this operation to. Nothing was done. Run 'show databases' to see what exists", key.db, key.slot)}
+				"%s was dropped, so the slot has no owner to send this operation to. Nothing was done. Run 'show databases' to see what exists", where)}
+		}
+		if h.selfDownCopyNow(key) {
+			return HoldRelease{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: downCopyText(where, h.cfg.Self, "Nothing was done.")}
 		}
 		return HoldRelease{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
-			"every copy of slot %d of database %d is down, so no node owns it. Nothing was done. Run 'nodes' to see which members are down", key.slot, key.db)}
+			"every copy of %s is down, so no node owns it. Nothing was done. Run 'nodes' to see which members are down", where)}
 	}
 	return rel, nil
+}
+
+// selfDownCopyNow is isDownCopy asked of this node and the pair after the operation left the
+// hold, where the caller holds no lock (released runs once the waiter is its own).
+func (h *Handoff) selfDownCopyNow(key pairKey) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return isDownCopy(h.table, h.rf[key.db], key.slot, h.cfg.Self)
 }
 
 // settled is the answer for an operation whose hold is not open: the pair's owner now.
 // Callers hold h.mu.
 func (h *Handoff) settled(key pairKey) (HoldRelease, error) {
 	rf, known := h.rf[key.db]
-	if !known || h.table == nil {
+	if h.table == nil {
+		// A node that runs without a cluster has no committed state to name an owner in: its
+		// pairs are held on its own replay, and the text must name that replay (BUG-0854).
 		return HoldRelease{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
-			"database %d is not in this node's committed state, so slot %d has no owner to send the operation to. Nothing was done. Retry in a few seconds, or run 'nodes' to see whether this node has joined", key.db, key.slot)}
+			"%s cannot be read on this node yet: it runs without a cluster, so no member owns the pair, and the pair is held while this node replays its own log after a restart or after an apply that failed. Nothing was returned. A restart's replay retries on its own, so retry in a few seconds, and an apply that failed is replayed when the node restarts. Run 'status' to see the node", h.slotOfDatabase(key))}
+	}
+	if !known {
+		return HoldRelease{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+			"%s is not in this node's committed state, so the slot has no owner to send the operation to. Nothing was done. Retry in a few seconds, or run 'nodes' to see whether this node has joined", h.slotOfDatabase(key))}
 	}
 	owner := h.ownerID(key.slot, rf)
 	if owner == "" {
+		if isDownCopy(h.table, rf, key.slot, h.cfg.Self) {
+			return HoldRelease{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: downCopyText(h.slotOfDatabase(key), h.cfg.Self, "Nothing was done.")}
+		}
 		return HoldRelease{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
-			"every copy of slot %d of database %d is down, so no node owns it. Nothing was done. Run 'nodes' to see which members are down", key.slot, key.db)}
+			"every copy of %s is down, so no node owns it. Nothing was done. Run 'nodes' to see which members are down", h.slotOfDatabase(key))}
 	}
 	return HoldRelease{Owner: owner, Local: owner == h.cfg.Self}, nil
 }
@@ -2217,19 +2538,34 @@ func (h *Handoff) overdue(key pairKey, hp *handoffPair, req HeldRequest) error {
 	if req.Read {
 		nothing, safeRetry = "Nothing was returned.", ""
 	}
-	if owner := h.ownerID(key.slot, hp.rf); owner != "" && owner != h.cfg.Self {
+	owner := h.ownerID(key.slot, hp.rf)
+	// One line per expiry, so a rig run can say which node parked the operation and on what
+	// hold, instead of inferring it from the client's code (BUG-1037).
+	slog.Warn("a parked operation's deadline passed on a held pair",
+		"node", h.cfg.Self, "slot", key.slot, "db", key.db,
+		"hold", hp.barrier.Hold, "peer", hp.barrier.Peer,
+		"flags", h.cfg.Pairs.Snapshot(key.slot, key.db).Flags, "owner", owner, "read", req.Read)
+	if owner != "" && owner != h.cfg.Self {
+		if !req.Read {
+			// A ring write's entry node always forwards, so NOT_OWNER is a dead end for the
+			// client. The write was never ordered, so the transient answer is to resend it
+			// (BUG-1037); a read keeps NOT_OWNER as its routing hint (BUG-0764).
+			return &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+				"%s moved to %s and the handoff had not finished when this request's deadline passed. Nothing was written, so a retry with the same request id is safe. Resend it at this node or at any node and let it forward, or retry with a longer deadline",
+				h.slotOfDatabase(key), owner)}
+		}
 		return &cluster.Error{Code: cluster.CodeNotOwner, Message: fmt.Sprintf(
-			"slot %d of database %d moved to %s and the handoff had not finished when this request's deadline passed. %s Retry at %s, or at any node and let it forward",
-			key.slot, key.db, owner, nothing, owner)}
+			"%s moved to %s and the handoff had not finished when this request's deadline passed. %s Retry at %s, or at any node and let it forward",
+			h.slotOfDatabase(key), owner, nothing, owner)}
 	}
 	if hp.barrier.Hold == machine.HoldAwaiting && (hp.barrier.Peer == "" || hp.restartWindow) {
 		return &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
-			"slot %d of database %d is held: %s. That had not finished when this request's deadline passed. %s Retry once every copy of the pair has answered, or with a longer deadline%s",
-			key.slot, key.db, restartHoldCause, nothing, safeRetry)}
+			"%s is held: %s. That had not finished when this request's deadline passed. %s Retry once every copy of the pair has answered, or with a longer deadline%s",
+			h.slotOfDatabase(key), restartHoldCause, nothing, safeRetry)}
 	}
 	return &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
-		"slot %d of database %d is waiting for the previous owner to stop and for this node to catch up, and that had not finished when this request's deadline passed. %s The wait ends once the previous owner answers, or once it is committed down after the cluster's failover_ms; 'nodes' shows whether it is up. Retry then, or with a longer deadline%s",
-		key.slot, key.db, nothing, safeRetry)}
+		"%s is waiting for the previous owner to stop and for this node to catch up, and that had not finished when this request's deadline passed. %s The wait ends once the previous owner answers, or once it is committed down after the cluster's failover_ms; 'nodes' shows whether it is up. Retry then, or with a longer deadline%s",
+		h.slotOfDatabase(key), nothing, safeRetry)}
 }
 
 // requiredAnswers names the old copies whose answer a target cannot do without (BUG-0926):

@@ -3,12 +3,14 @@ package harness_test
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/harness"
+	"github.com/hoarddb/hoarddb-server/cluster/wire"
 )
 
 func TestAJoinerBelowTheClusterVersionIsRefusedWithTheExactTextAndNothingIsCommitted(t *testing.T) {
@@ -51,19 +53,16 @@ func TestAJoinerAboveTheClusterVersionIsRefusedInPhaseTwo(t *testing.T) {
 	})
 	joiner := c.OpenJoiner()
 	_, err := joinAt(t, c, "n1", joiner, false)
-	// The text names the release that carries the cluster's version when the build's release table
-	// records one, and says that it records none for a level no release has shipped yet.
-	fix := fmt.Sprintf("This build records no release for version %d: run hoarddb-server -v on a cluster member and start %s on the same build as the cluster", level, joiner)
-	if release := cluster.ReleaseOf(level); release != "" {
-		fix = fmt.Sprintf("Start %s on %s, the release that carries version %d", joiner, release, level)
-	}
+	// The RU-2 text (note D7): a joiner whose oldest version is above the cluster's is more than one
+	// release newer, and is told both ways out, one release at a time. The full text is pinned in
+	// wire's TestAJoinerMoreThanOneReleaseNewerIsToldBothWaysOut.
 	if err == nil {
 		t.Fatal("a newer joiner was joined")
 	}
 	for _, want := range []string{
-		fmt.Sprintf("cannot join %s@%s: node %s runs build devel, which supports cluster versions %d to %d and is newer than this cluster, and this cluster runs version %d", joiner, c.Addr(joiner), joiner, above, above, level),
-		"A newer build cannot join an older cluster until the cluster is upgraded. " + fix,
-		fmt.Sprintf("or upgrade every member to %s's build first, then run 'join %s@%s' again.", joiner, joiner, c.Addr(joiner)),
+		fmt.Sprintf("cannot join %s@%s: node %s runs build devel, which supports cluster versions %d to %d and is more than one release newer than this cluster, and this cluster runs version %d", joiner, c.Addr(joiner), joiner, above, above, level),
+		fmt.Sprintf("A cluster moves one release at a time: upgrade every member to the next release and finalize the cluster ('status upgrade', 'finalize to <n>'), one release at a time, until it runs version %d", above),
+		fmt.Sprintf("or start %s on a build whose state_range includes %d (hoarddb-server -v prints state_range on each), then run 'join %s@%s' again.", joiner, level, joiner, c.Addr(joiner)),
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("a newer joiner before the cluster version gate exists:\n%v\nlacks\n%s", err, want)
@@ -98,6 +97,13 @@ func TestAJoinOnAKnownJoiningRowAlsoRunsTheRangeCheck(t *testing.T) {
 	}
 	c.Kill(joiner)
 	c.SetStateRange(joiner, cluster.StateRange{Min: 0, Max: 0, Writes: 0})
+	// A range of zero reads the build's own format only, and a fresh directory is marked with the
+	// format of the build's lowest level; the joiner is made to hold the build's own, as a joiner
+	// that had run at the cluster's version would.
+	own, _ := wire.RingFormatOfLevel(cluster.StateLevel)
+	if err := os.WriteFile(filepath.Join(c.DataDir(joiner), "FORMAT"), fmt.Appendf(nil, "hoarddb ring format %d\n", own), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	c.RestartUnsynced(joiner)
 	_, err := joinAt(t, c, "n1", joiner, false)
 	if err == nil || !strings.Contains(err.Error(), "which sends no state version") {
@@ -105,48 +111,6 @@ func TestAJoinOnAKnownJoiningRowAlsoRunsTheRangeCheck(t *testing.T) {
 	}
 	if got, _ := memberOf(c.Node("n1").State(), joiner); got.State != cluster.MemberJoining {
 		t.Fatalf("the refused retry finished the join: %+v", got)
-	}
-}
-
-// TestAReturningMemberBelowTheClusterVersionIsRefusedAtConnection: the ACCEPTOR refuses a
-// returning member that writes below the cluster version. The returning node must get past its
-// own open check, which judges the directory's version V against Min..Max (4.4), so its range
-// still contains V (Max is the cluster's level) while what it writes is the level below: no
-// range that passes the open check can lie wholly below V, and Writes is the part the acceptors
-// judge (their Min exceeds it).
-func TestAReturningMemberBelowTheClusterVersionIsRefusedAtConnection(t *testing.T) {
-	// The members' levels are stubbed one above the build's (as the joiner test above), so a level
-	// below the cluster's exists at the first release too.
-	level := cluster.StateLevel + 1
-	below := cluster.StateLevel
-	members := cluster.StateRange{Min: level, Max: level, Writes: level}
-	c := harness.NewCluster(t, 3, harness.Options{Voters: 3, NoDetection: true,
-		StateRanges: map[string]cluster.StateRange{"n1": members, "n2": members, "n3": members}})
-	c.AwaitConverged(15 * time.Second)
-	c.Kill("n3")
-	stub := cluster.StateRange{Min: below, Max: level, Writes: below}
-	c.SetStateRange("n3", stub)
-	c.RestartUnsynced("n3")
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		for _, id := range []string{"n1", "n2"} {
-			for _, row := range c.Node(id).RefusedPeers() {
-				if row.NodeID == "n3" && row.Range == stub {
-					// Spec 9.4 text 1, the range form. The acceptor's WARN carries the same text
-					// (cluster TestTheRaftAcceptorLogsARangeRefusalOncePerMinute).
-					want := fmt.Sprintf(`refused %s connection from node "n3": it speaks state versions %d-%d (writes %d) and this cluster runs version %d`,
-						row.Channel, below, level, below, level)
-					if text := cluster.StateRangeRefusal(row.Channel, row.NodeID, members, row.Range); !strings.Contains(text, want) || !strings.Contains(text, "which it cannot act at") {
-						t.Fatalf("the refusal of n3 is\n%s\nwant it to say\n%s ... which it cannot act at", text, want)
-					}
-					return
-				}
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("no member refused the returning node n3 for its state range")
-		}
-		time.Sleep(50 * time.Millisecond)
 	}
 }
 
@@ -172,14 +136,14 @@ func TestARetriedJoinOnAKnownJoiningRowAfterASameBuildRestartFinishes(t *testing
 	}
 }
 
-// TestAJoinCarriesTheJoinersRangeIntoTheRegistration (cluster-version spec 4.2, finding M3): a
-// leader that runs versions 1 to 2 bootstraps its cluster at 2, and a joiner that runs version 1
-// only passes the Phase 2 overlap check (1 to 2 against 1 to 1) but not the registration, which
-// carries the joiner's own range: text F8, and no member row. Against: REGISTER_MEMBER filled
-// from the leader's range (Raft.RegisterJoiner's zero fallback), which registers a joining
-// member that can never run the cluster's version. Proved red by removing
-// `Range: identity.Range` from wire.Node.runJoin.
-func TestAJoinCarriesTheJoinersRangeIntoTheRegistration(t *testing.T) {
+// TestAJoinerThatRunsOnlyAVersionBelowTheClusterIsRefusedAtTheIdentityAsk (was
+// TestAJoinCarriesTheJoinersRangeIntoTheRegistration; cluster-version spec 4.2, finding M3): a leader
+// that runs versions 1 to 2 bootstraps its cluster at 2, and a joiner that runs version 1 only no
+// longer passes the identity ask, because the join rule is "the joiner's range contains the cluster
+// version" (cluster.JoinAdmits, RU-2 note D5): 1 to 1 does not contain 2. It is refused there with the
+// join text, before REGISTER_MEMBER, so no member row exists. The registration carrying the joiner's
+// own range (text F8) is pinned by cluster's A8 test, TestAJoinCheckedBeforeAFinalizeAndCommittedAfterIsRefused. Against: a join rule that admits it.
+func TestAJoinerThatRunsOnlyAVersionBelowTheClusterIsRefusedAtTheIdentityAsk(t *testing.T) {
 	c := joinCluster(t, 1, 1, func(o *harness.Options) {
 		o.StateRanges = map[string]cluster.StateRange{"n1": {Min: 1, Max: 2, Writes: 1}, "n2": {Min: 1, Max: 1, Writes: 1}}
 	})
@@ -188,8 +152,9 @@ func TestAJoinCarriesTheJoinersRangeIntoTheRegistration(t *testing.T) {
 	}
 	joiner := c.OpenJoiner()
 	_, err := joinAt(t, c, "n1", joiner, false)
-	if err == nil || !strings.Contains(err.Error(), "the cluster moved to version 2 while the join was checked") {
-		t.Fatalf("a joiner that runs version 1 only, at a cluster at 2: %v", err)
+	want := "which supports cluster versions 1 to 1, and this cluster runs version 2"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("a joiner that runs version 1 only, at a cluster at 2: %v (want it to say %q)", err, want)
 	}
 	if _, ok := memberOf(c.Node("n1").State(), joiner); ok {
 		t.Fatal("the refused join registered the node")

@@ -3,15 +3,12 @@ package server
 import (
 	"crypto/rand"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strconv"
 	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
 	"github.com/hoarddb/hoarddb-server/sealed"
-	"github.com/hoarddb/hoarddb-server/storage"
 )
 
 const WALEpochRegistryFileName = "keys.wrapped"
@@ -19,16 +16,6 @@ const WALEpochRegistryFileName = "keys.wrapped"
 // legacyWALRegistryIdentity is the sealing identity of the legacy log's epoch registry;
 // the ring log's registry uses ringWALKeyIdentity, so neither file opens as the other.
 const legacyWALRegistryIdentity = "wal"
-
-// walDirFsyncer fsyncs a directory, which makes a rename into it durable.
-var walDirFsyncer = func(dirPath string) error {
-	dirFile, err := os.Open(dirPath)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = dirFile.Close() }()
-	return dirFile.Sync()
-}
 
 // walEpochRegistry is the plaintext structure inside a 0x08 envelope for WAL epoch keys.
 type walEpochRegistry struct {
@@ -146,95 +133,6 @@ func openWALEpochRegistry(nodeMasterKey []byte, blob []byte, identity string) (*
 	}
 
 	return registry, idToEntry, nil
-}
-
-// LoadOrCreateWALKeySource loads or creates a WAL key source from the epoch registry.
-// If the wrapped registry exists, it is unsealed and loaded. If it does not exist,
-// a new epoch registry is created with a single epoch.
-//
-// This function is called once at startup (NewService), before the WAL is opened.
-func LoadOrCreateWALKeySource(dataDir string, nm *NodeMaster) (storage.WALKeySource, error) {
-	if nm == nil {
-		return nil, nil
-	}
-
-	walDir := filepath.Join(dataDir, "wal")
-	registryPath := filepath.Join(walDir, WALEpochRegistryFileName)
-
-	// Check if the wrapped registry file exists
-	registryData, err := os.ReadFile(registryPath)
-	if err == nil {
-		// Registry exists: unseal and load it
-		registry, idToEntry, err := openWALEpochRegistry(nm.Bytes(), registryData, legacyWALRegistryIdentity)
-		if err != nil {
-			return nil, fmt.Errorf("loading WAL epoch registry: %w", err)
-		}
-
-		return &walKeySource{
-			registry:  registry,
-			idToEntry: idToEntry,
-		}, nil
-	}
-
-	if !os.IsNotExist(err) {
-		// Some other error reading the registry file
-		return nil, fmt.Errorf("reading WAL epoch registry: %w", err)
-	}
-
-	// The segments' keys live only in this file, so an absent registry beside
-	// sealed segments is a loss to report, not a first start.
-	sealedSegments, err := findSealedWALSegments(walDir, walDirName)
-	if err != nil {
-		return nil, fmt.Errorf("deciding whether the missing WAL epoch registry is a first start: %w", err)
-	}
-	if len(sealedSegments) > 0 {
-		return nil, missingWALRegistryError(dataDir, sealedSegments)
-	}
-
-	registry, wrappedRegistry, err := newSealedWALEpochRegistry(nm.Bytes(), legacyWALRegistryIdentity)
-	if err != nil {
-		return nil, err
-	}
-
-	// Ensure the WAL directory exists
-	if err := os.MkdirAll(walDir, 0o700); err != nil {
-		return nil, fmt.Errorf("creating WAL directory: %w", err)
-	}
-
-	// Write to temp file, fsync, rename (matching the N6 ordering pattern)
-	tempPath := registryPath + ".tmp"
-	if err := os.WriteFile(tempPath, wrappedRegistry, 0o600); err != nil {
-		return nil, fmt.Errorf("writing wrapped WAL epoch registry: %w", err)
-	}
-
-	// Fsync the temp file
-	f, err := os.Open(tempPath)
-	if err != nil {
-		_ = os.Remove(tempPath)
-		return nil, fmt.Errorf("opening temp WAL epoch registry: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tempPath)
-		return nil, fmt.Errorf("syncing temp WAL epoch registry: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tempPath)
-		return nil, fmt.Errorf("closing temp WAL epoch registry: %w", err)
-	}
-
-	// Rename onto the final path
-	if err := os.Rename(tempPath, registryPath); err != nil {
-		_ = os.Remove(tempPath)
-		return nil, fmt.Errorf("renaming WAL epoch registry: %w", err)
-	}
-
-	// Fsync the WAL directory (via seam for testability)
-	if err := walDirFsyncer(walDir); err != nil {
-		return nil, fmt.Errorf("syncing WAL directory: %w", err)
-	}
-
-	return newWALKeySource(registry), nil
 }
 
 // newSealedWALEpochRegistry makes a registry of one new epoch and its wrapped form, sealed

@@ -16,8 +16,8 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // restoreTestContext bounds one test's calls to a test host.
@@ -29,8 +29,8 @@ func restoreTestContext(t *testing.T) context.Context {
 }
 
 // restoreUserFields is the rule 11 bucket: scalars and every store type, blob included.
-func restoreUserFields() []ringclient.FieldDecl {
-	return []ringclient.FieldDecl{
+func restoreUserFields() []ring.FieldDecl {
+	return []ring.FieldDecl{
 		{Name: "Name", Type: "string"},
 		{Name: "Age", Type: "int"},
 		{Name: "Joined", Type: "datetime"},
@@ -52,7 +52,7 @@ var restoreUserIDs = []string{"ada", "grace", "507f1f77bcf86cd799439011", "~i:1"
 // scalars, five purchases, three photos, two friends, two recipes and three books at
 // distinct priorities. The elements differ per entity, so a restore that crossed two
 // entities' stores would show.
-func fillRestoreUsers(t *testing.T, client *ringclient.Client, database string) {
+func fillRestoreUsers(t *testing.T, client *ring.Client, database string) {
 	t.Helper()
 	ctx := restoreTestContext(t)
 	if _, err := client.CreateDatabase(ctx, database, 1); err != nil {
@@ -64,7 +64,7 @@ func fillRestoreUsers(t *testing.T, client *ringclient.Client, database string) 
 	users := client.Bucket(database, "User")
 	for number, id := range restoreUserIDs {
 		joined := time.Date(2026, 1, 1+number, 3, 4, 5, 0, time.UTC)
-		if _, err := users.Insert(ctx, id, ringclient.Doc{"Name": "user " + id, "Age": int64(30 + number), "Joined": joined}); err != nil {
+		if _, err := users.Insert(ctx, id, ring.Doc{"Name": "user " + id, "Age": int64(30 + number), "Joined": joined}); err != nil {
 			t.Fatalf("inserting %q: %v", id, err)
 		}
 		for purchase := 0; purchase < 5; purchase++ {
@@ -87,8 +87,8 @@ func fillRestoreUsers(t *testing.T, client *ringclient.Client, database string) 
 
 // written returns a checker that fails the test on a refused write; it takes a write's two
 // results as one call, so a test can write written(t)(bucket.Push(...)).
-func written(t *testing.T) func(ringclient.WriteResult, error) {
-	return func(_ ringclient.WriteResult, err error) {
+func written(t *testing.T) func(ring.WriteResult, error) {
+	return func(_ ring.WriteResult, err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatalf("a write to the test ring failed: %v", err)
@@ -135,8 +135,8 @@ func dumpBodies(t *testing.T, path string) [][]byte {
 // restored into a second empty ring, and every document and store element is compared; then
 // the second ring is dumped and the two files hold the same records.
 func TestRoundTripPreservesEveryStoreType(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	fillRestoreUsers(t, source, "app")
 	first := dumpToFile(t, sourceAddr)
 
@@ -220,8 +220,8 @@ func TestRoundTripPreservesEveryStoreType(t *testing.T) {
 
 	// The pops above changed both rings the same way; dump the second again from a fresh
 	// pair so the comparison is of untouched data.
-	secondSourceAddr, secondSource := newRingTestHost(t)
-	secondTargetAddr, _ := newRingTestHost(t)
+	secondSourceAddr, secondSource := newRingDriverHost(t)
+	secondTargetAddr, _ := newRingDriverHost(t)
 	fillRestoreUsers(t, secondSource, "app")
 	firstDump := dumpToFile(t, secondSourceAddr)
 	if code, _, stderr := restoreOnHost(t, secondTargetAddr, firstDump); code != ExitOK {
@@ -242,8 +242,8 @@ func TestRoundTripPreservesEveryStoreType(t *testing.T) {
 // TestRestoreIntoAnEmptyExistingDatabaseSucceeds: a database that exists with the dump's
 // replication factor and no buckets is a legal target.
 func TestRestoreIntoAnEmptyExistingDatabaseSucceeds(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	fillRestoreUsers(t, source, "app")
 	path := dumpToFile(t, sourceAddr)
 	if _, err := target.CreateDatabase(restoreTestContext(t), "app", 1); err != nil {
@@ -257,8 +257,8 @@ func TestRestoreIntoAnEmptyExistingDatabaseSucceeds(t *testing.T) {
 // TestRestoreKeepsIdsExactly: every id of the rule 11 ring, including the escaped forms,
 // is on the second ring byte for byte, and no other id is.
 func TestRestoreKeepsIdsExactly(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	fillRestoreUsers(t, source, "app")
 	if code, _, stderr := restoreOnHost(t, targetAddr, dumpToFile(t, sourceAddr)); code != ExitOK {
 		t.Fatalf("restore exited %d:\n%s", code, stderr)
@@ -267,7 +267,7 @@ func TestRestoreKeepsIdsExactly(t *testing.T) {
 	got := map[string]bool{}
 	var cursor []byte
 	for {
-		page, err := target.Bucket("app", "User").List(ctx, nil, ringclient.PageRequest{Limit: 100, Cursor: cursor, Fields: []string{"Name"}})
+		page, err := target.Bucket("app", "User").List(ctx, nil, ring.PageRequest{Limit: 100, Cursor: cursor, Fields: []string{"Name"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -303,8 +303,8 @@ type restoreHarness struct {
 func newRestoreHarness(t *testing.T, addr, path string, flags ringRestoreFlags) *restoreHarness {
 	t.Helper()
 	ctx := restoreTestContext(t)
-	options := ringclient.Options{Addr: addr, User: "root", Password: "live-test-password", Insecure: true}
-	client, err := ringclient.Dial(ctx, options)
+	options := ring.Options{Addr: addr, Login: ring.NewLogin("root", "live-test-password"), Insecure: true}
+	client, err := ring.Dial(ctx, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,10 +314,9 @@ func newRestoreHarness(t *testing.T, addr, path string, flags ringRestoreFlags) 
 		t.Fatal(err)
 	}
 	flags.file = path
-	redial := func(ctx context.Context) (*ringclient.Client, error) { return redialRing(ctx, options) }
 	harness := &restoreHarness{stderr: &bytes.Buffer{}}
-	harness.run = &ringRestoreRun{ctx: ctx, stderr: harness.stderr, stdout: io.Discard, flags: &flags, verification: verification, client: client, redial: redial, started: time.Now()}
-	harness.sender = newRestoreSender(client, redial)
+	harness.run = &ringRestoreRun{ctx: ctx, stderr: harness.stderr, stdout: io.Discard, flags: &flags, verification: verification, client: client, creates: client, started: time.Now()}
+	harness.sender = newRestoreSender(client)
 	harness.sender.pause = func(context.Context, int) error { return nil }
 	t.Cleanup(harness.sender.close)
 	harness.applier = newRestoreApplier(harness.run, harness.sender)
@@ -355,7 +354,7 @@ func (c *countingRestoreTransport) count(kind restoreOpKind) int {
 }
 
 // storeCounts returns the element count of each queue field of an entity.
-func storeCount(t *testing.T, client *ringclient.Client, database, id, field string) int64 {
+func storeCount(t *testing.T, client *ring.Client, database, id, field string) int64 {
 	t.Helper()
 	count, err := client.Bucket(database, "User").StoreCount(restoreTestContext(t), id, field)
 	if err != nil {
@@ -368,8 +367,8 @@ func storeCount(t *testing.T, client *ringclient.Client, database, id, field str
 // filled target is refused by pass 2; and a second apply forced past pass 2 is stopped by the
 // refused Insert, and the fifo still holds its original five elements, not ten.
 func TestRestoreRunTwiceIsRefusedAndDuplicatesNoFifo(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	fillRestoreUsers(t, source, "app")
 	path := dumpToFile(t, sourceAddr)
 	if code, _, stderr := restoreOnHost(t, targetAddr, path); code != ExitOK {
@@ -405,8 +404,8 @@ func TestRestoreRunTwiceIsRefusedAndDuplicatesNoFifo(t *testing.T) {
 // whose first group of inserts is all refused (another restore finished first) sends no store
 // operation at all, and every fifo is still at its original count.
 func TestRestoreStopsAtARefusedInsertAndSendsNoStoreOperation(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	fillRestoreUsers(t, source, "app")
 	path := dumpToFile(t, sourceAddr)
 
@@ -440,8 +439,8 @@ func TestRestoreStopsAtARefusedInsertAndSendsNoStoreOperation(t *testing.T) {
 // not assert that every fifo is complete, because both restores can stop with some documents
 // inserted and not filled.
 func TestTwoConcurrentRestoresNeverDoubleAFifo(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	fillRestoreUsers(t, source, "app")
 	path := dumpToFile(t, sourceAddr)
 	t.Cleanup(func() { restoreAfterPassTwo = nil })
@@ -509,8 +508,8 @@ func TestTwoConcurrentRestoresNeverDoubleAFifo(t *testing.T) {
 // then finds an equal one) and a document with the id of a dumped entity. The restore's insert
 // of that id is refused, so none of that entity's elements is pushed.
 func TestRestoreDoesNotPushIntoADocumentItDidNotInsert(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	fillRestoreUsers(t, source, "app")
 	path := dumpToFile(t, sourceAddr)
 	t.Cleanup(func() { restoreBeforeBucketCreate = nil })
@@ -522,7 +521,7 @@ func TestRestoreDoesNotPushIntoADocumentItDidNotInsert(t *testing.T) {
 			return
 		}
 		for _, id := range restoreUserIDs {
-			if _, err := target.Bucket("app", "User").Insert(ctx, id, ringclient.Doc{"Name": "written by the application"}); err != nil {
+			if _, err := target.Bucket("app", "User").Insert(ctx, id, ring.Doc{"Name": "written by the application"}); err != nil {
 				t.Errorf("inserting %q: %v", id, err)
 			}
 		}
@@ -546,8 +545,8 @@ func TestRestoreDoesNotPushIntoADocumentItDidNotInsert(t *testing.T) {
 // database right before it creates it, refuses with exit 2 and the --as command, and the
 // intruder is still alone.
 func TestRestoreRefusesADatabaseAndBucketCreatedAfterPassTwo(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	fillRestoreUsers(t, source, "app")
 	path := dumpToFile(t, sourceAddr)
 	t.Cleanup(func() { restoreAfterPassTwo = nil })
@@ -561,7 +560,7 @@ func TestRestoreRefusesADatabaseAndBucketCreatedAfterPassTwo(t *testing.T) {
 			t.Errorf("creating app.User: %v", err)
 			return
 		}
-		if _, err := target.Bucket("app", "User").Insert(ctx, "intruder", ringclient.Doc{"Name": "x"}); err != nil {
+		if _, err := target.Bucket("app", "User").Insert(ctx, "intruder", ring.Doc{"Name": "x"}); err != nil {
 			t.Errorf("inserting the intruder: %v", err)
 		}
 	}
@@ -574,7 +573,7 @@ func TestRestoreRefusesADatabaseAndBucketCreatedAfterPassTwo(t *testing.T) {
 			t.Errorf("the refusal does not contain %q:\n%s", want, stderr)
 		}
 	}
-	page, err := target.Bucket("app", "User").List(restoreTestContext(t), nil, ringclient.PageRequest{Limit: 100})
+	page, err := target.Bucket("app", "User").List(restoreTestContext(t), nil, ring.PageRequest{Limit: 100})
 	if err != nil || len(page.Entries) != 1 || page.Entries[0].ID != "intruder" {
 		t.Fatalf("the target holds %d documents after the refusal, want only the intruder (error %v)", len(page.Entries), err)
 	}
@@ -585,16 +584,16 @@ func TestRestoreRefusesADatabaseAndBucketCreatedAfterPassTwo(t *testing.T) {
 // read before the second create finds it and refuses, and the document is untouched.
 func TestRestoreRefusesABucketThatAppearsBeforeItsCreate(t *testing.T) {
 	path := writeShapedRestoreDump(t, [][]string{{"B1", "B2"}})
-	targetAddr, target := newRingTestHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	t.Cleanup(func() { restoreBeforeBucketCreate = nil })
 	restoreBeforeBucketCreate = func() {
 		restoreBeforeBucketCreate = nil
 		ctx := restoreTestContext(t)
-		if _, err := target.CreateBucket(ctx, "db1", "B2", []ringclient.FieldDecl{{Name: "Name", Type: "string"}, {Name: "Items", Type: "fifoStore"}}); err != nil {
+		if _, err := target.CreateBucket(ctx, "db1", "B2", []ring.FieldDecl{{Name: "Name", Type: "string"}, {Name: "Items", Type: "fifoStore"}}); err != nil {
 			t.Errorf("creating db1.B2: %v", err)
 			return
 		}
-		if _, err := target.Bucket("db1", "B2").Insert(ctx, "intruder", ringclient.Doc{"Name": "x"}); err != nil {
+		if _, err := target.Bucket("db1", "B2").Insert(ctx, "intruder", ring.Doc{"Name": "x"}); err != nil {
 			t.Errorf("inserting the intruder: %v", err)
 		}
 	}
@@ -602,7 +601,7 @@ func TestRestoreRefusesABucketThatAppearsBeforeItsCreate(t *testing.T) {
 	if code != ExitRefused || !strings.Contains(stderr, `bucket "B2" already exists in database "db1"`) || !strings.Contains(stderr, "--db db1 --as db1_restored") {
 		t.Fatalf("restore exited %d:\n%s", code, stderr)
 	}
-	page, err := target.Bucket("db1", "B2").List(restoreTestContext(t), nil, ringclient.PageRequest{Limit: 100})
+	page, err := target.Bucket("db1", "B2").List(restoreTestContext(t), nil, ring.PageRequest{Limit: 100})
 	if err != nil || len(page.Entries) != 1 {
 		t.Fatalf("db1.B2 holds %d documents (error %v), want the intruder alone", len(page.Entries), err)
 	}
@@ -612,10 +611,10 @@ func TestRestoreRefusesABucketThatAppearsBeforeItsCreate(t *testing.T) {
 // conversion the transport uses: a batch answer with outcome unknown and no error must not
 // come out as applied.
 func TestRestoreAnswersOfTurnsAnUndecidedWriteIntoARefusalThatClearsByWaiting(t *testing.T) {
-	answers := restoreAnswersOf(ringclient.BatchResult{Answers: []ringclient.BatchAnswer{
-		{Write: ringclient.WriteResult{Outcome: "applied"}},
-		{Write: ringclient.WriteResult{Outcome: "unknown"}},
-		{Err: &ringclient.Error{Code: cluster.CodeDocumentExists, Message: "there"}},
+	answers := restoreAnswersOf(ring.BatchResult{Answers: []ring.BatchAnswer{
+		{Write: ring.WriteResult{Outcome: "applied"}},
+		{Write: ring.WriteResult{Outcome: "unknown"}},
+		{Err: &ring.Error{Code: ringwire.CodeDocumentExists, Message: "there"}},
 	}})
 	if answers[0].Err != nil {
 		t.Errorf("an applied answer became %v", answers[0].Err)
@@ -654,12 +653,12 @@ func (r *recordingRestoreTransport) Send(ctx context.Context, ops []restoreOp, i
 }
 
 // TestRestoreWithALostReplyRedialsAndResendsUnderTheSameRequestID closes the real connection
-// under a live ring: the server applies the first frame and its reply is lost. The sender
-// dials again and sends the same frame under the same request id, so the owner answers
-// Deduped, nothing is written twice and the restore completes.
+// under a live ring: the server applies the first frame and its reply is lost. The sender sends
+// the same frame again under the same request id on the same client, whose pool opens a fresh
+// link, so the owner answers Deduped, nothing is written twice and the restore completes.
 func TestRestoreWithALostReplyRedialsAndResendsUnderTheSameRequestID(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	fillRestoreUsers(t, source, "app")
 	path := dumpToFile(t, sourceAddr)
 	relay := newDroppingRelay(t, targetAddr)
@@ -667,14 +666,6 @@ func TestRestoreWithALostReplyRedialsAndResendsUnderTheSameRequestID(t *testing.
 	harness := newRestoreHarness(t, relay.Addr(), path, ringRestoreFlags{})
 	var ids [][16]byte
 	harness.sender.transport = &recordingRestoreTransport{restoreTransport: harness.sender.transport, ids: &ids, relay: relay, armAt: 0}
-	freshConnection := harness.sender.redial
-	harness.sender.redial = func(ctx context.Context) (restoreTransport, error) {
-		fresh, err := freshConnection(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return &recordingRestoreTransport{restoreTransport: fresh, ids: &ids, armAt: -1}, nil
-	}
 	if err := harness.applier.apply(); err != nil {
 		t.Fatalf("the restore with a lost reply failed: %v\n%s", err, harness.stderr.String())
 	}
@@ -727,7 +718,7 @@ func (s *scriptedRestoreTransport) close() error { return nil }
 // sender sends the whole frame again under the same request id and finishes, and does not
 // treat the answer as a refusal.
 func TestNotAttemptedAnswerIsResentNotFatal(t *testing.T) {
-	notAttempted := &ringclient.Error{Code: cluster.CodeUnavailable, Message: "operation 1 of the batch was not attempted: the frame's 5 ms deadline was spent before its turn. It was not applied; nothing was written. Resend the whole frame with the same request id: the operations that were applied answer deduped and this one runs"}
+	notAttempted := &ring.Error{Code: ringwire.CodeUnavailable, Message: "operation 1 of the batch was not attempted: the frame's 5 ms deadline was spent before its turn. It was not applied; nothing was written. Resend the whole frame with the same request id: the operations that were applied answer deduped and this one runs"}
 	script := &scriptedRestoreTransport{answer: func(frame int, ops []restoreOp) []ringDocAnswer {
 		answers := make([]ringDocAnswer, len(ops))
 		if frame == 0 && len(ops) > 1 {
@@ -762,7 +753,7 @@ func TestNotAttemptedAnswerIsResentNotFatal(t *testing.T) {
 func TestRestoreSendsMoreThanOneFrameOfEntitiesInOrder(t *testing.T) {
 	const entities = 600
 	path := writeLargeRestoreDump(t, entities, 1, 2, 10)
-	targetAddr, _ := newRingTestHost(t)
+	targetAddr, _ := newRingDriverHost(t)
 	harness := newRestoreHarness(t, targetAddr, path, ringRestoreFlags{})
 	inserted := map[string]bool{}
 	pushes := map[string]int{}
@@ -878,7 +869,7 @@ func largeRestoreElement(t *testing.T, size int) bson.Raw {
 // where a group would no longer fit a frame (the entity's later chunks are sent as they come).
 func TestRestoreCutsFramesByBytesAndNeverHoldsMoreThanAFrame(t *testing.T) {
 	path := writeLargeRestoreDump(t, 3, 1, 2, 5<<20)
-	targetAddr, _ := newRingTestHost(t)
+	targetAddr, _ := newRingDriverHost(t)
 	harness := newRestoreHarness(t, targetAddr, path, ringRestoreFlags{})
 	script := &scriptedRestoreTransport{answer: func(_ int, ops []restoreOp) []ringDocAnswer { return make([]ringDocAnswer, len(ops)) }}
 	inserted, pushes := map[string]bool{}, map[string]int{}
@@ -913,7 +904,7 @@ func TestRestoreCutsFramesByBytesAndNeverHoldsMoreThanAFrame(t *testing.T) {
 // chunks and the last chunk is sent as it is read; all three arrive, in order, after the insert.
 func TestRestoreSendsTheLaterChunksOfAnEntityBiggerThanAFrameAsTheyCome(t *testing.T) {
 	path := writeLargeRestoreDump(t, 1, 3, 1, 8<<20)
-	targetAddr, _ := newRingTestHost(t)
+	targetAddr, _ := newRingDriverHost(t)
 	harness := newRestoreHarness(t, targetAddr, path, ringRestoreFlags{})
 	script := &scriptedRestoreTransport{answer: func(_ int, ops []restoreOp) []ringDocAnswer { return make([]ringDocAnswer, len(ops)) }}
 	inserted, pushes := map[string]bool{}, map[string]int{}
@@ -933,17 +924,17 @@ func TestRestoreSendsTheLaterChunksOfAnEntityBiggerThanAFrameAsTheyCome(t *testi
 // is not an applied insert, so it is turned into the refusal that makes the sender resend the
 // frame and, when it stays undecided, stops the restore before any push.
 func TestRestoreTreatsAnUndecidedWriteAsUnavailableNotApplied(t *testing.T) {
-	if err := restoreUnconfirmed(ringclient.WriteResult{Outcome: "unknown"}); err == nil {
+	if err := restoreUnconfirmed(ring.WriteResult{Outcome: "unknown"}); err == nil {
 		t.Fatal("an unknown outcome was taken as applied")
 	}
 	for _, outcome := range []string{"applied", "applied_degraded", ""} {
-		if err := restoreUnconfirmed(ringclient.WriteResult{Outcome: outcome}); err != nil {
+		if err := restoreUnconfirmed(ring.WriteResult{Outcome: outcome}); err != nil {
 			t.Errorf("outcome %q was refused: %v", outcome, err)
 		}
 	}
 	undecided := &scriptedRestoreTransport{answer: func(_ int, ops []restoreOp) []ringDocAnswer {
 		answers := make([]ringDocAnswer, len(ops))
-		answers[0].Err = restoreUnconfirmed(ringclient.WriteResult{Outcome: "unknown"})
+		answers[0].Err = restoreUnconfirmed(ring.WriteResult{Outcome: "unknown"})
 		return answers
 	}}
 	sender := &restoreSender{transport: undecided, pause: func(context.Context, int) error { return nil }}
@@ -963,7 +954,7 @@ func TestRestoreTreatsAnUndecidedWriteAsUnavailableNotApplied(t *testing.T) {
 // an insert frame and two store frames (255 and 45 operations), and returns its dump.
 func bigPurchaseRing(t *testing.T) string {
 	t.Helper()
-	addr, source := newRingTestHost(t)
+	addr, source := newRingDriverHost(t)
 	ctx := restoreTestContext(t)
 	if _, err := source.CreateDatabase(ctx, "app", 1); err != nil {
 		t.Fatal(err)
@@ -972,7 +963,7 @@ func bigPurchaseRing(t *testing.T) string {
 		t.Fatal(err)
 	}
 	users := source.Bucket("app", "User")
-	written(t)(users.Insert(ctx, "big", ringclient.Doc{"Name": "big"}))
+	written(t)(users.Insert(ctx, "big", ring.Doc{"Name": "big"}))
 	for purchase := 0; purchase < 300; purchase++ {
 		written(t)(users.Push(ctx, "big", "Purchases", bson.D{{Key: "N", Value: int32(purchase)}}))
 	}
@@ -987,19 +978,11 @@ func TestRestoreWithALostReplyOnAStoreFrameOrALaterFrameDoesNotDuplicate(t *test
 	for _, armAt := range []int{1, 300} {
 		t.Run(fmt.Sprintf("send %d", armAt+1), func(t *testing.T) {
 			path := bigPurchaseRing(t)
-			targetAddr, target := newRingTestHost(t)
+			targetAddr, target := newRingDriverHost(t)
 			relay := newDroppingRelay(t, targetAddr)
 			harness := newRestoreHarness(t, relay.Addr(), path, ringRestoreFlags{})
 			var ids [][16]byte
 			harness.sender.transport = &recordingRestoreTransport{restoreTransport: harness.sender.transport, ids: &ids, relay: relay, armAt: armAt}
-			fresh := harness.sender.redial
-			harness.sender.redial = func(ctx context.Context) (restoreTransport, error) {
-				next, err := fresh(ctx)
-				if err != nil {
-					return nil, err
-				}
-				return &recordingRestoreTransport{restoreTransport: next, ids: &ids, armAt: -1}, nil
-			}
 			if err := harness.applier.apply(); err != nil {
 				t.Fatalf("apply: %v\n%s", err, harness.stderr.String())
 			}
@@ -1033,7 +1016,7 @@ func TestRestoreWithALostReplyOnAStoreFrameOrALaterFrameDoesNotDuplicate(t *test
 // operation 1 after operation 2, so the sender stops and sends it only once; a transient answer
 // with nothing applied behind it is still resent.
 func TestStoreFrameWithATransientInFrontOfAnAppliedOperationIsNotResent(t *testing.T) {
-	transient := &ringclient.Error{Code: cluster.CodeUnavailable, Message: "the owner is moving"}
+	transient := &ring.Error{Code: ringwire.CodeUnavailable, Message: "the owner is moving"}
 	pushes := []restoreOp{{kind: restorePush, id: "a"}, {kind: restorePush, id: "a"}, {kind: restorePush, id: "a"}}
 	inverted := &scriptedRestoreTransport{answer: func(_ int, ops []restoreOp) []ringDocAnswer {
 		answers := make([]ringDocAnswer, len(ops))
@@ -1066,8 +1049,8 @@ func TestStoreFrameWithATransientInFrontOfAnAppliedOperationIsNotResent(t *testi
 // TestRefusedInsertAfterAResendSaysTheFirstSendMayHaveCreatedIt: a duplicate-id refusal of a
 // frame that was sent more than once is not necessarily another writer.
 func TestRefusedInsertAfterAResendSaysTheFirstSendMayHaveCreatedIt(t *testing.T) {
-	transient := &ringclient.Error{Code: cluster.CodeUnavailable, Message: "moving"}
-	exists := &ringclient.Error{Code: cluster.CodeDocumentExists, Message: "already there"}
+	transient := &ring.Error{Code: ringwire.CodeUnavailable, Message: "moving"}
+	exists := &ring.Error{Code: ringwire.CodeDocumentExists, Message: "already there"}
 	script := &scriptedRestoreTransport{answer: func(frame int, ops []restoreOp) []ringDocAnswer {
 		answers := make([]ringDocAnswer, len(ops))
 		if frame == 0 {
@@ -1099,7 +1082,7 @@ func TestRefusedInsertAfterAResendSaysTheFirstSendMayHaveCreatedIt(t *testing.T)
 // the restore exits 1, does not say any database is complete, and prints the recovery commands.
 func TestRestoreOfADumpEditedInPlaceAfterPassTwoDoesNotCallItsDatabaseComplete(t *testing.T) {
 	path := writeShapedRestoreDump(t, [][]string{{"B1"}})
-	targetAddr, _ := newRingTestHost(t)
+	targetAddr, _ := newRingDriverHost(t)
 	t.Cleanup(func() { restoreAfterPassTwo = nil })
 	restoreAfterPassTwo = func() {
 		restoreAfterPassTwo = nil
@@ -1147,7 +1130,7 @@ func TestRestoreOfADumpEditedInPlaceAfterPassTwoDoesNotCallItsDatabaseComplete(t
 func TestRestoreRefusesADifferentValidDumpSwappedOverThePath(t *testing.T) {
 	path := writeShapedRestoreDump(t, [][]string{{"B1"}})
 	other := writeShapedRestoreDump(t, [][]string{{"Z1"}})
-	targetAddr, target := newRingTestHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	t.Cleanup(func() { restoreAfterPassTwo = nil })
 	restoreAfterPassTwo = func() {
 		restoreAfterPassTwo = nil
@@ -1180,7 +1163,7 @@ func TestRestoreRefusesADifferentValidDumpSwappedOverThePath(t *testing.T) {
 	if code != ExitUsage || !strings.Contains(stderr, "changed after it was verified") || !strings.Contains(stderr, "Nothing was written") {
 		t.Fatalf("restore exited %d:\n%s", code, stderr)
 	}
-	page, err := target.ShowDatabases(restoreTestContext(t), ringclient.PageRequest{})
+	page, err := target.ShowDatabases(restoreTestContext(t), ring.PageRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1205,7 +1188,7 @@ func refusedByInsertOrRecheck(output, name string) bool {
 // key with an applied put of another key of the same hash commutes and resends; the same
 // entity and field, or the same key, stops.
 func TestStoreFrameResendRuleOnlyCoversTheSameEntityAndStore(t *testing.T) {
-	transient := &ringclient.Error{Code: cluster.CodeUnavailable, Message: "the slot is moving"}
+	transient := &ring.Error{Code: ringwire.CodeUnavailable, Message: "the slot is moving"}
 	push := func(id, field string) restoreOp {
 		return restoreOp{kind: restorePush, database: "d", bucket: "b", id: id, field: field}
 	}
@@ -1251,7 +1234,7 @@ func TestStoreFrameResendRuleOnlyCoversTheSameEntityAndStore(t *testing.T) {
 func TestRestoreOfASameSizeDumpWrittenInPlaceIsCaughtOnlyByTheChecksumOfPassOne(t *testing.T) {
 	path := writeShapedRestoreDump(t, [][]string{{"B1"}})
 	other := writeShapedRestoreDump(t, [][]string{{"Z1"}})
-	targetAddr, _ := newRingTestHost(t)
+	targetAddr, _ := newRingDriverHost(t)
 	t.Cleanup(func() { restoreAfterPassTwo = nil })
 	restoreAfterPassTwo = func() {
 		restoreAfterPassTwo = nil
@@ -1337,9 +1320,9 @@ func writeThreeStoreRestoreDump(t *testing.T, fifoElements, heapEntries int) str
 func TestARestoreFrameHoldsOneOrderedOperationPerStore(t *testing.T) {
 	const elements, heapEntries = 600, 20
 	path := writeThreeStoreRestoreDump(t, elements, heapEntries)
-	targetAddr, _ := newRingTestHost(t)
+	targetAddr, _ := newRingDriverHost(t)
 	harness := newRestoreHarness(t, targetAddr, path, ringRestoreFlags{})
-	transient := &ringclient.Error{Code: cluster.CodeLeaseLapsed, Message: "the lease lapsed; nothing was written"}
+	transient := &ring.Error{Code: ringwire.CodeLeaseLapsed, Message: "the lease lapsed; nothing was written"}
 	appliedByID := map[[16]byte]map[int]bool{}
 	landed := map[string][]string{}
 	script := &scriptedRestoreTransport{}
@@ -1417,7 +1400,7 @@ func TestRestoreFrameCountsOfTypicalDumps(t *testing.T) {
 	}
 	for _, tc := range cases {
 		name, path := tc.name, tc.path
-		targetAddr, _ := newRingTestHost(t)
+		targetAddr, _ := newRingDriverHost(t)
 		harness := newRestoreHarness(t, targetAddr, path, ringRestoreFlags{})
 		script := &scriptedRestoreTransport{answer: func(_ int, ops []restoreOp) []ringDocAnswer { return make([]ringDocAnswer, len(ops)) }}
 		harness.sender.transport = script
@@ -1462,20 +1445,12 @@ func TestCuttingOneLongQueueScansAFewOperationsPerFrame(t *testing.T) {
 func TestRestoreWithALostReplyOnAFrameOfSeveralStoresDoesNotDuplicate(t *testing.T) {
 	const elements, heapEntries = 40, 10
 	path := writeThreeStoreRestoreDump(t, elements, heapEntries)
-	targetAddr, target := newRingTestHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	relay := newDroppingRelay(t, targetAddr)
 	harness := newRestoreHarness(t, relay.Addr(), path, ringRestoreFlags{})
 	var ids [][16]byte
 	var frameSizes []int
 	harness.sender.transport = &recordingRestoreTransport{restoreTransport: harness.sender.transport, ids: &ids, sizes: &frameSizes, relay: relay, armAt: 1}
-	fresh := harness.sender.redial
-	harness.sender.redial = func(ctx context.Context) (restoreTransport, error) {
-		next, err := fresh(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return &recordingRestoreTransport{restoreTransport: next, ids: &ids, sizes: &frameSizes, armAt: -1}, nil
-	}
 	if err := harness.applier.apply(); err != nil {
 		t.Fatalf("apply: %v\n%s", err, harness.stderr.String())
 	}
@@ -1537,7 +1512,7 @@ func TestARestoreFrameKeepsPutsOfOneKeyApartAndInOrder(t *testing.T) {
 	if err := writer.Close(dumpCounters{Databases: 1, Buckets: 1, Entities: 2, Elements: 16}); err != nil {
 		t.Fatal(err)
 	}
-	targetAddr, _ := newRingTestHost(t)
+	targetAddr, _ := newRingDriverHost(t)
 	harness := newRestoreHarness(t, targetAddr, filepath.Join(dir, "keyed.hoarddump"), ringRestoreFlags{})
 	landed := map[string][]string{}
 	script := &scriptedRestoreTransport{}

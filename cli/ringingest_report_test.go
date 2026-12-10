@@ -9,14 +9,14 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // TestDryRunPrintsDeclarationAndCost: a dry run says how many documents it read and would
 // write, the declaration it would create one field per line, and what a declaration costs the
 // ring, and it creates nothing.
 func TestDryRunPrintsDeclarationAndCost(t *testing.T) {
-	addr, _ := newRingTestHost(t)
+	addr, _ := newRingDriverHost(t)
 	path := writeBSONFile(t, "users.bson",
 		bson.D{{Key: "_id", Value: "a"}, {Key: "name", Value: "Ann"}, {Key: "age", Value: int32(3)}},
 		bson.D{{Key: "_id", Value: "b"}, {Key: "name", Value: "Bo"}, {Key: "age", Value: "unknown"}},
@@ -48,7 +48,7 @@ func TestDryRunPrintsDeclarationAndCost(t *testing.T) {
 // TestJSONReportHasDocumentsSkippedAndDeclaration: --json prints one object on stdout with the
 // counts, the declaration and the skipped documents by position, and never their content.
 func TestJSONReportHasDocumentsSkippedAndDeclaration(t *testing.T) {
-	addr, _ := newRingTestHost(t)
+	addr, _ := newRingDriverHost(t)
 	path := writeTextFile(t, "users.jsonl", "{\"_id\":\"a\",\"name\":\"Ann\",\"age\":3}\nnot json at all\n{\"_id\":\"c\",\"name\":\"Cy\",\"age\":5}\n")
 	code, stdout, stderr := ingestOnHost(t, addr, path, "--into", "app.users", "--on-error", "skip", "--json")
 	if code != ExitPartial {
@@ -112,7 +112,7 @@ func TestJSONReportHasDocumentsSkippedAndDeclaration(t *testing.T) {
 // TestJSONReportOfARefusalSaysWhyItStopped: a refusal before anything is written still prints
 // the object, so a script reading stdout always gets one.
 func TestJSONReportOfARefusalSaysWhyItStopped(t *testing.T) {
-	addr, _ := newRingTestHost(t)
+	addr, _ := newRingDriverHost(t)
 	path := writeBSONFile(t, "users.bson", bson.D{{Key: "_id", Value: "a"}})
 	code, stdout, _ := ingestOnHost(t, addr, path, "--into", "app.absent", "--no-create", "--json")
 	if code != ExitRefused {
@@ -150,13 +150,13 @@ func TestJSONReportOfAnEarlyRefusalNamesTheFileLikeTheOtherPaths(t *testing.T) {
 // TestDryRunOnAnExistingBucketReportsItsDeclaration: the report names the fields the bucket
 // has, not an empty list, and the text says the bucket exists.
 func TestDryRunOnAnExistingBucketReportsItsDeclaration(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if _, err := client.CreateDatabase(ctx, "app", 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.CreateBucket(ctx, "app", "users", []ringclient.FieldDecl{{Name: "name", Type: "string"}}); err != nil {
+	if _, err := client.CreateBucket(ctx, "app", "users", []ring.FieldDecl{{Name: "name", Type: "string"}}); err != nil {
 		t.Fatal(err)
 	}
 	path := writeBSONFile(t, "users.bson", bson.D{{Key: "_id", Value: "a"}, {Key: "name", Value: "Ann"}})

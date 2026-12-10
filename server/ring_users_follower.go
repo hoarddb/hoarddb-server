@@ -142,13 +142,13 @@ func clusterUserRecord(row cluster.UserRow) *UserRecord {
 		Username: row.Name,
 		Roles:    roles,
 		Credentials: CredentialMaterial{
-			Algo: row.Algo, Salt: base64.StdEncoding.EncodeToString(row.Salt), Hash: base64.StdEncoding.EncodeToString(row.Hash),
+			Algo: row.Algo, Salt: base64.StdEncoding.EncodeToString(row.Salt), MaskNonce: base64.StdEncoding.EncodeToString(row.MaskNonce),
+			StoredKey: base64.StdEncoding.EncodeToString(row.StoredKey), ServerKey: base64.StdEncoding.EncodeToString(row.ServerKey),
 			Params: Argon2Params{Memory: uint32(row.Memory), Iterations: uint32(row.Iterations), Parallelism: uint8(row.Parallelism),
-				SaltLen: len(row.Salt), HashLen: len(row.Hash)},
+				SaltLen: len(row.Salt), HashLen: len(row.StoredKey)},
 			PepperKID: row.PepperKID,
 		},
 		Enabled:           row.Enabled,
-		Epoch:             uint32(row.Epoch),
 		CreatedAt:         time.UnixMilli(row.CreatedMs).UTC(),
 		PasswordChangedAt: time.UnixMilli(row.PasswordChangedMs).UTC(),
 		LoginGeneration:   uint32(row.LoginGeneration),
@@ -180,7 +180,6 @@ func (am *AuthManager) installClusterUsers(view cluster.UserView) []string {
 	am.version = uint64(view.StateSeq)
 	am.dropSeq = view.DropSeq
 	am.loaded = true
-	am.lastSync = time.Now()
 	am.updateMetricsLocked()
 	return revoked
 }

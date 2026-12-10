@@ -71,7 +71,7 @@ func (n *Node) replaceOnLeader(ctx context.Context, id, addr, keyID string, acce
 		return MembershipOutcome{}, err
 	}
 	// Under no key: the machine that answers for a down or dead member may be a new one.
-	identity, err := n.askIdentity(ctx, id, addr, identityAsk{registered: true, unverified: true, keyID: keyID, statement: "replace-node"})
+	identity, err := n.askIdentity(ctx, id, addr, identityAsk{registered: true, unverified: true, joining: true, keyID: keyID, statement: "replace-node"})
 	if err != nil {
 		return MembershipOutcome{}, replaceAskFailed(id, addr, err)
 	}
@@ -105,7 +105,7 @@ func (n *Node) replaceOnLeader(ctx context.Context, id, addr, keyID string, acce
 // is held by the guard), so it is re-entered and admitted first. The same path finishes a joining
 // row a join left, which is the same work.
 func (n *Node) resumeReplace(ctx context.Context, id, addr string, acceptLoss bool) (MembershipOutcome, error) {
-	identity, err := n.askIdentity(ctx, id, addr, identityAsk{registered: true})
+	identity, err := n.askIdentity(ctx, id, addr, identityAsk{registered: true, joining: true})
 	if err != nil {
 		return MembershipOutcome{}, replaceAskFailed(id, addr, err)
 	}

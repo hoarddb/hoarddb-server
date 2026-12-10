@@ -10,15 +10,6 @@ import (
 // Join-freeze build step 8: the refusal at the door, at the fence, at the
 // owner's binding check and across a forward (join-freeze spec §5, §7.1).
 
-// switchJoinFreezeOff turns the join freeze off until the test ends: for a
-// test of a line of defence behind it, which makes schema changes during a
-// join on purpose (join-freeze build doc step 8, trap 5).
-func switchJoinFreezeOff(t *testing.T) {
-	t.Helper()
-	joinFreezeOffHook.Store(true)
-	t.Cleanup(func() { joinFreezeOffHook.Store(false) })
-}
-
 // keptInPlace reports whether a join leaves bucket name's replica set as it
 // was, in the same order. A set the joiner is not in can still be reordered by
 // the join, which moves the owner: an entry the previous owner logged before

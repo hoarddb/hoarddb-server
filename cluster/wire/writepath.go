@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
@@ -45,6 +46,9 @@ type DatabaseInfo struct {
 	DefaultConcern machine.Concern
 	// Memory is true when the database is a memory database (Database.Storage == cluster.StorageMemory).
 	Memory bool
+	// Buffered is true when the database acknowledges before the log fsync (Database.Durability ==
+	// cluster.DurabilityBuffered).
+	Buffered bool
 }
 
 // Topology is the committed cluster state the owner path reads. Every method is a
@@ -313,6 +317,9 @@ type WriterConfig struct {
 	Replication Replication
 	// WCTimeout is replication.wc_timeout_ms.
 	WCTimeout time.Duration
+	// StopDrain is replication.stop_drain_ms: how long a stopping node refuses writes at most, named
+	// in the STOPPING refusal's text.
+	StopDrain time.Duration
 	// DedupeWindow is replication.dedupe_window and the stored result cap.
 	DedupeWindow machine.WindowConfig
 	// NotReady, when set, returns why the node's seed record for the pair is not ready ("" when
@@ -356,6 +363,9 @@ type WriterConfig struct {
 	// Floor is the node's log-floor tracker, handed to the LocalAdvancer NewWriter builds when no
 	// Advancer is given; nil registers no hold (store-vouched-cut-spec.md §3.6).
 	Floor *logFloor
+	// Buffered is the node's buffered window (buffered durability): a write to a buffered database
+	// is answered before its fsync through it. Nil answers every write after its fsync.
+	Buffered *bufferedWindow
 }
 
 // Writer is the owner write path of write path §2 and §3. It keeps no state of its own:
@@ -365,6 +375,11 @@ type Writer struct {
 	// stopping ends when the node begins to stop (StopWaiting); every concern wait ends with it.
 	stopping    context.Context
 	stopWaiting context.CancelFunc
+	// refusing is set when a clean stop begins to drain: from then on every Write is refused before
+	// it takes effect. ordering counts the writes between the flag check and the end of their
+	// ordering section, which is what lets the drain know nothing new can still be queued.
+	refusing atomic.Bool
+	ordering atomic.Int64
 }
 
 // NewWriter returns a Writer over cfg.
@@ -387,6 +402,13 @@ func NewWriter(cfg WriterConfig) *Writer {
 // applied_degraded for a copy that did nothing wrong (BUG-1003). The writes it ends are answered
 // unknown. It is safe to call twice.
 func (w *Writer) StopWaiting() { w.stopWaiting() }
+
+// Ordering is how many writes are inside the ordering section now.
+func (w *Writer) Ordering() int64 { return w.ordering.Load() }
+
+// BeginRefusing makes every later Write answer STOPPING. It is not StopWaiting: the concern waits of
+// writes already past the check go on, because they are what the drain waits for.
+func (w *Writer) BeginRefusing() { w.refusing.Store(true) }
 
 // maxBatchOps is the op index width of conv §18.
 const maxBatchOps = 255
@@ -560,14 +582,13 @@ func (w *Writer) admission(p cluster.Pair, req WriteRequest, dbRow DatabaseInfo,
 // machine.MaxReAdmissions times. No position is taken, so nothing is undone. It returns how
 // many re-admissions it made: the write's later evaluations draw on the same bound. A refetch
 // that fails is DECL_UNAVAILABLE, whose text is the whole contract; the cause is the ring's
-// and is not this path's to decide.
-func (w *Writer) admitAndReEnter(ctx context.Context, req WriteRequest) (machine.Admission, machine.AdmissionResult, int) {
+// and is not this path's to decide. When the declaration's holder did not answer, silent is the
+// refusal that names it, which the result's code alone cannot carry (BUG-1042).
+func (w *Writer) admitAndReEnter(ctx context.Context, req WriteRequest) (adm machine.Admission, res machine.AdmissionResult, readmits int, silent *cluster.Error) {
 	dbRow, ok := w.cfg.Topology.Database(req.DBID)
 	if !ok {
-		return machine.Admission{}, machine.AdmissionResult{Code: cluster.CodeNotFound}, 0
+		return machine.Admission{}, machine.AdmissionResult{Code: cluster.CodeNotFound}, 0, nil
 	}
-	var adm machine.Admission
-	var res machine.AdmissionResult
 	check := func(p *cluster.Pair, readmits int) {
 		adm = w.admission(*p, req, dbRow, readmits)
 		res = machine.Check(adm)
@@ -585,15 +606,52 @@ func (w *Writer) admitAndReEnter(ctx context.Context, req WriteRequest) (machine
 		}
 		w.cfg.Pairs.With(req.Slot, req.DBID, func(p *cluster.Pair) { check(p, readmits) })
 	}
-	readmits := 0
-	// The fence stops asking once the bound is reached, so this loop ends.
-	for evaluate(readmits); res.ReAdmit; evaluate(readmits) {
-		if err := w.cfg.Schema.Refetch(ctx, req.DBID, req.Op.BucketID); err != nil {
-			return adm, machine.AdmissionResult{Code: refetchCode(err)}, readmits
+	waited := false
+	// The fence stops asking once the bound is reached and the owner waits for its own schema
+	// at most once, so this loop ends.
+	for evaluate(readmits); ; evaluate(readmits) {
+		switch {
+		case res.ReAdmit:
+			if err := w.cfg.Schema.Refetch(ctx, req.DBID, req.Op.BucketID); err != nil {
+				refusal, _ := silentHolderRefusal(err)
+				return adm, machine.AdmissionResult{Code: refetchCode(err)}, readmits, refusal
+			}
+			readmits++
+		case !waited && ownerBehind(adm, res):
+			// A forwarder that applied a bump before this owner did is not a stale entry: the
+			// owner is the one behind, and a refusal would blame a bucket nobody touched.
+			waited = true
+			w.awaitPublished(ctx, req, adm.Seen)
+		default:
+			return adm, res, readmits, nil
 		}
-		readmits++
 	}
-	return adm, res, readmits
+}
+
+// ownerBehind reports that the fence refused a write because the schema_version it was admitted
+// under is above this owner's published one (BUG-1025).
+func ownerBehind(adm machine.Admission, res machine.AdmissionResult) bool {
+	return res.Code == cluster.CodeSchemaNotCurrent && adm.Present && adm.Seen > adm.Published
+}
+
+// awaitPublished polls this owner's published schema_version until it reaches seen, the
+// context ends or ownerBehindWait passes. Polling because applying a bump has no wait
+// point to join: the apply path publishes the version and moves on, and the lag it covers is
+// milliseconds. The caller evaluates again whatever happened here, so the fence still decides.
+func (w *Writer) awaitPublished(ctx context.Context, req WriteRequest, seen int64) {
+	deadline := time.NewTimer(ownerBehindWait)
+	defer deadline.Stop()
+	tick := time.NewTicker(ownerBehindPoll)
+	defer tick.Stop()
+	for w.cfg.Schema.View(req.DBID, req.Op.BucketID).Published < seen {
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 // ordered is what the critical section hands to the answer.
@@ -991,7 +1049,7 @@ func (w *Writer) fill(batch storage.KVBatch, rec AppliedRecord) ([]byte, error) 
 // pair's record, so the client cannot be told it is kept. A retry with the same request id is
 // deduped while the batch is there, and applied once if a restart lost it.
 func notSyncedAnswer(pos cluster.Position, requestID [16]byte, err error) error {
-	return fmt.Errorf("position %s of request %x is applied, but the node store could not sync it to disk, so whether it survives a restart is not known; retry with the same request id: %w", pos, requestID, err)
+	return unknownOutcome(fmt.Errorf("position %s of request %x is applied, but the node store could not sync it to disk, so whether it survives a restart is not known; retry with the same request id: %w", pos, requestID, err))
 }
 
 // RecordlessReporter is implemented by an advancer whose pairs may have no record yet (the
@@ -1059,23 +1117,53 @@ func returnsDocument(op cluster.Op) bool {
 // returns Held or Forward for an operation it may not order; otherwise the answer is
 // machine.Answer of the state it reports.
 func (w *Writer) Write(ctx context.Context, req WriteRequest) (WriteAnswer, error) {
+	staged, err := w.admitAndOrder(ctx, req)
+	if err != nil || !staged.concluding {
+		return staged.answer, err
+	}
+	return w.conclude(ctx, staged.req, staged.dbRow, staged.out)
+}
+
+// orderedWrite is what admitAndOrder hands Write: a finished answer, or, when concluding, the ordered
+// record whose concern is still to be waited for.
+type orderedWrite struct {
+	answer     WriteAnswer
+	concluding bool
+	req        WriteRequest
+	dbRow      DatabaseInfo
+	out        ordered
+}
+
+// admitAndOrder is everything of Write before the concern wait. ordering counts the writes inside
+// it: a write leaves the count when its record is queued for the copies, not when it is answered,
+// because the concern wait can last wc_timeout and the drain must not wait for it twice.
+func (w *Writer) admitAndOrder(ctx context.Context, req WriteRequest) (orderedWrite, error) {
+	// The count goes up before the flag is read, so a drain that raised the flag and then read zero
+	// knows no write is between the two.
+	w.ordering.Add(1)
+	defer w.ordering.Add(-1)
 	// Conventions section 8 is silent on the batch cap and the class check, so they
 	// sit right after check 1: the epoch is the first thing a frame is judged on.
 	if code := w.epochRefusal(req); code != 0 {
-		return WriteAnswer{}, w.refusal(code, req, cluster.Position{}, nil)
+		return orderedWrite{}, w.refusal(code, req, cluster.Position{}, nil)
 	}
 	if err := w.checkBatch(req.BatchSize); err != nil {
-		return WriteAnswer{}, err
+		return orderedWrite{}, err
+	}
+	// Before the dedupe lookup, which sits inside the ordering section: a retry of an applied id is
+	// answered STOPPING now and Deduped after the restart.
+	if w.refusing.Load() {
+		return orderedWrite{}, w.stoppingRefusal()
 	}
 	if !w.cfg.Applier.Handles(req.Op.Class) {
-		return WriteAnswer{}, &cluster.Error{
+		return orderedWrite{}, &cluster.Error{
 			Code:    cluster.CodeInvalidArgument,
 			Message: fmt.Sprintf("operation class %#02x is not built yet, so nothing was written", req.Op.Class),
 		}
 	}
 	dbRow, ok := w.cfg.Topology.Database(req.DBID)
 	if !ok {
-		return WriteAnswer{}, w.refusal(cluster.CodeNotFound, req, cluster.Position{}, nil)
+		return orderedWrite{}, w.refusal(cluster.CodeNotFound, req, cluster.Position{}, nil)
 	}
 
 	if why := w.notReadyWhy(req.Slot, req.DBID, dbRow.RF); why != "" {
@@ -1086,38 +1174,52 @@ func (w *Writer) Write(ctx context.Context, req WriteRequest) (WriteAnswer, erro
 		// table never asked for. A pass over a state older than the live one used to retire
 		// the record a live write had just created (BUG-0757); Reconciler.reconcile now leaves
 		// such a pair to the pass over the newer state.
-		return WriteAnswer{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
-			"slot %d of database %d is %s on this node, so it orders no write. Nothing was written. Run 'status seeding' to see its progress, then retry: a retry with the same request id is safe", req.Slot, req.DBID, why)}
+		return orderedWrite{}, notApplied(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+			"slot %d of database %d is %s on this node, so it orders no write. Nothing was written. Run 'status seeding' to see its progress, then retry: a retry with the same request id is safe", req.Slot, req.DBID, why)})
 	}
 
-	adm, res, readmits := w.admitAndReEnter(ctx, req)
+	adm, res, readmits, silent := w.admitAndReEnter(ctx, req)
 	switch {
+	case silent != nil:
+		return orderedWrite{}, silent
 	case res.Code != 0:
-		return WriteAnswer{}, w.admissionRefusal(res, req, adm.Lease)
+		return orderedWrite{}, w.admissionRefusal(res, req, adm.Lease)
 	case res.Hold:
-		return WriteAnswer{Held: true}, nil
+		return orderedWrite{answer: WriteAnswer{Held: true}}, nil
 	case res.Forward:
-		return WriteAnswer{Forward: true}, nil
+		return orderedWrite{answer: WriteAnswer{Forward: true}}, nil
 	}
 	req.Op.SchemaVersionSeen = adm.Seen
 
 	for {
 		out, err := w.order(ctx, req, dbRow, readmits)
 		if err != nil {
-			return WriteAnswer{}, err
+			return orderedWrite{}, err
 		}
 		if !out.readmit {
-			return w.conclude(ctx, req, dbRow, out)
+			return orderedWrite{concluding: true, req: req, dbRow: dbRow, out: out}, nil
 		}
 		// A bump landed between the last evaluation and the append and left the bucket's own
 		// table alone: one more re-admission, outside the section. The fence asks for it only
 		// while readmits is under machine.MaxReAdmissions, so the loop ends.
 		if err := w.cfg.Schema.Refetch(ctx, req.DBID, req.Op.BucketID); err != nil {
-			return WriteAnswer{}, w.refusal(refetchCode(err), req, cluster.Position{}, nil)
+			if refusal, silent := silentHolderRefusal(err); silent {
+				return orderedWrite{}, refusal
+			}
+			return orderedWrite{}, w.refusal(refetchCode(err), req, cluster.Position{}, nil)
 		}
 		req.Op.SchemaVersionSeen = w.cfg.Schema.View(req.DBID, req.Op.BucketID).Seen
 		readmits++
 	}
+}
+
+// stoppingRefusal is the STOPPING answer of a node in a clean stop.
+func (w *Writer) stoppingRefusal() error {
+	node := w.cfg.Topology.Self()
+	// Refused before the write was ordered, so nothing was written and a resend is safe.
+	return notApplied(&cluster.Error{Code: cluster.CodeStopping, Message: cluster.CodeStopping.Text(cluster.CondNodeStopping, map[string]string{
+		"node": node, "ms": strconv.FormatInt(w.cfg.StopDrain.Milliseconds(), 10),
+	})})
 }
 
 // epochRefusal is conv §8 check 1 alone, so the refusals that precede the admission
@@ -1356,6 +1458,31 @@ func (d *replayDeferrals) stopped() (keys map[pairKey]struct{}, lowest uint64, c
 // Node.finishBootReplay applies them all, in the same order, once the declaration can be read.
 // A record is never dropped: the pair record keeps its cursor, so the log keeps the tail.
 func (w *Writer) replay(rec cluster.WALRecord, d *replayDeferrals) error {
+	return w.replayFrom(rec, d, scanStart{})
+}
+
+// scanStart says where a recovery scan began and which pair it recovers. The zero value is a scan that
+// makes no claim about its start: the boot replay, which starts at the lowest cursor of every pair that
+// has one.
+type scanStart struct {
+	cursor     uint64
+	recovering pairKey
+}
+
+// replayFrom is replay for a scan that began at start.
+//
+// A recovery scan (recoverPair) starts at ONE pair's cursor, so for any other pair it begins mid-history
+// and cannot have judged the records of that pair below its start (BUG-0841). The recovered pair is
+// always applied: its own cursor is where the scan began. Another pair applies the scan's records only
+// when nothing of it can lie below start.cursor: its last applied record sits at cursor start.cursor-1
+// or above (pair.TailCursor), so every record of the pair the scan reads is above that cursor
+// and follows its applied position in log order, with every record between them read by this scan
+// before it. Each record applied therefore either belongs to the pair being recovered or follows the
+// last record its own pair applied. Any other pair whose cursor is lower, or unknown (0, a pair seeded and not
+// written since), may owe a record below the start: it is left to its own recovery, which starts at its own
+// cursor and applies its records in order. Applying its later record here would move its applied
+// position and cursor past the owed one, which no scan or boot replay reads again.
+func (w *Writer) replayFrom(rec cluster.WALRecord, d *replayDeferrals, start scanStart) error {
 	// Scanning the tail is how appendedSeq is learned (TailScanner), so it is raised for every
 	// record before the advancer runs, under the pair's lock on its own: a record-less pair's
 	// replay stages nothing (ApplyAdvance's Replay case), and a raise inside the Stage would
@@ -1364,11 +1491,16 @@ func (w *Writer) replay(rec cluster.WALRecord, d *replayDeferrals) error {
 	// applied yet (epoch 0 on a multi-node node until a leader's commit index arrives), and
 	// appendedAt counts the append only once that epoch is the committed one, so an older or
 	// a not-yet-committed epoch learned here is inert.
+	mayOweBelowStart := false
 	w.cfg.Pairs.With(rec.Slot, rec.DB, func(p *cluster.Pair) {
 		if rec.Pos.Epoch > p.AppendedEpoch || (rec.Pos.Epoch == p.AppendedEpoch && rec.Pos.Seq > p.AppendedSeq) {
 			p.AppendedSeq, p.AppendedEpoch = rec.Pos.Seq, rec.Pos.Epoch
 		}
+		mayOweBelowStart = start.cursor > 1 && pairKey{rec.Slot, rec.DB} != start.recovering && p.TailCursor+1 < start.cursor
 	})
+	if mayOweBelowStart {
+		return nil
+	}
 	if d != nil && d.skips(rec.Slot, rec.DB) {
 		return nil
 	}
@@ -1528,7 +1660,12 @@ func quorumAgeFigure(lease ServeChecker) string {
 // than hiding; the schema fence resolves its names with fillSchemaNotCurrent.
 // cause, when set, is wrapped so errors.Is still reaches it.
 func (w *Writer) refusal(code cluster.Code, req WriteRequest, pos cluster.Position, cause error) error {
-	return w.refusalFor(code, req, pos, cause, machine.LeaseDecision{})
+	refused := w.refusalFor(code, req, pos, cause, machine.LeaseDecision{})
+	if code == cluster.CodeUnavailable {
+		// Every caller passes the zero position: the write was refused before the log was appended to.
+		return notApplied(refused)
+	}
+	return refused
 }
 
 // refusalFor is refusal for a write refused on lease, which is the lease decision the refusal was
@@ -1550,6 +1687,9 @@ func (w *Writer) refusalFor(code cluster.Code, req WriteRequest, pos cluster.Pos
 	}
 	if !pos.Zero() {
 		args["epoch"] = strconv.FormatUint(pos.Epoch, 10)
+	}
+	if code == cluster.CodeEpochFenced && seen == 0 {
+		fillFencedFrame(args, req.FrameEpoch, w.cfg.Topology.Committed())
 	}
 	if cause != nil {
 		args["cause"] = cause.Error()

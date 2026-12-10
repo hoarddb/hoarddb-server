@@ -33,10 +33,12 @@ func (s ClusterState) AnchorKeyID() string {
 	return KeyID(record.AnchorKey)
 }
 
-// MemberKey is the committed key of member id.
+// MemberKey is the committed key of member id, none for a removed member.
 func (s *ClusterState) MemberKey(id string) ([]byte, bool) {
 	i, ok := s.memberIndex(id)
-	if !ok || len(s.Members[i].PublicKey) == 0 {
+	// A removed row keeps its key as a tombstone for the ledger's replay, but the removal revoked
+	// it: no committed-mode lookup believes it.
+	if !ok || len(s.Members[i].PublicKey) == 0 || s.Members[i].State == MemberRemoved {
 		return nil, false
 	}
 	return s.Members[i].PublicKey, true

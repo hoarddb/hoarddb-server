@@ -21,8 +21,8 @@ import (
 var applierPackageNames = allowlisted(map[string][]string{
 	"a command kind, a state word or a numeric limit: a constant of the build, which moves only with a version bump (the Phase 2 vocabulary golden)": {
 		"CommandAlterDatabase", "CommandBootstrap", "CommandBumpSchema", "CommandCreateDatabase", "CommandDropDatabase",
-		"CommandRegisterMember", "CommandRemoveMember", "CommandRetire", "CommandSeeded", "CommandSetClusterVersion", "CommandSetMemberState", "CommandSetSetting", "CommandSetVoters", "CommandVersion", "MaxBumpRetired", "MemberLeaving", "StorageWordDisk", "StorageWordMemory",
-		"MemberActive", "MemberDead", "MemberDown", "MemberJoining", "StorageDisk", "StorageMemory", "seedBitmapBytes",
+		"CommandRegisterMember", "CommandRetire", "CommandSeeded", "CommandSetClusterVersion", "CommandSetMemberState", "CommandSetSetting", "CommandSetVoters", "CommandVersion", "MaxBumpRetired", "MemberLeaving", "StorageWordDisk", "StorageWordMemory",
+		"MemberActive", "MemberDead", "MemberDown", "MemberJoining", "StorageDisk", "StorageMemory", "DurabilityDurable", "DurabilityBuffered", "DurabilityWordDurable", "DurabilityWordBuffered", "seedBitmapBytes",
 	},
 	"the slot ranking the still-copying check counts copies with: a pure function of the state it is given (a hash of ids), and the build's slot count": {
 		"BuildTable", "buildTable", "rankScore", "tableSlots",
@@ -31,6 +31,7 @@ var applierPackageNames = allowlisted(map[string][]string{
 		"CodeClusterMismatch", "CodeConflict", "CodeInvalidArgument", "CodeNotFound", "CodeReservedName", "CodeSchemaNotCurrent", "CodeStateMoved", "CodeRFUnsupported", "CondConflict", "CondStaleSeedReport", "CondStateMoved",
 		"CodeUserExists", "CondUserExists", "clipName", "ClipOnRune",
 		"CondRFUnsupportedCreateData", "CondRFUnsupportedCreateVoters", "MemoryRFRefusal",
+		"BufferedRFRefusal", "BufferedMemoryRefusal", "BufferedRaiseRefusal", "MakeBufferedRefusal", "AlreadyBufferedRefusal", "AlterBothRefusal", "AlterNeitherRefusal",
 		"CheckAlterRF", "CheckCreateRF1", "CondCreateMemoryJoinerHoldsPairs", "CondCreateRF1JoinerHoldsPairs", "CopiesReady", "CopiesReadyOn", "holdsPairs", "CodeUnavailable", "CondAlterLowering", "CondAlterMemberNotActive", "CondAlterStillCopying", "CondRFUnsupportedAlterData", "CondRFUnsupportedAlterVoters",
 		"commandRefusal", "conflict", "schemaNotCurrent", "stateMovedRefusal", "unknownDatabaseID", "unknownMember", "echoClipped",
 		"joinVersionRefused", "membersChanged",
@@ -39,7 +40,7 @@ var applierPackageNames = allowlisted(map[string][]string{
 		"ReleaseOf", "stateVersions",
 	},
 	"a helper of the apply path that takes only its arguments (its body is followed by this test, and so are the helpers it calls; cross-build purity is the golden's and the digest's)": {
-		"ParseStorageWord", "storageWordTable", "checkCommandShape", "compareBitmaps", "databaseNamePolicy", "decodeStateWord", "expectSetting",
+		"ParseStorageWord", "storageWordTable", "ParseDurabilityWord", "durabilityWordTable", "alterDurability", "checkCommandShape", "compareBitmaps", "databaseNamePolicy", "decodeStateWord", "expectSetting",
 		"newCommandFieldsObserving", "readBumpNote", "ringProjection", "checkCommandHeader", "differs", "knownCommandKind", "rankedState", "stateRefusal", "unpackRetired",
 	},
 	"the trust chain (replication admission spec 4.4): the removed state and the level it came at, the ledger entry kinds, and the genesis and ledger codecs and verifiers, which compute from the command and the state alone (an ed25519 verification is a function of the key, the message and the signature)": {
@@ -49,6 +50,9 @@ var applierPackageNames = allowlisted(map[string][]string{
 	},
 	"the one package variable an applier reads: the bootstrap's settings, never written after init": {
 		"defaultSettings",
+	},
+	"the RU-3 vocabulary gate: the table is a constant of the build and no code outside a test writes it, so two members applying one entry at one version refuse identically, and the walk reads the command's own fields": {
+		"requireVocabulary", "vocabularyLevels", "RequireFeature", "vocabularyWalk", "walkVocabulary", "vocabularyVersion", "declaredClusterVersion",
 	},
 	"the user commands (ring user store spec 4.2): their kinds, the one algorithm word and the refusal code a grantor's refusal carries, constants of the build recorded in the vocabulary golden": {
 		"CommandUserAlter", "CommandUserBootstrap", "CommandUserCreate", "CommandUserDrop", "CommandUserGrant", "CommandUserRevoke",

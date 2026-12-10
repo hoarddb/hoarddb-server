@@ -91,19 +91,21 @@ func leaseRows() []leaseRow {
 		{name: "tick: clock did not advance", cfg: cfg3,
 			before: leaseWith(h, func(s *LeaseState) { s.TickAt, s.SentAt = base+100*leaseMillisecond, base+100*leaseMillisecond }), ev: tickAt(base + 100*leaseMillisecond),
 			after: leaseWith(h, func(s *LeaseState) {
-				s.Held, s.TickAt, s.SentAt = false, base+100*leaseMillisecond, base+100*leaseMillisecond
+				s.Held, s.ClockLatch, s.TickAt, s.SentAt = false, 3, base+100*leaseMillisecond, base+100*leaseMillisecond
 			}),
 			want: LeaseDecision{StepDown: true, Refusal: lapse}},
 		{name: "tick: clock went backwards, high-water mark kept", cfg: cfg3,
 			before: leaseWith(h, func(s *LeaseState) { s.TickAt, s.SentAt = base+100*leaseMillisecond, base+100*leaseMillisecond }), ev: tickAt(base + 50*leaseMillisecond),
 			after: leaseWith(h, func(s *LeaseState) {
-				s.Held, s.TickAt, s.SentAt = false, base+100*leaseMillisecond, base+100*leaseMillisecond
+				s.Held, s.ClockLatch, s.TickAt, s.SentAt = false, 3, base+100*leaseMillisecond, base+100*leaseMillisecond
 			}),
 			want: LeaseDecision{StepDown: true, Refusal: lapse}},
 		{name: "tick: clock did not advance, not held", cfg: cfg3,
 			before: leaseWith(notHeld, func(s *LeaseState) { s.TickAt, s.SentAt = base+100*leaseMillisecond, base+100*leaseMillisecond }), ev: tickAt(base + 100*leaseMillisecond),
-			after: leaseWith(notHeld, func(s *LeaseState) { s.TickAt, s.SentAt = base+100*leaseMillisecond, base+100*leaseMillisecond }),
-			want:  LeaseDecision{Refusal: lapse}},
+			after: leaseWith(notHeld, func(s *LeaseState) {
+				s.ClockLatch, s.TickAt, s.SentAt = 3, base+100*leaseMillisecond, base+100*leaseMillisecond
+			}),
+			want: LeaseDecision{Refusal: lapse}},
 		{name: "tick: exactly 3 heartbeats since the last tick is fine", cfg: cfg3,
 			before: leaseWith(h, func(s *LeaseState) { s.SentAt = base + 300*leaseMillisecond }), ev: tickAt(base + 300*leaseMillisecond),
 			after: leaseWith(h, func(s *LeaseState) {
@@ -123,13 +125,13 @@ func leaseRows() []leaseRow {
 		{name: "tick: wall clock stepped forward", cfg: cfg3,
 			before: settled, ev: Tick{At: base + 100*leaseMillisecond, Wall: wall0 + 201*leaseMillisecond},
 			after: leaseWith(settled, func(s *LeaseState) {
-				s.Held, s.TickAt, s.TickWall = false, base+100*leaseMillisecond, wall0+201*leaseMillisecond
+				s.Held, s.ClockLatch, s.TickAt, s.TickWall = false, 3, base+100*leaseMillisecond, wall0+201*leaseMillisecond
 			}),
 			want: LeaseDecision{StepDown: true, Refusal: lapse}},
 		{name: "tick: wall clock stepped back", cfg: cfg3,
 			before: settled, ev: Tick{At: base + 100*leaseMillisecond, Wall: wall0 - time.Second},
 			after: leaseWith(settled, func(s *LeaseState) {
-				s.Held, s.TickAt, s.TickWall = false, base+100*leaseMillisecond, wall0-time.Second
+				s.Held, s.ClockLatch, s.TickAt, s.TickWall = false, 3, base+100*leaseMillisecond, wall0-time.Second
 			}),
 			want: LeaseDecision{StepDown: true, Refusal: lapse}},
 		{name: "tick: no wall clock, no cross-check", cfg: noWall,
@@ -778,6 +780,16 @@ func refLease(s LeaseState, ev LeaseEvent, cfg LeaseConfig) (LeaseState, LeaseDe
 		if cause != LapseNone {
 			record(cause, e.At)
 		}
+		// A stopped or disagreeing clock latches (BUG-0851): renewals are refused until
+		// clockLatchTicks consecutive good ticks. A bad tick inside a latch restarts the count.
+		switch {
+		case label == "tick/stopped" || label == "tick/wall":
+			n.ClockLatch = 3
+		case label == "tick/gap" && s.ClockLatch > 0:
+			n.ClockLatch = 3
+		case label == "tick/ok" && s.ClockLatch > 0 && s.TickAt != 0:
+			n.ClockLatch = s.ClockLatch - 1
+		}
 		if label != "tick/stopped" {
 			n.TickAt, n.TickWall = e.At, e.Wall
 		}
@@ -814,6 +826,8 @@ func refLease(s LeaseState, ev LeaseEvent, cfg LeaseConfig) (LeaseState, LeaseDe
 			d := lapsedFor(false)
 			d.Behind = true
 			return n, d, "grant/epoch-higher"
+		case s.ClockLatch > 0:
+			return n, lapsedFor(liveAt(e.At)), "grant/latched"
 		case s.RenewedAt != 0 && e.At <= s.RenewedAt:
 			return n, lapsedFor(liveAt(e.At)), "grant/no-progress"
 		case e.RTT >= cfg.StepDown:
@@ -834,6 +848,8 @@ func refLease(s LeaseState, ev LeaseEvent, cfg LeaseConfig) (LeaseState, LeaseDe
 			return n, lapsedFor(liveAt(e.At)), "own/term"
 		case e.RTT < 0:
 			return n, lapsedFor(liveAt(e.At)), "own/rtt-negative"
+		case s.ClockLatch > 0:
+			return n, lapsedFor(liveAt(e.At)), "own/latched"
 		case s.RenewedAt != 0 && e.At <= s.RenewedAt:
 			return n, lapsedFor(liveAt(e.At)), "own/no-progress"
 		case e.RTT >= cfg.StepDown:
@@ -905,18 +921,21 @@ func runLeaseSeed(t *testing.T, seed int64, rows map[string]int) {
 			now += time.Duration(rng.Intn(60)) * leaseMillisecond
 			wall += 30 * leaseMillisecond
 			n := nonce
+			grantAt := now
 			switch x := rng.Intn(100); {
 			case x < 10: // a late or early nonce
 				n = uint64(int64(nonce) + int64(pick(rng, -1, 1)))
 			case x < 20: // the grant that was already accepted, replayed
 				n = machine.LastNonce
+			case x < 30 && machine.RenewedAt != 0: // a grant read at the last renewal's own reading: no progress since it
+				grantAt = machine.RenewedAt
 			}
 			rtt := time.Duration(rng.Intn(2300)) * leaseMillisecond
 			if rng.Intn(100) < 7 {
 				rtt = -time.Duration(1+rng.Intn(500)) * leaseMillisecond
 			}
 			ev = GrantReceived{
-				At: now, Wall: wall, Nonce: n,
+				At: grantAt, Wall: wall, Nonce: n,
 				Epoch:          uint64(int64(committed) + int64(pick(rng, -1, 0, 0, 0, 0, 0, 0, 1))),
 				CommittedEpoch: committed,
 				Term:           uint64(int64(machine.Term) + int64(pick(rng, -1, 0, 0, 0, 0, 0, 1))),
@@ -993,7 +1012,7 @@ func TestLeaseModelAgainstTheReference(t *testing.T) {
 		"tick/ok", "tick/idle", "tick/stopped", "tick/gap", "tick/wall", "tick/expired",
 		"request", "grant/nonce", "grant/replay", "grant/rtt-negative", "grant/term", "grant/epoch-lower", "grant/epoch-higher",
 		"grant/no-progress", "grant/rtt", "grant/accepted", "own/ok", "own/fail", "own/term", "own/rtt", "own/rtt-negative",
-		"serve/epoch", "serve/ok",
+		"serve/epoch", "serve/ok", "grant/latched", "own/latched",
 	} {
 		if rows[row] < 5 {
 			t.Errorf("row %q was reached %d times over 20 seeds, want at least 5", row, rows[row])
@@ -1006,5 +1025,57 @@ func TestLeaseModelFreshSeeds(t *testing.T) {
 	rows := map[string]int{}
 	for seed := int64(101); seed <= 200; seed++ {
 		t.Run(fmt.Sprintf("seed%03d", seed), func(t *testing.T) { runLeaseSeed(t, seed, rows) })
+	}
+}
+
+// A clock-rule void (the boot clock did not advance, or it disagrees with the wall clock) must not
+// be undone by a renewal read on the same suspect clock in the same renewer round (BUG-0851).
+func TestAClockRuleVoidIsNotRearmedByARenewalInTheSameRound(t *testing.T) {
+	const goodTicksNeeded = 3 // the latch length the fix chooses; see clockLatchTicks
+	frozenAt := base + 400*leaseMillisecond
+	voids := []struct {
+		name string
+		tick Tick
+	}{
+		{"boot clock stopped", tickAt(frozenAt)},
+		{"wall clock disagrees", Tick{At: frozenAt + 100*leaseMillisecond, Wall: wall0 + 800*leaseMillisecond}},
+	}
+	renewals := []struct {
+		name  string
+		renew func(at time.Duration) LeaseEvent
+	}{
+		{"grant", func(at time.Duration) LeaseEvent {
+			return GrantReceived{At: at, Wall: wall0 + at - base, Nonce: 12, Epoch: 5, CommittedEpoch: 5, Term: 3, RTT: 20 * leaseMillisecond}
+		}},
+		{"own quorum", func(at time.Duration) LeaseEvent { return ownOK(at, 20*leaseMillisecond) }},
+	}
+	for _, void := range voids {
+		for _, renewal := range renewals {
+			t.Run(void.name+"/"+renewal.name, func(t *testing.T) {
+				s := settle(t)
+				mustApply(t, &s, tickAt(frozenAt), cfg3)
+				mustApply(t, &s, RequestSent{At: frozenAt, Nonce: 12}, cfg3)
+				if d := mustApply(t, &s, void.tick, cfg3); d.Valid {
+					t.Fatalf("the clock-rule tick left the lease valid: %+v", d)
+				}
+				// The renewer asks in the same pass, on a reading past the last renewal.
+				if d := mustApply(t, &s, renewal.renew(void.tick.At+10*leaseMillisecond), cfg3); d.Valid || s.Held {
+					t.Fatalf("a renewal in the same round re-armed the lease: %+v held=%v", d, s.Held)
+				}
+				// The lease comes back only once the clock has behaved for goodTicksNeeded ticks.
+				at, wall := void.tick.At, void.tick.Wall
+				for good := 1; good <= goodTicksNeeded; good++ {
+					at, wall = at+100*leaseMillisecond, wall+100*leaseMillisecond
+					mustApply(t, &s, Tick{At: at, Wall: wall}, cfg3)
+					d := mustApply(t, &s, renewal.renew(at+10*leaseMillisecond), cfg3)
+					if good < goodTicksNeeded && d.Valid {
+						t.Fatalf("renewal accepted after %d good ticks, want %d", good, goodTicksNeeded)
+					}
+					if good == goodTicksNeeded && !d.Valid {
+						t.Fatalf("renewal refused after %d good ticks: %+v", good, d)
+					}
+				}
+			})
+		}
 	}
 }

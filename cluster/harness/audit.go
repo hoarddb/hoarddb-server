@@ -129,6 +129,38 @@ func (a *Audit) entry(ctx context.Context, node *wire.Node) (*ringEntry, error) 
 	return made, nil
 }
 
+// describes asks member, through its ring entry, to describe record's bucket and returns what
+// is wrong with the answer: "" when the bucket is there with every field the DDL acknowledged.
+func (a *Audit) describes(ctx context.Context, c *Cluster, member string, record ddlRecord) string {
+	node, nodeUp := c.nodeIfRunning(member)
+	if !nodeUp {
+		return fmt.Sprintf("node %s is not running", member)
+	}
+	handler, err := wire.NewRingHandler(node, auditNext, auditAllowAll{})
+	if err != nil {
+		return fmt.Sprintf("opening the ring handler of %s: %v", member, err)
+	}
+	payload, err := wire.EncodeRingAdmin(wire.RingAdminRequest{Cmd: wire.AdminDescribeBucket, Database: a.opts.DB, Bucket: record.bucket})
+	if err != nil {
+		return fmt.Sprintf("encoding describe bucket: %v", err)
+	}
+	frame, err := handler(ctx, transport.NewFrameWithID(transport.OpRingAdmin, [16]byte{0xAD, 0x01}, payload))
+	if err != nil {
+		return fmt.Sprintf("describing through %s: %v", member, err)
+	}
+	if frame.Opcode != transport.OpRingReply {
+		return fmt.Sprintf("describing through %s was refused: %v", member, ringRefusalOf(frame, "describe bucket"))
+	}
+	header, err := wire.DecodeRingAdminReply(frame.Payload)
+	if err != nil {
+		return fmt.Sprintf("decoding the describe reply of %s: %v", member, err)
+	}
+	if record.addedField != "" && !slices.ContainsFunc(header.Fields, func(field wire.RingAdminReplyField) bool { return field.Name == record.addedField }) {
+		return fmt.Sprintf("described through %s without the field %q the alter acknowledged", member, record.addedField)
+	}
+	return ""
+}
+
 // ringRefusalOf turns an OpError frame into the *cluster.Error a driver would return.
 func ringRefusalOf(frame *transport.Frame, doing string) error {
 	refusal, err := wire.DecodeRingError(frame.Payload)

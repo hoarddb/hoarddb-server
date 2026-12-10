@@ -8,15 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/hoarddb/hoarddb-server/server"
 )
 
 // TestServerFilesAreOwnerOnlyUnderALooseUmask drives the real binary from a
 // shell whose umask is 0002 (the Ubuntu default for a user with a private
 // group). Before the start-up umask, the data directory was 0775 and Badger's
 // *.vlog, *.mem and DISCARD files were 0664; none of them may carry a group or
-// other bit now.
+// other bit now. The node is a one-node cluster, the only layout this release
+// starts (cluster-always-on spec 7.3, step A3-cmd).
 func TestServerFilesAreOwnerOnlyUnderALooseUmask(t *testing.T) {
 	binary := buildServerBinary(t)
 	dataDir := filepath.Join(t.TempDir(), "data")
@@ -24,7 +23,9 @@ func TestServerFilesAreOwnerOnlyUnderALooseUmask(t *testing.T) {
 
 	started := startServerBinary(t, "/bin/sh", t.TempDir(), environment,
 		"-c", `umask 002; exec "$0" "$@"`, binary)
-	started.waitForFile(t, server.UsersFilePath(dataDir))
+	// The ring FORMAT marker, not the ring directory: the walk must see the files the node writes,
+	// not only the first directory it creates.
+	started.waitForFile(t, ringFormatFile(dataDir))
 
 	if walkErr := walkOwnerOnly(t, dataDir, nil); walkErr != nil {
 		t.Fatalf("walking %s: %v", dataDir, walkErr)

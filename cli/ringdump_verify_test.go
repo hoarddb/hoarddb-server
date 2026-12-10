@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // TestDumpOutputVerifies: the file a ring dump writes is a file `restore --verify` accepts,
@@ -16,13 +16,13 @@ import (
 // dump's own. The bucket holds a scalar and four store types so the file carries every
 // record kind the summary counts.
 func TestDumpOutputVerifies(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if _, err := client.CreateDatabase(ctx, "app", 1); err != nil {
 		t.Fatalf("creating app on the test host: %v", err)
 	}
-	if _, err := client.CreateBucket(ctx, "app", "User", []ringclient.FieldDecl{
+	if _, err := client.CreateBucket(ctx, "app", "User", []ring.FieldDecl{
 		{Name: "Name", Type: "string"},
 		{Name: "Purchases", Type: "fifoStore"},
 		{Name: "Photos", Type: "lifoStore"},
@@ -32,26 +32,26 @@ func TestDumpOutputVerifies(t *testing.T) {
 		t.Fatalf("creating app.User on the test host: %v", err)
 	}
 	user := client.Bucket("app", "User")
-	if _, err := user.Insert(ctx, "ada", ringclient.Doc{"Name": "Ada"}); err != nil {
+	if _, err := user.Insert(ctx, "ada", ring.Doc{"Name": "Ada"}); err != nil {
 		t.Fatalf("inserting ada into app.User: %v", err)
 	}
 	for _, product := range []string{"tea", "cake", "jam"} {
-		if _, err := user.Push(ctx, "ada", "Purchases", ringclient.Doc{"Product": product}); err != nil {
+		if _, err := user.Push(ctx, "ada", "Purchases", ring.Doc{"Product": product}); err != nil {
 			t.Fatalf("pushing %q into ada's Purchases: %v", product, err)
 		}
 	}
 	for _, photo := range []string{"beach", "sunset"} {
-		if _, err := user.Push(ctx, "ada", "Photos", ringclient.Doc{"Title": photo}); err != nil {
+		if _, err := user.Push(ctx, "ada", "Photos", ring.Doc{"Title": photo}); err != nil {
 			t.Fatalf("pushing %q into ada's Photos: %v", photo, err)
 		}
 	}
 	for _, friend := range []string{"zoe", "mia"} {
-		if _, err := user.Put(ctx, "ada", "Friends", friend, ringclient.Doc{"Name": friend}); err != nil {
+		if _, err := user.Put(ctx, "ada", "Friends", friend, ring.Doc{"Name": friend}); err != nil {
 			t.Fatalf("putting %q into ada's Friends: %v", friend, err)
 		}
 	}
 	for _, recipe := range []string{"pear", "fig"} {
-		if _, err := user.Put(ctx, "ada", "Recipes", recipe, ringclient.Doc{"Title": recipe}); err != nil {
+		if _, err := user.Put(ctx, "ada", "Recipes", recipe, ring.Doc{"Title": recipe}); err != nil {
 			t.Fatalf("putting %q into ada's Recipes: %v", recipe, err)
 		}
 	}

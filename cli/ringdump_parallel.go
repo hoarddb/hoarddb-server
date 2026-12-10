@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // The two bounds of --parallel (section 3.3).
@@ -35,7 +35,7 @@ var dumpBeforeEntityCopy func(index int)
 // dumpEntryPage writes the entities of one List page to the file in page order: one at a
 // time straight through when --parallel is 1, and one buffer per entity otherwise. The
 // page order is the order the file gets whatever the number is (section 3.3).
-func (r *ringDumpRun) dumpEntryPage(database, bucket string, declaration ringclient.BucketInfo, storeFields []string, entries []ringclient.Entry) error {
+func (r *ringDumpRun) dumpEntryPage(database, bucket string, declaration ring.BucketInfo, storeFields []string, entries []ring.Entry) error {
 	if r.parallel <= 1 {
 		return r.dumpEntriesSerial(database, bucket, declaration, storeFields, entries)
 	}
@@ -45,7 +45,7 @@ func (r *ringDumpRun) dumpEntryPage(database, bucket string, declaration ringcli
 // dumpEntriesSerial reads the page's entities one after another, each record going straight
 // into the dump writer. It is --parallel 1: no buffer, no spill file, no goroutine, exactly
 // what the dump did before the flag existed.
-func (r *ringDumpRun) dumpEntriesSerial(database, bucket string, declaration ringclient.BucketInfo, storeFields []string, entries []ringclient.Entry) error {
+func (r *ringDumpRun) dumpEntriesSerial(database, bucket string, declaration ring.BucketInfo, storeFields []string, entries []ring.Entry) error {
 	for _, entry := range entries {
 		// The counters are local to the entity and added to the run's once it is written,
 		// so the serial path and a worker count the same way: only the sink differs.
@@ -93,7 +93,7 @@ func (r *ringDumpRun) dumpEntriesSerial(database, bucket string, declaration rin
 // for another worker, so the wait graph has no cycle: the copier's progress releases the
 // slots the loop waits for, and the workers' progress closes the channels the copier waits
 // for.
-func (r *ringDumpRun) dumpEntriesParallel(database, bucket string, declaration ringclient.BucketInfo, storeFields []string, entries []ringclient.Entry) error {
+func (r *ringDumpRun) dumpEntriesParallel(database, bucket string, declaration ring.BucketInfo, storeFields []string, entries []ring.Entry) error {
 	ctx, cancel := context.WithCancel(r.ctx)
 	defer cancel()
 

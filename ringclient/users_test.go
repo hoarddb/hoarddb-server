@@ -6,8 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"golang.org/x/crypto/argon2"
-
+	"github.com/hoarddb/hoarddb-server/authscram"
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 	"github.com/hoarddb/hoarddb-server/server"
@@ -35,7 +34,7 @@ func (f *usersFake) handle(conn *fakeConn, frame *transport.Frame) {
 		conn.refuse(frame, cluster.CodeInvalidArgument, err.Error())
 		return
 	}
-	row := wire.RingUserRow{Name: "ada", Roles: []wire.RingUserGrant{{Role: "reader", DB: "app"}}, Enabled: true, Epoch: 1, CreatedMs: 1_700_000_000_000, PasswordChangedMs: 1_700_000_000_000, Revision: 8}
+	row := wire.RingUserRow{Name: "ada", Roles: []wire.RingUserGrant{{Role: "reader", DB: "app"}}, Enabled: true, LoginGeneration: 1, CreatedMs: 1_700_000_000_000, PasswordChangedMs: 1_700_000_000_000, Revision: 8}
 	users := &wire.RingAdminUsers{Revision: 8, Result: "done"}
 	switch request.Cmd {
 	case wire.AdminShowUsers:
@@ -92,11 +91,18 @@ func TestCreateUserSendsADerivedCredentialNotThePassword(t *testing.T) {
 		t.Errorf("request %+v", user)
 	}
 	c := user.Credential
-	if got := argon2.IDKey([]byte(password), c.Salt, uint32(c.Iterations), uint32(c.Memory), uint8(c.Parallelism), uint32(len(c.Hash))); !bytes.Equal(got, c.Hash) {
-		t.Error("the credential does not verify against the password")
+	keys, err := authscram.Derive([]byte(password), c.Salt, authscram.Params{Iterations: uint32(c.Iterations), MemoryKiB: uint32(c.Memory), Parallelism: uint8(c.Parallelism)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(keys.StoredKey[:], c.StoredKey) || !bytes.Equal(keys.ServerKey[:], c.ServerKey) {
+		t.Error("the credential's keys are not the keys of the password")
+	}
+	if bytes.Contains(frame.Payload, keys.ClientKey[:]) {
+		t.Error("the create frame carries ClientKey, which a login proof is built from")
 	}
 	defaults := server.DefaultArgon2Params()
-	if c.Memory != int64(defaults.Memory) || c.Iterations != int64(defaults.Iterations) || c.Parallelism != int32(defaults.Parallelism) || len(c.Salt) != defaults.SaltLen || len(c.Hash) != defaults.HashLen {
+	if c.Memory != int64(defaults.Memory) || c.Iterations != int64(defaults.Iterations) || c.Parallelism != int32(defaults.Parallelism) || len(c.Salt) != defaults.SaltLen || len(c.StoredKey) != defaults.HashLen || len(c.ServerKey) != defaults.HashLen {
 		t.Errorf("the client derives with %+v, the server's defaults are %+v", c, defaults)
 	}
 	if _, err := client.CreateUser(testContext(t), "bob", password, nil, 17); err != nil {

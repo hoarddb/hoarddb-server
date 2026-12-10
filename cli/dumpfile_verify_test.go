@@ -298,6 +298,35 @@ func TestAnUnknownRecordKindInAFileWithAValidChecksumNamesANewerVersion(t *testi
 	}
 }
 
+// TestADumpOfVersionOneWithAVersionTwoKindIsRefusedAsAnUnknownKind pins the record-level
+// guard in dumpRecordForKind. A reader whose readable version is 1 refuses a kind version 2
+// added even though its own table holds it: without kind.since <= dumpReadableFormatVersion
+// the record decodes and the file is refused as damaged, losing the kind's name. The header
+// of the small dump states version 1, so the file is one a version-1 reader accepts.
+func TestADumpOfVersionOneWithAVersionTwoKindIsRefusedAsAnUnknownKind(t *testing.T) {
+	readable := dumpReadableFormatVersion
+	dumpReadableFormatVersion = dumpFormatVersion
+	t.Cleanup(func() { dumpReadableFormatVersion = readable })
+
+	records := dumpVerifyTestRecords(t, "fifoStore")
+	ordered := make([]any, 0, len(records)+1)
+	ordered = append(ordered, records[:len(records)-1]...)
+	ordered = append(ordered, &dumpTotals{T: dumpKindTotals, LeftOut: []dumpLeftOut{}})
+	ordered = append(ordered, records[len(records)-1])
+	path := writeVerifyTestDump(t, ordered, dumpVerifyTestCounts)
+
+	verification, err := verifyDump(path)
+	if !errors.Is(err, errDumpNewerVersion) {
+		t.Fatalf("a version-one dump holding the version-two kind %q gave %v (verification %+v), want errDumpNewerVersion", dumpKindTotals, err, verification)
+	}
+	if !strings.Contains(err.Error(), fmt.Sprintf("%q", dumpKindTotals)) {
+		t.Fatalf("the refusal printed %q, which does not name the kind %q", err, dumpKindTotals)
+	}
+	if verification != (dumpVerification{}) {
+		t.Fatalf("the refusal returned the summary %+v; a refusal carries no summary", verification)
+	}
+}
+
 // TestAFlippedByteInARecordKindPrintsTheDamagedTextNotTheNewerVersionText pins R3-06: a
 // kind word changed after the file was written is damage, never a newer version, because
 // the checksum disagrees. The verifier read the whole file before deciding (the damaged

@@ -34,6 +34,8 @@ DATABASE app
 Id:                 <BUCKET-ID.....>
 Replication factor: 1
 Storage:            disk
+Durability:         durable
+Copies:             8192 of 8192 slot copies ready
 Buckets:            0
 [h]oardDB [app]> create bucket User { Name string, Age int, Joined datetime, Purchases fifoStore, Friends hashStore }
 OK  created bucket app.User (5 fields)
@@ -49,6 +51,8 @@ DATABASE app
 Id:                 <BUCKET-ID.....>
 Replication factor: 1
 Storage:            disk
+Durability:         durable
+Copies:             8192 of 8192 slot copies ready
 Buckets:            1
 
 NAME  ID                STATE
@@ -59,6 +63,8 @@ DATABASE app
 Id:                 <BUCKET-ID.....>
 Replication factor: 1
 Storage:            disk
+Durability:         durable
+Copies:             8192 of 8192 slot copies ready
 Buckets:            1 on this page, more follow
 
 NAME  ID                STATE

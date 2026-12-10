@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/storage"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
@@ -380,7 +381,7 @@ func elementNumber(element []byte, path []string) (AggNumber, error) {
 	case bsontype.Decimal128:
 		return AggNumber{}, &AggregateError{Path: where, Reason: "a decimal cannot be summed in this release"}
 	default:
-		return AggNumber{}, &AggregateError{Path: where, Reason: fmt.Sprintf("the field is a %s, not an int or a double", fieldValue.Type)}
+		return AggNumber{}, &AggregateError{Path: where, Reason: fmt.Sprintf("the field is %s, not an int or a double", cluster.Articled(fieldValue.Type.String()))}
 	}
 }
 

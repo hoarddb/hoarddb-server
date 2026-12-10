@@ -84,10 +84,11 @@ func TestErrorCodeMappingIsTotal(t *testing.T) {
 	}
 
 	wantAuth := map[transport.AuthFailReason]string{
-		1: "AUTH_CREDENTIALS", 2: "AUTH_TOKEN_EXPIRED", 3: "AUTH_TOKEN_INVALID", 4: "AUTH_TOKEN_UNSUPPORTED",
+		1: "AUTH_CREDENTIALS", 2: "AUTH_UNKNOWN_2", 3: "AUTH_UNKNOWN_3", 4: "AUTH_UNKNOWN_4",
 		5: "AUTH_PROTOCOL_MISMATCH", 6: "AUTH_RATE_LIMITED", 7: "AUTH_ALREADY_AUTHED", 8: "AUTH_INTERNAL",
+		9: "AUTH_EXCHANGE",
 	}
-	for reason := transport.AuthFailReason(1); reason <= 8; reason++ {
+	for reason := transport.AuthFailReason(1); reason <= 9; reason++ {
 		if got := authCodeName(reason); got != wantAuth[reason] {
 			t.Errorf("authCodeName(%d) = %q, want %q", reason, got, wantAuth[reason])
 		}
@@ -96,7 +97,7 @@ func TestErrorCodeMappingIsTotal(t *testing.T) {
 			t.Errorf("classify(auth %d) = %q %q %d, want auth %q %d", reason, info.Class, info.Code, info.Exit, wantAuth[reason], ExitAuth)
 		}
 	}
-	for value := 9; value <= 0x20; value++ {
+	for value := 10; value <= 0x20; value++ {
 		reason := transport.AuthFailReason(value)
 		if !strings.HasPrefix(reason.String(), "UNKNOWN(") {
 			t.Fatalf("transport now names auth reason %d (%s): add it to authCodeName and to wantAuth", value, reason)

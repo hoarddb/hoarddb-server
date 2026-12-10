@@ -48,25 +48,26 @@ func ru1Rows(extra map[uint8]int) map[uint8]int {
 // one format; a declared level with no row is an error naming the level; a zero range (a test
 // node that declares nothing) reads the build's own format.
 func TestReadableRingFormatsCoverEveryLevelInTheRange(t *testing.T) {
-	two := ru1Rows(map[uint8]int{7: 15, 8: 16})
+	two := ru1Rows(map[uint8]int{8: 16, 9: 17})
 	for name, c := range map[string]struct {
 		levels cluster.StateRange
 		rows   map[uint8]int
 		want   []int
 	}{
-		"the build's own range":        {*ru1Range(6, 6, 6), ringFormatOfLevel, []int{14}},
-		"two levels above Min":         {*ru1Range(6, 8, 6), two, []int{14, 15, 16}},
+		"the build's own range":        {*ru1Range(7, 7, 7), ringFormatOfLevel, []int{15}},
+		"two levels above Min":         {*ru1Range(7, 9, 7), two, []int{15, 16, 17}},
 		"a range below the build":      {*ru1Range(1, 2, 1), ringFormatOfLevel, []int{9, 10}},
 		"a zero range":                 {cluster.StateRange{}, ringFormatOfLevel, []int{ringFormat}},
-		"the persona with its one row": {*ru1Range(6, 7, 6), ru1Rows(map[uint8]int{7: 15}), []int{14, 15}},
+		"the persona with its one row": {*ru1Range(7, 8, 7), ru1Rows(map[uint8]int{8: 16}), []int{15, 16}},
 	} {
 		got, err := readableRingFormats(c.levels, c.rows)
 		if err != nil || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: readable formats %v (%v), want %v", name, got, err, c.want)
 		}
 	}
-	if _, err := readableRingFormats(*ru1Range(6, 7, 6), ringFormatOfLevel); err == nil || !strings.Contains(err.Error(), "level 7") {
-		t.Errorf("a declared level with no row gave %v, want an error naming level 7", err)
+	// Level 9 is the first with no row: level 8 has one with the removal rules.
+	if _, err := readableRingFormats(*ru1Range(7, 9, 7), ringFormatOfLevel); err == nil || !strings.Contains(err.Error(), "level 9") {
+		t.Errorf("a declared level with no row gave %v, want an error naming level 9", err)
 	}
 }
 
@@ -77,13 +78,13 @@ func TestADeclaredLevelWithNoRingFormatIsRefusedAtOpen(t *testing.T) {
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	node, err := OpenNode(ctx, NodeConfig{Dir: dir, Cluster: &ClusterOptions{StateRange: ru1Range(6, 7, 6), InsecureTestOnly: true}})
+	node, err := OpenNode(ctx, NodeConfig{Dir: dir, Cluster: &ClusterOptions{StateRange: ru1Range(7, 9, 7), InsecureTestOnly: true}})
 	if err == nil {
 		_ = node.Close()
-		t.Fatal("a node declaring level 7 with no ring format for it opened")
+		t.Fatal("a node declaring level 9 with no ring format for it opened")
 	}
-	if !strings.Contains(err.Error(), "level 7") {
-		t.Fatalf("the refusal %q does not name level 7", err)
+	if !strings.Contains(err.Error(), "level 9") {
+		t.Fatalf("the refusal %q does not name level 9", err)
 	}
 	if digest := treeDigest(t, dir); len(digest) != 1 {
 		t.Fatalf("the refused open wrote into the directory: %v", digest)
@@ -140,12 +141,14 @@ func ru1Close(t *testing.T, node *Node) {
 	}
 }
 
-// ru1Written is a directory this build wrote as a one-voter cluster node: format 14, cluster
-// version 6, schema and the acknowledged documents of ru1Users. Closed.
+// ru1Written is a directory the previous release wrote as a one-voter cluster node: a stand-in for
+// the build at level 7, so format 15, cluster version 7, schema and the acknowledged documents of
+// ru1Users. Closed. The personas of these tests are the releases around level 7; the build itself
+// is a level above it, whose own open of this directory is the "plain" open.
 func ru1Written(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "ring")
-	node := ru1MustOpen(t, dir, nil, nil)
+	node := ru1MustOpen(t, dir, ru1Range(7, 7, 7), nil)
 	u30iSchema(t, node)
 	for _, id := range ru1Users {
 		if _, err := node.Insert(context.Background(), u30iDB, "User", u30iUser(id, "name-"+id, 30)); err != nil {
@@ -198,10 +201,10 @@ func ru1SetFormat(t *testing.T, dir string, format int) {
 }
 
 // TestANewerBuildOpensThePreviousFormatAndLeavesBothMarkers, the restart leg of a mixed format: a
-// directory this build wrote (format 14, version 6, acknowledged writes) is reopened by a stand-in
-// for the next release ({6, 7, 6}, f(7) = 15). It opens, serves the writes, and leaves FORMAT and
+// directory this build wrote (format 15, version 7, acknowledged writes) is reopened by a stand-in
+// for the next release ({7, 8, 7}, f(8) = 16). It opens, serves the writes, and leaves FORMAT and
 // CLUSTER_VERSION byte for byte with their modification times; the plain build then opens it
-// again. Against: a reader of its own format only (14 refused by a build whose format is 15), and
+// again. Against: a reader of its own format only (15 refused by a build whose format is 16), and
 // an open that rewrites a marker it could read.
 func TestANewerBuildOpensThePreviousFormatAndLeavesBothMarkers(t *testing.T) {
 	dir := ru1Written(t)
@@ -214,10 +217,10 @@ func TestANewerBuildOpensThePreviousFormatAndLeavesBothMarkers(t *testing.T) {
 		}
 		before[marker], _ = ru1File(t, marker)
 	}
-	if before[markers[0]] != ringFormatLine || before[markers[1]] != "hoarddb cluster version 6\n" {
+	if before[markers[0]] != ringFormatLineOf(15) || before[markers[1]] != "hoarddb cluster version 7\n" {
 		t.Fatalf("the plain build left markers %q", before)
 	}
-	newer := ru1MustOpen(t, dir, ru1Range(6, 7, 6), map[uint8]int{7: 15})
+	newer := ru1MustOpen(t, dir, ru1Range(7, 8, 7), map[uint8]int{8: 16})
 	ru1ReadsBack(t, newer)
 	ru1Close(t, newer)
 	for _, marker := range markers {
@@ -241,8 +244,8 @@ func TestAFreshDirectoryIsMarkedWithTheFormatOfMin(t *testing.T) {
 		rows   map[uint8]int
 		want   int
 	}{
-		{ru1Range(6, 7, 6), map[uint8]int{7: 15}, 14},
-		{ru1Range(7, 8, 7), map[uint8]int{7: 15, 8: 16}, 15},
+		{ru1Range(7, 8, 7), map[uint8]int{8: 16}, 15},
+		{ru1Range(8, 9, 8), map[uint8]int{8: 16, 9: 17}, 16},
 	} {
 		dir := filepath.Join(t.TempDir(), "ring")
 		var seen string
@@ -263,9 +266,9 @@ func TestAFreshDirectoryIsMarkedWithTheFormatOfMin(t *testing.T) {
 // old text (below the first rolling format), 17 as newer than this build, and a number in a gap of
 // the table as unknown. The text names the range it reads; for a range of one it is today's.
 func TestEveryFormatOfALevelInTheRangeIsReadable(t *testing.T) {
-	levels, rows := ru1Range(6, 8, 6), map[uint8]int{7: 15, 8: 16}
+	levels, rows := ru1Range(7, 9, 7), map[uint8]int{8: 16, 9: 17}
 	written := ru1Written(t)
-	for _, format := range []int{14, 15, 16} {
+	for _, format := range []int{15, 16, 17} {
 		ru1SetFormat(t, written, format)
 		node := ru1MustOpen(t, written, levels, rows)
 		ru1ReadsBack(t, node)
@@ -294,14 +297,14 @@ func TestEveryFormatOfALevelInTheRangeIsReadable(t *testing.T) {
 		}
 		return refusal
 	}
-	if r := refused(17, levels, rows); !r.newerThanThisBuild() || !strings.Contains(r.Error(), "which are formats 14 to 16") {
-		t.Errorf("format 17: newer %v, text %q; want newer and the range named", r.newerThanThisBuild(), r.Error())
+	if r := refused(18, levels, rows); !r.newerThanThisBuild() || !strings.Contains(r.Error(), "which are formats 15 to 17") {
+		t.Errorf("format 18: newer %v, text %q; want newer and the range named", r.newerThanThisBuild(), r.Error())
 	}
 	if r := refused(13, levels, rows); r.newerThanThisBuild() || !strings.Contains(r.Error(), "FORMAT says: hoarddb ring format 13") {
 		t.Errorf("format 13: newer %v, text %q; want the old text", r.newerThanThisBuild(), r.Error())
 	}
-	if r := refused(16, levels, map[uint8]int{7: 15, 8: 17}); r.newerThanThisBuild() {
-		t.Errorf("format 16 in a gap of the table is called newer: %q", r.Error())
+	if r := refused(17, levels, map[uint8]int{8: 16, 9: 18}); r.newerThanThisBuild() {
+		t.Errorf("format 17 in a gap of the table is called newer: %q", r.Error())
 	}
 	// A range of one: today's text, byte for byte.
 	dir := filepath.Join(t.TempDir(), "ring")
@@ -313,20 +316,20 @@ func TestEveryFormatOfALevelInTheRangeIsReadable(t *testing.T) {
 }
 
 // TestALaggingMembersBehindFormatKeepsItsDirectoryAndNamesTheRelease, the refusal half of the
-// behind-format case: a directory at format 14 opened by a build that reads 15 and 16 ({7, 8, 7})
+// behind-format case: a directory at format 15 opened by a build that reads 16 and 17 ({8, 9, 8})
 // may be a member that was down through a finalize, which the cluster's entries would bring up,
 // so it is refused with the behind-format text: keep the directory and start the release that
 // wrote it once. Never the empty-directory or replace-node advice, which abandons RF 1 data, and
 // nothing in the directory changes. A format 9 directory keeps today's text. The catch-up half is
 // in the harness.
 func TestALaggingMembersBehindFormatKeepsItsDirectoryAndNamesTheRelease(t *testing.T) {
-	levels, rows := ru1Range(7, 8, 7), map[uint8]int{7: 15, 8: 16}
+	levels, rows := ru1Range(8, 9, 8), map[uint8]int{8: 16, 9: 17}
 	dir := ru1Written(t)
 	before := treeDigest(t, dir)
 	node, err := ru1Open(t, dir, levels, rows)
 	if err == nil {
 		ru1Close(t, node)
-		t.Fatal("a build that reads formats 15 and 16 opened a format 14 directory")
+		t.Fatal("a build that reads formats 16 and 17 opened a format 15 directory")
 	}
 	var behind *RingFormatBehindRefusal
 	if !errors.As(err, &behind) {
@@ -337,7 +340,7 @@ func TestALaggingMembersBehindFormatKeepsItsDirectoryAndNamesTheRelease(t *testi
 		release = "release " + named
 	}
 	text := err.Error()
-	for _, want := range []string{dir, "format 14", "formats 15 to 16", "Keep this directory", "start " + release} {
+	for _, want := range []string{dir, "format 15", "formats 16 to 17", "Keep this directory", "start " + release} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the behind-format text lacks %q: %s", want, text)
 		}
@@ -420,8 +423,8 @@ func ru1FormatWrites(t *testing.T, write func(path string, content []byte) error
 }
 
 const (
-	ru1Version6, ru1Version7 = "hoarddb cluster version 6", "hoarddb cluster version 7"
-	ru1Format14, ru1Format15 = "hoarddb ring format 14", "hoarddb ring format 15"
+	ru1VersionNow, ru1VersionNext = "hoarddb cluster version 7", "hoarddb cluster version 8"
+	ru1FormatNow, ru1FormatNext   = "hoarddb ring format 15", "hoarddb ring format 16"
 )
 
 // TestTheFormatRisesAfterTheClusterVersionWhenAFinalizeApplies: a one-voter stand-in {6, 7, 6} at
@@ -446,7 +449,7 @@ func TestTheFormatRisesAfterTheClusterVersionWhenAFinalizeApplies(t *testing.T) 
 		return []string{version, format, published}
 	}
 	restore := cluster.SetClusterVersionMarkerHooksForTest(nil, func(version uint8) {
-		if version == 7 {
+		if version == 8 {
 			mu.Lock()
 			between = observe()
 			mu.Unlock()
@@ -459,19 +462,19 @@ func TestTheFormatRisesAfterTheClusterVersionWhenAFinalizeApplies(t *testing.T) 
 		mu.Unlock()
 		return storage.WriteFileDurably(path, content)
 	})
-	node := ru1MustOpen(t, dir, ru1Range(6, 7, 6), map[uint8]int{7: 15})
+	node := ru1MustOpen(t, dir, ru1Range(7, 8, 7), map[uint8]int{8: 16})
 	opened.Store(node)
 	defer ru1Close(t, node)
-	ru1Finalize(t, node, 6, 7)
+	ru1Finalize(t, node, 7, 8)
 	mu.Lock()
 	defer mu.Unlock()
-	if want := []string{ru1Version7, ru1Format14, "6"}; !reflect.DeepEqual(between, want) {
+	if want := []string{ru1VersionNext, ru1FormatNow, "7"}; !reflect.DeepEqual(between, want) {
 		t.Errorf("between the marker writes: %q, want %q", between, want)
 	}
-	if want := []string{ru1Version7, ru1Format14, "6"}; !reflect.DeepEqual(beforeFormat, want) {
+	if want := []string{ru1VersionNext, ru1FormatNow, "7"}; !reflect.DeepEqual(beforeFormat, want) {
 		t.Errorf("just before FORMAT is written: %q, want %q", beforeFormat, want)
 	}
-	if version, format := ru1Markers(dir); version != ru1Version7 || format != ru1Format15 || node.raft.ClusterVersion() != 7 {
+	if version, format := ru1Markers(dir); version != ru1VersionNext || format != ru1FormatNext || node.raft.ClusterVersion() != 8 {
 		t.Errorf("after the finalize: %q, %q, published %d; want 7, 15, 7", version, format, node.raft.ClusterVersion())
 	}
 }
@@ -484,14 +487,14 @@ func ru1StateB(t *testing.T) string {
 	dir := ru1Written(t)
 	failed := errors.New("injected: the FORMAT write failed")
 	ru1FormatWrites(t, func(string, []byte) error { return failed })
-	node := ru1MustOpen(t, dir, ru1Range(6, 7, 6), map[uint8]int{7: 15})
-	ru1Finalize(t, node, 6, 7)
-	if got := node.raft.ClusterVersion(); got != 6 {
+	node := ru1MustOpen(t, dir, ru1Range(7, 8, 7), map[uint8]int{8: 16})
+	ru1Finalize(t, node, 7, 8)
+	if got := node.raft.ClusterVersion(); got != 7 {
 		t.Errorf("a failed FORMAT raise published version %d, want 6", got)
 	}
 	ru1Close(t, node)
 	writeFormatFile = storage.WriteFileDurably
-	if version, format := ru1Markers(dir); version != ru1Version7 || format != ru1Format14 {
+	if version, format := ru1Markers(dir); version != ru1VersionNext || format != ru1FormatNow {
 		t.Fatalf("state B holds %q and %q, want 7 and 14", version, format)
 	}
 	return dir
@@ -506,17 +509,17 @@ func ru1StateB(t *testing.T) string {
 func TestACrashBetweenTheTwoMarkerWritesFinishesTheRaiseAtTheNextStart(t *testing.T) {
 	dir := ru1StateB(t)
 	before := ru1Facts(t, dir)
-	_, err := ru1Open(t, dir, nil, nil)
+	_, err := ru1Open(t, dir, ru1Range(7, 7, 7), nil) // the build of the release before
 	var refusal *cluster.ClusterVersionError
-	if !errors.As(err, &refusal) || refusal.Version != 7 {
+	if !errors.As(err, &refusal) || refusal.Version != 8 {
 		t.Fatalf("the build of the release before answered %v, want the 4.4 refusal at version 7", err)
 	}
 	if after := ru1Facts(t, dir); !reflect.DeepEqual(before, after) {
 		t.Errorf("the refused open changed the directory:\n before %v\n after  %v", before, after)
 	}
-	node := ru1MustOpen(t, dir, ru1Range(6, 7, 6), map[uint8]int{7: 15})
+	node := ru1MustOpen(t, dir, ru1Range(7, 8, 7), map[uint8]int{8: 16})
 	defer ru1Close(t, node)
-	if version, format := ru1Markers(dir); version != ru1Version7 || format != ru1Format15 || node.raft.ClusterVersion() != 7 {
+	if version, format := ru1Markers(dir); version != ru1VersionNext || format != ru1FormatNext || node.raft.ClusterVersion() != 8 {
 		t.Errorf("after the restart: %q, %q, published %d; want 7, 15, 7", version, format, node.raft.ClusterVersion())
 	}
 	ru1ReadsBack(t, node)
@@ -531,16 +534,16 @@ func TestACrashBeforeTheFirstMarkerWriteRepeatsBothAtTheNextStart(t *testing.T) 
 	restore := cluster.SetClusterVersionMarkerHooksForTest(func(string, []byte) error {
 		return errors.New("injected: the CLUSTER_VERSION temporary file did not sync")
 	}, nil)
-	node := ru1MustOpen(t, dir, ru1Range(6, 7, 6), map[uint8]int{7: 15})
-	ru1Finalize(t, node, 6, 7)
-	if version, format := ru1Markers(dir); version != ru1Version6 || format != ru1Format14 || node.raft.ClusterVersion() != 6 {
+	node := ru1MustOpen(t, dir, ru1Range(7, 8, 7), map[uint8]int{8: 16})
+	ru1Finalize(t, node, 7, 8)
+	if version, format := ru1Markers(dir); version != ru1VersionNow || format != ru1FormatNow || node.raft.ClusterVersion() != 7 {
 		t.Errorf("after the failed write: %q, %q, published %d; want 6, 14, 6", version, format, node.raft.ClusterVersion())
 	}
 	ru1Close(t, node)
 	restore()
-	node = ru1MustOpen(t, dir, ru1Range(6, 7, 6), map[uint8]int{7: 15})
+	node = ru1MustOpen(t, dir, ru1Range(7, 8, 7), map[uint8]int{8: 16})
 	defer ru1Close(t, node)
-	if version, format := ru1Markers(dir); version != ru1Version7 || format != ru1Format15 || node.raft.ClusterVersion() != 7 {
+	if version, format := ru1Markers(dir); version != ru1VersionNext || format != ru1FormatNext || node.raft.ClusterVersion() != 8 {
 		t.Errorf("after the restart: %q, %q, published %d; want 7, 15, 7", version, format, node.raft.ClusterVersion())
 	}
 	ru1ReadsBack(t, node)
@@ -551,8 +554,8 @@ func TestACrashBeforeTheFirstMarkerWriteRepeatsBothAtTheNextStart(t *testing.T) 
 // Against: a raise that writes f(version) whenever the version is followed.
 func TestTheFormatNeverMovesDown(t *testing.T) {
 	dir := ru1Written(t)
-	node := ru1MustOpen(t, dir, ru1Range(6, 7, 6), map[uint8]int{7: 15})
-	ru1Finalize(t, node, 6, 7)
+	node := ru1MustOpen(t, dir, ru1Range(7, 8, 7), map[uint8]int{8: 16})
+	ru1Finalize(t, node, 7, 8)
 	ru1Close(t, node)
 	var mu sync.Mutex
 	var written []string
@@ -562,11 +565,11 @@ func TestTheFormatNeverMovesDown(t *testing.T) {
 		mu.Unlock()
 		return storage.WriteFileDurably(path, content)
 	})
-	node = ru1MustOpen(t, dir, ru1Range(6, 7, 6), map[uint8]int{7: 15})
+	node = ru1MustOpen(t, dir, ru1Range(7, 8, 7), map[uint8]int{8: 16})
 	defer ru1Close(t, node)
 	mu.Lock()
 	defer mu.Unlock()
-	if _, format := ru1Markers(dir); format != ru1Format15 || len(written) != 0 || node.raft.ClusterVersion() != 7 {
+	if _, format := ru1Markers(dir); format != ru1FormatNext || len(written) != 0 || node.raft.ClusterVersion() != 8 {
 		t.Errorf("after a replay through version 6: FORMAT %q, writes %q, published %d; want 15, none, 7", format, written, node.raft.ClusterVersion())
 	}
 }
@@ -575,19 +578,19 @@ func TestTheFormatNeverMovesDown(t *testing.T) {
 // finalizes to 7, an interior level of its range, and its FORMAT says 15. Reopened on the same range it opens, serves every acknowledged write, and is at 7. Against:
 // a reader limited to f(Min) and f(Max), which refuses the format its own raise wrote.
 func TestANodeOpensTheFormatItWroteAfterFinalizingToAnInteriorLevel(t *testing.T) {
-	levels, rows := ru1Range(6, 8, 6), map[uint8]int{7: 15, 8: 16}
+	levels, rows := ru1Range(7, 9, 7), map[uint8]int{8: 16, 9: 17}
 	dir := ru1Written(t)
 	node := ru1MustOpen(t, dir, levels, rows)
-	ru1Finalize(t, node, 6, 7)
+	ru1Finalize(t, node, 7, 8)
 	ru1Close(t, node)
-	if _, format := ru1Markers(dir); format != ru1Format15 {
+	if _, format := ru1Markers(dir); format != ru1FormatNext {
 		t.Fatalf("a finalize to 7 left FORMAT %q, want 15", format)
 	}
 	node = ru1MustOpen(t, dir, levels, rows)
 	defer ru1Close(t, node)
 	ru1ReadsBack(t, node)
-	if got := node.raft.ClusterVersion(); got != 7 {
-		t.Fatalf("the reopened node is at version %d, want 7", got)
+	if got := node.raft.ClusterVersion(); got != 8 {
+		t.Fatalf("the reopened node is at version %d, want 8", got)
 	}
 }
 
@@ -613,10 +616,10 @@ func TestAFormatWriteWhoseDirectorySyncFailedIsRetriedNotTrusted(t *testing.T) {
 		}
 		return nil
 	})
-	node := ru1MustOpen(t, dir, ru1Range(6, 7, 6), map[uint8]int{7: 15})
+	node := ru1MustOpen(t, dir, ru1Range(7, 8, 7), map[uint8]int{8: 16})
 	defer ru1Close(t, node)
-	ru1Finalize(t, node, 6, 7)
-	if _, format := ru1Markers(dir); format != ru1Format15 || node.raft.ClusterVersion() != 6 {
+	ru1Finalize(t, node, 7, 8)
+	if _, format := ru1Markers(dir); format != ru1FormatNext || node.raft.ClusterVersion() != 7 {
 		t.Fatalf("after the failed sync: FORMAT %q, published %d; want the renamed 15 and 6", format, node.raft.ClusterVersion())
 	}
 	if _, err := node.CreateDatabase(context.Background(), "next"); err != nil {
@@ -624,7 +627,7 @@ func TestAFormatWriteWhoseDirectorySyncFailedIsRetriedNotTrusted(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if calls != 2 || node.raft.ClusterVersion() != 7 {
+	if calls != 2 || node.raft.ClusterVersion() != 8 {
 		t.Fatalf("after the next entry: %d FORMAT writes, published %d; want the retry (2 writes) and 7", calls, node.raft.ClusterVersion())
 	}
 }
@@ -647,27 +650,27 @@ func TestAFailedClusterVersionWriteIsRetriedAtTheNextAppliedEntry(t *testing.T) 
 		return storage.WriteFileDurably(path, content)
 	}, nil)
 	t.Cleanup(restore)
-	node := ru1MustOpen(t, dir, ru1Range(6, 7, 6), map[uint8]int{7: 15})
+	node := ru1MustOpen(t, dir, ru1Range(7, 8, 7), map[uint8]int{8: 16})
 	defer ru1Close(t, node)
-	ru1Finalize(t, node, 6, 7)
+	ru1Finalize(t, node, 7, 8)
 	check := func(stage, wantVersion, wantFormat string, wantPublished uint8) {
 		t.Helper()
 		if version, format := ru1Markers(dir); version != wantVersion || format != wantFormat || node.raft.ClusterVersion() != wantPublished {
 			t.Fatalf("%s: markers %q and %q, published %d; want %q, %q and %d", stage, version, format, node.raft.ClusterVersion(), wantVersion, wantFormat, wantPublished)
 		}
 	}
-	check("after the failed write", ru1Version6, ru1Format14, 6)
+	check("after the failed write", ru1VersionNow, ru1FormatNow, 7)
 	if _, err := node.CreateDatabase(context.Background(), "still-failing"); err != nil {
 		t.Fatalf("CreateDatabase: %v", err)
 	}
-	check("at the next entry while the write still fails", ru1Version6, ru1Format14, 6)
+	check("at the next entry while the write still fails", ru1VersionNow, ru1FormatNow, 7)
 	mu.Lock()
 	failing = false
 	mu.Unlock()
 	if _, err := node.CreateDatabase(context.Background(), "healed"); err != nil {
 		t.Fatalf("CreateDatabase: %v", err)
 	}
-	check("at the next entry after the writer healed", ru1Version7, ru1Format15, 7)
+	check("at the next entry after the writer healed", ru1VersionNext, ru1FormatNext, 8)
 }
 
 // TestTheMarkerHookSeamHasNoProductionCaller: SetClusterVersionMarkerHooksForTest swaps two
@@ -706,10 +709,10 @@ func TestTheMarkerHookSeamHasNoProductionCaller(t *testing.T) {
 // that clause the cluster version's text would replace the keep-the-directory advice.
 func TestABehindFormatDirectoryIsLeftToTheOpenWhateverClusterVersionItHolds(t *testing.T) {
 	dir := ru1Written(t)
-	if err := os.WriteFile(filepath.Join(dir, "CLUSTER_VERSION"), []byte("hoarddb cluster version 9\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "CLUSTER_VERSION"), []byte("hoarddb cluster version 10\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	levels, rows := ru1Range(7, 8, 7), ru1Rows(map[uint8]int{7: 15, 8: 16})
+	levels, rows := ru1Range(8, 9, 8), ru1Rows(map[uint8]int{8: 16, 9: 17})
 	if err := refuseFinalizedRingDirFor(dir, *levels, rows); err != nil {
 		t.Fatalf("the start's first look refused a behind-format directory: %v", err)
 	}

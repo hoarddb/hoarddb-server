@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // stubRestoreTarget answers the two reads of pass 2 from fixed data and counts how often it
@@ -19,36 +19,38 @@ type stubRestoreTarget struct {
 	exists  bool
 	rf      int32
 	storage string
-	buckets []ringclient.BucketSummary
-	calls   int
+	// durability is the target's durability word, "" for durable.
+	durability string
+	buckets    []ring.BucketSummary
+	calls      int
 	// describeErr is the answer of DescribeBucket; nil says the bucket exists.
 	describeErr error
 }
 
-func (s *stubRestoreTarget) DescribeDatabase(_ context.Context, database string, _ ringclient.PageRequest) (ringclient.DatabaseDescription, error) {
+func (s *stubRestoreTarget) DescribeDatabase(_ context.Context, database string, _ ring.PageRequest) (ring.DatabaseDescription, error) {
 	s.calls++
 	if !s.exists {
-		return ringclient.DatabaseDescription{}, &ringclient.Error{Code: cluster.CodePermissionDenied, Message: "no such database"}
+		return ring.DatabaseDescription{}, &ring.Error{Code: ringwire.CodePermissionDenied, Message: "no such database"}
 	}
-	return ringclient.DatabaseDescription{Name: database, RF: s.rf, Storage: s.storage}, nil
+	return ring.DatabaseDescription{Name: database, RF: s.rf, Storage: s.storage, Durability: s.durability}, nil
 }
 
 // describeErr is what DescribeBucket answers: nil means the bucket exists.
-func (s *stubRestoreTarget) DescribeBucket(context.Context, string, string) (ringclient.BucketInfo, error) {
+func (s *stubRestoreTarget) DescribeBucket(context.Context, string, string) (ring.BucketInfo, error) {
 	s.calls++
-	return ringclient.BucketInfo{}, s.describeErr
+	return ring.BucketInfo{}, s.describeErr
 }
 
-func (s *stubRestoreTarget) ShowBuckets(_ context.Context, _ string, page ringclient.PageRequest) (ringclient.BucketPage, error) {
+func (s *stubRestoreTarget) ShowBuckets(_ context.Context, _ string, page ring.PageRequest) (ring.BucketPage, error) {
 	s.calls++
-	return ringclient.BucketPage{Buckets: s.buckets}, nil
+	return ring.BucketPage{Buckets: s.buckets}, nil
 }
 
 // stubBuckets returns count summaries named B1.., all in the given state.
-func stubBuckets(count int, state string) []ringclient.BucketSummary {
-	buckets := make([]ringclient.BucketSummary, count)
+func stubBuckets(count int, state string) []ring.BucketSummary {
+	buckets := make([]ring.BucketSummary, count)
 	for index := range buckets {
-		buckets[index] = ringclient.BucketSummary{Name: fmt.Sprintf("B%d", index+1), ID: uint64(index + 1), State: state}
+		buckets[index] = ring.BucketSummary{Name: fmt.Sprintf("B%d", index+1), ID: uint64(index + 1), State: state}
 	}
 	return buckets
 }
@@ -78,14 +80,14 @@ func restoreRefusalText(t *testing.T, err error) string {
 // the ring it came from: the database holds buckets, so nothing is written and the text
 // names the database, the bucket count, the --as command and the drop commands.
 func TestRestoreRefusesANonEmptyTargetAndNamesTheFix(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if _, err := client.CreateDatabase(ctx, "app", 1); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"Post", "User"} {
-		if _, err := client.CreateBucket(ctx, "app", name, []ringclient.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
+		if _, err := client.CreateBucket(ctx, "app", name, []ring.FieldDecl{{Name: "Name", Type: "string"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -113,7 +115,7 @@ func TestRestoreRefusesANonEmptyTargetAndNamesTheFix(t *testing.T) {
 	if strings.Contains(stderr, "drop database app") {
 		t.Errorf("the refusal offers drop database as a command, which does not exist in ring mode:\n%s", stderr)
 	}
-	page, err := client.ShowBuckets(ctx, "app", ringclient.PageRequest{})
+	page, err := client.ShowBuckets(ctx, "app", ring.PageRequest{})
 	if err != nil || len(page.Buckets) != 2 {
 		t.Fatalf("the target changed after a refused restore: %d buckets, error %v", len(page.Buckets), err)
 	}
@@ -221,8 +223,8 @@ func TestCheckBucketAbsentPinsEachDescribeAnswer(t *testing.T) {
 		t.Errorf("an existing bucket gave %v, want the refusal with exit %d", err, ExitRefused)
 	}
 	for name, describeErr := range map[string]error{
-		"not found":         &ringclient.Error{Code: cluster.CodeNotFound, Message: "no such bucket"},
-		"permission denied": &ringclient.Error{Code: cluster.CodePermissionDenied, Message: "no role"},
+		"not found":         &ring.Error{Code: ringwire.CodeNotFound, Message: "no such bucket"},
+		"permission denied": &ring.Error{Code: ringwire.CodePermissionDenied, Message: "no role"},
 	} {
 		if err := check(describeErr); err != nil {
 			t.Errorf("%s was refused: %v", name, err)
@@ -232,7 +234,7 @@ func TestCheckBucketAbsentPinsEachDescribeAnswer(t *testing.T) {
 	if err == nil || ringFailure(err).Exit != ExitUnavailable {
 		t.Errorf("a describe that failed with a lost connection gave %v, want a stop with exit %d", err, ExitUnavailable)
 	}
-	err = check(&ringclient.Error{Code: cluster.CodeUnavailable, Message: "overloaded"})
+	err = check(&ring.Error{Code: ringwire.CodeUnavailable, Message: "overloaded"})
 	if err == nil || ringFailure(err).Exit != ExitUnavailable {
 		t.Errorf("an UNAVAILABLE describe gave %v, want a stop with exit %d", err, ExitUnavailable)
 	}

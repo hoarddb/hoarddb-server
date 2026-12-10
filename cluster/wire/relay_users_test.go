@@ -45,8 +45,9 @@ func (ut *usersRaftTest) credential() cluster.UserCredential {
 	ut.next++
 	salt := bytes.Repeat([]byte{0x11}, authrules.MinSaltLen)
 	salt[0] = ut.next
-	hash := bytes.Repeat([]byte{0x22}, authrules.Argon2HashLen)
-	return cluster.UserCredential{Salt: salt, Hash: hash, Memory: authrules.MinArgon2MemoryKiB, Iterations: authrules.MinArgon2Iterations, Parallelism: 4, PepperKID: "0a1b2c3d"}
+	key := bytes.Repeat([]byte{0x22}, authrules.CredentialKeyLen)
+	nonce := bytes.Repeat([]byte{0x33}, authrules.MaskNonceLen)
+	return cluster.UserCredential{Salt: salt, MaskNonce: nonce, StoredKey: key, ServerKey: bytes.Clone(key), Memory: authrules.MinArgon2MemoryKiB, Iterations: authrules.MinArgon2Iterations, Parallelism: 4, PepperKID: "0a1b2c3d"}
 }
 
 func (ut *usersRaftTest) propose(kind byte, body []byte) {
@@ -163,7 +164,7 @@ func TestUserKindsAreRelayedOnlyFromLiveMembers(t *testing.T) {
 			t.Fatalf("data2 %s relaying USER_CREATE: %v, want PERMISSION_DENIED naming the state", state, err)
 		}
 	}
-	ut.propose(cluster.CommandRemoveMember, bsonDoc(bsonStr("id", "data2")))
+	ut.propose(cluster.CommandSetMemberState, bsonDoc(bsonStr("id", "data2"), bsonStr("state", "removed")))
 	before := ut.raft.StateSeq()
 	reply := ut.node.serveRelay(ctx, transport.Handshake{NodeID: "data2"}, transport.RelayProposal{RequestID: [transport.RelayRequestIDLen]byte{0x42}, Kind: cluster.CommandUserCreate, Body: ut.createBody("removed").Encode()})
 	if reply.Status != transport.RelayRefused || ut.raft.StateSeq() != before {

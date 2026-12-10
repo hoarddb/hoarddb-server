@@ -164,15 +164,18 @@ func TestHandoffStopBoundIsTheLargerOfTheEpochAndTheLatestState(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		states []cluster.ClusterState
+		wait   time.Duration // clock when the hold is opened, all states fed at 0
 		want   time.Duration
 	}{
-		{"raised at the epoch", []cluster.ClusterState{at(1, 1, 1500), at(1, 2, 9000)}, ms(9000)},
-		{"lowered at the epoch", []cluster.ClusterState{at(1, 1, 9000), at(1, 2, 1500)}, ms(9000)},
-		// 3000 is above the epoch's 1500 and below the 9000 seen in between: an epoch-only bound
-		// gives 1500 and a bound that remembers the largest value gives 9000.
-		{"raised, then lowered to a value above the epoch's", []cluster.ClusterState{at(1, 1, 1500), at(1, 2, 9000), at(1, 3, 3000)}, ms(3000)},
-		{"a new epoch sets it afresh", []cluster.ClusterState{at(1, 1, 9000), at(2, 2, 1500)}, ms(1500)},
-		{"an older epoch changes nothing", []cluster.ClusterState{at(2, 2, 1500), at(1, 3, 9000)}, ms(1500)},
+		{"raised at the epoch", []cluster.ClusterState{at(1, 1, 1500), at(1, 2, 9000)}, 0, ms(9000)},
+		{"lowered at the epoch", []cluster.ClusterState{at(1, 1, 9000), at(1, 2, 1500)}, 0, ms(9000)},
+		// 3000 is above the epoch's 1500 and below the 9000 seen in between: inside the old
+		// lease window the 9000 holds (BUG-0814), after it only the latest state does.
+		{"raised, then lowered, inside the old lease", []cluster.ClusterState{at(1, 1, 1500), at(1, 2, 9000), at(1, 3, 3000)}, 0, ms(9000)},
+		{"raised, then lowered, after the old lease", []cluster.ClusterState{at(1, 1, 1500), at(1, 2, 9000), at(1, 3, 3000)}, ms(9000), ms(3000)},
+		{"a new epoch right after a lowering keeps the old bound", []cluster.ClusterState{at(1, 1, 9000), at(2, 2, 1500)}, 0, ms(9000)},
+		{"a new epoch sets it afresh once the old lease is over", []cluster.ClusterState{at(1, 1, 9000), at(2, 2, 1500)}, ms(9000), ms(1500)},
+		{"an older epoch changes nothing", []cluster.ClusterState{at(2, 2, 1500), at(1, 3, 9000)}, 0, ms(1500)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			node, slot := u0813Owner(t, tc.states...)
@@ -180,6 +183,7 @@ func TestHandoffStopBoundIsTheLargerOfTheEpochAndTheLatestState(t *testing.T) {
 			for _, state := range tc.states {
 				epoch = max(epoch, uint64(state.Epoch))
 			}
+			node.clock.set(tc.wait)
 			if _, decided := node.h.RestartHold(slot, u33DB, 3, epoch); !decided {
 				t.Fatal("RestartHold is undecided at the epoch it was fed")
 			}
@@ -197,7 +201,6 @@ func TestHandoffStopBoundIsTheLargerOfTheEpochAndTheLatestState(t *testing.T) {
 // the new owner proves the old one stopped at 2 s + 2.1 s, while a lease accepted under 12000
 // just before the commit runs to about 2 s + 12 s.
 func TestAFailoverSoonAfterALoweredStepDownWaitsTheOldLeases(t *testing.T) {
-	t.Skip("FINDING: a step_down_ms lowered shortly before a failover lets the new owner prove the old one stopped while a lease granted under the old value may still run; not BUG-0813, reported with its fix")
 	first := u0813WithStepDown(u33State(1, 2, u33Active("A", "B")), 1, u0813Raised)
 	lowered := u0813WithStepDown(first, 2, 1500)
 	second := u0813WithStepDown(u33State(2, 2, []cluster.Member{u33Member("A", cluster.MemberDown), u33Member("B", cluster.MemberActive)}), 3, 1500)

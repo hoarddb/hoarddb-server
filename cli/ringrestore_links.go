@@ -8,8 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // linkBucketKey names a bucket of the dump by the names the dump holds, before --as.
@@ -245,8 +244,8 @@ func (c *linkCollector) checkTargetOnRing(ctx context.Context, source restoreTar
 	if err == nil {
 		return nil
 	}
-	var refusal *ringclient.Error
-	if !errors.As(err, &refusal) || (refusal.Code != cluster.CodeNotFound && refusal.Code != cluster.CodePermissionDenied) {
+	refusal, isRefusal := ringRefusalOf(err)
+	if !isRefusal || (refusal.Code != ringwire.CodeNotFound && refusal.Code != ringwire.CodePermissionDenied) {
 		return fmt.Errorf("checking that bucket %q exists in database %q: %w", link.target.name, link.target.db, err)
 	}
 	fix := "Create it on the target ring first, then run restore again."

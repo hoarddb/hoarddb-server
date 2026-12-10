@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"math"
 	"sync"
+	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/ring"
 	"github.com/hoarddb/hoarddb-server/store"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
@@ -78,17 +78,6 @@ type partAnswer struct {
 	frame  *transport.Frame
 	err    error
 	holder string
-}
-
-// spreadPartReadCarried reports whether op is a read the router sends a part
-// in a fan-out (and a Batch push may carry for a part name).
-func spreadPartReadCarried(op transport.Opcode) bool {
-	switch op {
-	case transport.OpScan, transport.OpCount, transport.OpDistinct, transport.OpSearch,
-		transport.OpBucketStats, transport.OpBucketInfo:
-		return true
-	}
-	return false
 }
 
 // isDumpOpcode reports whether op is one of the three dump opcodes.
@@ -199,118 +188,6 @@ func chargeHeld(held *resultBudget, answer *partAnswer) error {
 		return nil
 	}
 	return held.charge(int64(len(answer.frame.Payload)))
-}
-
-// readParts reads every part of reads from its owner: one Batch push per
-// remote owner, all at once, while this node's own parts are read here.
-func (d clusterSpreadDoor) readParts(ctx context.Context, database string, reads []partRead, held *resultBudget) []partAnswer {
-	answers := make([]partAnswer, len(reads))
-	byOwner := map[string][]int{}
-	var owners []ring.Node
-	var local []int
-	for i, read := range reads {
-		owner, err := d.c.Owner(placementOf(database, read.part))
-		if err != nil {
-			answers[i] = partAnswer{err: err}
-			continue
-		}
-		answers[i].holder = owner.ID
-		if owner.ID == d.c.self.ID {
-			local = append(local, i)
-			continue
-		}
-		if _, seen := byOwner[owner.ID]; !seen {
-			owners = append(owners, owner)
-		}
-		byOwner[owner.ID] = append(byOwner[owner.ID], i)
-	}
-	// Each goroutine writes only its own owner's slots of answers, and they
-	// are read after Wait.
-	var pushes sync.WaitGroup
-	for _, owner := range owners {
-		pushes.Add(1)
-		go func(owner ring.Node, indices []int) {
-			defer pushes.Done()
-			d.pushPartReads(ctx, owner, reads, indices, answers)
-		}(owner, byOwner[owner.ID])
-	}
-	readLocalParts(ctx, reads, local, answers, held, d.c.self.ID, func(ctx context.Context, read partRead) (*transport.Frame, error) {
-		return d.c.serveRead(ctx, read.frame, read.part, database)
-	})
-	pushes.Wait()
-	return answers
-}
-
-// pushPartReads sends one owner its parts' reads as one Batch push (B8),
-// bounded by clusterListingTimeout, and records each part's answer. An owner
-// that does not advertise batches is asked one part at a time.
-func (d clusterSpreadDoor) pushPartReads(ctx context.Context, owner ring.Node, reads []partRead, indices []int, answers []partAnswer) {
-	pushCtx, cancel := context.WithTimeout(ctx, clusterListingTimeout)
-	defer cancel()
-	entries := make([]ReplEntry, len(indices))
-	for j, i := range indices {
-		entries[j] = ReplEntry{Op: int32(reads[i].frame.Opcode), Bucket: reads[i].part, Payload: reads[i].frame.Payload}
-	}
-	silent := func(err error) error {
-		if errors.Is(err, ErrForwardLost) || errors.Is(err, context.DeadlineExceeded) {
-			return &partOwnerSilentError{node: owner.ID, cause: err}
-		}
-		return err
-	}
-	if !d.c.memberAdvertises(owner.ID, featureBatch) || withholdBatchFeatureForTesting.Load() {
-		for j, i := range indices {
-			resp, err := d.c.forward(pushCtx, owner, entries[j], 0, clientReadForward)
-			if err != nil {
-				answers[i].err = silent(err)
-				continue
-			}
-			answers[i].frame = transport.NewFrame(transport.Opcode(resp.Opcode), resp.Payload)
-		}
-		return
-	}
-	if hook := forwardBatchTargetHook.Load(); hook != nil {
-		(*hook)(entries, owner.ID)
-	}
-	req := &ReplPushRequest{
-		Token:          d.c.localToken(),
-		FromNode:       d.c.self.ID,
-		Entries:        entries,
-		ReturnResponse: true,
-		Epoch:          d.c.Epoch(),
-		ReadWaitMs:     clientReadForward.waitMs,
-		Batch:          true,
-	}
-	resp, err := d.c.peerFor(owner).call(pushCtx, transport.LaneRequest, req)
-	if err == nil {
-		d.c.learnFromPeer(owner.ID, resp.DroppedGenerations)
-	}
-	every := func(err error) {
-		for _, i := range indices {
-			answers[i].err = err
-		}
-	}
-	switch {
-	case err != nil:
-		every(&partOwnerSilentError{node: owner.ID, cause: err})
-		return
-	case !resp.Success:
-		every(forwardRefusal(owner.ID, entries[0], req.Epoch, resp))
-		return
-	case len(resp.BatchAnswers) != len(indices):
-		every(&partOwnerSilentError{node: owner.ID, cause: fmt.Errorf("it answered %d of the %d part reads sent to it", len(resp.BatchAnswers), len(indices))})
-		return
-	}
-	for j, i := range indices {
-		answer := resp.BatchAnswers[j]
-		switch {
-		case !answer.Success:
-			answers[i].err = forwardRefusal(owner.ID, entries[j], req.Epoch, &answer)
-		case len(answer.Responses) != 1:
-			answers[i].err = &partOwnerSilentError{node: owner.ID, cause: fmt.Errorf("it returned %d responses for one part read", len(answer.Responses))}
-		default:
-			answers[i].frame = transport.NewFrame(transport.Opcode(answer.Responses[0].Opcode), answer.Responses[0].Payload)
-		}
-	}
 }
 
 // readParts at the one-member door: every part is on this node, read through
@@ -901,3 +778,15 @@ func (r *spreadRouter) mergeInfo(frame, skeleton *transport.Frame, parts []*tran
 	}
 	return respond(frame, transport.OpBucketInfo, &answer)
 }
+
+// clusterListingTimeout bounds the wait for every member's part of a listing.
+// A member's part is a walk of its own catalog, so a member that has not
+// answered in this time is down or overloaded, and the client is told to retry
+// rather than kept waiting on it.
+//
+// It must stay clearly below the drivers' default per-request deadline
+// (the driver spec §5.2, RequestTimeout, 10 s): at that deadline or
+// above it, a hung member makes the client time out locally and never read
+// the refusal that names the member and says retry. Half of it leaves the
+// coordinator's own walk and the reply room inside a default deadline.
+const clusterListingTimeout = 5 * time.Second

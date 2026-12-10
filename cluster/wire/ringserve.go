@@ -40,6 +40,8 @@ type ringServer struct {
 	facts RingNodeFacts
 	// membership is the node-side behaviour of the membership commands; NoMembership unless WithMembership says otherwise.
 	membership MembershipOps
+	// upgrade is the node-side behaviour of upgrade_status and finalize; NoUpgrade unless WithUpgrade says otherwise.
+	upgrade UpgradeOps
 	// users is the node-side behaviour of the user commands; NoUserAdmin unless WithUserAdmin says otherwise.
 	users UserAdmin
 	// resultBudget is the bytes of answers one RING_BATCH reply keeps whole; see chargeBatchAnswers.
@@ -80,7 +82,7 @@ func NewRingHandler(node *Node, next transport.RequestHandler, authz RingAuthori
 	if authz == nil {
 		return nil, errNoRingAuthorizer
 	}
-	server := &ringServer{node: node, authz: authz, facts: defaultNodeFacts(), membership: NoMembership{}, users: NoUserAdmin{}, resultBudget: maxRingBatchBudget, elementCeiling: maxResultBytes + ringReplyEnvelopeBytes,
+	server := &ringServer{node: node, authz: authz, facts: defaultNodeFacts(), membership: NoMembership{}, upgrade: NoUpgrade{}, users: NoUserAdmin{}, resultBudget: maxRingBatchBudget, elementCeiling: maxResultBytes + ringReplyEnvelopeBytes,
 		batchWorkers: newBatchWorkerPool(batchWorkerIdle)}
 	for _, option := range options {
 		option(server)
@@ -115,22 +117,36 @@ type ringDetailed struct {
 func (e *ringDetailed) Error() string { return e.err.Error() }
 func (e *ringDetailed) Unwrap() error { return e.err }
 
-// ringFailure turns err into the OpError frame answering frame: the BSON payload of
+// failure turns err into the OpError frame answering frame: the BSON payload of
 // entry-ring-client-wire.md section 3, with the detail the code defines. An error that is
-// not a ring refusal is UNAVAILABLE with its text, because the caller cannot know
-// whether a write took effect and a retry with the same request id is safe. It returns an
+// not a ring refusal is UNAVAILABLE with its text. It never writes write_outcome: a read or list
+// frame is not a write. A keyed write answers through writeFailure, and a state-changing admin verb
+// through adminFailure, which gives it the boundary of its command. It returns an
 // error only when even the short fallback text cannot be encoded, which the transport
-// answers as an internal error.
-func ringFailure(frame *transport.Frame, err error) (*transport.Frame, error) {
-	refusal := ringRefusalOf(err)
+// answers as an internal error. A refusal it answers is counted by its code, once, here:
+// this is where a lone frame's answer is built, so the counter and the frame say the same
+// code.
+func (s *ringServer) failure(frame *transport.Frame, err error) (*transport.Frame, error) {
+	return s.refusalFrame(frame, ringRefusalOf(err))
+}
+
+// writeFailure is failure for the error of a keyed write: an UNAVAILABLE carries write_outcome, the
+// word the site that built the error tagged it with, unknown when no site did; without it the caller
+// cannot know whether the write took effect.
+func (s *ringServer) writeFailure(frame *transport.Frame, err error) (*transport.Frame, error) {
+	return s.refusalFrame(frame, ringWriteRefusalOf(err))
+}
+
+func (s *ringServer) refusalFrame(frame *transport.Frame, refusal RingError) (*transport.Frame, error) {
 	payload, encodeErr := EncodeRingError(refusal)
 	if encodeErr != nil {
 		// The text or the detail did not fit the wire form: keep the code, say so.
-		payload, encodeErr = EncodeRingError(ringShortRefusal(refusal.Code))
+		payload, encodeErr = EncodeRingError(ringShortRefusal(refusal))
 	}
 	if encodeErr != nil {
 		return nil, fmt.Errorf("encoding the error frame for opcode %s: %w", frame.Opcode, encodeErr)
 	}
+	s.node.observeRingRefusal(refusal.Code)
 	return transport.NewFrameWithID(transport.OpError, frame.RequestID, payload), nil
 }
 
@@ -150,24 +166,38 @@ func ringRefusalOf(err error) RingError {
 	return refusal
 }
 
-// ringShortRefusal is the answer for a refusal whose full text or detail does not fit the wire form.
-func ringShortRefusal(code cluster.Code) RingError {
-	return RingError{Code: code, Message: fmt.Sprintf(
-		"%s: the full message does not fit an error frame. Retry the request; a retry with the same request id is safe", code)}
+// ringWriteRefusalOf is ringRefusalOf for an error that answers a keyed write or a batch operation.
+func ringWriteRefusalOf(err error) RingError {
+	refusal := ringRefusalOf(err)
+	if refusal.Code == cluster.CodeUnavailable {
+		// Only UNAVAILABLE is ambiguous about a write; every other code is decided before it took effect.
+		refusal.WriteOutcome, _ = outcomeOf(err)
+	}
+	return refusal
+}
+
+// ringShortRefusal is the answer for a refusal whose full text or detail does not fit the wire form. It
+// keeps the write outcome, which the text no longer says.
+func ringShortRefusal(refusal RingError) RingError {
+	return RingError{Code: refusal.Code, WriteOutcome: refusal.WriteOutcome, Message: fmt.Sprintf(
+		"%s: the full message does not fit an error frame. Retry the request; a retry with the same request id is safe", refusal.Code)}
 }
 
 func (s *ringServer) keyed(ctx context.Context, frame *transport.Frame) (*transport.Frame, error) {
 	req, err := DecodeRingKeyed(frame.Payload)
 	if err != nil {
-		return ringFailure(frame, err)
+		return s.failure(frame, err)
 	}
 	reply, err := s.serve(ctx, frame.RequestID, req)
 	if err != nil {
-		return ringFailure(frame, err)
+		if req.Read == nil {
+			return s.writeFailure(frame, err)
+		}
+		return s.failure(frame, err)
 	}
 	payload, err := EncodeRingReply(reply)
 	if err != nil {
-		return ringFailure(frame, err)
+		return s.failure(frame, err)
 	}
 	return transport.NewFrameWithID(transport.OpRingReply, frame.RequestID, payload), nil
 }
@@ -185,6 +215,10 @@ type ringBatchPos struct {
 func (s *ringServer) serve(ctx context.Context, requestID [16]byte, req RingKeyedRequest) (RingReply, error) {
 	ref, err := s.admit(ctx, req)
 	if err != nil {
+		if req.Read == nil {
+			// Admission ends before any position is taken, so a write it refuses was not applied.
+			err = notApplied(err)
+		}
 		return RingReply{}, err
 	}
 	return s.execute(ctx, ref, requestID, req, ringBatchPos{})
@@ -232,6 +266,9 @@ func (s *ringServer) admitIn(ctx context.Context, req RingKeyedRequest, memo *ad
 	if req.Read != nil {
 		class, bucketID, encID = req.Read.Class, req.Read.BucketID, req.Read.EncID
 	}
+	// Before authorization: an operation a refused grant answers is still an operation the
+	// client attempted, and the count says what the node was asked to do.
+	s.node.observeRingClass(class)
 	// A session that holds this access nowhere learns nothing: it is refused before any
 	// lookup, and the class refusals below are for sessions that may use the bucket.
 	if err := s.authz.Authorize(ctx, RingAccess{Class: class}); err != nil {
@@ -302,10 +339,13 @@ func (s *ringServer) execute(ctx context.Context, ref bucketRef, requestID [16]b
 // (bucketIDCache) and the remembered place is trusted only after the bucket's current
 // declaration still has this id; otherwise each database's reverse index is asked until one
 // has the id. A database that cannot answer is skipped, because an existing bucket must not
-// become unreadable for the sake of an unrelated database; when no database has the id the
-// refusal is UNAVAILABLE, since then the node cannot say the bucket does not exist, and its
-// text names no database and no node (the cause is logged).
-// A bucket id is 8 random bytes, so the first match is taken.
+// become unreadable for the sake of an unrelated database, and that case is UNAVAILABLE, since
+// the node cannot say the bucket does not exist. The same id can be committed in a database
+// this node has not applied yet, so an id no database it holds has is UNAVAILABLE while the
+// node is behind the committed position (BUG-1040); only a node that has applied every
+// committed command may refuse the id as unknown. That check runs on a miss only and reads the
+// node's own position (the commit index, the last committed command's log index and the applied
+// floor); a hit reads none of it.
 //
 // admit is asked about the database and bucket the id names before anything else reads
 // that bucket, and a refusal from it, like an id no database has, is ringDenied: the one
@@ -323,7 +363,10 @@ func (n *Node) bucketByID(ctx context.Context, bucketID uint64, admit func(datab
 	}
 	unanswered := 0
 	var lastErr error
-	for dbID, row := range n.topology.view.Load().byID {
+	// current(), not the last built view: a follower never rebuilds the view itself, so the stale
+	// one lacks a database row this node has applied, and mayBeBehind (which reads the applied
+	// sequence) would call the miss final (BUG-1087).
+	for dbID, row := range n.topology.current().byID {
 		name, ok, err := n.fetcher.readName(ctx, dbID, bucketID)
 		if err != nil {
 			unanswered, lastErr = unanswered+1, err
@@ -356,7 +399,52 @@ func (n *Node) bucketByID(ctx context.Context, bucketID uint64, admit func(datab
 			"the bucket for id %d was not found, but a database could not be asked and it may be in that one. Nothing was done. Retry in a moment; a retry with the same request id is safe",
 			bucketID)}
 	}
+	if n.mayBeBehind(ctx) {
+		// A database row that holds this id may be committed and not applied here, so the miss
+		// says nothing about the id. The answer must be one the driver retries; the cause names
+		// no database or bucket either.
+		slog.Warn("a ring request named a bucket id no database this node holds has, and this node cannot prove its state is the cluster's, so the id may be in a database it has not applied",
+			"bucket_id", bucketID)
+		return bucketRef{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+			"this node has not applied every committed change yet, so it cannot say whether bucket id %d exists. Nothing was done. Retry in a moment; a retry with the same request id is safe",
+			bucketID)}
+	}
 	return bucketRef{}, ringDenied()
+}
+
+// bucketMissProofBound bounds how long a keyed miss may wait to prove this node's state is the
+// cluster's. A read-index round takes a few milliseconds; a node that cannot prove it in this
+// time answers the transient refusal, which costs the caller one retry and never a wrong final
+// answer.
+const bucketMissProofBound = time.Second
+
+// mayBeBehind reports whether this node cannot prove its committed state is the cluster's, so a
+// bucket id it cannot find may be held by a database row committed elsewhere and not applied
+// here. The cheap checks come first: no Raft means no cluster position to be behind; a node that
+// has not applied every command at or below its commit index is behind at once. A node with no
+// cluster parts, and the leader of the term, know the cluster's commit position themselves. A
+// follower's own commit index can be one heartbeat behind the leader's, so it asks for the
+// cluster's read index (one shared internal round trip, the login's own mechanism) and is behind
+// unless that position is one it has applied. Any doubt answers behind: the answer it produces is
+// transient, and the retry is what the caller would have had to do anyway.
+func (n *Node) mayBeBehind(ctx context.Context) bool {
+	if n.raft == nil {
+		return false
+	}
+	if !n.raft.AppliedCommitted() {
+		return true
+	}
+	if n.cl == nil || n.raft.IsLeader() {
+		return false
+	}
+	ask, cancel := context.WithTimeout(ctx, bucketMissProofBound)
+	defer cancel()
+	seq, err := n.clusterReadIndex(ask)
+	if err != nil {
+		slog.Warn("a keyed bucket id was not found and this node could not read the cluster's position", "error", err)
+		return true
+	}
+	return seq > n.raft.StateSeq()
 }
 
 // ringDenied is the PERMISSION_DENIED answer for a bucket id the session may not use. It
@@ -559,6 +647,13 @@ var ringVerbNames = map[byte]string{
 // the owner's own header: the declaration version and schema version are the node's, and
 // now, nonce and deadline are stamped by the writer, never taken from the wire.
 func (s *ringServer) write(ctx context.Context, ref bucketRef, requestID [16]byte, req RingKeyedRequest, pos ringBatchPos) (RingReply, error) {
+	reply, err := s.writeClass(ctx, ref, requestID, req, pos)
+	return reply, atWriteBoundary(err)
+}
+
+// writeClass runs the write of its class. Every error it returns is unknown unless the site that built it
+// tagged it (see atWriteBoundary).
+func (s *ringServer) writeClass(ctx context.Context, ref bucketRef, requestID [16]byte, req RingKeyedRequest, pos ringBatchPos) (RingReply, error) {
 	opts, err := newWriteOptions([]WriteOption{WithRequestID(requestID)})
 	if err != nil {
 		return RingReply{}, err
@@ -712,6 +807,9 @@ func ringCheckDocument(ref bucketRef, op cluster.Op, targets referenceNamer) err
 		if err := ringCheckReferenceValue(ref, entry, field.Value, targets); err != nil {
 			return err
 		}
+		if err := ref.scalarRefusal(entry, field.Value, false); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -848,6 +946,9 @@ func (s *ringServer) writeUpdate(ctx context.Context, ref bucketRef, op cluster.
 		return RingReply{}, err
 	}
 	if err := ref.referenceRefusal(sent.Fields, s.referenceNamer(ctx, ref)); err != nil {
+		return RingReply{}, err
+	}
+	if err := ref.scalarRefusals(sent.Fields); err != nil {
 		return RingReply{}, err
 	}
 	op.Fields = sent.Fields

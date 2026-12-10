@@ -87,30 +87,6 @@ func (r *owedRegistry) dropBucketID(id uint64) {
 	r.carries.forgetBucketID(id)
 }
 
-// lowest returns the lowest owed sequence and its bucket.
-func (r *owedRegistry) lowest() (uint64, owedBucket, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var (
-		lowestSeq uint64
-		owner     owedBucket
-		found     bool
-	)
-	for seq, bucket := range r.owed {
-		if !found || seq < lowestSeq {
-			lowestSeq, owner, found = seq, bucket, true
-		}
-	}
-	return lowestSeq, owner, found
-}
-
-// count is the number of owed sequences.
-func (r *owedRegistry) count() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return len(r.owed)
-}
-
 // failedSeqsWarnAt is the size of a bucket's failed_seqs past which the node
 // warns, once per start: each write rewrites the state document, so a large
 // set costs every write of that bucket its size.
@@ -207,16 +183,6 @@ func (s *Server) noteApplyOutcome(ctx context.Context, write appliedWrite, apply
 			"database", write.database, "bucket", write.bucket, "large_commits", owed.LargeCommits())
 	}
 	s.owed.carries.settle(write.b.id.Load(), owed)
-}
-
-// bucketOwesApplies reports whether this node owes an apply of the bucket — a
-// store failure carried for its next batch or recorded in its state document —
-// and so may lag the bucket's replicas. It reads the carry table by the
-// bucket's id: O(1), with no bucket lock and no engine. An uncommitted bucket
-// (id 0) has no entry, and a dropped one's goes with the drop.
-func (s *Server) bucketOwesApplies(database, bucket string) bool {
-	facts, held := s.peekBucket(database, bucket)
-	return held && s.owed.carries.owes(facts.id)
 }
 
 // owedApplies is the failed-apply carry the bucket's engine was built with.

@@ -58,3 +58,17 @@ func TestHeapPushRowCarriesPriorityEntryAndElement(t *testing.T) {
 		t.Fatalf("the heap push arg is %+v (%v): it needs p 7, e job-1 and an element", arg, err)
 	}
 }
+
+// TestRemoveNodeRowsCarryAcceptLoss: [remove-node note D2: the driver's remove-node with the loss
+// accepted is held to a remove_node row with accept_loss, beside the plain one; the plain row
+// stays free of it]. Red until 'make vectors' regenerates the rows from cmd/gen-testvectors.
+func TestRemoveNodeRowsCarryAcceptLoss(t *testing.T) {
+	plain, err := wire.DecodeRingAdmin(ringRequestOf(t, "ring admin: remove_node"))
+	if err != nil || plain.Cmd != wire.AdminRemoveNode || plain.AcceptLoss {
+		t.Fatalf("the plain remove_node row decodes to %+v (%v): it needs no accept_loss", plain, err)
+	}
+	loss, err := wire.DecodeRingAdmin(ringRequestOf(t, "ring admin: remove_node accepting the loss"))
+	if err != nil || loss.Cmd != wire.AdminRemoveNode || !loss.AcceptLoss || loss.NodeID == "" {
+		t.Fatalf("the accepting row decodes to %+v (%v): it needs a node and accept_loss", loss, err)
+	}
+}

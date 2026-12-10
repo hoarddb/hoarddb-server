@@ -370,7 +370,9 @@ func TestEveryWriteAtOrBelowTheCutIsInTheSnapshotAndNoneIsInBoth(t *testing.T) {
 		default:
 		}
 		pin := &seedPin{slot: t2Slot, db: t2DB}
-		rig.src.takeCut(pin)
+		if err := rig.src.takeCut(pin); err != nil {
+			t.Fatalf("takeCut: %v", err)
+		}
 		iter := pin.snapshot.NewIterator(storage.IterOptions{Lower: storage.PairPrefix(t2Slot, t2DB), Upper: keyRangeEnd(storage.PairPrefix(t2Slot, t2DB))})
 		var seen uint64
 		for iter.Seek(nil); iter.Valid(); iter.Next() {

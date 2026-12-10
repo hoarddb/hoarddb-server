@@ -67,7 +67,8 @@ type leaseSeat interface {
 
 // quorumStamp is what a renewal tells the node's lease beside the machine: *controlLease.
 type quorumStamp interface {
-	noteQuorum()
+	// noteQuorum records a confirmed voter majority, dated at the start of the round that confirmed it.
+	noteQuorum(start time.Duration)
 	confirmEpoch(epoch uint64, sentAt time.Duration)
 }
 
@@ -161,13 +162,14 @@ func (r *renewer) round(ctx context.Context, cfg machine.LeaseConfig) time.Durat
 
 // ownRound is the leader's own quorum round. Its lease counts from the round's start (R1): the RTT
 // it reports is the whole time since the tick, or VerifyLeader's own measure if that is longer.
+// The quorum age counts from the same start (BUG-1012).
 func (r *renewer) ownRound(start time.Duration, cfg machine.LeaseConfig) {
 	verifying := r.clock.BootNow()
 	took, err := r.seat.VerifyLeader()
 	ended := r.clock.BootNow()
 	r.trace.cur.Round = roundSplit{Leader: true, Grantor: ended - verifying}
 	if err == nil {
-		r.lease.noteQuorum()
+		r.lease.noteQuorum(start)
 		r.lease.confirmEpoch(r.committed(), start)
 		r.forgetRoundError()
 	} else if r.keepRoundError(err) {
@@ -197,7 +199,7 @@ func (r *renewer) ask(ctx context.Context, start time.Duration, cfg machine.Leas
 	if accepted.Valid && !accepted.Behind {
 		r.lease.confirmEpoch(grant.Epoch, start)
 	}
-	r.lease.noteQuorum()
+	r.lease.noteQuorum(start)
 }
 
 // keepRoundError remembers the first error of a failed round for the lapse line and says whether

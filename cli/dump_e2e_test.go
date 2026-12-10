@@ -3,11 +3,15 @@ package cli
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -101,42 +105,114 @@ func (h *driverAddressCapture) Handle(_ context.Context, record slog.Record) err
 	return nil
 }
 
+// requireClusterMemberDataDir is a ported fixture's acceptance check
+// (cluster-always-on spec 7.3, A3-cli). A cluster member keeps its users in the
+// cluster's replicated table, so it writes no users.json, and it holds the
+// cluster's password key beside the node's other credential files. Both are
+// read from the data directory, which is everything a package outside server
+// can see of the mode a fixture started in.
+func requireClusterMemberDataDir(t *testing.T, dataDir string) {
+	t.Helper()
+	usersFile := filepath.Join(dataDir, "users.json")
+	if _, err := os.Stat(usersFile); err == nil {
+		t.Fatalf("the test service wrote %s: a cluster member keeps its users in the cluster's table and writes no users.json, so this fixture still starts a cluster-off node", usersFile)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "auth.cluster.pepper")); err != nil {
+		t.Fatalf("the test service has no auth.cluster.pepper in %s, so it did not start as a cluster member: %v", dataDir, err)
+	}
+}
+
+// TestTheLoopbackTestServiceIsAClusterMember is the ported helper's own test
+// (cluster-always-on spec 7.3, A3-cli): every real-server CLI test starts its
+// node through startLoopbackService, and after A2a refuses a cluster-off start
+// that node must be a one-member cluster.
+func TestTheLoopbackTestServiceIsAClusterMember(t *testing.T) {
+	_, cfg := startLoopbackService(t, "cluster-member-password", nil)
+	requireClusterMemberDataDir(t, cfg.Storage.DataDir)
+}
+
+// clusterTestNodeID is the node id every ported CLI fixture starts with. Cluster mode
+// refuses a start whose node id is the hostname-derived default (hosts cloned from one image
+// share a hostname), and the id is what the fixtures' one member is called.
+const clusterTestNodeID = "node-a"
+
+// clusterTestPortAttempts is how many reserved peer ports startLoopbackService and
+// startRingTestService try before giving up: the port is free when it is reserved and another
+// process can take it before the server binds it.
+const clusterTestPortAttempts = 5
+
+// reserveClusterPeerAddr reserves the loopback peer address a fixture's cluster member binds
+// and commits (cluster.advertise is unset, so the commit is the address the listener binds).
+// The kernel cannot choose it the way it chooses the driver's: a node cannot commit
+// 127.0.0.1:0, so the address has to be named before it is owned.
+func reserveClusterPeerAddr(t *testing.T) string {
+	t.Helper()
+	addr, err := reserveLoopbackPort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return addr
+}
+
 // startLoopbackService starts a real server whose driver listener binds
 // 127.0.0.1:0, so the port is never named before it is owned, and returns it
-// with cfg.TCP.Listen rewritten to the address the kernel chose. It seeds
-// the admin user with password and stops the server at test end.
+// with cfg.TCP.Listen rewritten to the address the kernel chose. The server is
+// a one-member cluster (cluster-always-on spec 7.3, A3-cli), so its first
+// administrator comes from the root task the way cmd/server arms it, not from
+// SeedRootUser, which a cluster member refuses. It stops the server at test end.
 func startLoopbackService(t *testing.T, password string, edit func(*config.Config)) (*server.Service, *config.Config) {
 	t.Helper()
+	for attempt := 1; ; attempt++ {
+		cfg := config.DefaultConfig()
+		cfg.Storage.DataDir = t.TempDir()
+		cfg.Server.NodeID = clusterTestNodeID
+		cfg.Server.Listen = reserveClusterPeerAddr(t)
+		cfg.TCP.Listen = "127.0.0.1:0"
+		cfg.Cluster.Enabled = true
+		// Metrics are on by default on one fixed loopback port, which every test
+		// service in this package would try to bind; no test here reads them.
+		cfg.Metrics.Enabled = false
+		if edit != nil {
+			edit(cfg)
+		}
+		if beforeServerStart != nil {
+			beforeServerStart(t, cfg)
+		}
 
-	cfg := config.DefaultConfig()
-	cfg.Storage.DataDir = t.TempDir()
-	cfg.Server.Listen = "127.0.0.1:0"
-	cfg.TCP.Listen = "127.0.0.1:0"
-	if edit != nil {
-		edit(cfg)
+		capture := &driverAddressCapture{address: make(chan string, 1)}
+		qs, err := server.NewService(cfg, slog.New(capture))
+		if err != nil {
+			t.Fatalf("NewService: %v", err)
+		}
+		if err := qs.BootstrapUsers("admin", password, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
+			t.Fatalf("BootstrapUsers: %v", err)
+		}
+		err = qs.Start()
+		if err != nil {
+			// Stop releases the data directory the failed start opened.
+			if err := qs.Stop(); err != nil {
+				t.Logf("stopping the start that did not come up: %v", err)
+			}
+			if !errors.Is(err, syscall.EADDRINUSE) || attempt == clusterTestPortAttempts {
+				t.Fatalf("starting the loopback test service (attempt %d of %d): %v", attempt, clusterTestPortAttempts, err)
+			}
+			continue
+		}
+		t.Cleanup(func() {
+			if err := qs.Stop(); err != nil {
+				t.Errorf("stopping the loopback service: %v", err)
+			}
+		})
+		select {
+		case cfg.TCP.Listen = <-capture.address:
+		default:
+			t.Fatalf("the server started but did not report its driver listener address")
+		}
+		// The cluster's first administrator is created through the cluster just after the
+		// start, so a dial made now could be told the cluster has no users yet.
+		ringDriverDial(t, cfg.TCP.Listen, "admin", password, 30*time.Second)
+		return qs, cfg
 	}
-	if beforeServerStart != nil {
-		beforeServerStart(t, cfg)
-	}
-
-	capture := &driverAddressCapture{address: make(chan string, 1)}
-	qs, err := server.NewService(cfg, slog.New(capture))
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
-	}
-	if err := qs.SeedRootUser("admin", password); err != nil {
-		t.Fatalf("SeedRootUser: %v", err)
-	}
-	if err := qs.Start(); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	t.Cleanup(func() { _ = qs.Stop() })
-	select {
-	case cfg.TCP.Listen = <-capture.address:
-	default:
-		t.Fatalf("the server started but did not report its driver listener address")
-	}
-	return qs, cfg
 }
 
 // beforeServerStart, when set, runs after the harness has chosen the server's

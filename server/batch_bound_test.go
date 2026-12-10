@@ -137,13 +137,3 @@ func TestBatchOverFiveMBCommitsWholeAtTheDefaultMemtable(t *testing.T) {
 		t.Fatalf("60 x 100 KiB at the default memtable: success=%v count=%d message=%q, want all 60 committed", response.Success, response.Count, response.Message)
 	}
 }
-
-// smallDocumentBatch is count small documents, the shape that reaches the
-// store's entry-count bound before its byte bound.
-func smallDocumentBatch(database, bucket string, count int) BatchInsertRequest {
-	documents := make([]map[string]interface{}, count)
-	for i := range documents {
-		documents[i] = map[string]interface{}{"_id_": fmt.Sprintf("k%06d", i), "n": int32(i)}
-	}
-	return BatchInsertRequest{Database: database, Bucket: bucket, Data: documents, WriteConcern: "all"}
-}

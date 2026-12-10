@@ -51,6 +51,16 @@ func HoldPromotionsForTest(gate func(id string)) {
 	betweenAddVoterAndSetVoters = gate
 }
 
+// betweenDryRunAndApply is a test seam: proposeNow calls it after the dry run accepted a command and
+// before the library appends it, and an error it returns ends the proposal there, as a crash at
+// that point would leave the log. Nil in production.
+var betweenDryRunAndApply func() error
+
+// FailProposalsForTest makes every proposal in this process return gate's error after its dry run
+// and before it is appended (nil removes it). Public because the offline reset's test lives in
+// another package; set and clear it while no other proposal runs.
+func FailProposalsForTest(gate func() error) { betweenDryRunAndApply = gate }
+
 // RaftConfig opens one node's seat in the cluster state group.
 type RaftConfig struct {
 	// NodeID is this node's identity in the ring and in the library.
@@ -193,6 +203,10 @@ type Raft struct {
 	voterMu sync.Mutex
 	// orphans are the configured voters with no member row already reported by ReconcileVoters; guarded by voterMu.
 	orphans map[string]bool
+	// openedVersion is the cluster version the CLUSTER_VERSION marker recorded when this process
+	// opened the directory: a lower bound of the version the node applied before it stopped, 0 for a
+	// node that never applied one. Set before the stream starts and never written again.
+	openedVersion uint8
 	// hadState is true when the Raft directory held state before this process opened it.
 	hadState bool
 	// awaitingAdmission is the BUG-0870 guard's latch: true from an open with no Raft state in join
@@ -207,6 +221,14 @@ type Raft struct {
 	openedLastCommand uint64
 	// loadGate backs StateLoaded.
 	loadGate loadGate
+	// declared is the range this node declares (RaftConfig.StateRange, else the build's), read once at
+	// open: MinStateLevel scans the release table, and the rules that read it run on every handshake.
+	// Range derives what the node advertises from it (StateRange.WritingAt).
+	declared StateRange
+	// stopHoldWarn ends the goroutine that warns while the node is held below its Min; holdWarnDone
+	// closes when it has returned.
+	stopHoldWarn chan struct{}
+	holdWarnDone chan struct{}
 	// joinsMu guards joins: the ids whose join is running on this leader, between the library's
 	// AddNonvoter and the end of the registration, so the orphan sweep leaves them alone.
 	joinsMu sync.Mutex
@@ -262,6 +284,8 @@ type Raft struct {
 	// stops new readers, so the record cannot be starved. Lock order: voterMu, then stampGate;
 	// nothing that holds stampGate takes voterMu or proposes again.
 	stampGate sync.RWMutex
+	// termReads is the leader's once-per-term barrier behind ReadIndex (raft_readindex.go).
+	termReads termReads
 }
 
 // applyOutcome is what the FSM returns to the proposer's ApplyFuture:
@@ -844,7 +868,8 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 	}
 
 	node := &Raft{cfg: cfg, fsm: &clusterFSM{schema: cfg.Schema, onApply: cfg.OnApply, logger: cfg.Logger, markerDir: cfg.Dir, raiseFormat: cfg.RaiseFormat}, store: store}
-	node.fsm.levels = node.Range()
+	node.declared = declaredStateRange(cfg)
+	node.fsm.levels = node.declared
 	node.fsm.expectedAnchor = node.expectedIdentity
 	if node.fsm.markerAt, err = readClusterVersionMarker(cfg.Dir); err != nil {
 		return nil, errors.Join(err, store.Close())
@@ -853,11 +878,30 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 	if cfg.ApplyGate != nil {
 		node.fsm.applyGate.Store(&cfg.ApplyGate)
 	}
-	// Held until the open has read the Raft directory (BUG-0870 guard, review F1): the listener was
-	// bound before OpenRaft ran and a leader redials a restarted voter continuously, so a connection
-	// can be waiting in the backlog when the stream starts, and an admitted Raft connection is
-	// long-lived. The decision below opens the latch for a node that bootstraps or holds state.
-	node.awaitingAdmission.Store(true)
+	// The BUG-0870 guard is decided from the disk before the stream accepts anything (review F1): the
+	// listener was bound before OpenRaft ran and a leader redials a restarted voter continuously, so a
+	// connection can be waiting in the backlog when the stream starts, and an admitted Raft connection
+	// is long-lived. Guard one: the library's own record of existing state. Guard two: the operator's
+	// intent, and no seed list. A node that loses <Dir>/raft passes guard one, which is why the
+	// cluster id travels inside BOOTSTRAP and a second bootstrap is refused CLUSTER_MISMATCH. A node
+	// that opens to join with no Raft state cannot tell from its disk whether it is new or a member
+	// whose ring directory was moved aside; the second, caught up by the leader as the voter it was, is
+	// counted at its old match index (the library never lowers it) and has forgotten its term and
+	// vote, so the cluster can lose a committed entry. Its peers are refused until a member's identity
+	// request admits it, which only a join (and a replace) sends. Deciding before the start also
+	// keeps a restarted member from refusing its leader, during its own open, with the text of a node
+	// that holds no state.
+	hasState, err := hraft.HasExistingState(store, store, snaps)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("check for existing raft state: %w", err), store.Close())
+	}
+	node.hadState = hasState
+	mayBootstrap := cfg.Bootstrap && len(cfg.SeedNodes) == 0
+	node.awaitingAdmission.Store(!mayBootstrap && !hasState)
+	// A state whose version is still 0 (the open, before the snapshot is restored, or a log not yet
+	// replayed) is judged at the version the marker records (checkStateRange). Read once here, before
+	// the stream starts, because the FSM goroutine rewrites markerAt.
+	node.openedVersion = node.fsm.markerAt
 	// The disk's keys are read before the stream accepts anything: AdmitPeer reads them from the
 	// accept goroutines, and a write after start would race those reads. BootstrapCluster below
 	// adds a configuration entry only, which stateOnDisk does not read.
@@ -865,7 +909,7 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("list the raft snapshots: %w", err), store.Close())
 	}
-	onDisk := stateOnDisk(snaps, diskMetas, store, node.Range())
+	onDisk := stateOnDisk(snaps, diskMetas, store, node.declared)
 	node.diskKeys, node.diskLedger, node.diskAnchor = memberKeyIDs(onDisk), onDisk.TrustLedger(), onDisk.AnchorKeyID()
 	if err := node.checkIdentityAtOpen(); err != nil {
 		return nil, errors.Join(err, store.Close())
@@ -879,9 +923,9 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 	if afterRaftStreamStart != nil {
 		afterRaftStreamStart()
 	}
-	trans := hraft.NewNetworkTransportWithConfig(&hraft.NetworkTransportConfig{
+	trans := newClampedTransport(hraft.NewNetworkTransportWithConfig(&hraft.NetworkTransportConfig{
 		Stream: node.stream, MaxPool: raftMaxPool, Timeout: raftApplyTimeout, Logger: cfg.Logger,
-	})
+	}))
 
 	// The library dials its own configuration, not the committed state, so the seat must be the
 	// address peers can reach: the advertised one, else what the listener is bound to.
@@ -907,22 +951,6 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 		conf.LeaderLeaseTimeout = cfg.LeaderLease
 	}
 
-	hasState, err := hraft.HasExistingState(store, store, snaps)
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("check for existing raft state: %w", err), trans.Close(), store.Close())
-	}
-	// Guard one: the library's own record of existing state. Guard two: the
-	// operator's intent, and no seed list. A node that loses <Dir>/raft
-	// passes guard one, which is why the cluster id travels inside
-	// BOOTSTRAP and a second bootstrap is refused CLUSTER_MISMATCH.
-	node.hadState = hasState
-	mayBootstrap := cfg.Bootstrap && len(cfg.SeedNodes) == 0
-	// The BUG-0870 guard. A node that opens to join with no Raft state cannot tell from its disk whether
-	// it is new or a member whose ring directory was moved aside; the second, caught up by the leader
-	// as the voter it was, is counted at its old match index (the library never lowers it) and has
-	// forgotten its term and vote, so the cluster can lose a committed entry. Its peers are refused
-	// until a member's identity request admits it, which only a join (and a replace) sends.
-	node.awaitingAdmission.Store(!mayBootstrap && !hasState)
 	if mayBootstrap && !hasState {
 		seat := hraft.Configuration{Servers: []hraft.Server{{
 			Suffrage: hraft.Voter, ID: conf.LocalID, Address: ownSeat,
@@ -941,7 +969,7 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 	// Check 4 of cluster-version spec 4.4, the second line of defence behind OpenNode's: a
 	// directory at a cluster version this build cannot run is refused before the library replays
 	// anything, with the text that names the build to start.
-	if err := CheckDataDirClusterVersion(cfg.Dir, node.Range()); err != nil {
+	if err := CheckDataDirClusterVersion(cfg.Dir, node.declared); err != nil {
 		return nil, errors.Join(err, trans.Close(), store.Close())
 	}
 	if len(metas) > 0 {
@@ -969,6 +997,8 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 	if refusal := node.fsm.unrunnable.Load(); refusal != nil {
 		return nil, errors.Join(refusal, node.Close())
 	}
+	node.stopHoldWarn, node.holdWarnDone = make(chan struct{}), make(chan struct{})
+	go node.warnWhileHeld()
 	return node, nil
 }
 
@@ -1032,7 +1062,7 @@ func (r *Raft) commitBootstrap() error {
 	}
 	// The cluster starts at this build's highest level (cluster-version spec Q7), as CockroachDB's
 	// bootstrap does: a new cluster has no older member to wait for.
-	if _, err := r.Propose(Command{Version: CommandVersion, Kind: CommandBootstrap, Body: BootstrapBody(clusterID, self, r.Range().Max, genesis, genesisSig)}); err != nil {
+	if _, err := r.Propose(Command{Version: CommandVersion, Kind: CommandBootstrap, Body: BootstrapBody(clusterID, self, r.declared.Max, genesis, genesisSig)}); err != nil {
 		return fmt.Errorf("commit BOOTSTRAP: %w", err)
 	}
 	return nil
@@ -1138,6 +1168,22 @@ func (r *Raft) StateSeq() int64 {
 	return r.fsm.state.StateSeq
 }
 
+// AwaitLogApplied returns once this node is the leader and its state machine has applied every
+// entry its log held when the term began, or the reason it cannot before ctx ends. A member that
+// is alone has nobody to ask how far the cluster got, and after a restart it holds its committed
+// log unapplied until it has elected itself and committed the term's first entry (BUG-1112).
+func (r *Raft) AwaitLogApplied(ctx context.Context) error {
+	for !r.IsLeader() {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%s is not yet the leader of its group: %w", r.cfg.NodeID, ctx.Err())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	_, err := r.awaitTermApplied(ctx)
+	return err
+}
+
 // MemberAddr is the internode address the cluster committed for member id.
 func (r *Raft) MemberAddr(id string) (string, bool) {
 	r.fsm.mu.RLock()
@@ -1146,6 +1192,33 @@ func (r *Raft) MemberAddr(id string) (string, bool) {
 		return r.fsm.state.Members[i].DataAddr, true
 	}
 	return "", false
+}
+
+// DialAddr is the address a peer connection to member id is made at: MemberAddr, but not for a
+// member that was removed. A removed row is kept as a tombstone, and its address would let any
+// sender with a pending message for the member create a pooled connection again after the
+// removal closed them.
+func (r *Raft) DialAddr(id string) (string, bool) {
+	r.fsm.mu.RLock()
+	defer r.fsm.mu.RUnlock()
+	if i, ok := r.fsm.state.memberIndex(id); ok && r.fsm.state.Members[i].State != MemberRemoved {
+		return r.fsm.state.Members[i].DataAddr, true
+	}
+	return "", false
+}
+
+// PeerIDs lists the ids of every committed member that was not removed: the ones a notice or a
+// probe may still be sent to.
+func (r *Raft) PeerIDs() []string {
+	r.fsm.mu.RLock()
+	defer r.fsm.mu.RUnlock()
+	ids := make([]string, 0, len(r.fsm.state.Members))
+	for _, m := range r.fsm.state.Members {
+		if m.State != MemberRemoved {
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids
 }
 
 // MemberIDs lists the ids of every committed member.
@@ -1174,12 +1247,27 @@ func (r *Raft) Identity() transport.Handshake {
 // vocabulary, which every member reads.
 func (r *Raft) ClusterVersion() uint8 { return uint8(r.fsm.version.Load()) }
 
-// Range is the state-level range this node declares and holds peers to.
-func (r *Raft) Range() StateRange {
-	if r.cfg.StateRange != nil {
-		return *r.cfg.StateRange
+// declaredStateRange is the range a node opened with cfg declares: the override, else the build's.
+func declaredStateRange(cfg RaftConfig) StateRange {
+	if cfg.StateRange != nil {
+		return *cfg.StateRange
 	}
 	return BuildStateRange()
+}
+
+// Range is the state-level range this node advertises in a handshake and holds peers to: what it
+// declares, with Writes derived from the cluster version it has applied (StateRange.WritingAt, R1 of
+// the rolling-upgrades contract). It reads the published version, never the state's, so a node whose
+// format marker could not be raised still writes the version its markers say.
+func (r *Raft) Range() StateRange { return r.declared.WritingAt(r.ClusterVersion()) }
+
+// heldBelowMin reports whether this node holds a state at a cluster version below its own Min: a
+// build that was upgraded past a release the cluster never finalized (R6). It cannot act at that
+// version, so it serves nothing (LoadedNow) and refuses a leader writing below its Min until the
+// cluster's entries bring it to Min. A node that holds no state (version 0) is not held.
+func (r *Raft) heldBelowMin() bool {
+	version := r.ClusterVersion()
+	return version > 0 && version < r.declared.Min
 }
 
 // CheckPeer applies the handshake rules to a peer on any channel: a different cluster id
@@ -1288,10 +1376,17 @@ func (r *Raft) logDeadRefusal(hello transport.Handshake, refusal error, members 
 // row's own when its process never stopped (a partition that outlasted dead_ms), so the incarnation
 // check passes it; the dead state is terminal until replace-node commits it joining again, and the
 // node needs no inbound connection before that commit (the leader asks it on the identity channel).
-func deadMemberRefusal(row Member) error {
-	return errors.New(strings.NewReplacer("<node>", row.ID, "<addr>", row.DataAddr).Replace(
+func deadMemberRefusal(row Member) error { return errors.New(DeadRefusalText(row)) }
+
+// DeadRefusalText is deadMemberRefusal as text. The dead member's own node writes this same
+// sentence to its log once it applies its own dead row (BUG-1115): a refused connection is closed
+// at the handshake, so the sentence never reaches the refused node, and its operator would read a
+// node that serves nothing with no way forward. One wording, so the member's log and the members'
+// logs of one incident say the same thing.
+func DeadRefusalText(row Member) string {
+	return strings.NewReplacer("<node>", row.ID, "<addr>", row.DataAddr).Replace(
 		"refused <node>: it is dead and must be re-admitted. Stop <node>, move its ring directory aside (keep it) and start it on an empty ring directory, " +
-			"then run 'replace-node <node> --with <node>@<addr>' on any member; it pulls the data it owns from the other copies"))
+			"then run 'replace-node <node> --with <node>@<addr>' on any member; it pulls the data it owns from the other copies")
 }
 
 // notAMemberRefusal is the answer to a node id no committed row names.
@@ -1306,9 +1401,20 @@ func (r *Raft) checkKey(hello transport.Handshake) error {
 	want, known := r.KeyOf(hello.NodeID)
 	if !known {
 		r.fsm.mu.RLock()
-		hasState := len(r.fsm.state.Members) > 0
+		members := len(r.fsm.state.Members)
+		var removed Member
+		isRemoved := false
+		if at, ok := r.fsm.state.memberIndex(hello.NodeID); ok && r.fsm.state.Members[at].State == MemberRemoved {
+			removed, isRemoved = r.fsm.state.Members[at], true
+		}
 		r.fsm.mu.RUnlock()
-		if hasState {
+		if isRemoved {
+			// The removal revoked the key, so it is unknown here; the answer is still the removal's.
+			refusal := removedMemberRefusal(removed)
+			r.logDeadRefusal(hello, refusal, members)
+			return refusal
+		}
+		if members > 0 {
 			return notAMemberRefusal(hello.NodeID)
 		}
 		return &Error{Code: CodeClusterMismatch, Message: fmt.Sprintf(
@@ -1410,6 +1516,25 @@ func (r *Raft) LogApplied() bool {
 	return r.fsm.diverged.Load() == nil && r.appliedFloor() >= r.openedLastCommand
 }
 
+// AppliedCommitted reports whether this node has applied every committed entry that could change
+// what exists: the last command at or below the commit index the leader last told it. Only a
+// command creates or drops a database or a bucket, so a configuration entry or a no-op above the
+// FSM's position cannot hide one and must not make a settled node look behind. A commit index of
+// 0 means the node has heard no leader and has no position to judge by, which is not current. A
+// log read that fails or runs past its scan bound is not current either: the answer errs toward
+// "may be behind".
+func (r *Raft) AppliedCommitted() bool {
+	commit := r.raft.CommitIndex()
+	if commit == 0 {
+		return false
+	}
+	target, err := lastCommandAtOrBelow(r.store, commit)
+	if err != nil {
+		return false
+	}
+	return r.appliedFloor() >= target
+}
+
 // AppendWithoutDryRun appends raw command bytes to the log exactly as a leader of another build
 // would, with no dry run, and waits for the entry to commit and apply. A refusal by the FSM is
 // not an error here: it is what the committed entry did. It exists so tests in this and the wire
@@ -1504,7 +1629,8 @@ func stateOnDisk(snaps hraft.SnapshotStore, metas []*hraft.SnapshotMeta, store *
 func memberKeyIDs(st ClusterState) map[string]string {
 	keys := make(map[string]string, len(st.Members))
 	for _, m := range st.Members {
-		if len(m.PublicKey) != 0 {
+		// A removed row stays as a record, and its key is revoked: it is believed nowhere.
+		if len(m.PublicKey) != 0 && m.State != MemberRemoved {
 			keys[m.ID] = KeyID(m.PublicKey)
 		}
 	}
@@ -1733,6 +1859,11 @@ func (r *Raft) proposeNow(ctx context.Context, cmd Command) (Result, error) {
 	if err := r.DryRun(ctx, cmd); err != nil {
 		return Result{}, err
 	}
+	if gate := betweenDryRunAndApply; gate != nil {
+		if err := gate(); err != nil {
+			return Result{}, err
+		}
+	}
 	future := r.raft.Apply(raw, raftApplyTimeout)
 	settled := make(chan error, 1)
 	// The future resolves on commit, on lost leadership or when the library shuts down, so
@@ -1889,11 +2020,21 @@ func (r *Raft) propose(kind byte, body []byte) (Result, error) {
 // from the state it is stamped on, because a membership command's signature names that state's
 // ledger position (proposeSigned).
 func (r *Raft) stampAndPropose(kind byte, body func(st ClusterState) []byte) (Result, error) {
+	return r.stampAndProposeOrAbort(kind, func(st ClusterState) ([]byte, error) { return body(st), nil })
+}
+
+// stampAndProposeOrAbort is stampAndPropose for a body that may judge the state it is stamped on
+// and give the command up: an error from body is returned and nothing is proposed.
+func (r *Raft) stampAndProposeOrAbort(kind byte, body func(st ClusterState) ([]byte, error)) (Result, error) {
 	st := r.State()
 	if r.afterStamp != nil {
 		r.afterStamp(kind)
 	}
-	return r.Propose(Command{Version: CommandVersion, Kind: kind, BaseSeq: uint64(st.StateSeq), Body: body(st)})
+	raw, err := body(st)
+	if err != nil {
+		return Result{}, err
+	}
+	return r.Propose(Command{Version: CommandVersion, Kind: kind, BaseSeq: uint64(st.StateSeq), Body: raw})
 }
 
 // proposeStamps bounds how often a command is stamped again after STATE_MOVED.
@@ -2174,6 +2315,10 @@ func (r *Raft) KnownKey(keyID string) bool {
 		members := r.fsm.state.Members
 		r.fsm.mu.RUnlock()
 		for _, m := range members {
+			// A removed row's key still passes the TLS layer, on purpose: the connection then reaches
+			// the handshake, where checkKey refuses it with the removal's own text and logs it, the
+			// line an operator of a healthy member reads. No channel admits it: KeyOf knows no key
+			// for the removed id.
 			if len(m.PublicKey) != 0 && KeyID(m.PublicKey) == keyID {
 				return true
 			}
@@ -2445,7 +2590,8 @@ func (e *VoterCapError) Unwrap() error { return e.Refusal }
 func voterCapRefusal(id string, would, limit int) *Error {
 	return &Error{Code: CodeInvalidArgument, Message: fmt.Sprintf(
 		"promote %s would make %d voters and cluster.voters is %d. %d voters is the number this cluster runs: leave %s a non-voting member, "+
-			"or free a slot first with 'leave <voter>' or 'remove-node <dead voter>' (those two arrive in the next release; until then the voters stay as they are)", id, would, limit, limit, id)}
+			"or free a slot first: 'remove-node <node>' takes out a voter that is down or dead (it is refused while it would leave fewer than 3 voters with a database at 2 or more copies; "+
+			"then bring the voter back with 'replace-node <node> --with <node>@<addr> --key-id <key id>'). A running voter cannot be taken out in this release", id, would, limit, limit, id)}
 }
 
 // RemoveServer takes a server out of the library's configuration and, when it
@@ -2507,11 +2653,17 @@ func (r *Raft) Close() error {
 		// waited for. The stream layer itself closes after it: the library releases its
 		// handlers of accepted connections when its shutdown completes, and the layer's Close
 		// waits for them.
+		if r.stopHoldWarn != nil {
+			close(r.stopHoldWarn)
+			<-r.holdWarnDone
+		}
 		var shutdownErr error
 		if r.raft != nil {
 			shutdown := r.raft.Shutdown()
 			r.stream.endOutbound()
 			shutdownErr = shutdown.Error()
+			// The shutdown answered every barrier future, so a term barrier's goroutine ends.
+			r.termReads.wg.Wait()
 		}
 		r.closeErr = errors.Join(shutdownErr, r.stream.Close(), r.store.Close())
 	})

@@ -11,6 +11,7 @@
     "note: capture window: 2026-11-23 11:00:01 to 2026-11-23 11:06:07",
     "trace: 7 lines"
   ],
+  "database": "app",
   "scorecard": {
     "rules": [
       {
@@ -66,7 +67,7 @@
     {
       "shape": "read across owners",
       "source": "get queues by name",
-      "replacement": "db.Queue.list({filter: {name: ...}})",
+      "replacement": "db.Queue.list({filter: {name: \"<value>\"}})",
       "cost_class": "scan",
       "needs": "indexes (not available yet)",
       "lines": [
@@ -394,5 +395,11 @@
       "text": "create bucket Worker { host string, seen_at datetime }",
       "alternative": false
     }
+  ],
+  "load": [
+    "`hoarddb ingest jobs.jsonl --into app.Job`",
+    "job_events (job_events.jsonl) has no ingest target: it becomes the JobEvents field of Job, and ingest loads documents into buckets, not elements into a store field. Add its elements from your application, or choose the design that makes it its own bucket and load it into that bucket",
+    "`hoarddb ingest queues.jsonl --into app.Queue`",
+    "`hoarddb ingest workers.jsonl --into app.Worker`"
   ]
 }

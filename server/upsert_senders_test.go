@@ -2,10 +2,6 @@ package server
 
 import (
 	"testing"
-
-	"github.com/hoarddb/hoarddb-bson/bson"
-
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // TestRestoreTwiceConverges: restoring one dump twice into one bucket leaves
@@ -42,22 +38,5 @@ func TestRestoreTwiceConverges(t *testing.T) {
 				t.Fatalf("bucket holds %d documents after two restores of one dump, want 3", count.Count)
 			}
 		})
-	}
-}
-
-// TestRepairFenceMatchesUpsert: isRepairPut is true for an UPSERT entry
-// carrying repair_bound and false for a PUT carrying it, because the repair
-// is a replace and a PUT with the field is a client write the door refuses.
-func TestRepairFenceMatchesUpsert(t *testing.T) {
-	payload, err := bson.Marshal(InsertRequest{Database: testDatabase, Bucket: testBucket, Key: "k1",
-		Data: map[string]interface{}{"n": 1}, RepairBound: 7})
-	if err != nil {
-		t.Fatalf("encode payload: %v", err)
-	}
-	if !isRepairPut(ReplEntry{Op: int32(transport.OpUpsert), Payload: payload}) {
-		t.Errorf("isRepairPut(UPSERT with repair_bound) = false, want true")
-	}
-	if isRepairPut(ReplEntry{Op: int32(transport.OpPut), Payload: payload}) {
-		t.Errorf("isRepairPut(PUT with repair_bound) = true, want false")
 	}
 }

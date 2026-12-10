@@ -109,6 +109,10 @@ type RingAdminNode struct {
 	// PasswordKey is the node's cluster password key status (ring user store spec 5.2): held,
 	// fetching, none_yet or witness; empty on a node that is not a cluster member (and then left out).
 	PasswordKey string
+	// CatchUp is the node's own catch-up state (BUG-1046): how many of its pairs are behind, held or
+	// still seeding, and whether it has looked since it started. nil when the node runs no cluster
+	// parts or the reply comes from a build that sends none; then the reply leaves it out.
+	CatchUp *cluster.CatchUp
 	// Host is nil when the server cannot read the machine.
 	Host *RingAdminHost
 }
@@ -153,9 +157,22 @@ type adminNodeReplyDoc struct {
 	ClusterIdentity string   `bson:"cluster_identity,omitempty"`
 	// ClusterVersion is in the first release's reply, so a CLI of that release decodes every later
 	// node's describe_node (replies are decoded strictly: re-encoded and compared).
-	ClusterVersion int32         `bson:"cluster_version,omitempty"`
-	PasswordKey    string        `bson:"password_key,omitempty"`
-	Host           *adminHostDoc `bson:"host,omitempty"`
+	ClusterVersion int32  `bson:"cluster_version,omitempty"`
+	PasswordKey    string `bson:"password_key,omitempty"`
+	// CatchUp follows password_key and is left out by a node that has none to say, so the replies a
+	// driver's vectors pin keep their bytes. A driver that does not know it drops it (it decodes an
+	// admin reply again without its unknown top-level members).
+	CatchUp *adminCatchUpDoc `bson:"catch_up,omitempty"`
+	Host    *adminHostDoc    `bson:"host,omitempty"`
+}
+
+// adminCatchUpDoc is describe_node's catch_up: every member is always written, so 0 and false are
+// answers and not absences.
+type adminCatchUpDoc struct {
+	PairsBehind int64 `bson:"pairs_behind"`
+	Held        int64 `bson:"held"`
+	Seeding     int64 `bson:"seeding"`
+	Checked     bool  `bson:"checked"`
 }
 
 type adminHostDoc struct {
@@ -177,6 +194,9 @@ func adminNodeReplyDocOf(reply RingAdminReply) adminNodeReplyDoc {
 		Members: node.Members, Voters: node.Voters, Epoch: node.Epoch, Leader: node.Leader, DefaultRF: node.DefaultRF, Serving: node.Serving,
 		StateRange: node.StateRange, RefusedPeers: node.RefusedPeers, ClusterVersion: node.ClusterVersion, PasswordKey: node.PasswordKey,
 		KeyID: node.KeyID, ClusterIdentity: node.ClusterIdentity}
+	if catchUp := node.CatchUp; catchUp != nil {
+		doc.CatchUp = &adminCatchUpDoc{PairsBehind: catchUp.PairsBehind, Held: catchUp.Held, Seeding: catchUp.Seeding, Checked: catchUp.Checked}
+	}
 	if host := node.Host; host != nil {
 		hostDoc := adminHostDoc{CPUs: host.CPUs, HostCPUs: host.HostCPUs, MemUsed: host.MemUsed, MemTotal: host.MemTotal, MemSource: host.MemSource}
 		if host.Load != nil {
@@ -195,6 +215,9 @@ func adminNodeOf(doc adminNodeReplyDoc) (*RingAdminNode, error) {
 		Members: doc.Members, Voters: doc.Voters, Epoch: doc.Epoch, Leader: doc.Leader, DefaultRF: doc.DefaultRF, Serving: doc.Serving,
 		StateRange: doc.StateRange, RefusedPeers: doc.RefusedPeers, ClusterVersion: doc.ClusterVersion, PasswordKey: doc.PasswordKey,
 		KeyID: doc.KeyID, ClusterIdentity: doc.ClusterIdentity}
+	if catchUp := doc.CatchUp; catchUp != nil {
+		node.CatchUp = &cluster.CatchUp{PairsBehind: catchUp.PairsBehind, Held: catchUp.Held, Seeding: catchUp.Seeding, Checked: catchUp.Checked}
+	}
 	if doc.Host == nil {
 		return node, nil
 	}
@@ -265,6 +288,9 @@ func checkAdminNode(node *RingAdminNode) error {
 	case ServingOK, ServingNoQuorum, ServingLeaseLapsed, ServingEpochBehind, ServingReplaying, ServingDiverged:
 	default:
 		return ringRefusal("a describe_node reply has serving %q and it is %s, %s, %s, %s, %s or %s", node.Serving, ServingOK, ServingNoQuorum, ServingLeaseLapsed, ServingEpochBehind, ServingReplaying, ServingDiverged)
+	}
+	if catchUp := node.CatchUp; catchUp != nil && (catchUp.PairsBehind < 0 || catchUp.Held < 0 || catchUp.Seeding < 0) {
+		return ringRefusal("a describe_node reply has catch_up with pairs_behind %d, held %d and seeding %d, each 0 or more", catchUp.PairsBehind, catchUp.Held, catchUp.Seeding)
 	}
 	if node.Host == nil {
 		return nil
@@ -376,10 +402,12 @@ func (l nodeLive) LeaseValid() bool {
 }
 
 // describeNode answers describe_node. It reads the committed view (one atomic load), the Raft
-// leader and the lease, and the facts of the server process; it opens no bucket and reads no
-// key, so its cost does not depend on how many buckets the node holds.
+// leader and the lease, the node's catch-up counters and the facts of the server process; it opens
+// no bucket, reads no key and walks no pair, so its cost does not depend on how many buckets or
+// pairs the node holds.
 func (n *Node) describeNode(facts RingNodeFacts) RingAdminNode {
-	view := n.topology.view.Load()
+	// current rebuilds when the state moved: a follower never Refreshes itself.
+	view := n.topology.current()
 	now := time.Now
 	if facts.Now != nil {
 		now = facts.Now
@@ -387,8 +415,14 @@ func (n *Node) describeNode(facts RingNodeFacts) RingAdminNode {
 	leader := n.live.Leader()
 	serving := ServingOK
 	switch stage := n.loadingStage(); {
-	// Before everything else: a node that has not loaded its log, or has diverged, answers no
-	// client frame whatever its lease and leader say, on one member as on many.
+	// Diverged first: the node is stopping, and no leader or lease changes that.
+	case stage == ServingDiverged:
+		serving = stage
+	// A loading member that knows no leader cannot finish applying its log by itself when the
+	// cluster needs a quorum, so it reports the no-quorum state (BUG-1066): the replay value
+	// tells the operator to wait for something that only a quorum can start.
+	case stage != "" && view.voters > 1 && leader == "":
+		serving = ServingNoQuorum
 	case stage != "":
 		serving = stage
 	// A one-member group serves a keyed request whatever its leader or lease say (machine.Check asks for the lease only above one).
@@ -407,6 +441,7 @@ func (n *Node) describeNode(facts RingNodeFacts) RingAdminNode {
 		StateRange: fmt.Sprintf("%d-%d", n.stateRange().Min, n.stateRange().Max), ClusterVersion: int32(view.clusterVersion),
 		PasswordKey: n.PasswordKeyStatus(), ClusterIdentity: view.clusterIdentity,
 	}
+	node.CatchUp = n.catchUpState()
 	if n.cfg.NodeKey != nil {
 		node.KeyID = cluster.KeyID(n.cfg.NodeKey.Public().(ed25519.PublicKey))
 	}
@@ -420,6 +455,24 @@ func (n *Node) describeNode(facts RingNodeFacts) RingAdminNode {
 		node.Host = facts.Host()
 	}
 	return node
+}
+
+// catchUpState is the node's catch-up state for describe_node (BUG-1046): the length of the copy
+// catch-up queue, the awaiting holds the last Handoff.Tick counted, the pulls the puller still has,
+// and whether the seeding driver's first pass, the one that offers every ready copy pair to the
+// queue, has run. Each is a counter its own loop keeps: two map lengths, one atomic word and one
+// flag, nothing per pair or bucket. It is nil for a node that runs no cluster parts, and for one
+// whose queue and handoff are not wired (a test's partial node): the reply then leaves catch_up out.
+func (n *Node) catchUpState() *cluster.CatchUp {
+	if n.cl == nil || n.cl.catchUps == nil || n.handoff == nil {
+		return nil
+	}
+	state := &cluster.CatchUp{PairsBehind: int64(n.cl.catchUps.Behind()), Held: n.handoff.AwaitingHolds()}
+	if parts := n.cl.seeding.Load(); parts != nil {
+		state.Seeding = int64(parts.puller.Pending())
+		state.Checked = parts.firstPassDone()
+	}
+	return state
 }
 
 // Behind implements behindMarked: the lease knows whether this node saw a later epoch.

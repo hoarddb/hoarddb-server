@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"crypto/tls"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -31,22 +32,32 @@ import (
 // and is not the divergence these tests are about.
 func divergedRingDirectory(t *testing.T, dataDir, nodeID string) {
 	t.Helper()
-	cfg := config.DefaultConfig()
-	cfg.Storage.DataDir = dataDir
-	cfg.Server.NodeID = nodeID
-	cfg.Server.Listen = "127.0.0.1:0"
-	cfg.TCP.Listen = "127.0.0.1:0"
-	cfg.Metrics.Enabled = false
-	firstLife, err := NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := firstLife.Start(); err != nil {
-		t.Fatalf("the node's first start: %v", err)
-	}
-	if err := firstLife.Stop(); err != nil {
-		t.Fatalf("the node's first stop: %v", err)
-	}
+	retryOnRingPortTaken(t, "the node's first life", func() error {
+		ports := reserveNodePorts(t)
+		cfg := config.DefaultConfig()
+		cfg.Storage.DataDir = dataDir
+		cfg.Server.NodeID = nodeID
+		cfg.Server.Listen = ports.ringAddr
+		cfg.TCP.Listen = ports.driverAddr
+		// Every start is a one-node cluster now.
+		cfg.Cluster.Enabled = true
+		cfg.Metrics.Enabled = false
+		firstLife, err := NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		firstLife.driverListener, firstLife.internodeListener = ports.driver, ports.internode
+		if err := firstLife.Start(); err != nil {
+			if stopErr := firstLife.Stop(); stopErr != nil {
+				t.Logf("stopping the failed start: %v", stopErr)
+			}
+			return err
+		}
+		if err := firstLife.Stop(); err != nil {
+			t.Fatalf("the node's first stop: %v", err)
+		}
+		return nil
+	})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -136,12 +147,15 @@ func (p *replayProbe) round() {
 		}
 		return frame
 	}
-	login, err := bson.Marshal(&LoginRequest{Username: "admin", Password: "test123"})
+	// The exchange ends at the first refusal, so a gated client-first is what p.gated sees.
+	reply, err := runExchange(func(op transport.Opcode, payload []byte) (*transport.Frame, error) {
+		frame := exchange(op, payload)
+		if frame == nil {
+			return nil, errors.New("the probe connection closed")
+		}
+		return frame, nil
+	}, "admin", "test123")
 	if err != nil {
-		return
-	}
-	reply := exchange(transport.OpAuth, login)
-	if reply == nil {
 		return
 	}
 	if p.gated(reply) {
@@ -201,6 +215,25 @@ func containsReplaying(message string) bool {
 	return false
 }
 
+// retryOnRingPortTaken runs start up to ten times while a node's ring listener address is taken.
+// A reserved node's ring address is its internode port minus one, which reserveNodePorts cannot
+// hold, and this host's other connections draw source ports from that same range: the bind of the
+// ring listener is the one port in a cluster-mode fixture that can fail this way, and the refusal
+// names server.listen.
+func retryOnRingPortTaken(t *testing.T, what string, start func() error) {
+	t.Helper()
+	const attempts = 10
+	for attempt := 1; attempt <= attempts; attempt++ {
+		err := start()
+		if err == nil {
+			return
+		}
+		if attempt == attempts || !strings.Contains(err.Error(), "(server.listen): the port is in use") {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+}
+
 // TestADivergedNodeServesNothingDuringReplay (test 13, the M1 gate of 6.3): a data directory
 // whose log holds a refused entry never answers a client frame in ten starts in a loop; every
 // frame that reaches the driver port while the node replays is UNAVAILABLE "replaying its log",
@@ -210,30 +243,42 @@ func containsReplaying(message string) bool {
 func TestADivergedNodeServesNothingDuringReplay(t *testing.T) {
 	sawGate := int64(0)
 	for round := range 10 {
-		dataDir := t.TempDir()
-		divergedRingDirectory(t, dataDir, "n1")
-		cfg := config.DefaultConfig()
-		cfg.Storage.DataDir = dataDir
-		cfg.Server.NodeID = "n1"
-		cfg.Server.Listen = "127.0.0.1:0"
-		cfg.TCP.Listen = "127.0.0.1:0"
-		cfg.Metrics.Enabled = false
-		qs, err := NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := qs.SeedRootUser("admin", "test123"); err != nil {
-			t.Fatal(err)
-		}
-		driver, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		qs.driverListener = driver
-		probe := startReplayProbe(t, driver.Addr().String())
-		if err := qs.Start(); err != nil {
-			t.Fatalf("round %d: Start: %v", round, err)
-		}
+		var qs *Service
+		var probe *replayProbe
+		retryOnRingPortTaken(t, "round", func() error {
+			dataDir := t.TempDir()
+			divergedRingDirectory(t, dataDir, "n1")
+			ports := reserveNodePorts(t)
+			cfg := config.DefaultConfig()
+			cfg.Storage.DataDir = dataDir
+			cfg.Server.NodeID = "n1"
+			cfg.Server.Listen = ports.ringAddr
+			cfg.TCP.Listen = ports.driverAddr
+			// Every start is a one-node cluster now.
+			cfg.Cluster.Enabled = true
+			cfg.Metrics.Enabled = false
+			// The root password this fixture gives admin is below the shipped minimum, and the
+			// cluster's first administrator is created by the root task, not by a users file.
+			cfg.Auth.PasswordMinLength = 0
+			service, err := NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := service.BootstrapUsers("admin", "test123", true, "HOARDDB_ROOT_PASSWORD"); err != nil {
+				t.Fatal(err)
+			}
+			service.driverListener, service.internodeListener = ports.driver, ports.internode
+			probe = startReplayProbe(t, ports.driverAddr)
+			if err := service.Start(); err != nil {
+				probe.finish()
+				if stopErr := service.Stop(); stopErr != nil {
+					t.Logf("stopping the failed start: %v", stopErr)
+				}
+				return err
+			}
+			qs = service
+			return nil
+		})
 		select {
 		case <-qs.Diverged():
 		case <-time.After(10 * time.Second):
@@ -264,21 +309,33 @@ func TestADivergedNodeServesNothingDuringReplay(t *testing.T) {
 // divergedService is a started server on a directory whose log holds a refused entry.
 func divergedService(t *testing.T, logs io.Writer) *Service {
 	t.Helper()
-	dataDir := t.TempDir()
-	divergedRingDirectory(t, dataDir, "n1")
-	cfg := config.DefaultConfig()
-	cfg.Storage.DataDir = dataDir
-	cfg.Server.NodeID = "n1"
-	cfg.Server.Listen = "127.0.0.1:0"
-	cfg.TCP.Listen = "127.0.0.1:0"
-	cfg.Metrics.Enabled = false
-	qs, err := NewService(cfg, slog.New(slog.NewTextHandler(logs, nil)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := qs.Start(); err != nil {
-		t.Fatal(err)
-	}
+	var qs *Service
+	retryOnRingPortTaken(t, "starting the diverged node", func() error {
+		dataDir := t.TempDir()
+		divergedRingDirectory(t, dataDir, "n1")
+		ports := reserveNodePorts(t)
+		cfg := config.DefaultConfig()
+		cfg.Storage.DataDir = dataDir
+		cfg.Server.NodeID = "n1"
+		cfg.Server.Listen = ports.ringAddr
+		cfg.TCP.Listen = ports.driverAddr
+		// Every start is a one-node cluster now.
+		cfg.Cluster.Enabled = true
+		cfg.Metrics.Enabled = false
+		service, err := NewService(cfg, slog.New(slog.NewTextHandler(logs, nil)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		service.driverListener, service.internodeListener = ports.driver, ports.internode
+		if err := service.Start(); err != nil {
+			if stopErr := service.Stop(); stopErr != nil {
+				t.Logf("stopping the failed start: %v", stopErr)
+			}
+			return err
+		}
+		qs = service
+		return nil
+	})
 	return qs
 }
 

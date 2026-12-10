@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
@@ -81,10 +82,34 @@ func treeDigest(t *testing.T, dir string) map[string]string {
 // wantRingFormatRefusal is the whole R3 text for a single node: the directory, the one format
 // this release reads, what the open found, that nothing was touched, and the fix.
 func wantRingFormatRefusal(dir, found string) string {
-	return "the ring data directory " + dir + " is not in the format this release reads, which is format " +
-		strconv.Itoa(ringFormat) + " (" + found + "). Nothing in the directory was read, changed or deleted. " +
+	return "the ring data directory " + dir + " is not in " + readsPhrase() + " (" + found + "). Nothing in the directory was read, changed or deleted. " +
 		singleNodeEmptyRingAdviceFor(dir)
 }
+
+// buildReads is the ring formats this build opens: one per level of its declared range, so the
+// range that grew a level grew the list with it.
+func buildReads() []int {
+	reads, err := readableRingFormats(cluster.BuildStateRange(), ringFormatOfLevel)
+	if err != nil {
+		panic("test: the build's own range has no ring formats: " + err.Error()) // invariant: TestEveryStateLevelBumpBumpsTheRingFormat
+	}
+	return reads
+}
+
+// readsPhrase is what the refusal says this release reads.
+func readsPhrase() string {
+	reads := buildReads()
+	if len(reads) == 1 {
+		return "the format this release reads, which is format " + strconv.Itoa(reads[0])
+	}
+	return "a format this release reads, which are formats " + formatSpan(reads)
+}
+
+// freshRingFormatLine is the marker of a fresh directory: the format of the build's lowest level.
+func freshRingFormatLine() string { return ringFormatLineOf(buildReads()[0]) }
+
+// olderRingFormat is a format below every one this build reads and below the v1.2 refusal's.
+const olderRingFormat = ringFormat - 3
 
 func openExpectingRefusal(t *testing.T, dir string) *RingFormatRefusal {
 	t.Helper()
@@ -149,7 +174,7 @@ func TestAFreshDirectoryGetsTheMarker(t *testing.T) {
 			if err != nil {
 				t.Fatalf("reading the marker: %v", err)
 			}
-			if string(raw) != ringFormatLine {
+			if string(raw) != ringFormatLine { // after the open: the bootstrap applied the build's own version, which raised the marker
 				t.Fatalf("marker = %q, want %q", raw, ringFormatLine)
 			}
 			if _, err := os.Stat(filepath.Join(dir, ringFormatFile+".tmp")); !errors.Is(err, os.ErrNotExist) {
@@ -175,8 +200,8 @@ func TestTheMarkerIsWrittenBeforeTheFirstWrite(t *testing.T) {
 			t.Errorf("FORMAT is not on disk when the store is about to open: %v", err)
 			return
 		}
-		if string(raw) != ringFormatLine {
-			t.Errorf("FORMAT holds %q before the store opens, want %q", raw, ringFormatLine)
+		if string(raw) != freshRingFormatLine() {
+			t.Errorf("FORMAT holds %q before the store opens, want %q", raw, freshRingFormatLine())
 		}
 		for _, part := range []string{"badger", "wal"} {
 			if entries, err := os.ReadDir(filepath.Join(dir, part)); err == nil && len(entries) > 0 {

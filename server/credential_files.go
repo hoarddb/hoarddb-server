@@ -3,7 +3,6 @@ package server
 import (
 	"crypto/tls"
 	"encoding/binary"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -20,18 +19,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The node's credential files: the standalone signing key, the cluster token
-// and the TLS private key. With encryption at rest on, each is sealed under
-// the node master in the same envelope users.json and the store key use
-// (at-rest-encryption spec §2.3), so a copy of the data directory alone does
-// not hold them in a usable form: the node master is wrapped under a key that
-// is not in the directory.
+// The node's credential files: the cluster's password key, the cluster anchor and the TLS
+// private key. With encryption at rest on, each is sealed under the node master in the same
+// envelope the store key uses, so a copy of the data directory alone does not hold them in a
+// usable form: the node master is wrapped under a key that is not in the directory.
 //
-// They are four node-level files read at start (and the token again when a
-// rotation changes it), so sealing them adds no per-bucket cost.
-
-// clusterTokenFileName is the cluster token's file under the data directory.
-const clusterTokenFileName = "cluster.token"
+// They are node-level files read at start, so sealing them adds no per-bucket cost.
 
 // credentialFile names one credential file and the envelope that seals it.
 type credentialFile struct {
@@ -56,48 +49,7 @@ type credentialFile struct {
 	movedAside string
 }
 
-// clusterTokenSource is where an operator finds the token a cluster runs on. A start prints
-// no token and reads no environment variable for it, so the only copy a person can read is the
-// "token" field of cluster.token in another member's data directory, and only where that member
-// does not seal its credential files.
-const clusterTokenSource = "the \"token\" field of cluster.token in another member's " +
-	"data directory (readable there only when that member runs without encryption at rest)"
-
-// clusterTokenMoveAside is the way out of every refusal about cluster.token. This release has no
-// cluster token: members trust each other by pinned keys, a first start writes no cluster.token,
-// and the old replicated mode that used one is refused before the data directory is touched. No
-// member holds a token to put in the place of a cluster.token a start stops on, so the only fix
-// an operator can follow is to move the file aside.
-const clusterTokenMoveAside = "move cluster.token aside (rename it to cluster.token.old in the same directory) and start again: " +
-	"this release has no cluster token, a first start writes no cluster.token and nothing uses the token in one, " +
-	"so nothing is lost without it"
-
 var (
-	authKeyCredential = credentialFile{
-		relPath: authKeyFile, purpose: sealed.PurposeAuthKey, identity: "auth-key",
-		restore: "Restore auth.token.key from a backup of this data directory; without it the users and login tokens it signed cannot be used",
-		checkPlaintext: func(contents []byte) error {
-			if len(contents) != authKeyLen {
-				return fmt.Errorf("it is %d bytes, and a signing key is %d", len(contents), authKeyLen)
-			}
-			return nil
-		},
-	}
-	clusterTokenCredential = credentialFile{
-		relPath: clusterTokenFileName, purpose: sealed.PurposeClusterToken, identity: "cluster-token",
-		restore:          "To get past this, " + clusterTokenMoveAside,
-		alternativeRoute: clusterTokenMoveAside,
-		checkPlaintext: func(contents []byte) error {
-			var token ClusterToken
-			if err := json.Unmarshal(contents, &token); err != nil {
-				return fmt.Errorf("it does not parse as a token file: %w", err)
-			}
-			if token.Token == "" {
-				return errors.New("it holds no token")
-			}
-			return nil
-		},
-	}
 	tlsKeyCredential = credentialFile{
 		relPath: "keys/server.key", purpose: sealed.PurposeTLSKey, identity: "tls-key",
 		restore: "Restore keys/server.key from a backup of this data directory, or move keys/server.key and keys/server.crt aside to generate a new identity and give its fingerprint to every node and client that pinned the old one",
@@ -138,7 +90,7 @@ var (
 	}
 
 	// credentialFiles is every credential file, in the order a start seals them.
-	credentialFiles = []credentialFile{authKeyCredential, clusterTokenCredential, tlsKeyCredential, clusterPepperCredential, clusterAnchorCredential}
+	credentialFiles = []credentialFile{tlsKeyCredential, clusterPepperCredential, clusterAnchorCredential}
 )
 
 // path is the file's location under dataDir.
@@ -186,7 +138,7 @@ func credentialKeysFor(cfg *config.Config, nm *NodeMaster) (CredentialKeys, erro
 	if !modeSealsStore(cfg.Encryption.Mode) {
 		found, err := findSealedMaterial(cfg.Storage.DataDir)
 		if err != nil {
-			return CredentialKeys{}, fmt.Errorf("checking %s for sealed material before writing credential files: %w", cfg.Storage.DataDir, adviseRingMember(err, cfg.Cluster.Enabled))
+			return CredentialKeys{}, fmt.Errorf("checking %s for sealed material before writing credential files: %w", cfg.Storage.DataDir, adviseRingMember(err, ringAdviser(cfg)))
 		}
 		return CredentialKeys{nodeMaster: nm, seal: len(found) > 0}, nil
 	}
@@ -240,7 +192,7 @@ func OpenCredentialKeys(cfg *config.Config) (CredentialKeys, error) {
 }
 
 // isSealedCredential reports whether contents start with a whole-file sealed
-// envelope. No plaintext credential file can: a signing key is 32 bytes,
+// envelope. No plaintext credential file can: a pepper key is 32 bytes,
 // shorter than the header; a token file starts with '{'; a PEM key with '-';
 // the cluster pepper with its magic, 'H'.
 func isSealedCredential(contents []byte) bool {
@@ -311,8 +263,8 @@ func credentialOpenError(path string, file credentialFile, contents []byte, nm *
 
 // writeCredential replaces file with plaintext, sealed under the node master
 // when the node seals its credentials. A sealed file is written at the
-// generation after the one it replaces, the rule users.json follows (spec
-// §2.3), so no two seals of one file share a derived key.
+// generation after the one it replaces, the rule spec §2.3 sets for a re-sealed
+// file, so no two seals of one file share a derived key.
 func (k CredentialKeys) writeCredential(dataDir string, file credentialFile, plaintext []byte) error {
 	path := file.path(dataDir)
 	contents := plaintext

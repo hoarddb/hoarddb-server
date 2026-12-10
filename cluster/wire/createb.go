@@ -27,6 +27,25 @@ const maxUserFields = store.MaxFieldTableEntries - 1
 // maxIDAttempts is how many ids a create tries before BUCKET_ID_COLLISION (conv 21).
 const maxIDAttempts = 3
 
+// createBucketFeatures is what a create-bucket statement needs from the cluster version. It is
+// empty in v1.3: no create clause writes vocabulary above the first rolling level. The clause that
+// adds one appends its row here in the same commit, and the gate at the top of
+// Node.CreateBucketDeclared refuses it until the cluster runs that version. A test replaces the list
+// to exercise the gate.
+var createBucketFeatures []cluster.Feature
+
+// requireCreateBucketFeatures refuses a create whose statement declares a clause the cluster's
+// version does not carry. It is judged before anything is read or written, so a statement that is
+// off says so instead of answering NOT_FOUND for a database it would refuse anyway.
+func requireCreateBucketFeatures(version uint8) error {
+	for _, feature := range createBucketFeatures {
+		if err := cluster.RequireFeature(version, feature); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // The _buckets field ids a create writes (conv 19).
 const (
 	createFieldState uint16 = 4
@@ -100,6 +119,8 @@ type createRun struct {
 	references []machine.Reference
 	// aggregates is the declaration's field 12; the zero value is no aggregate.
 	aggregates machine.AggregateTable
+	// steps counts the writes of this run that committed, so a failure after the first never says not_applied.
+	steps stepGuard
 }
 
 // referencesOf turns the target bucket id of each referencing field name into the
@@ -172,7 +193,8 @@ func (c *CreateBucket) RunWithReferences(ctx context.Context, dbID uint64, name 
 	}
 	run := &createRun{CreateBucket: c, ctx: ctx, dbID: dbID, dbName: dbName, name: name, table: table, expire: expire, aggregates: declared, version: c.cfg.Published(dbID),
 		references: referencesOf(table, references)}
-	return run.create()
+	id, err := run.create()
+	return id, run.steps.bound(err)
 }
 
 // checkBucketName refuses a reserved, empty, unsafe or over-long name (the shared policy) before any read or write.
@@ -412,25 +434,36 @@ func (r *createRun) write(step ringWrite) error {
 	}
 	switch {
 	case answer.Held || answer.Forward:
-		return refuse(cluster.CodeUnavailable, "%s of bucket %q in database %q was not ordered here because %s. Run 'create bucket %s in %s { … }' again once that has ended: it is safe to repeat, and 'nodes' shows whether a copy the pair waits for is down",
-			what, r.name, r.dbName, answer.notOrderedBecause(), r.name, r.dbName)
+		return notApplied(refuse(cluster.CodeUnavailable, "%s of bucket %q in database %q was not ordered here because %s. Run 'create bucket %s in %s { … }' again once that has ended: it is safe to repeat, and 'nodes' shows whether a copy the pair waits for is down",
+			what, r.name, r.dbName, answer.notOrderedBecause(), r.name, r.dbName))
 	case answer.ApplyFailure != nil:
-		return errors.Join(refuse(cluster.CodeUnavailable, "%s of bucket %q in database %q is durable at %s but applying it failed on this node, so it was not confirmed. Run 'create bucket %s in %s { … }' again once the pair has recovered: it is safe to repeat",
-			what, r.name, r.dbName, answer.Pos, r.name, r.dbName), answer.ApplyFailure)
+		return r.stepOutcome(step, answer, errors.Join(refuse(cluster.CodeUnavailable, "%s of bucket %q in database %q is durable at %s but applying it failed on this node, so it was not confirmed. Run 'create bucket %s in %s { … }' again once the pair has recovered: it is safe to repeat",
+			what, r.name, r.dbName, answer.Pos, r.name, r.dbName), answer.ApplyFailure))
 	case answer.Outcome == machine.OutcomeApplied:
+		r.steps.committedStep()
 		return nil
 	case answer.Outcome == machine.OutcomeAppliedDegraded:
 		rf := 0
 		if row, ok := r.cfg.Topology.Database(r.dbID); ok {
 			rf = row.RF
 		}
-		return &cluster.Error{Code: cluster.CodeUnavailable, Message: cluster.CodeUnavailable.Text(cluster.CondDeclarationWriteFailed, map[string]string{
+		return r.stepOutcome(step, answer, &cluster.Error{Code: cluster.CodeUnavailable, Message: cluster.CodeUnavailable.Text(cluster.CondDeclarationWriteFailed, map[string]string{
 			"op": "create bucket", "db": r.dbName, "bucket": r.name, "c": strconv.Itoa(int(answer.CopiesConfirmed)),
 			"rf": strconv.Itoa(rf), "slot": strconv.Itoa(int(slot)),
-		})}
+		})})
 	}
-	return refuse(cluster.CodeUnavailable, "%s of bucket %q in database %q has an unknown outcome. Retry 'create bucket %s in %s { … }': it is safe to repeat",
-		what, r.name, r.dbName, r.name, r.dbName)
+	return unknownOutcome(refuse(cluster.CodeUnavailable, "%s of bucket %q in database %q has an unknown outcome. Retry 'create bucket %s in %s { … }': it is safe to repeat",
+		what, r.name, r.dbName, r.name, r.dbName))
+}
+
+// stepOutcome is the tag of an error built from a write whose apply failed. The declaration insert is the
+// last step of a create and may say applied when the answer vouches for it: the bucket then exists. The
+// reverse-index insert and the reclaim do not make it exist, so they say unknown.
+func (r *createRun) stepOutcome(step ringWrite, answer WriteAnswer, err error) error {
+	if step.step != "declaration" {
+		return unknownOutcome(err)
+	}
+	return r.steps.lastStep(outcomeAfterApplyFailure(answer, err))
 }
 
 // unappliedDatabasePhrase marks the refusals of a member that has not applied the database a

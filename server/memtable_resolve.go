@@ -67,10 +67,7 @@ type memtableInputs struct {
 	explicitMB int
 	// explicitFromEnv says HOARDDB_MEMTABLE_MB set it, not the config file.
 	explicitFromEnv bool
-	// clustered says the node is or may become a cluster member, whose fix
-	// for a too-large memtable involves every member.
-	clustered   bool
-	memoryLimit func() (memoryLimit, error)
+	memoryLimit     func() (memoryLimit, error)
 	// onLinux is false where hostMemoryLimit always fails, so a failure there
 	// is the platform, not a probe error worth a WARN.
 	onLinux bool
@@ -83,7 +80,6 @@ func memtableInputsFor(cfg *config.Config) memtableInputs {
 		storeDir:        filepath.Join(cfg.Storage.DataDir, nodeStoreDirName),
 		explicitMB:      cfg.Storage.MemtableMB,
 		explicitFromEnv: os.Getenv(memtableEnvVar) != "",
-		clustered:       cfg.Server.ReplicationFactor > 1 || len(cfg.HashRing.SeedNodes) > 0,
 		memoryLimit:     memtableMemoryLimit,
 		onLinux:         runtime.GOOS == "linux",
 		now:             time.Now,
@@ -101,7 +97,6 @@ type memtableResolution struct {
 	choicePath string
 	// chosenNow is true on the start that wrote the choice.
 	chosenNow bool
-	clustered bool
 	// limit is this start's reading of the memory limit, and limitErr why
 	// there is none. onLinux says whether a reading was possible at all.
 	limit    memoryLimit
@@ -123,7 +118,6 @@ type memtableResolution struct {
 func resolveMemtable(inputs memtableInputs) (memtableResolution, error) {
 	resolution := memtableResolution{
 		choicePath: filepath.Join(inputs.storeDir, memtableChoiceFileName),
-		clustered:  inputs.clustered,
 		onLinux:    inputs.onLinux,
 	}
 	resolution.limit, resolution.limitErr = inputs.memoryLimit()
@@ -351,7 +345,6 @@ func (r memtableResolution) tooLargeWarning() (string, bool) {
 		memtableMB: r.appliedMB,
 		limitBytes: r.limit.bytes,
 		hostMB:     r.hostMB,
-		clustered:  r.clustered,
 	})
 }
 
@@ -361,8 +354,7 @@ type memtableFit struct {
 	limitBytes int64
 	// hostMB is the size a new store on this host would choose: the smaller
 	// size the WARN offers.
-	hostMB    int
-	clustered bool
+	hostMB int
 }
 
 // tooLarge reports whether the predicted peak is over a third of the limit.
@@ -384,15 +376,12 @@ func memtableTooLargeText(fit memtableFit) (string, bool) {
 	head := fmt.Sprintf("memtable: %d MiB is large for this node's memory limit of %s: write bursts can peak near %s, %d%% of the limit, before caches and other work. ",
 		fit.memtableMB, formatBytesIEC(fit.limitBytes), formatPeak(peak), percent)
 	needed := formatGiBUp(fit.memoryNeeded())
-	switch {
-	case fit.hostMB >= fit.memtableMB:
+	if fit.hostMB >= fit.memtableMB {
 		return head + fmt.Sprintf("%d MiB is the smallest size, so give this node at least %s of memory.", fit.memtableMB, needed), true
-	case fit.clustered:
-		return head + fmt.Sprintf("Give this node at least %s of memory, or lower it to %d MiB on every member, one at a time, stopping each cleanly (SIGTERM); "+
-			"a member alone at another size is refused by its peers.", needed, fit.hostMB), true
 	}
-	return head + fmt.Sprintf("Give this node at least %s of memory, or stop it cleanly (SIGTERM) and set storage.memtable_mb: %d in the config file "+
-		"(the size a new store on this host would choose).", needed, fit.hostMB), true
+	// Every node is a cluster member, so the fix involves every member.
+	return head + fmt.Sprintf("Give this node at least %s of memory, or lower it to %d MiB on every member, one at a time, stopping each cleanly (SIGTERM); "+
+		"a member alone at another size is refused by its peers.", needed, fit.hostMB), true
 }
 
 // healthMemtable is status's view of the resolution, with the members that

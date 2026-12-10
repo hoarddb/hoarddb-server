@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/internal/dumpcheck"
+	"github.com/hoarddb/hoarddb-server/internal/processlogin"
 	"github.com/hoarddb/hoarddb-server/ringclient"
 )
 
@@ -50,7 +51,7 @@ func (l *login) register(flags *flag.FlagSet) {
 func (l *login) dial(ctx context.Context) ([]*ringclient.Client, error) {
 	var clients []*ringclient.Client
 	for _, addr := range strings.Split(l.addrs, ",") {
-		client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, User: l.user, Password: l.password, Insecure: true, RequestTimeout: 2 * time.Minute})
+		client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, Login: processlogin.For(l.user, l.password), Insecure: true, RequestTimeout: 2 * time.Minute})
 		if err != nil {
 			for _, opened := range clients {
 				_ = opened.Close()

@@ -193,3 +193,89 @@ func TestAHintNeverMovesPastARecordQueuedButNotYetRead(t *testing.T) {
 		t.Fatalf("positions sent = %v, want %v: position 2 was queued before position 3", got, want)
 	}
 }
+
+// joinerOwner is an owner whose pair three records deep, with other pairs' entries between each, more than a read skips from a remembered tail before the last,, has been shipped to and acknowledged by one copy: the pair's first hint is as old
+// as the owner's first write.
+func joinerOwner(t *testing.T) *hintOwner {
+	t.Helper()
+	owner := newHintOwner(t)
+	for seq := uint64(1); seq <= 3; seq++ {
+		owner.write(seq)
+		owner.ship()
+		owner.ackApplied(seq)
+		owner.others(500)
+	}
+	owner.others(hintGap)
+	return owner
+}
+
+// TestAJoiningCopyStartsNearThePairsNewestRecordNotItsFirstOfTheOwnersLife (BUG-0869): a copy
+// that is new to a pair has no state of its own, so its first read started at the pair's first
+// queued record of the owner's life and walked every entry since. It now starts at the newest
+// record, finds a gap and asks for a catch-up. [GUARD: start an unstarted copy at the pair's hint]
+func TestAJoiningCopyStartsNearThePairsNewestRecordNotItsFirstOfTheOwnersLife(t *testing.T) {
+	owner := joinerOwner(t)
+	owner.copies = []string{"copy", "joiner"}
+
+	owner.counting.entries.Store(0)
+	owner.write(4)
+	owner.ship()
+	if got := owner.counting.entries.Load(); got > hintReadBudget {
+		t.Fatalf("a joining copy's first read decoded %d log entries after 6500 of other pairs, want at most %d", got, hintReadBudget)
+	}
+	var first []uint64
+	for _, frame := range owner.link.sent("joiner") {
+		first = append(first, frame.Pos.Seq)
+	}
+	if len(first) == 0 || first[0] == 1 {
+		t.Fatalf("positions sent to the joiner = %v, want a start after the pair's first record", first)
+	}
+	if first[len(first)-1] != 4 {
+		t.Fatalf("positions sent to the joiner = %v, want the newest record, 4, last", first)
+	}
+}
+
+// TestAJoiningCopyEndsWithEveryRecordOfThePair: the joiner's first frame is past its applied
+// position, so it refuses it, and the catch-up from a source that holds the pair brings it to the
+// newest record. [GUARD: a start the copy cannot recover from]
+func TestAJoiningCopyEndsWithEveryRecordOfThePair(t *testing.T) {
+	owner := joinerOwner(t)
+	owner.copies = []string{"copy", "joiner"}
+	owner.write(4)
+	owner.ship()
+
+	joiner := newU32Node(t, "joiner", nil)
+	joiner.catchUpFrom(owner.u32Node, owner.u32Node)
+	for _, frame := range owner.link.sent("joiner") {
+		reply := joiner.write(frame)
+		if reply.Ack.Outcome == AckApplied {
+			continue
+		}
+		if err := joiner.rep.CatchUp(context.Background(), u32Slot, u32DB, joiner.applied(), 1); err != nil {
+			t.Fatalf("CatchUp: %v", err)
+		}
+		break
+	}
+	if got, want := joiner.applied(), u32Pos(u32Epoch, 4); got != want {
+		t.Fatalf("the joiner applied %s, want %s", got, want)
+	}
+	for seq := uint64(1); seq <= 4; seq++ {
+		if !joiner.hasDocument(u32Pos(u32Epoch, seq)) {
+			t.Fatalf("the joiner is missing record %d of the pair", seq)
+		}
+	}
+}
+
+// TestAPairNoCopyHasAcknowledgedYetStillShipsFromItsFirstQueuedRecord: a pair that is new to every
+// copy (its records queued before the first send) is read from its first record, so a copy that
+// starts after several writes gets them in order and needs no catch-up.
+func TestAPairNoCopyHasAcknowledgedYetStillShipsFromItsFirstQueuedRecord(t *testing.T) {
+	owner := newHintOwner(t)
+	owner.write(1)
+	owner.write(2)
+	owner.write(3)
+	owner.ship()
+	if got, want := owner.sentSeqs(), []uint64{1, 2, 3}; !slices.Equal(got, want) {
+		t.Fatalf("positions sent = %v, want %v", got, want)
+	}
+}

@@ -85,6 +85,10 @@ func TestARequestSafeToRepeatIsSentAgainOnNoQuorumAndLeaseLapsed(t *testing.T) {
 			_, err := users.Insert(ctx, "ada", Doc{"Name": "Ada"})
 			return err
 		}},
+		{"an insert refused STOPPING", cluster.CodeStopping, func(ctx context.Context, users *Bucket) error {
+			_, err := users.Insert(ctx, "ada", Doc{"Name": "Ada"})
+			return err
+		}},
 		{"a get refused NO_QUORUM", cluster.CodeNoQuorum, func(ctx context.Context, users *Bucket) error {
 			_, err := users.Get(ctx, "ada")
 			return err
@@ -307,7 +311,7 @@ func TestAnAdminChangeIsNotSentAgainOnItsOwn(t *testing.T) {
 			_, err := c.AlterBucket(ctx, "app", "User", AlterChange{Drop: []string{"Name"}})
 			return err
 		}},
-		{"drop bucket", func(ctx context.Context, c *Client) error { return c.DropBucket(ctx, "app", "User") }},
+		{"drop bucket", func(ctx context.Context, c *Client) error { return c.DropBucket(ctx, "app", "User", "User") }},
 		{"alter database", func(ctx context.Context, c *Client) error {
 			_, err := c.AlterDatabase(ctx, "app", 2)
 			return err
@@ -343,13 +347,13 @@ func TestAnAdminChangeIsNotSentAgainOnItsOwn(t *testing.T) {
 // by accident.
 func TestEveryAdminVerbHasARepeatClass(t *testing.T) {
 	repeats := []string{wire.AdminCreateDatabase, wire.AdminCreateBucket, wire.AdminDescribeBucket, wire.AdminShowBuckets,
-		wire.AdminShowDatabases, wire.AdminDescribeDatabase, wire.AdminDescribeNode, wire.AdminSeedingStatus,
+		wire.AdminShowDatabases, wire.AdminDescribeDatabase, wire.AdminDescribeNode, wire.AdminSeedingStatus, wire.AdminUpgradeStatus,
 		wire.AdminShowUsers, wire.AdminDescribeUser}
 	// alter_database is sent once: it changes the replication factor, and a repeat after an unknown
 	// outcome could answer "already at N" or a refusal that hides the first result.
 	once := []string{wire.AdminAlterBucket, wire.AdminAlterDatabase, wire.AdminDropBucket, wire.AdminJoin, wire.AdminPromote, wire.AdminLeave,
 		wire.AdminRemoveNode, wire.AdminReplaceNode, wire.AdminSeedingRetry, wire.AdminSeedingForget,
-		wire.AdminCreateUser, wire.AdminAlterUser, wire.AdminDropUser, wire.AdminGrantRole, wire.AdminRevokeRole}
+		wire.AdminCreateUser, wire.AdminAlterUser, wire.AdminDropUser, wire.AdminGrantRole, wire.AdminRevokeRole, wire.AdminFinalize, wire.AdminSyncDatabase}
 	for _, cmd := range wire.AdminCommands() {
 		inRepeats, inOnce := slices.Contains(repeats, cmd), slices.Contains(once, cmd)
 		if inRepeats == inOnce {

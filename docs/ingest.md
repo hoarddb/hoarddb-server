@@ -18,9 +18,6 @@ types, once to write, so it must be a file and not standard input.
 - A bucket that already exists keeps its own declaration, and the file must fit it
   ([When it says no](#when-it-says-no)).
 
-Loading a whole directory, and loading a file into a store field of other documents, are
-not available: load each file with `--into`.
-
 ## Load your first file
 
 Take a `users.bson` that holds three documents: `{_id: "ada", name: "Ada"}`,
@@ -125,7 +122,7 @@ Because of that escape, **an integer and a whole double of the same value are on
 refused**, because a run without an id cannot be repeated safely.
 
 The original numeric type of an `_id` is not kept: `~i:` records neither int32 nor int64
-nor double ([What ingest does not carry over](#what-ingest-does-not-carry-over)).
+nor double ([What a load leaves out](#what-a-load-leaves-out)).
 
 ## When it says no
 
@@ -153,8 +150,6 @@ others, exits 3, and prints a line such as `1 skipped and not saved. Add --rejec
 keep them.`, or `1 skipped; the ones that could be saved are in <file>` when `--rejects` is
 given.
 
-**Removed flags.** These are not flags of `ingest`, and none has an alias: `--type`, `--id-as`, `--write-concern`, `--allow-expiring`, `--state`, `--no-resume`, `--resume-anyway`, `--accept-duplicates`, `--from-offset`, `--again`, `--checkpoint-every`, `--allow-dots`, `--into-db` and `--max-buckets`. Each prints a sentence that names what to do instead — `--type is gone: a bucket has no type. Declare what it holds with 'create bucket <name> in <db> { <Field> <type> }', then load the file with --into <database>.<bucket>.` is one — and `hoarddb ingest --help` lists them.
-
 ### Skipping bad documents
 
 A document the run cannot load stops it by default: `--on-error stop` is the default, and
@@ -169,6 +164,28 @@ $ hoarddb ingest events.jsonl --into app.events --on-error skip --rejects events
 The rejects file is created with mode 0600 and is never overwritten; a run that skips
 nothing leaves no file behind. With `--on-error skip` the run exits **3**, so a script can
 tell a complete load from a partial one.
+
+## Load fast with `--buffered`
+
+`--buffered` creates a missing database **buffered**: one copy, and each write is answered
+before it reaches disk, which makes a big load much faster. The run ends by confirming every
+write it made, and the database stays buffered so the next file loads into it:
+
+```sh
+$ hoarddb ingest users.bson --into app.users --buffered --insecure
+ingest: users.bson → app.users — 3 read, 3 written in <time>
+  created database app
+  created bucket app.users with 1 field: name string
+durable: confirmed on 1 nodes (database app stays buffered: when the last file is loaded run 'alter database app { durability: durable }')
+```
+
+Run the `alter database` statement from the last line when the last file is in; until then a
+power cut can lose the last second of what was written ([Durability](durability.md)). A
+target that already exists must be buffered, or `--buffered` is refused with exit `2` before
+anything is written and the text names the command that loads it durable. Without the flag, a
+buffered target is still confirmed at the end of the run. If the confirmation fails the run
+prints `durable: NOT confirmed:` with the node and the fix and exits `8`; run the same
+command again.
 
 ## A dry run
 
@@ -214,6 +231,8 @@ The object has these members, always present unless marked optional:
 | `documents_read`, `documents_written`, `documents_skipped` | counted from the file |
 | `empty_input` | the file held no documents, so no bucket was created |
 | `created_database`, `created_bucket` | what the run created |
+| `created_buffered` | the run created the database buffered (`--buffered`) |
+| `durability`, `synced_nodes` (optional) | written only for a buffered target: `buffered`, and how many nodes confirmed the closing sync |
 | `declaration` | the bucket's fields, each `{name, type}` |
 | `warnings` | sentences about the run, such as a field given the word `any` |
 | `errors` | the skipped documents, each `{document, reason}`, up to 100 |
@@ -226,12 +245,12 @@ The object has these members, always present unless marked optional:
 |---|---|
 | 0 | every document was loaded |
 | 1 | a bad flag, or a file that cannot be read at all: nothing was sent |
-| 2 | refused before anything was written: a missing target under `--no-create`, a field the bucket does not declare, a type the declaration cannot hold, a document with no usable `_id`. Do not retry it unchanged |
+| 2 | refused before anything was written: a missing target under `--no-create`, a durable database under `--buffered`, a field the bucket does not declare, a type the declaration cannot hold, a document with no usable `_id`. Do not retry it unchanged |
 | 3 | the run completed with documents skipped (`--on-error skip`) |
 | 4 | Ctrl-C ended the run early |
 | 6 | no session could be opened: nothing was sent |
 | 7 | the server refused the login. Do not retry it unchanged |
-| 8 | a request was sent and its outcome is unknown: run the same command again |
+| 8 | a request was sent and its outcome is unknown, or the closing confirmation of a buffered load failed: run the same command again |
 
 ## Interrupted? Run it again
 
@@ -239,9 +258,10 @@ Every document is an upsert by its `_id`, so running the same command again fini
 load and adds nothing twice. There is no resume file to find, and no run to restart; the
 one thing an interruption costs is the time the file takes to read again.
 
-## What ingest does not carry over
+## What a load leaves out
 
-- **Indexes.** A bucket is declared with its fields; declare an index yourself.
+- **Indexes.** A bucket is declared with its fields; no index speeds a filtered `list`
+  ([Indexes](indexes.md)).
 - **The typed `_id`.** The ring's `_id_` is text, so the original type of an `_id` is not
   kept, and int32, int64 and a whole double of the same value share one id.
 - **The bucket's store fields.** Ingest never declares a store field and never declares a
@@ -258,11 +278,11 @@ one thing an interruption costs is the time the file takes to read again.
 | `--on-error stop\|skip` | stop at the first document that cannot be loaded (default), or skip it |
 | `--rejects <file>` | with `--on-error skip`: write the skipped documents to this file |
 | `--batch <n>` | documents per request, 1 to 255, default 100 |
+| `--buffered` | create a missing database buffered, or load into a buffered one; the run ends by confirming every write ([Load fast](#load-fast-with---buffered)) |
 | `--dry-run` | print what would be created and written, and write nothing |
 | `--json` | print one JSON result object on standard output |
 | `--address <host:port>` | the server to dial, default `localhost:7433` |
 | `--user <name>`, `--password <text>` | the login |
-| `--auth-token <token>` | resume a session with a token instead of a password |
 | `--config <file>` | a YAML configuration file to read the default endpoint from |
 | `--fingerprint SHA256:<hex>` | pin the server's certificate; the server prints it when it starts |
 | `--insecure` | skip certificate verification, for a node you started yourself |

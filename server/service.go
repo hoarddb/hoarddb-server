@@ -148,36 +148,6 @@ func (d *serverData) claimBucket(database, name string, btype BucketType, genera
 	}
 }
 
-// claimPulledBucket is claimBucket for a migration pull, which reports false
-// and claims nothing once dropped reports that a drop cancelled the pull.
-// claimBucket's "finds or creates its successor" is right for a create but
-// would bring a database dropped mid-pull back in memory. dropped is checked
-// under data.mu, and a database drop cancels the database's pulls before it
-// takes data.mu to remove the database, so a lookup that no longer finds the
-// database also sees the cancel.
-func (d *serverData) claimPulledBucket(database, name string, btype BucketType, generation int64, dropped func() bool) (heldRecord, bool, error) {
-	for {
-		d.mu.Lock()
-		if dropped() {
-			d.mu.Unlock()
-			return heldRecord{}, false, nil
-		}
-		db, ok := d.dbs[database]
-		if !ok {
-			db = newInMemoryDB()
-			d.dbs[database] = db
-		}
-		d.mu.Unlock()
-		held, live, err := db.claimBucket(name, btype, generation, false)
-		if err != nil {
-			return heldRecord{}, false, err
-		}
-		if live {
-			return held, true, nil
-		}
-	}
-}
-
 // claimBucket returns the bucket's record, claiming a bare one if needed, and
 // reports false when the database has been dropped. Engines are built per
 // operation, never here.
@@ -602,12 +572,10 @@ func (s *Server) createBucketLocked(ctx context.Context, req CreateBucketRequest
 	}
 	bucket.rec.replicationFactor.Store(int32(req.ReplicationFactor))
 	bucket.rec.setFlag(recSpread, placement == placementSpread)
-	s.noteAttachedToSweep(req.Database, req.Name, id)
 	if err := s.attachSharedEngineLocked(bucket, slot, id); err != nil {
 		return &CreateBucketResponse{Success: false, Message: failureMessage("bucket recorded but not attached", err)}, nil
 	}
 	bucket.rec.setLineageStateLocked(state)
-	s.registerBucketFactor(req.Database, req.Name, bucket.rec.replicationFactor.Load())
 	resp.Placement = placement
 	return resp, nil
 }
@@ -715,15 +683,6 @@ func (s *Server) publishAttachLocked(bucket *inMemoryBucket, slot uint16, id uin
 	}
 }
 
-// noteAttachedToSweep tells a running sweep round that a bucket with catalog id
-// id now stands under the name, before its id is published and a pass can see
-// it (BUG-0662).
-func (s *Server) noteAttachedToSweep(database, name string, id uint64) {
-	if s.cluster != nil {
-		s.cluster.noteAttachedInRound(heldBucket{database: database, bucket: name}, id)
-	}
-}
-
 // noteBucketAttached and noteBucketDetached are the only writers of
 // Server.bucketsAttached. The attach side is counted here, on the id's 0 → id
 // move under bucket.mu, and never in buildEngines, which also builds read
@@ -813,7 +772,6 @@ func (s *Server) attachBucketLocked(bucket *inMemoryBucket, entry catalogEntry) 
 	// LoadCatalog reaches here for every bucket before Cluster.Start, which is
 	// what makes the registry complete when start-time relocation asks who
 	// holds what.
-	s.registerBucketFactor(entry.database, entry.bucket, entry.ReplicationFactor)
 	return resp, nil
 }
 

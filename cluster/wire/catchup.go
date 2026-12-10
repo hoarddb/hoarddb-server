@@ -732,7 +732,31 @@ func (r *Replicator) releaseCatchUp(key pairKey, flight *catchUpFlight) {
 // the handoff's: it runs before the pair opens and may reset it.
 func (r *Replicator) CatchUp(ctx context.Context, slot uint16, db uint64, _ cluster.Position, cursor uint64) error {
 	key := pairKey{slot, db}
-	return r.catchUp(ctx, key, cursor, !r.owns(key))
+	return r.catchUp(ctx, key, catchUpStart{cursor: cursor, asCopy: !r.owns(key), source: new(string)})
+}
+
+// CatchUpKnowing implements HandoffCatchUp: CatchUp for the handoff's Tick, which already holds
+// positions of the pair's copies (known). They are used only for a pair this node owns: a copy's
+// catch-up reads from its owner whatever a batch said.
+func (r *Replicator) CatchUpKnowing(ctx context.Context, slot uint16, db uint64, known PairPositions) error {
+	key := pairKey{slot, db}
+	run := catchUpStart{asCopy: !r.owns(key), source: new(string)}
+	if !run.asCopy {
+		run.known = known
+	}
+	return r.catchUp(ctx, key, run)
+}
+
+// catchUpStart is what one catch-up was started with.
+type catchUpStart struct {
+	// cursor is the FromCursor of the requests, 0 for none.
+	cursor uint64
+	// asCopy says the catch-up began on a node that held the pair as a copy.
+	asCopy bool
+	// known is the positions the handoff already holds for the pair, nil for none.
+	known PairPositions
+	// source is set to the member the run chose to read from once it has chosen one.
+	source *string
 }
 
 // CatchUpAsCopy is the catch-up a copy asks for when a pushed record skipped a position
@@ -744,10 +768,23 @@ func (r *Replicator) CatchUp(ctx context.Context, slot uint16, db uint64, _ clus
 // rebuild the owner's pair from a node that is behind it. The handoff's own catch-up
 // brings a new owner to its target.
 func (r *Replicator) CatchUpAsCopy(ctx context.Context, slot uint16, db uint64) error {
-	return r.catchUp(ctx, pairKey{slot, db}, 0, true)
+	_, err := r.CatchUpAsCopyFrom(ctx, slot, db)
+	return err
 }
 
-func (r *Replicator) catchUp(ctx context.Context, key pairKey, cursor uint64, asCopy bool) error {
+// CatchUpAsCopyFrom is CatchUpAsCopy that also says which member the run read from, "" when it
+// chose none (no source was found, or the run ended before one was asked). The copy catch-up queue
+// judges the member that answered or stayed silent by it (BUG-1008): the source is the copy with
+// the highest position, usually the owner and not always.
+func (r *Replicator) CatchUpAsCopyFrom(ctx context.Context, slot uint16, db uint64) (string, error) {
+	var source string
+	err := r.catchUp(ctx, pairKey{slot, db}, catchUpStart{asCopy: true, source: &source})
+	return source, err
+}
+
+// catchUp runs the pair's catch-up.
+func (r *Replicator) catchUp(ctx context.Context, key pairKey, run catchUpStart) error {
+	asCopy := run.asCopy
 	if asCopy && r.owns(key) {
 		return nil
 	}
@@ -756,7 +793,7 @@ func (r *Replicator) catchUp(ctx context.Context, key pairKey, cursor uint64, as
 		return err
 	}
 	defer r.releaseCatchUp(key, flight)
-	err = r.runCatchUp(flightCtx, key, cursor, asCopy)
+	err = r.runCatchUp(flightCtx, key, run)
 	if flight.preempted.Load() && errors.Is(err, context.Canceled) {
 		// The handoff's catch-up cancelled this one, between two records of a chunk: that is
 		// not a failure. (A request it cut short never gets here: the node is the owner by
@@ -788,16 +825,17 @@ func (r *Replicator) resetAsCopy(key pairKey, cause ReseedCause) error {
 }
 
 // runCatchUp is the catch-up itself, for the one caller that holds the pair's flight.
-func (r *Replicator) runCatchUp(ctx context.Context, key pairKey, cursor uint64, asCopy bool) error {
-	slot, db := key.slot, key.db
-	source, err := r.cfg.CatchUpSource(slot, db)
+func (r *Replicator) runCatchUp(ctx context.Context, key pairKey, run catchUpStart) error {
+	slot, db, cursor, asCopy := key.slot, key.db, run.cursor, run.asCopy
+	source, err := r.cfg.CatchUpSource(slot, db, run.known)
 	if asCopy && r.owns(key) {
 		// Choosing the source asks every copy for its position; the node became the owner
 		// meanwhile. Whether the pair is current is the handoff's catch-up to say.
 		return nil
 	}
 	if errors.Is(err, ErrNoCatchUpSource) {
-		// Every live copy answered and none holds more than this one, so it is as current as the
+		// Every live copy answered, inside this flight or in the batch of the Tick that started it
+		// (run.known), and none holds more than this one, so it is as current as the
 		// survivors allow: the new owner of a pair whose other copies are gone opens on what
 		// it has (the loss, if any, is the contract's: write path section 7).
 		r.mu.Lock()
@@ -808,6 +846,7 @@ func (r *Replicator) runCatchUp(ctx context.Context, key pairKey, cursor uint64,
 	if err != nil {
 		return fmt.Errorf("choosing a catch-up source for slot %d of database %d: %w", slot, db, err)
 	}
+	*run.source = source
 	r.mu.Lock()
 	delete(r.current, key)
 	r.mu.Unlock()

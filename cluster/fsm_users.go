@@ -36,11 +36,15 @@ func UserCommandKind(kind byte) bool {
 	return kind >= CommandUserBootstrap && kind <= CommandUserRevoke
 }
 
-// UserCredential is a credential as a user command carries it: the client's salt, the hash the
-// proposing node peppered once, the Argon2id work factor and the pepper's key id.
+// UserCredential is a credential as a user command carries it: the client's salt, the mask nonce
+// the proposing node drew, StoredKey and ServerKey as that node masked them once, the Argon2id work
+// factor and the pepper's key id. The nonce travels in the command so every member's apply writes
+// the same row.
 type UserCredential struct {
 	Salt        []byte
-	Hash        []byte
+	MaskNonce   []byte
+	StoredKey   []byte
+	ServerKey   []byte
 	Memory      int64
 	Iterations  int64
 	Parallelism int32
@@ -108,7 +112,9 @@ func appendCredential(doc []byte, c UserCredential) []byte {
 	var cred []byte
 	cred = bsoncore.AppendStringElement(cred, "algo", UserAlgo)
 	cred = bsoncore.AppendBinaryElement(cred, "salt", bsontype.BinaryGeneric, c.Salt)
-	cred = bsoncore.AppendBinaryElement(cred, "hash", bsontype.BinaryGeneric, c.Hash)
+	cred = bsoncore.AppendBinaryElement(cred, "mask_nonce", bsontype.BinaryGeneric, c.MaskNonce)
+	cred = bsoncore.AppendBinaryElement(cred, "stored_key", bsontype.BinaryGeneric, c.StoredKey)
+	cred = bsoncore.AppendBinaryElement(cred, "server_key", bsontype.BinaryGeneric, c.ServerKey)
 	cred = bsoncore.AppendInt64Element(cred, "memory", c.Memory)
 	cred = bsoncore.AppendInt64Element(cred, "iterations", c.Iterations)
 	cred = bsoncore.AppendInt32Element(cred, "parallelism", c.Parallelism)
@@ -272,7 +278,13 @@ func (f *commandFields) credential() (UserCredential, error) {
 	if c.Salt, err = doc.binaryBetween("salt", authrules.MinSaltLen, authrules.MaxSaltLen); err != nil {
 		return c, err
 	}
-	if c.Hash, err = doc.binaryBetween("hash", authrules.Argon2HashLen, authrules.Argon2HashLen); err != nil {
+	if c.MaskNonce, err = doc.binaryBetween("mask_nonce", authrules.MaskNonceLen, authrules.MaskNonceLen); err != nil {
+		return c, err
+	}
+	if c.StoredKey, err = doc.binaryBetween("stored_key", authrules.CredentialKeyLen, authrules.CredentialKeyLen); err != nil {
+		return c, err
+	}
+	if c.ServerKey, err = doc.binaryBetween("server_key", authrules.CredentialKeyLen, authrules.CredentialKeyLen); err != nil {
 		return c, err
 	}
 	if c.Memory, err = doc.int64("memory"); err != nil {
@@ -381,7 +393,7 @@ func grantPolicy(what statement, grants []authrules.Grant) error {
 // credentialPolicy judges a credential against the window every member accepts and the cluster's
 // pepper key id. stateKID is "" only for USER_BOOTSTRAP, which sets it.
 func credentialPolicy(what statement, c UserCredential, stateKID string) error {
-	if outside := authrules.CredentialWindowViolation(c.Memory, c.Iterations, int64(c.Parallelism), len(c.Salt), len(c.Hash)); outside != "" {
+	if outside := authrules.CredentialWindowViolation(c.Memory, c.Iterations, int64(c.Parallelism), len(c.Salt), len(c.StoredKey)); outside != "" {
 		return commandRefusal(CodeInvalidArgument, "%s was refused: the credential is outside what every member accepts: %s. Derive it again with the hoarddb CLI or a current driver", what, outside)
 	}
 	if stateKID != "" && c.PepperKID != stateKID {
@@ -499,7 +511,9 @@ func replaceRow(users []UserRow, i int, row UserRow) []UserRow {
 func copyRow(row UserRow) UserRow {
 	row.Roles = slices.Clone(row.Roles)
 	row.Salt = slices.Clone(row.Salt)
-	row.Hash = slices.Clone(row.Hash)
+	row.MaskNonce = slices.Clone(row.MaskNonce)
+	row.StoredKey = slices.Clone(row.StoredKey)
+	row.ServerKey = slices.Clone(row.ServerKey)
 	return row
 }
 
@@ -544,8 +558,8 @@ func (s *ClusterState) applyUserBootstrap(f *commandFields) error {
 	}
 	row := UserRow{
 		Name: name, Roles: []authrules.Grant{{Role: authrules.RoleRoot, DB: authrules.AllDatabases}}, Algo: UserAlgo,
-		Salt: cred.Salt, Hash: cred.Hash, PepperKID: cred.PepperKID, Memory: cred.Memory, Iterations: cred.Iterations,
-		Parallelism: cred.Parallelism, Enabled: true, CreatedMs: createdMs, PasswordChangedMs: createdMs,
+		Salt: cred.Salt, MaskNonce: cred.MaskNonce, StoredKey: cred.StoredKey, ServerKey: cred.ServerKey, PepperKID: cred.PepperKID,
+		Memory: cred.Memory, Iterations: cred.Iterations, Parallelism: cred.Parallelism, Enabled: true, CreatedMs: createdMs, PasswordChangedMs: createdMs,
 		CreatedSeq: s.StateSeq + 1, ChangedSeq: s.StateSeq + 1,
 	}
 	s.PepperKID = cred.PepperKID
@@ -623,7 +637,7 @@ func (s *ClusterState) applyUserCreate(f *commandFields) error {
 		return commandRefusal(CodeInvalidArgument, "%s was refused: user limit reached: the cluster holds %d users, the most it keeps. Drop an account first", what, authrules.MaxUsers)
 	}
 	row := UserRow{
-		Name: c.name, Roles: roles, Algo: UserAlgo, Salt: cred.Salt, Hash: cred.Hash, PepperKID: cred.PepperKID,
+		Name: c.name, Roles: roles, Algo: UserAlgo, Salt: cred.Salt, MaskNonce: cred.MaskNonce, StoredKey: cred.StoredKey, ServerKey: cred.ServerKey, PepperKID: cred.PepperKID,
 		Memory: cred.Memory, Iterations: cred.Iterations, Parallelism: cred.Parallelism, Enabled: enabled,
 		CreatedMs: createdMs, PasswordChangedMs: createdMs, CreatedSeq: s.StateSeq + 1, ChangedSeq: s.StateSeq + 1,
 	}
@@ -721,16 +735,14 @@ func (s *ClusterState) applyUserAlter(f *commandFields) error {
 		if err := s.refuseSaltInUse(what, cred.Salt); err != nil {
 			return err
 		}
-		row.Salt, row.Hash, row.PepperKID = cred.Salt, cred.Hash, cred.PepperKID
+		row.Salt, row.MaskNonce, row.PepperKID = cred.Salt, cred.MaskNonce, cred.PepperKID
+		row.StoredKey, row.ServerKey = cred.StoredKey, cred.ServerKey
 		row.Memory, row.Iterations, row.Parallelism = cred.Memory, cred.Iterations, cred.Parallelism
 		row.PasswordChangedMs = changedMs
 	}
 	// Today's rules (server AlterUser, spec 4.2 F11): a new credential or a disable ends every
 	// login, a whole role replacement ends none.
 	if cred != nil || (before.Enabled && !row.Enabled) {
-		if row.Epoch, err = bumped(row.Epoch, what); err != nil {
-			return err
-		}
 		if row.LoginGeneration, err = bumped(row.LoginGeneration, what); err != nil {
 			return err
 		}
@@ -780,7 +792,7 @@ func (s *ClusterState) applyUserDrop(f *commandFields) error {
 }
 
 // applyUserRole is USER_GRANT (grant true) and USER_REVOKE. Granting a held grant and revoking one
-// that is not held succeed and change nothing on the row (no epoch, no changed_seq), today's
+// that is not held succeed and change nothing on the row (no changed_seq), today's
 // GrantRoleAs and RevokeRoleAs; the command still takes a state_seq and enters the request list
 // (spec 4.2, B12 and B15).
 func (s *ClusterState) applyUserRole(f *commandFields, grant bool) error {
@@ -841,9 +853,6 @@ func (s *ClusterState) applyUserRole(f *commandFields, grant bool) error {
 		if err := s.guardLastAdmin(what, before, row.Enabled, row.Roles, false); err != nil {
 			return err
 		}
-	}
-	if row.Epoch, err = bumped(row.Epoch, what); err != nil {
-		return err
 	}
 	row.ChangedSeq = s.StateSeq + 1
 	s.commitUserChange(replaceRow(s.Users, i, row), c.request)

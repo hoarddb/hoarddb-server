@@ -18,6 +18,10 @@
  * nameLevel0Table (the MANIFEST change) and insertLevel0Table (level 0), so
  * that a flush removes its log durably between the two. See
  * hoardDB/third_party/README.md.
+ *
+ * Modified by the hoardDB project: a compaction whose MANIFEST change fails
+ * keeps its new tables' files and refuses every later compaction (BUG-0875).
+ * See hoardDB/third_party/README.md.
  */
 
 package badger
@@ -60,6 +64,12 @@ type levelsController struct {
 	// during Close, added to although it was at its stall limit; 0 if it did
 	// not. It is kept because the levels are emptied before Close returns.
 	l0TablesForcedAtClose atomic.Int64
+	// compactionNotNamed is the error of a compaction whose MANIFEST change
+	// failed (BUG-0875). The change may or may not be on disk, so whether the
+	// MANIFEST names the new tables or the old ones is not known: every later
+	// compaction is refused until the store is reopened, and a write that
+	// would wait behind a level 0 at its stall limit is refused.
+	compactionNotNamed atomic.Pointer[error]
 
 	// The following are initialized once and const.
 	levels []*levelHandler
@@ -522,6 +532,10 @@ func (s *levelsController) runCompactor(id int, lc *z.Closer) {
 	}
 
 	run := func(p compactionPriority) bool {
+		if s.compactionNotNamed.Load() != nil {
+			// Refused quietly: the failure was logged once, when it happened.
+			return false
+		}
 		err := s.doCompact(id, p)
 		switch err {
 		case nil:
@@ -1044,6 +1058,18 @@ func (s *levelsController) compactBuildTables(
 	return newTables, func() error { return decrRefs(newTables) }, nil
 }
 
+// closeAllTablesKeepingFiles closes tables without deleting their files, as Table.DecrRef would at
+// the last reference.
+func closeAllTablesKeepingFiles(tables []*table.Table) error {
+	var errs []error
+	for _, tbl := range tables {
+		if err := tbl.Close(-1); err != nil {
+			errs = append(errs, fmt.Errorf("closing table %d: %w", tbl.ID(), err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func buildChangeSet(cd *compactDef, newTables []*table.Table) pb.ManifestChangeSet {
 	changes := []*pb.ManifestChange{}
 	for _, table := range newTables {
@@ -1512,6 +1538,10 @@ func (s *levelsController) runCompactDef(id, l int, cd compactDef) (err error) {
 		}
 	}
 
+	if notNamed := s.compactionNotNamed.Load(); notNamed != nil {
+		return fmt.Errorf("compactions are refused until the store is reopened: %w", *notNamed)
+	}
+
 	timeStart := time.Now()
 
 	thisLevel := cd.thisLevel
@@ -1534,7 +1564,15 @@ func (s *levelsController) runCompactDef(id, l int, cd compactDef) (err error) {
 	if err != nil {
 		return err
 	}
+	// keepNewTables is set when the MANIFEST change failed: the record may be on disk, and then it names
+	// the new tables and not the old ones, so deleting the new files would leave a store that does not
+	// reopen (BUG-0875). The old tables stay in their levels and on disk.
+	keepNewTables := false
 	defer func() {
+		if keepNewTables {
+			err = errors.Join(err, closeAllTablesKeepingFiles(newTables))
+			return
+		}
 		// Only assign to err, if it's not already nil.
 		if decErr := decr(); err == nil {
 			err = decErr
@@ -1544,7 +1582,11 @@ func (s *levelsController) runCompactDef(id, l int, cd compactDef) (err error) {
 
 	// We write to the manifest _before_ we delete files (and after we created files)
 	if err := s.kv.manifest.addChanges(changeSet.Changes, s.kv.opt); err != nil {
-		return err
+		keepNewTables = true
+		notNamed := fmt.Errorf("%w: compaction of level %d into level %d: %w",
+			ErrCompactionNotNamed, cd.thisLevel.level, cd.nextLevel.level, err)
+		s.compactionNotNamed.Store(&notNamed)
+		return notNamed
 	}
 
 	getSizes := func(tables []*table.Table) int64 {
@@ -1774,12 +1816,17 @@ func (s *levelsController) stalledByUnreadableTable() error {
 // is never refused (BUG-0381).
 func (s *levelsController) damagedStallRefusal() error {
 	failure := s.unreadableTableFailure.Load()
-	if failure == nil {
+	notNamed := s.compactionNotNamed.Load()
+	if failure == nil && notNamed == nil {
 		return nil
 	}
 	tables := s.levels[0].numTables()
 	if tables < s.kv.opt.NumLevelZeroTablesStall {
 		return nil
+	}
+	if failure == nil {
+		return fmt.Errorf("%w: level 0 holds %d tables, its stall limit is %d, and compactions are refused until the "+
+			"store is reopened: %w", ErrWritesRefused, tables, s.kv.opt.NumLevelZeroTablesStall, *notNamed)
 	}
 	return fmt.Errorf("%w: %w: level 0 holds %d tables, its stall limit is %d, and every compaction that "+
 		"includes the damaged table fails and keeps it (%s)",

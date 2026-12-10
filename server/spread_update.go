@@ -4,8 +4,6 @@ import (
 	"fmt"
 
 	"github.com/hoarddb/hoarddb-bson/bson/bsontype"
-
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // scansBucket reports whether an UPDATE frame asks to change documents by
@@ -57,18 +55,4 @@ func filteredUpdateOnSpreadError(database, bucket string) error {
 			"To change many documents, find them and update each id. "+
 			"To update by filter, re-create the bucket on one node: create bucket %s in %s { type: hash, placement: whole }",
 		bucket, database, bucket, bucket, database)}
-}
-
-// refuseOwnerFilteredUpdate is the owner's half of the filtered-update
-// refusal, for the entry whose entering node held no copy of the bucket. It
-// runs only for a marked entry (entry.FilterDeferred) and only as the owner
-// applies a client's write (Cluster.applyAsOwner): a replica applying the
-// owner's entry and a WAL replay never set the mark and never pass here.
-func (c *Cluster) refuseOwnerFilteredUpdate(entry ReplEntry) error {
-	if !entry.FilterDeferred {
-		return nil
-	}
-	_, database := decodeFrameMeta(entry.Payload).scope(transport.OpUpdate)
-	refusal, _ := c.s.filteredUpdateRefusal(database, entry.Bucket)
-	return refusal
 }

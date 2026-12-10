@@ -99,15 +99,21 @@ func (s *Seeder) refused(what string, err error) {
 	_, _ = fmt.Fprintf(s.Log, "REFUSED %s.%s: %s\n", s.Database, what, text)
 }
 
-// retry runs one write again while the cluster answers that it has no quorum or its lease
-// lapsed: a cluster that just formed, or a loaded host, refuses for a moment, and such a
-// refusal applied nothing, so the write is safe to send again.
+// retryableRefusal reports whether err is a refusal decided before the write took effect: no quorum,
+// a lapsed lease, or a node that drains before it stops.
+func retryableRefusal(err error) bool {
+	var refusal *ringclient.Error
+	return errors.As(err, &refusal) && (refusal.Code == cluster.CodeNoQuorum || refusal.Code == cluster.CodeLeaseLapsed || refusal.Code == cluster.CodeStopping)
+}
+
+// retry runs one write again while the cluster refuses it before it took effect: a cluster that
+// just formed, or a loaded host, refuses for a moment, and such a refusal applied nothing, so the
+// write is safe to send again.
 func (s *Seeder) retry(ctx context.Context, write func() error) error {
 	deadline := time.Now().Add(2 * time.Minute)
 	for {
 		err := write()
-		var refusal *ringclient.Error
-		if err == nil || !errors.As(err, &refusal) || (refusal.Code != cluster.CodeNoQuorum && refusal.Code != cluster.CodeLeaseLapsed) || time.Now().After(deadline) {
+		if err == nil || !retryableRefusal(err) || time.Now().After(deadline) {
 			return err
 		}
 		time.Sleep(500 * time.Millisecond)
@@ -175,7 +181,7 @@ func (s *Seeder) ids(ctx context.Context) error {
 	if err := s.create(ctx, "Ids", field("V", "string")); err != nil {
 		return err
 	}
-	ids := []string{" ", "a b", "a/b", "a\\b", "a\x00b", "\x00", "\xff\xfe", "\x01\x02\x1b[31m", "ünï", "日本", "🦀", "é", "é",
+	ids := []string{" ", "a b", "a/b", "a\\b", "a\x00b", "\x00", "\x01\x02\x1b[31m", "ünï", "日本", "🦀", "é", "é",
 		"'q\"", "line\nbreak", ".", "$", "_id_", "507f1f77bcf86cd799439011", "42", "true", "a", "A", strings.Repeat("k", 255), strings.Repeat("k", 1024)}
 	for index, id := range ids {
 		s.insert(ctx, "Ids", id, ringclient.Doc{"V": fmt.Sprintf("id-case-%d", index)})

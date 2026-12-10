@@ -329,17 +329,16 @@ func t3SeededJoiner(t *testing.T, c *harness.Cluster) string {
 	t.Helper()
 	added := c.AddNode()
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
-	deadline := time.Now().Add(90 * time.Second)
-	for {
+	// Bounded by seeding progress like its siblings (89c99121e): under -race a test VM seeds the
+	// 4138 pairs in more than the flat 90 s this helper had, while the seeding is still moving.
+	c.AwaitWhileSeedingMoves("the joiner to be seeded", 90*time.Second, 240*time.Second, func() bool {
 		err := leader.CheckSeeded(proofCtx(t), added)
-		if err == nil {
-			return added
-		}
-		if !errors.Is(err, wire.ErrStillSeeding) || time.Now().After(deadline) {
+		if err != nil && !errors.Is(err, wire.ErrStillSeeding) {
 			t.Fatalf("waiting for %s to be seeded: %v", added, err)
 		}
-		time.Sleep(250 * time.Millisecond)
-	}
+		return err == nil
+	})
+	return added
 }
 
 func t3MovedRefusal(err error) bool {

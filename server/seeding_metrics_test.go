@@ -8,25 +8,38 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 )
 
-// fakeSeedCounts is a seedCountSource whose counts a test sets between scrapes.
-type fakeSeedCounts struct{ counts wire.SeedCounts }
+// fakeSeedCounts is a seedCountSource whose counts and replication a test sets between
+// scrapes.
+type fakeSeedCounts struct {
+	counts wire.SeedCounts
+	repl   wire.ReplicationStats
+}
 
 func (f *fakeSeedCounts) SeedCounts() wire.SeedCounts { return f.counts }
 
-// seedingSeriesNames are the five node-wide series; no other name is allowed.
+func (f *fakeSeedCounts) ReplicationStats() wire.ReplicationStats { return f.repl }
+
+// seedingSeriesNames are the node-wide series this registry carries; no other name is
+// allowed. None of them has a label.
 var seedingSeriesNames = map[string]bool{
 	"hoarddb_node_slots_ready":        true,
 	"hoarddb_node_slots_seeding":      true,
 	"hoarddb_node_slots_retired":      true,
 	"hoarddb_node_seed_bytes_total":   true,
 	"hoarddb_node_seed_retries_total": true,
+	"hoarddb_ring_pairs_shipping":     true,
+	"hoarddb_ring_pairs_catching_up":  true,
+	"hoarddb_ring_pairs_behind":       true,
 }
 
 // TestStatusPrintsNoPerSlotSeries gathers the seeding registry while three
-// slots are seeding. It must hold the five series named in the design, each
-// with one metric and no label, so no slot, database or bucket can appear in it.
+// slots are seeding. It must hold the series named above, each with one metric
+// and no label, so no slot, database, peer or bucket can appear in it.
 func TestStatusPrintsNoPerSlotSeries(t *testing.T) {
-	source := &fakeSeedCounts{counts: wire.SeedCounts{Ready: 6324, Seeding: 3, Retired: 1, BytesTotal: 4096, RetriesTotal: 2}}
+	source := &fakeSeedCounts{
+		counts: wire.SeedCounts{Ready: 6324, Seeding: 3, Retired: 1, BytesTotal: 4096, RetriesTotal: 2},
+		repl:   wire.ReplicationStats{Shipping: 6324, CatchingUp: 3, Behind: 1},
+	}
 	registry, err := newSeedingMetrics(source)
 	if err != nil {
 		t.Fatalf("newSeedingMetrics: %v", err)
@@ -40,7 +53,7 @@ func TestStatusPrintsNoPerSlotSeries(t *testing.T) {
 	}
 	for _, family := range families {
 		if !seedingSeriesNames[family.GetName()] {
-			t.Errorf("family %q is not one of the five seeding series", family.GetName())
+			t.Errorf("family %q is not one of the node-wide seeding series", family.GetName())
 		}
 		if n := len(family.GetMetric()); n != 1 {
 			t.Errorf("family %q has %d metrics, want one series per node", family.GetName(), n)
@@ -72,6 +85,64 @@ func TestTheSeedingSeriesAreReadAtScrapeTime(t *testing.T) {
 	}
 	if got := seedingSeriesValue(t, registry, "hoarddb_node_seed_retries_total"); got != 5 {
 		t.Errorf("second scrape: seed_retries_total = %v, want 5", got)
+	}
+}
+
+// TestTheReplicationGaugesReadTheNodeAtScrape: the three pair gauges are read from the
+// source on every scrape, carry no label at all, and follow the node's replication between
+// two scrapes of one registry instead of the values it was built with.
+func TestTheReplicationGaugesReadTheNodeAtScrape(t *testing.T) {
+	source := &fakeSeedCounts{repl: wire.ReplicationStats{Shipping: 12, CatchingUp: 2, Behind: 3}}
+	registry, err := newSeedingMetrics(source)
+	if err != nil {
+		t.Fatalf("newSeedingMetrics: %v", err)
+	}
+	assertReplicationGauges(t, registry, map[string]float64{
+		"hoarddb_ring_pairs_shipping":    12,
+		"hoarddb_ring_pairs_catching_up": 2,
+		"hoarddb_ring_pairs_behind":      3,
+	})
+
+	source.repl = wire.ReplicationStats{Shipping: 9, CatchingUp: 0, Behind: 0}
+	assertReplicationGauges(t, registry, map[string]float64{
+		"hoarddb_ring_pairs_shipping":    9,
+		"hoarddb_ring_pairs_catching_up": 0,
+		"hoarddb_ring_pairs_behind":      0,
+	})
+}
+
+// assertReplicationGauges checks every named pair gauge is in one scrape with the wanted
+// value, as one series and with no label at all: no slot, database, bucket or peer can
+// appear in them.
+func assertReplicationGauges(t *testing.T, registry *prometheus.Registry, want map[string]float64) {
+	t.Helper()
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatalf("Gather: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, family := range families {
+		value, counted := want[family.GetName()]
+		if !counted {
+			continue
+		}
+		seen[family.GetName()] = true
+		if n := len(family.GetMetric()); n != 1 {
+			t.Errorf("family %q has %d metrics, want one series per node", family.GetName(), n)
+			continue
+		}
+		metric := family.GetMetric()[0]
+		if n := len(metric.GetLabel()); n != 0 {
+			t.Errorf("family %q carries %d labels, want none", family.GetName(), n)
+		}
+		if got := metric.GetGauge().GetValue(); got != value {
+			t.Errorf("series %q reads %v, want %v", family.GetName(), got, value)
+		}
+	}
+	for name := range want {
+		if !seen[name] {
+			t.Errorf("series %q is not in the scrape", name)
+		}
 	}
 }
 

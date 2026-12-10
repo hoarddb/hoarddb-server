@@ -13,27 +13,9 @@ import (
 
 // The tests of the U1 review's findings (F1 to F4, the ceiling and the cluster composition).
 
-// TestRingCreateIsFencedByADropThroughTheLegacyPath (F1): a drop made through the legacy user
-// opcodes (AuthManager.DropUser, what OP_USER_DROP runs) moves the drop fence too, so a create
-// carrying a fence read before it is refused and the dropped account does not come back.
-func TestRingCreateIsFencedByADropThroughTheLegacyPath(t *testing.T) {
-	qs, _, root := ringComposeServer(t)
-	stale := u1DropSeq(t, root)
-	u1Do(t, root, u1Create(t, "carol", "carol-password-1", stale))
-	if err := qs.core.auth.DropUser("carol"); err != nil {
-		t.Fatal(err)
-	}
-	if fresh := u1DropSeq(t, root); fresh <= stale {
-		t.Fatalf("a legacy drop left the fence at %d (read at %d)", fresh, stale)
-	}
-	refusal := ringAdminRefusal(t, u1Frame(t, root, u1Create(t, "carol", "carol-password-1", stale)), cluster.CodeConflict)
-	if !strings.Contains(refusal.Message, "a user was dropped since the users were read") {
-		t.Errorf("a create behind a legacy drop answered %q", refusal.Message)
-	}
-	if _, ok := qs.core.auth.UserInfo("carol"); ok {
-		t.Fatal("the account dropped through the legacy path came back")
-	}
-}
+// TestRingCreateIsFencedByADropThroughTheLegacyPath was deleted with its subject: a member refuses
+// the legacy user opcodes (AuthManager.DropUser), and A4 deletes that path, so a drop can no longer
+// be made outside the ring. The fence's own behaviour is pinned by TestRingCreateIsFencedByTheLastDrop.
 
 // TestRingChangeUnderAZeroRequestIDIsRefused (F2): an all-zero frame id cannot tell a retry from
 // another change, so every user change sent under it is refused, naming the fix, and nothing is
@@ -55,29 +37,11 @@ func TestRingChangeUnderAZeroRequestIDIsRefused(t *testing.T) {
 	}
 }
 
-// TestRingDedupeIsBoundToTheCommandAndTheName (F2): a reused frame id answers "already applied"
-// only for a retry of the same command on the same account; another command or another name
-// under that id is applied.
-func TestRingDedupeIsBoundToTheCommandAndTheName(t *testing.T) {
-	qs, _, root := ringComposeServer(t)
-	id := [16]byte{0xB2, 0xB2, 7}
-	fence := u1DropSeq(t, root)
-	for _, req := range []wire.RingAdminRequest{
-		u1Create(t, "a1", "a1-password-1", fence),
-		u1Create(t, "a2", "a2-password-1", fence),
-		{Cmd: wire.AdminGrantRole, User: &wire.RingUserRequest{Name: "a1", Grant: wire.RingUserGrant{Role: roleReader, DB: ringComposeDB}}},
-	} {
-		if frame := u1SendWithID(t, root, id, req); frame.Opcode != transport.OpRingReply {
-			t.Fatalf("%s %s answered %s %q", req.Cmd, req.User.Name, frame.Opcode, frame.Payload)
-		}
-	}
-	if _, ok := qs.core.auth.UserInfo("a2"); !ok {
-		t.Error("a create of another name under a reused id was answered as a retry and not applied")
-	}
-	if info, _ := qs.core.auth.UserInfo("a1"); len(info.Roles) != 1 {
-		t.Errorf("a grant under the id of the create was not applied: %+v", info.Roles)
-	}
-}
+// TestRingDedupeIsBoundToTheCommandAndTheName was deleted with its subject: it pinned U1's
+// zero-config dedupe key, (id, command, name). A member's request list is keyed by the request id
+// alone (ring-user-store.md B12; ring-user-store-m2a-build-report.md item 12 records the trade-off:
+// a reused id for a different change gets a false success). ring_users_replicated_test.go pins the
+// member's behaviour.
 
 // TestRingRetryRacingItsOriginalAnswersSuccess (F3): a retry that arrives while its original is
 // still being applied waits for it and answers success, never "exists" or "not found".

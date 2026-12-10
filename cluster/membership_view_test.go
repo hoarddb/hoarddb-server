@@ -49,7 +49,7 @@ func TestTheMembershipViewCopiesNothingAtAnyDatabaseCount(t *testing.T) {
 // swaps the state whole), so the members, voters and databases a reader was handed are never
 // written again. Readers walk every field of the view, outside the lock, while every command kind
 // that touches one of the three slices commits: REGISTER_MEMBER, SET_MEMBER_STATE (plain and the
-// replace form), SET_VOTERS, REMOVE_MEMBER, CREATE_DATABASE, ALTER_DATABASE, BUMP_SCHEMA and
+// replace form), SET_VOTERS, CREATE_DATABASE, ALTER_DATABASE, BUMP_SCHEMA and
 // DROP_DATABASE]. Run with -race, where it is the detector that fails it. Guard-only: green on the
 // shared view. BREAK: make ClusterState.clone share Members, Voters or Databases with its source.
 func TestTheMembershipViewIsNeverWrittenUnderAReader(t *testing.T) {
@@ -105,7 +105,7 @@ func TestTheMembershipViewIsNeverWrittenUnderAReader(t *testing.T) {
 		propose(CommandSetMemberState, fsmSetMemberStateBody(member, "active"))
 		propose(CommandSetMemberState, fsmSetMemberStateBody(member, "down"))
 		propose(CommandSetMemberState, fsmSetMemberStateBody(member, "dead"))
-		propose(CommandRemoveMember, fsmDoc(fsmStr("id", member)))
+		propose(CommandSetMemberState, fsmSetMemberStateBody(member, "removed"))
 	}
 	close(stop)
 	reading.Wait()

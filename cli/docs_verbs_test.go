@@ -93,3 +93,66 @@ func TestRingDocumentedStatementsParse(t *testing.T) {
 		t.Fatalf("parsed only %d prompt lines: the scan stopped matching", parsed)
 	}
 }
+
+// storeFieldCall is a `db.<bucket>["<key>"].<Field>.<verb>` call: the bucket key is bracketed, so
+// the call is a store field's and not a bucket-level verb.
+var storeFieldCall = regexp.MustCompile(`^db\.[A-Za-z_]\w*\[[^\]]+\]\.[A-Za-z_]\w*\.[A-Za-z_]\w*$`)
+
+// documentArgument is the document a page line gives a store-field verb, and the call it belongs
+// to. A line is skipped when it is not a store-field call on its own (a table row, a comment), when
+// its arguments are a synopsis (`...`), or when it wraps onto the next line, because neither can be
+// read as one statement.
+func documentArgument(line string) (call, document string, ok bool) {
+	line = strings.TrimSpace(line)
+	if !strings.HasPrefix(line, "db.") {
+		return "", "", false
+	}
+	if comment := strings.Index(line, "--"); comment >= 0 {
+		line = strings.TrimSpace(line[:comment])
+	}
+	line = strings.TrimSpace(strings.TrimSuffix(line, ";"))
+	open := strings.Index(line, "(")
+	if open < 0 || !strings.HasSuffix(line, ")") {
+		return "", "", false
+	}
+	call = line[:open]
+	if !storeFieldCall.MatchString(call) {
+		return "", "", false
+	}
+	body := line[open+1 : len(line)-1]
+	if strings.Contains(body, "...") {
+		return "", "", false
+	}
+	args, err := splitTopLevel(body)
+	if err != nil || len(args) == 0 {
+		return "", "", false
+	}
+	// A queue verb takes the document alone; put takes the key and then the document.
+	return line, args[len(args)-1], true
+}
+
+// TestTheCaseStudyPassesDocumentsNotBareWords pins BUG-0714: the property-sage case study's "Each
+// copy is an extra write" block showed `push(expense)`, a variable name from the application, which
+// the CLI refuses with "could not read document expense". The page was archived out of the live
+// user docs and only the private repository keeps it, so ringModePages cannot carry it: that walk
+// reads the live pages and only `[h]oardDB>` prompt lines, of which the page has none. This reads
+// the archived page and asks the CLI's own document reader about the document every store-field
+// call on it passes.
+func TestTheCaseStudyPassesDocumentsNotBareWords(t *testing.T) {
+	body := repofile.ReadPrivate(t, "docs/user/completed/case-study-property-sage.md")
+	calls := 0
+	for _, line := range strings.Split(string(body), "\n") {
+		call, document, ok := documentArgument(line)
+		if !ok {
+			continue
+		}
+		calls++
+		document = strings.ReplaceAll(document, "<expenseID>", "e-1")
+		if _, err := parseDocument(document); err != nil {
+			t.Errorf("the archived case study shows %s: %v", call, err)
+		}
+	}
+	if calls < 3 {
+		t.Fatalf("found %d store-field calls on the page: the scan stopped matching", calls)
+	}
+}

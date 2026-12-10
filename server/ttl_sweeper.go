@@ -218,9 +218,6 @@ func (s *Server) sweepTTL(ctx context.Context, now time.Time) ttlPass {
 			pass.exhausted = true
 			return pass
 		}
-		if s.cluster != nil && s.cluster.Enabled() && !s.cluster.ownsBucket(placementOf(named.database, named.bucket)) {
-			continue
-		}
 		pass.visited++
 		if !s.sweepBucket(ctx, named, now, deadline, &pass) {
 			pass.exhausted = true

@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hoarddb/hoarddb-server/internal/processlogin"
 	"github.com/hoarddb/hoarddb-server/server"
 	"github.com/hoarddb/hoarddb-server/transport"
 
@@ -142,7 +143,11 @@ func main() {
 		}
 	}
 
-	must(send(transport.OpAuth, &server.LoginRequest{Username: "admin", Password: "bench-root-password"}, nil), "login")
+	logInFrame := func(op transport.Opcode, payload []byte) (*transport.Frame, error) {
+		return client.SendRequest(ctx, op, payload)
+	}
+	_, err = processlogin.For("admin", "bench-root-password").Exchange(ctx, *addr, logInFrame)
+	must(err, "login")
 	if *verifyOnly {
 		// Keyed stores only: queues drain destructively, so a non-destructive
 		// re-verify is only meaningful where reads don't consume.

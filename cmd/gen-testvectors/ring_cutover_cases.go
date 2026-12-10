@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"slices"
 
 	hc "github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
@@ -10,11 +11,27 @@ import (
 
 // adminNodeReplyFields is every wire name a describe_node answer can carry, nested ones as paths: the
 // members of the reply in the server's order, with the three that the driver learns as it moves to ring mode
-// (key_id, cluster_identity, password_key). The older row keeps the shorter literal it was frozen with.
+// (key_id, cluster_identity, password_key). catch_up is added by adminNodeCatchUpReplyFields, so the rows
+// written before it keep the list they were frozen with. The older row keeps the shorter literal too.
 var adminNodeReplyFields = []string{"cmd", "node_id", "version", "uptime_ms", "member_state", "members", "voters", "epoch", "leader",
 	"default_rf", "serving", "state_range", "refused_peers[]", "key_id", "cluster_identity", "cluster_version", "password_key",
 	"host.cpus", "host.host_cpus", "host.load_1", "host.load_5", "host.load_15", "host.mem_used", "host.mem_total", "host.mem_source",
 	"host.process_used", "host.process_limit"}
+
+// adminNodeCatchUpReplyFields is adminNodeReplyFields with catch_up, which only a node that is behind
+// writes, after password_key and before host, where the server writes it. The rows frozen before the
+// member existed keep the list they were written with.
+func adminNodeCatchUpReplyFields() []string {
+	fields := slices.Clone(adminNodeReplyFields)
+	at := slices.Index(fields, "host.cpus")
+	return slices.Insert(fields, at, "catch_up.pairs_behind", "catch_up.held", "catch_up.seeding", "catch_up.checked")
+}
+
+// describeHost is the host part a describe_node answer carries, built afresh so each row owns its own.
+func describeHost() *wire.RingAdminHost {
+	return &wire.RingAdminHost{CPUs: 4, HostCPUs: 8, Load: &wire.RingAdminLoad{One: 0.5, Five: 0.4, Fifteen: 0.3},
+		MemUsed: 1 << 30, MemTotal: 8 << 30, MemSource: "host", Process: &wire.RingAdminProcess{Used: 256 << 20, Limit: 4 << 30}}
+}
 
 // adminDatabaseReplyFields is every wire name a describe_database answer can carry, with the progress pair.
 var adminDatabaseReplyFields = []string{"cmd", "name", "database_id", "rf", "storage", "memory_bytes", "memory_cap_bytes", "copies_ready",
@@ -28,19 +45,15 @@ var adminDatabaseReplyFields = []string{"cmd", "name", "database_id", "rf", "sto
 func (b *ringBuilder) cutoverVectors() {
 	fields := ringFieldTable["admin"]
 	describeNode := b.must(wire.EncodeRingAdmin(wire.RingAdminRequest{Cmd: wire.AdminDescribeNode}))
-	host := func() *wire.RingAdminHost {
-		return &wire.RingAdminHost{CPUs: 4, HostCPUs: 8, Load: &wire.RingAdminLoad{One: 0.5, Five: 0.4, Fifteen: 0.3},
-			MemUsed: 1 << 30, MemTotal: 8 << 30, MemSource: "host", Process: &wire.RingAdminProcess{Used: 256 << 20, Limit: 4 << 30}}
-	}
 	member := &wire.RingAdminNode{NodeID: "node-a", Version: "devel", UptimeMS: 86400000, MemberState: "active", Members: 3, Voters: 3,
 		Epoch: 4, Leader: "node-a", DefaultRF: 2, Serving: wire.ServingOK, StateRange: "1-4",
 		KeyID: hc.KeyID(bytes.Repeat([]byte{0x41}, 32)), ClusterIdentity: hc.KeyID(bytes.Repeat([]byte{0x7a}, 32)),
-		ClusterVersion: 4, PasswordKey: wire.PasswordKeyHeld, Host: host()}
+		ClusterVersion: 4, PasswordKey: wire.PasswordKeyHeld, Host: describeHost()}
 	b.exchange("ring admin: describe a cluster member", "describe_node on a member of a cluster also answers key_id (the key id join --key-id names) and cluster_identity after refused_peers, and password_key (held, fetching, none_yet or witness) after cluster_version, all before host. Each is left out when the server has none to say.",
 		transport.OpRingAdmin, fields, describeNode, adminNodeReplyFields, b.must(wire.EncodeRingAdminReply(wire.RingAdminReply{Cmd: wire.AdminDescribeNode, Node: member})))
 	released := &wire.RingAdminNode{NodeID: "node-a", Version: "1.1.1", UptimeMS: 86400000, MemberState: "active", Members: 3, Voters: 3,
 		Epoch: 4, Leader: "node-a", DefaultRF: 2, Serving: wire.ServingOK, StateRange: "1-1", ClusterVersion: 1,
-		PasswordKey: wire.PasswordKeyHeld, Host: host()}
+		PasswordKey: wire.PasswordKeyHeld, Host: describeHost()}
 	b.exchange("ring admin: describe a cluster member of v1.1.1", "The released v1.1.1 server answers password_key on a cluster member and neither key_id nor cluster_identity, so a driver decodes the three as independent optional members.",
 		transport.OpRingAdmin, fields, describeNode, adminNodeReplyFields, b.must(wire.EncodeRingAdminReply(wire.RingAdminReply{Cmd: wire.AdminDescribeNode, Node: released})))
 
@@ -56,4 +69,18 @@ func (b *ringBuilder) cutoverVectors() {
 	b.refused("ring admin: create_user of a name that exists", "A create of a name that is already an account is USER_EXISTS (exit 2: a retry is refused the same way), never an overwrite, and names the command that shows the account. A retry of a create under the same request id is not this refusal: the server answers it from its memory of the id.",
 		transport.OpRingAdmin, fields, create, wire.RingError{Code: hc.CodeUserExists, Message: hc.CodeUserExists.Text(hc.CondUserExists, map[string]string{"user": "ada"})},
 		"already exists")
+}
+
+// catchUpDescribeVectors is describe_node on a member that is behind: the catch_up member the answer
+// gained, in the one state no row carried. It is built after every other row, so no earlier request id
+// moves.
+func (b *ringBuilder) catchUpDescribeVectors() {
+	fields := ringFieldTable["admin"]
+	describeNode := b.must(wire.EncodeRingAdmin(wire.RingAdminRequest{Cmd: wire.AdminDescribeNode}))
+	catchingUp := &wire.RingAdminNode{NodeID: "node-a", Version: "devel", UptimeMS: 3600000, MemberState: "active", Members: 3, Voters: 3,
+		Epoch: 4, Leader: "node-b", DefaultRF: 2, Serving: wire.ServingOK, StateRange: "1-4",
+		KeyID: hc.KeyID(bytes.Repeat([]byte{0x41}, 32)), ClusterIdentity: hc.KeyID(bytes.Repeat([]byte{0x7a}, 32)),
+		ClusterVersion: 4, PasswordKey: wire.PasswordKeyHeld, CatchUp: &hc.CatchUp{PairsBehind: 96, Held: 96, Seeding: 2, Checked: true}, Host: describeHost()}
+	b.exchange("ring admin: describe a member that is catching up", "describe_node on a member that is behind also answers catch_up after password_key and before host: pairs_behind, how many of its copies are not yet proven current with their owners; held, how many pairs it owns are held until it has caught up; seeding, how many pairs are still being copied to it; and checked, whether it has looked since it started. All four are always written, so 0 and false are answers and not absences, and a driver reads checked false as counts that say nothing yet.",
+		transport.OpRingAdmin, fields, describeNode, adminNodeCatchUpReplyFields(), b.must(wire.EncodeRingAdminReply(wire.RingAdminReply{Cmd: wire.AdminDescribeNode, Node: catchingUp})))
 }

@@ -9,8 +9,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // restoreListedNames is how many bucket or database names a refusal lists before it says
@@ -98,11 +98,11 @@ func (s *dumpSkimmer) next() (dumpRecord, int64, error) {
 // them without a server (a bucket that is dropping cannot be held still on a live one).
 type restoreTargetSource interface {
 	// DescribeDatabase is a database's replication factor and storage.
-	DescribeDatabase(ctx context.Context, database string, page ringclient.PageRequest) (ringclient.DatabaseDescription, error)
+	DescribeDatabase(ctx context.Context, database string, page ring.PageRequest) (ring.DatabaseDescription, error)
 	// ShowBuckets is one page of the buckets of database, with their state.
-	ShowBuckets(ctx context.Context, database string, page ringclient.PageRequest) (ringclient.BucketPage, error)
+	ShowBuckets(ctx context.Context, database string, page ring.PageRequest) (ring.BucketPage, error)
 	// DescribeBucket is one bucket's declaration, read right before its create.
-	DescribeBucket(ctx context.Context, database, bucket string) (ringclient.BucketInfo, error)
+	DescribeBucket(ctx context.Context, database, bucket string) (ring.BucketInfo, error)
 }
 
 // restoreCopiesChecker is a target that knows how many copies it can hold (ringMemberSet), so a
@@ -126,14 +126,13 @@ type restoreTargetState struct {
 }
 
 // readTargetState reads database from the target. A database that does not exist and one
-// the session has no role on answer the same way (ringclient.Client.DescribeDatabase), so
+// the session has no role on answer the same way (ring.Client.DescribeDatabase), so
 // both count as absent here and the create that follows reports the real reason before
 // anything is written.
-func readTargetState(ctx context.Context, source restoreTargetSource, database string) (restoreTargetState, ringclient.DatabaseDescription, error) {
-	description, err := source.DescribeDatabase(ctx, database, ringclient.PageRequest{Limit: 1})
+func readTargetState(ctx context.Context, source restoreTargetSource, database string) (restoreTargetState, ring.DatabaseDescription, error) {
+	description, err := source.DescribeDatabase(ctx, database, ring.PageRequest{Limit: 1})
 	if err != nil {
-		var refusal *ringclient.Error
-		if errors.As(err, &refusal) && (refusal.Code == cluster.CodePermissionDenied || refusal.Code == cluster.CodeNotFound) {
+		if refusal, isRefusal := ringRefusalOf(err); isRefusal && (refusal.Code == ringwire.CodePermissionDenied || refusal.Code == ringwire.CodeNotFound) {
 			return restoreTargetState{}, description, nil
 		}
 		return restoreTargetState{}, description, fmt.Errorf("reading database %q on the target: %w", database, err)
@@ -141,7 +140,7 @@ func readTargetState(ctx context.Context, source restoreTargetSource, database s
 	state := restoreTargetState{exists: true}
 	var cursor []byte
 	for {
-		page, err := source.ShowBuckets(ctx, database, ringclient.PageRequest{Limit: restoreBucketListPage, Cursor: cursor})
+		page, err := source.ShowBuckets(ctx, database, ring.PageRequest{Limit: restoreBucketListPage, Cursor: cursor})
 		if err != nil {
 			return state, description, fmt.Errorf("listing the buckets of database %q on the target: %w", database, err)
 		}
@@ -281,9 +280,17 @@ func firstOrEmpty(names []string) string {
 // checkRestoreDatabase decides one database of the dump against the target.
 func checkRestoreDatabase(ctx context.Context, flags *ringRestoreFlags, source restoreTargetSource, record *dumpDB) error {
 	target := flags.restoreTargetName(record.Name)
+	if flags.buffered && record.RF > 1 {
+		return restoreRefusal("--buffered keeps one copy of each database in this release, and database %q in the dump has replication_factor %d. Nothing was written. Restore it with %d copies, durable from the first write: hoarddb restore %s --db %s",
+			terminalSafeText(record.Name), record.RF, record.RF, flags.file, terminalSafeText(record.Name))
+	}
 	state, description, err := readTargetState(ctx, source, target)
 	if err != nil {
 		return err
+	}
+	if flags.buffered && state.exists && description.Durability != ringwire.AdminDurabilityBuffered {
+		return restoreRefusal("--buffered: database %q already exists and is durable, so this restore cannot make it buffered. Nothing was written. Restore under a new name: hoarddb restore %s --db %s --as %s --buffered",
+			terminalSafeText(target), flags.file, terminalSafeText(record.Name), terminalSafeText(target+"_restored"))
 	}
 	if !state.exists {
 		if capacity, ok := source.(restoreCopiesChecker); ok {
@@ -292,6 +299,9 @@ func checkRestoreDatabase(ctx context.Context, flags *ringRestoreFlags, source r
 		return nil
 	}
 	renameCommand := fmt.Sprintf("hoarddb restore %s --db %s --as %s", flags.file, terminalSafeText(record.Name), terminalSafeText(target+"_restored"))
+	if flags.buffered {
+		renameCommand += " --buffered"
+	}
 	if description.RF != record.RF || storageWord(description.Storage) != storageWord(record.Storage) {
 		return restoreRefusal("Database %q exists with replication factor %d and storage %s; the dump has replication factor %d and storage %s. Nothing was written. Restore into a new name: %s",
 			terminalSafeText(target), description.RF, storageWord(description.Storage), record.RF, storageWord(record.Storage), renameCommand)
@@ -402,8 +412,7 @@ func (r *ringRestoreRun) checkBucketAbsent(flags *ringRestoreFlags, dumpDatabase
 		return restoreRefusal("Restore refused: bucket %q already exists in database %q (it appeared after the restore began, so something else is writing to it), and restore never merges into existing data. Nothing was written into it. %s",
 			terminalSafeText(bucket), terminalSafeText(target), r.renameAdvice(flags, dumpDatabase, target))
 	}
-	var refusal *ringclient.Error
-	if errors.As(err, &refusal) && (refusal.Code == cluster.CodeNotFound || refusal.Code == cluster.CodePermissionDenied) {
+	if refusal, isRefusal := ringRefusalOf(err); isRefusal && (refusal.Code == ringwire.CodeNotFound || refusal.Code == ringwire.CodePermissionDenied) {
 		return nil
 	}
 	return fmt.Errorf("checking that bucket %q is absent from database %q: %w", bucket, target, err)
@@ -413,12 +422,12 @@ func (r *ringRestoreRun) checkBucketAbsent(flags *ringRestoreFlags, dumpDatabase
 // the restore reaches it: an application can write to it from the moment it exists. It reads
 // one entry. The window that remains is the round trip between this read and the first insert.
 func (r *ringRestoreRun) checkBucketStillEmpty(flags *ringRestoreFlags, dumpDatabase, bucket, target string) error {
-	list := func(ctx context.Context) (ringclient.EntryPage, error) {
-		return r.client.Bucket(target, bucket).List(ctx, nil, ringclient.PageRequest{Limit: 1})
+	list := func(ctx context.Context) (ring.EntryPage, error) {
+		return r.client.Bucket(target, bucket).List(ctx, nil, ring.PageRequest{Limit: 1})
 	}
 	if r.members != nil {
-		list = func(ctx context.Context) (ringclient.EntryPage, error) {
-			return r.members.ListDocuments(ctx, target, bucket, ringclient.PageRequest{Limit: 1})
+		list = func(ctx context.Context) (ring.EntryPage, error) {
+			return r.members.ListDocuments(ctx, target, bucket, ring.PageRequest{Limit: 1})
 		}
 	}
 	page, err := list(r.ctx)
@@ -440,7 +449,7 @@ func (r *ringRestoreRun) renameAdvice(flags *ringRestoreFlags, dumpDatabase, tar
 	if r.links != nil && r.links.group[dumpDatabase] {
 		return "Databases that link into each other can only be restored together: drop what the restore made in each of them, wait until 'show buckets' lists nothing, and run the same restore again."
 	}
-	return fmt.Sprintf("Restore into a new name: hoarddb restore %s --db %s --as %s", flags.file, terminalSafeText(dumpDatabase), terminalSafeText(target+"_restored"))
+	return fmt.Sprintf("Restore into a new name: hoarddb restore %s --db %s --as %s%s", flags.file, terminalSafeText(dumpDatabase), terminalSafeText(target+"_restored"), r.retryFlag())
 }
 
 // checkGroupDatabaseUntouched refuses a database of the group that holds more buckets than the

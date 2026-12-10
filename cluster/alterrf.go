@@ -7,7 +7,7 @@ import (
 // CheckAlterRF is the one rule of a change of database's replication factor to rf, applied by the
 // state machine at apply time and by the node before it proposes (for the same text). Raise only (owner
 // ruling 2026-11-23): a lower factor is refused, an equal one is accepted and changes nothing. A raise
-// is refused for a memory database above one copy; below 3 voters; above the active data members
+// is refused for a memory or a buffered database above one copy; below 3 voters; above the active data members
 // (conventions section 4: active, not a witness); while any member is down or leaving, or joining with a committed SEEDED bit on a database at replication factor 2 or more (a joiner that holds no such pair does not block it: BUG-0933); and
 // while a copy of the factor in force still lacks its committed SEEDED bit. A refusal changes nothing.
 func CheckAlterRF(state ClusterState, database Database, rf int) error {
@@ -20,6 +20,8 @@ func CheckAlterRF(state ClusterState, database Database, rf int) error {
 			"db": database.Name, "rf": strconv.Itoa(current)})}
 	case database.Storage == StorageMemory && rf > 1:
 		return &Error{Code: CodeInvalidArgument, Message: MemoryRFRefusal}
+	case database.Durability == DurabilityBuffered:
+		return &Error{Code: CodeInvalidArgument, Message: BufferedRaiseRefusal(database.Name, rf)}
 	}
 	activeData := 0
 	for _, member := range state.Members {
@@ -118,6 +120,25 @@ func CopiesReadyOn(state ClusterState, database Database, table *SlotTable) (rea
 		})
 	}
 	return ready, total
+}
+
+// CopiesShownReady is the copy progress `describe database` shows, and only that: never a gate. A
+// database at one copy that no member has reported a row for is shown with every copy ready, because
+// at one copy the join machinery moves no pair (holdsPairs), so each slot's single copy is the one the
+// create placed (BUG-1090). The gates keep CopiesReady's strict count: a raise read through this
+// shortcut before the first report would let the new copy write itself ready and empty while the
+// owner's data had not been reported, and lose the writes of that window.
+func CopiesShownReady(state ClusterState, database Database, table *SlotTable) (ready, total int) {
+	ready, total = CopiesReadyOn(state, database, table)
+	if database.RF != 1 || ready == total {
+		return ready, total
+	}
+	for _, row := range state.SeedBitmaps {
+		if row.DBID == database.ID {
+			return ready, total
+		}
+	}
+	return total, total
 }
 
 // CheckCreateRF1 refuses creating a database that keeps one copy (replication factor 1, explicit or

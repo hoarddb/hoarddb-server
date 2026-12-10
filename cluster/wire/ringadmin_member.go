@@ -113,6 +113,12 @@ type adminMemberReplaceDoc struct {
 	KeyID      string `bson:"key_id,omitempty"`
 }
 
+type adminMemberRemoveDoc struct {
+	Cmd        string `bson:"cmd"`
+	NodeID     string `bson:"node_id"`
+	AcceptLoss bool   `bson:"accept_loss,omitempty"`
+}
+
 type adminMemberReplyDoc struct {
 	Cmd      string `bson:"cmd"`
 	Epoch    int64  `bson:"epoch"`
@@ -176,8 +182,8 @@ func checkMembershipRequest(req RingAdminRequest) error {
 	if req.Witness && req.Cmd != AdminJoin {
 		return ringRefusal("%s takes no witness, which only join takes. Remove witness; a node is made a witness when it joins", req.Cmd)
 	}
-	if req.AcceptLoss && req.Cmd != AdminReplaceNode {
-		return ringRefusal("%s takes no accept_loss, which only replace_node takes. Remove accept_loss", req.Cmd)
+	if req.AcceptLoss && req.Cmd != AdminReplaceNode && req.Cmd != AdminRemoveNode {
+		return ringRefusal("%s takes no accept_loss, which only replace_node and remove_node take. Remove accept_loss", req.Cmd)
 	}
 	return nil
 }
@@ -188,6 +194,8 @@ func membershipDocOf(req RingAdminRequest) any {
 		return adminMemberJoinDoc{Cmd: req.Cmd, NodeID: req.NodeID, DataAddr: req.DataAddr, Witness: req.Witness, KeyID: req.KeyID}
 	case AdminReplaceNode:
 		return adminMemberReplaceDoc{Cmd: req.Cmd, NodeID: req.NodeID, DataAddr: req.DataAddr, AcceptLoss: req.AcceptLoss, KeyID: req.KeyID}
+	case AdminRemoveNode:
+		return adminMemberRemoveDoc{Cmd: req.Cmd, NodeID: req.NodeID, AcceptLoss: req.AcceptLoss}
 	}
 	return adminMemberNodeDoc{Cmd: req.Cmd, NodeID: req.NodeID}
 }
@@ -197,7 +205,7 @@ var membershipMembers = map[string][]string{
 	AdminJoin:        {"node_id", "data_addr", "witness", "key_id"},
 	AdminPromote:     {"node_id"},
 	AdminLeave:       {"node_id"},
-	AdminRemoveNode:  {"node_id"},
+	AdminRemoveNode:  {"node_id", "accept_loss"},
 	AdminReplaceNode: {"node_id", "data_addr", "accept_loss", "key_id"},
 }
 
@@ -230,6 +238,12 @@ func unpackMembershipRequest(cmd string, raw []byte) (RingAdminRequest, error) {
 			return bad(err)
 		}
 		return RingAdminRequest{Cmd: cmd, NodeID: doc.NodeID, DataAddr: doc.DataAddr, AcceptLoss: doc.AcceptLoss, KeyID: doc.KeyID}, nil
+	case AdminRemoveNode:
+		var doc adminMemberRemoveDoc
+		if err := bson.Unmarshal(raw, &doc); err != nil {
+			return bad(err)
+		}
+		return RingAdminRequest{Cmd: cmd, NodeID: doc.NodeID, AcceptLoss: doc.AcceptLoss}, nil
 	}
 	var doc adminMemberNodeDoc
 	if err := bson.Unmarshal(raw, &doc); err != nil {
@@ -301,8 +315,9 @@ type MembershipOps interface {
 	Promote(ctx context.Context, id string) (MembershipOutcome, error)
 	// Leave starts the orderly departure of member id.
 	Leave(ctx context.Context, id string) (MembershipOutcome, error)
-	// RemoveNode removes member id, which must be down or dead.
-	RemoveNode(ctx context.Context, id string) (MembershipOutcome, error)
+	// RemoveNode removes member id, which must be down or dead; acceptLoss accepts that the pairs
+	// only id held lose their documents.
+	RemoveNode(ctx context.Context, id string, acceptLoss bool) (MembershipOutcome, error)
 	// ReplaceNode gives member id, down or dead, to the process now at the data address addr,
 	// which must be the member's own (BUG-0870) and answer with the key keyID names; acceptLoss
 	// accepts that the pairs only id held lose their documents.
@@ -334,7 +349,7 @@ func (NoMembership) Leave(context.Context, string) (MembershipOutcome, error) {
 }
 
 // RemoveNode refuses with ErrMembershipDisabled.
-func (NoMembership) RemoveNode(context.Context, string) (MembershipOutcome, error) {
+func (NoMembership) RemoveNode(context.Context, string, bool) (MembershipOutcome, error) {
 	return MembershipOutcome{}, ErrMembershipDisabled
 }
 
@@ -376,7 +391,7 @@ func (s *ringServer) serveMembership(ctx context.Context, req RingAdminRequest) 
 	case AdminLeave:
 		outcome, err = s.membership.Leave(ctx, req.NodeID)
 	case AdminRemoveNode:
-		outcome, err = s.membership.RemoveNode(ctx, req.NodeID)
+		outcome, err = s.membership.RemoveNode(ctx, req.NodeID, req.AcceptLoss)
 	default:
 		outcome, err = s.membership.ReplaceNode(ctx, req.NodeID, req.DataAddr, req.KeyID, req.AcceptLoss)
 	}

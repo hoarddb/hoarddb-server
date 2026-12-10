@@ -46,6 +46,8 @@ type vector struct {
 	Response   *vectorResponse   `json:"response,omitempty"`
 	Error      *vectorError      `json:"error,omitempty"`
 	AuthFail   *vectorAuthFail   `json:"auth_fail,omitempty"`
+	// Proof is the second frame of a login exchange and its answer.
+	Proof *vectorProof `json:"proof,omitempty"`
 	// Refuse is a payload that a strict decoder must refuse (kind "refuse").
 	Refuse *vectorRefusal `json:"refuse,omitempty"`
 
@@ -77,6 +79,16 @@ type vectorRequest struct {
 	PayloadJSON   json.RawMessage `json:"payload_json,omitempty"`
 	PayloadHex    string          `json:"payload_hex"`
 	AllowedFields []string        `json:"allowed_fields"`
+	// RefusedFields are members the request carries on purpose that a driver never sends: the
+	// vector shows the server refusing them.
+	RefusedFields []string `json:"refused_fields,omitempty"`
+}
+
+// vectorProof is the client-final of a login exchange vector and the server's answer to it.
+type vectorProof struct {
+	Request  *vectorRequest  `json:"request"`
+	Response *vectorResponse `json:"response"`
+	AuthFail *vectorAuthFail `json:"auth_fail,omitempty"`
 }
 
 // vectorResponse is the server's answer as captured, after normalisation.

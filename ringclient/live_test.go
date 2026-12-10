@@ -20,52 +20,103 @@ import (
 	"github.com/hoarddb/hoarddb-server/server"
 )
 
-// startLiveServer runs the real server in process on a loopback port and returns the
-// address. The address is reserved by listening on port 0 and closing, because the service
-// does not report the port it bound; another process can take it in between, so a start that
-// finds it in use is repeated on a new port.
-func startLiveServer(t *testing.T) string {
-	t.Helper()
+// liveRootPassword is the root password every live test's one-node cluster is given.
+const liveRootPassword = "live-test-password"
+
+// startLiveServer starts the real server in this process as a one-member cluster, the way a
+// zero-config node starts one, and returns the driver
+// address. The ports are reserved by listening on port 0 and closing, because the service
+// does not report the ports it bound; another process can take one in between, so a start
+// that finds one in use is repeated on fresh ports and a fresh data directory. Root comes
+// from the node's own root task, so the start waits until the driver port answers its login.
+func startLiveServer(tb testing.TB) string {
+	tb.Helper()
 	const attempts = 20
 	var startErr error
 	for range attempts {
-		reserved, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		addr := reserved.Addr().String()
-		if err := reserved.Close(); err != nil {
-			t.Fatal(err)
-		}
+		peerAddr := reserveLiveAddr(tb)
+		driverAddr := reserveLiveAddr(tb)
 		cfg := config.DefaultConfig()
-		cfg.Storage.DataDir = t.TempDir()
-		cfg.Server.Listen = "127.0.0.1:0"
-		cfg.TCP.Listen = addr
+		cfg.Storage.DataDir = tb.TempDir()
+		cfg.Server.NodeID = "node-a"
+		cfg.Server.Listen = peerAddr
+		cfg.TCP.Listen = driverAddr
+		cfg.Cluster.Enabled = true
+		// Metrics and audit bind or write addresses of their own, and a live test needs
+		// neither; both stay off so the only ports are the ones reserved here.
+		cfg.Metrics.Enabled, cfg.Audit.Enabled = false, false
 		service, err := server.NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		if err != nil {
-			t.Fatal(err)
+			tb.Fatal(err)
 		}
-		if err := service.SeedRootUser("root", "live-test-password"); err != nil {
-			t.Fatal(err)
+		if err := service.BootstrapUsers("root", liveRootPassword, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
+			tb.Fatal(err)
 		}
 		startErr = service.Start()
 		if startErr == nil {
-			t.Cleanup(func() { _ = service.Stop() })
-			return addr
+			tb.Cleanup(func() {
+				if err := service.Stop(); err != nil {
+					tb.Errorf("stopping the live one-node cluster: %v", err)
+				}
+			})
+			awaitLiveRoot(tb, driverAddr)
+			return driverAddr
 		}
-		_ = service.Stop()
+		// The next attempt starts on a fresh data directory: a start that founded its
+		// cluster and then failed to bind would otherwise come back on another peer
+		// address while its state still names the first one.
+		if err := service.Stop(); err != nil {
+			tb.Logf("stopping the attempt that did not come up: %v", err)
+		}
 		if !errors.Is(startErr, syscall.EADDRINUSE) {
-			t.Fatal(startErr)
+			tb.Fatal(startErr)
 		}
 	}
-	t.Fatalf("every one of %d loopback ports was taken before the server could bind it: %v", attempts, startErr)
+	tb.Fatalf("every one of %d loopback port pairs was taken before the server could bind it: %v", attempts, startErr)
 	return ""
+}
+
+// reserveLiveAddr asks the kernel for a free loopback address and releases it.
+func reserveLiveAddr(tb testing.TB) string {
+	tb.Helper()
+	reserved, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		tb.Fatal(err)
+	}
+	addr := reserved.Addr().String()
+	if err := reserved.Close(); err != nil {
+		tb.Fatal(err)
+	}
+	return addr
+}
+
+// awaitLiveRoot waits until the cluster's first administrator exists and the driver port
+// answers its login: for a moment after the start the node answers that the cluster has no
+// users yet, because root is created through the node's log by its root task.
+func awaitLiveRoot(tb testing.TB, addr string) {
+	tb.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, Login: ringclient.NewLogin("root", liveRootPassword), Insecure: true})
+		cancel()
+		if err == nil {
+			if closeErr := client.Close(); closeErr != nil {
+				tb.Fatalf("closing the login that proved the node serves: %v", closeErr)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			tb.Fatalf("the one-node cluster on %s did not answer a root login within 30 s: %v", addr, err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 }
 
 func liveClient(t *testing.T) *ringclient.Client {
 	t.Helper()
 	client, err := ringclient.Dial(liveContext(t), ringclient.Options{
-		Addr: startLiveServer(t), User: "root", Password: "live-test-password", Insecure: true,
+		Addr: startLiveServer(t), Login: ringclient.NewLogin("root", liveRootPassword), Insecure: true,
 	})
 	if err != nil {
 		t.Fatal(err)

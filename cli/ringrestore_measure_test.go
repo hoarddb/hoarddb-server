@@ -15,7 +15,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // ringFifoElementLimit is the most bytes the ring takes as one fifo element, measured on a
@@ -45,7 +45,7 @@ func TestRestoreOfAMaximumSizeElement(t *testing.T) {
 			t.Fatalf("the test element is %d bytes, want %d", len(element), ringFifoElementLimit)
 		}
 		path := writeLargeRestoreDump(t, 1, 1, 1, textBytes)
-		addr, target := newRingTestHost(t)
+		addr, target := newRingDriverHost(t)
 		if code, _, stderr := restoreOnHost(t, addr, path); code != ExitOK {
 			t.Fatalf("restore exited %d:\n%s", code, stderr)
 		}
@@ -70,7 +70,7 @@ func TestRestoreOfAMaximumSizeElement(t *testing.T) {
 		// restoreFrameByteCap), so the second store frame is the one a restore that went on
 		// past the refusal would send.
 		path := writeLargeRestoreDump(t, 1, 1, 17, ringFifoElementLimit+1-bsonDocumentOverhead)
-		addr, target := newRingTestHost(t)
+		addr, target := newRingDriverHost(t)
 		harness := newRestoreHarness(t, addr, path, ringRestoreFlags{})
 		counting := &countingRestoreTransport{restoreTransport: harness.sender.transport}
 		harness.sender.transport = counting
@@ -113,7 +113,7 @@ func TestRestoreMemoryIsBoundedByOneFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr, _ := newRingTestHost(t)
+	addr, _ := newRingDriverHost(t)
 	harness := newRestoreHarness(t, addr, path, ringRestoreFlags{})
 	script := &scriptedRestoreTransport{answer: func(_ int, ops []restoreOp) []ringDocAnswer { return make([]ringDocAnswer, len(ops)) }}
 	harness.sender.transport = &frameDroppingTransport{scripted: script}
@@ -206,7 +206,7 @@ func TestHeapHeldAboveDoesNotCountGarbageTheCollectorHasNotSwept(t *testing.T) {
 func TestRestoreMemoryBoundBitesWhenTheRestoreHoldsTheBucket(t *testing.T) {
 	const entities, elementsPerEntity, elementBytes = 80, 4, 600 << 10
 	path := writeLargeRestoreDump(t, entities, 1, elementsPerEntity, elementBytes)
-	addr, _ := newRingTestHost(t)
+	addr, _ := newRingDriverHost(t)
 	harness := newRestoreHarness(t, addr, path, ringRestoreFlags{})
 	keeping := &scriptedRestoreTransport{answer: func(_ int, ops []restoreOp) []ringDocAnswer { return make([]ringDocAnswer, len(ops)) }}
 	harness.sender.transport = keeping
@@ -273,7 +273,7 @@ func TestRestoreOneThousandBuckets(t *testing.T) {
 	}
 	const buckets = 1000
 	path := writeManyBucketDump(t, buckets)
-	addr, target := newRingTestHost(t)
+	addr, target := newRingDriverHost(t)
 
 	started := time.Now()
 	code, _, stderr := restoreOnHost(t, addr, path)
@@ -285,7 +285,7 @@ func TestRestoreOneThousandBuckets(t *testing.T) {
 	count := 0
 	var cursor []byte
 	for {
-		page, err := target.ShowBuckets(ctx, "app", ringclient.PageRequest{Limit: 500, Cursor: cursor})
+		page, err := target.ShowBuckets(ctx, "app", ring.PageRequest{Limit: 500, Cursor: cursor})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -9,13 +9,13 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// ringAloneSetupNote closes nodes and status on a node that holds no cluster state: no epoch, no leader. cluster.enabled
-// and cluster.listen are the keys that make it form one, so the text names them at the moment of asking.
-const ringAloneSetupNote = "This node is not in a cluster. Set 'cluster.enabled: true' (or HOARDDB_CLUSTER_ENABLED=1) " +
-	"and 'cluster.listen' to this node's address, then restart it to form one."
+// ringAloneSetupNote closes nodes and status on a node that holds no cluster state: no epoch, no leader. Every node
+// forms a cluster of one on its first start, so this is a node that is still starting or has not yet won its election.
+const ringAloneSetupNote = "This node has no cluster state yet: it is still starting, or has not elected itself. " +
+	"Run 'status' again in a moment; if it stays like this, read the server log."
 
-// ringAloneMemberNote closes nodes and status on a bootstrapped cluster of one: cluster.enabled is already set, so the
-// only fix worth naming is the statement that adds a member.
+// ringAloneMemberNote closes nodes and status on a bootstrapped cluster of one: the only fix worth naming is the
+// statement that adds a member.
 const ringAloneMemberNote = "This node is the only member of its cluster. Add others with 'join <node>@<addr>' (for example 'join node2@node2:4433')."
 
 // ringAloneNote picks the closing line for a node with at most one member. A node that has an epoch or a leader holds
@@ -52,9 +52,8 @@ func (s *RingSession) nodes(ctx context.Context) (RingOutput, error) {
 		return RingOutput{}, err
 	}
 	if len(view.Members) == 0 {
-		return RingOutput{}, ringRefusal("", "this node is not in a cluster, so there are no members to show. "+
-			"Set 'cluster.enabled: true' (or HOARDDB_CLUSTER_ENABLED=1), set 'cluster.listen' to this node's address, "+
-			"then restart it; 'status' shows this node's own view")
+		return RingOutput{}, ringRefusal("", "this node has no cluster state yet, so there are no members to show. "+
+			"It may still be starting: run 'nodes' again in a moment; 'status' shows this node's own view")
 	}
 	rows := make([][3]string, len(view.Members))
 	widths := [3]int{len("NODE"), len("STATE"), len("ADDRESS")}
@@ -112,8 +111,13 @@ func (s *RingSession) clusterStatus(ctx context.Context) (RingOutput, error) {
 	if node.Leader != "" {
 		leader = terminalSafe(node.Leader)
 	}
-	facts := []fact{{"Node", name}, {"Epoch", fmt.Sprint(node.Epoch)}, {"Leader", leader}, {"Serving", ringServing(node.Serving)},
-		{"Voters", fmt.Sprintf("%d of %d members", node.Voters, node.Members)}}
+	facts := []fact{{"Node", name}, {"Epoch", fmt.Sprint(node.Epoch)}, {"Leader", leader}, {"Serving", ringServing(node.Serving)}}
+	// A server older than the member sends no catch_up, and nil is "the server did not say", never
+	// "caught up": the line is left out rather than guessed.
+	if node.CatchUp != nil {
+		facts = append(facts, fact{"Catch-up", catchUpText(node.CatchUp)})
+	}
+	facts = append(facts, fact{"Voters", fmt.Sprintf("%d of %d members", node.Voters, node.Members)})
 	if node.KeyID != "" {
 		facts = append(facts, fact{"Key id", terminalSafe(node.KeyID)})
 	}
@@ -140,6 +144,15 @@ func (s *RingSession) clusterStatus(ctx context.Context) (RingOutput, error) {
 		lines = append(lines, ringAloneNote(node.Epoch, node.Leader))
 	}
 	return RingOutput{Lines: lines}, nil
+}
+
+// catchUpText words describe_node's catch_up for the Catch-up line of 'status'. It is the server's
+// own wording, so the line an operator reads here is the one the node logs and the admin answer
+// carries: what is still behind or held, that stopping another node now can lose writes
+// acknowledged with one copy, and the command that shows it done (BUG-1046).
+func catchUpText(state *ring.CatchUp) string {
+	return cluster.CatchUpStatus(cluster.CatchUp{PairsBehind: state.PairsBehind, Held: state.Held,
+		Seeding: state.Seeding, Checked: state.Checked})
 }
 
 // passwordKeyText words describe_node's password_key (ring user store spec 5.2); "held" stays the

@@ -3,9 +3,9 @@
 // member over the pinned control channel and kept in the sealed credential file
 // auth.cluster.pepper. It never enters the Raft log, a snapshot or any replicated state.
 //
-// A stored password hash is HMAC-SHA256(key, client Argon2id output), where key is HKDF-SHA256 of
-// the pepper bound to the cluster id, so a pepper copied into another cluster verifies nothing
-// there. The kid names a pepper without revealing it.
+// A stored credential's StoredKey and ServerKey are each XORed with authscram.Mask under key, where
+// key is HKDF-SHA256 of the pepper bound to the cluster id, so a pepper copied into another cluster
+// unmasks nothing there. The kid names a pepper without revealing it.
 //
 // Neither Pepper nor Key ever prints its bytes: every fmt verb and slog print the kid.
 package clusterpepper
@@ -13,7 +13,6 @@ package clusterpepper
 import (
 	"bytes"
 	"crypto/hkdf"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -28,6 +27,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/hoarddb/hoarddb-server/authscram"
 )
 
 // Len is the length of a pepper and of a pepper key.
@@ -43,7 +44,7 @@ const FileName = "auth.cluster.pepper"
 // envelope (whose magic is 0x00 'H' 'D' 'B') and says which (spec 17, B23).
 const FileMagic = "HDBPEP1\n"
 
-// The HKDF labels of spec 5.1. Changing any of them changes every stored hash.
+// The HKDF labels of spec 5.1. Changing any of them changes every stored mask.
 const (
 	hkdfSalt = "hoarddb-cluster-pepper-v1"
 	keyInfo  = "cluster-pepper-v1:"
@@ -60,7 +61,7 @@ const (
 // it is made, so copies share the array safely.
 type Pepper struct{ b func() *[Len]byte }
 
-// Key is a pepper bound to one cluster id: what a stored hash is made and checked with. Its bytes
+// Key is a pepper bound to one cluster id: what a stored credential is masked and unmasked with. Its bytes
 // are held the same way as Pepper's.
 type Key struct{ b func() *[Len]byte }
 
@@ -68,7 +69,7 @@ type Key struct{ b func() *[Len]byte }
 func hold(a *[Len]byte) func() *[Len]byte { return func() *[Len]byte { return a } }
 
 // Generate draws a new pepper from crypto/rand. It takes no input: a pepper is not derived from
-// any node's auth.token.key or anything else on the node.
+// any other key or file on the node.
 func Generate() (Pepper, error) {
 	drawn := new([Len]byte)
 	if _, err := rand.Read(drawn[:]); err != nil {
@@ -138,16 +139,31 @@ func (p Pepper) Key(clusterID [16]byte) Key {
 	return Key{b: hold(derive(p.raw(), keyInfo+hex.EncodeToString(clusterID[:])))}
 }
 
-// Hash is the stored hash of a client-derived Argon2id output: HMAC-SHA256(key, clientHash), the
-// construction of server/authkey.go:PepperHash.
-func (k Key) Hash(clientHash []byte) []byte {
-	mac := hmac.New(sha256.New, k.bytes())
-	mac.Write(clientHash)
-	return mac.Sum(nil)
+// Mask is the mask of one key field of one credential under k: authscram.Mask with k's bytes, so
+// the bytes never leave this package. label is authscram.LabelStoredKey or LabelServerKey, and
+// maskNonce the nonce the masking node drew for the credential.
+func (k Key) Mask(label string, maskNonce [authscram.MaskNonceLen]byte, salt []byte) ([authscram.KeyLen]byte, error) {
+	keyBytes := k.bytes()
+	defer clear(keyBytes)
+	mask, err := authscram.Mask(keyBytes, label, maskNonce, salt)
+	if err != nil {
+		return mask, fmt.Errorf("masking a credential under the cluster password key: %w", err)
+	}
+	return mask, nil
 }
 
-// Verify reports, in constant time, whether stored is clientHash peppered under k.
-func (k Key) Verify(clientHash, stored []byte) bool { return hmac.Equal(k.Hash(clientHash), stored) }
+// UnknownUserSalt is the salt a member challenges a name with when no enabled account holds it:
+// authscram.UnknownUserSalt with k's bytes, so every member holding the cluster's key gives the
+// same salt for the same name.
+func (k Key) UnknownUserSalt(name string, saltLen int) ([]byte, error) {
+	keyBytes := k.bytes()
+	defer clear(keyBytes)
+	salt, err := authscram.UnknownUserSalt(keyBytes, name, saltLen)
+	if err != nil {
+		return nil, fmt.Errorf("an unknown name's salt under the cluster password key: %w", err)
+	}
+	return salt, nil
+}
 
 // String, GoString, Format, LogValue and MarshalJSON print the kid, never the bytes. They are
 // cosmetic: the guarantee that no print shows the bytes is the func-valued field above, which holds

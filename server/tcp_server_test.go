@@ -69,22 +69,26 @@ func (c *tcpServerClient) call(op transport.Opcode, req, resp interface{}) *tran
 
 func (c *tcpServerClient) login() AuthResponse {
 	c.t.Helper()
-	var authResp AuthResponse
-	resp := c.call(transport.OpAuth, &LoginRequest{Username: "admin", Password: "test123"}, &authResp)
-	if resp.Opcode != transport.OpAuthOK {
-		c.t.Fatalf("login opcode = %s, want AUTH_OK", resp.Opcode)
-	}
-	return authResp
+	return c.loginResponse("admin", testRootPassword)
 }
 
-// newTCPEnabledServer builds a Service with the TCP driver listener on
-// an ephemeral port, seeded with the bench's root credentials.
+// testRootPassword is the password newTCPEnabledServer gives the cluster's first administrator.
+// It meets the default 12-character minimum, because a cluster member's root is created by the
+// root task and measured there (server/ring_users_root.go:armClusterRoot).
+const testRootPassword = "test-root-password"
+
+// newTCPEnabledServer builds a one-node cluster (the only supported layout) with the TCP driver listener on a reserved loopback port, seeded
+// with the cluster's first administrator through the root task, as cmd/server arms it. The
+// reserved listeners are handed to the service before Start, so no other process can take a port
+// in the gap; an edit that names an address of its own is bound from the configuration instead.
 func newTCPEnabledServer(t *testing.T, mutate func(*config.Config)) (*Service, string) {
 	t.Helper()
 	cfg := config.DefaultConfig()
 	cfg.Storage.DataDir = t.TempDir()
-	cfg.Server.Listen = "127.0.0.1:0"
-	cfg.TCP.Listen = "127.0.0.1:0"
+	ports := enableClusterForTest(t, cfg)
+	// The endpoint is on by default on one fixed loopback port, which every
+	// start in this package would compete for; no test here scrapes it.
+	cfg.Metrics.Enabled = false
 	if mutate != nil {
 		mutate(cfg)
 	}
@@ -93,26 +97,23 @@ func newTCPEnabledServer(t *testing.T, mutate func(*config.Config)) (*Service, s
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
-	// A cluster member's administrator comes from the root task, as cmd/server arms it.
-	seed := qs.SeedRootUser
-	if cfg.Cluster.Enabled {
-		seed = func(user, password string) error {
-			return qs.BootstrapUsersFrom(user, password, true, "HOARDDB_ROOT_PASSWORD")
-		}
+	if cfg.TCP.Listen == ports.driverAddr {
+		qs.driverListener = ports.driver
 	}
-	if err := seed("admin", "test123"); err != nil {
+	if cfg.Server.Listen == ports.ringAddr {
+		qs.internodeListener = ports.internode
+	}
+	if err := qs.BootstrapUsers("admin", testRootPassword, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
 		t.Fatalf("seeding the root user: %v", err)
 	}
 	if err := qs.Start(); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { _ = qs.Stop() })
+	awaitClusterRoot(t, qs, "admin")
 	addr := qs.tcpListener.Addr().String()
 	if addr == "" {
 		t.Fatal("TCP listener has no bound address after Start")
-	}
-	if cfg.Cluster.Enabled {
-		awaitClusterRoot(t, qs, "admin")
 	}
 	return qs, addr
 }
@@ -133,11 +134,27 @@ func awaitClusterRoot(t *testing.T, qs *Service, name string) {
 	}
 }
 
+// TestNewTCPEnabledServerBuildsAOneNodeCluster: the listener tests' shared fixture must build the
+// only layout this release supports, so a call with no edit is still a one-member cluster whose root comes from the root task. Red while
+// the fixture's cluster-off arm seeds users.json instead.
+func TestNewTCPEnabledServerBuildsAOneNodeCluster(t *testing.T) {
+	qs, _ := newTCPEnabledServer(t, nil)
+	if !qs.config.Cluster.Enabled {
+		t.Fatal("newTCPEnabledServer built a node with cluster mode off; every node is a cluster member")
+	}
+	state := qs.ringNode.State()
+	if len(state.Members) != 1 || state.Members[0].ID != "node-a" {
+		t.Fatalf("committed members %+v, want the single member node-a", state.Members)
+	}
+	if _, ok := qs.core.auth.UserInfo("admin"); !ok {
+		t.Fatal("the fixture's root admin is not in the node's user table")
+	}
+}
+
 // TestTCPServerMaxConnsNamedRefusal verifies HOARDDB_MAX_CONNS is real: a
 // connection beyond the cap receives a named OpError (OVERLOADED) naming
 // the cap, not an opaque close (spec 5.6).
 func TestTCPServerMaxConnsNamedRefusal(t *testing.T) {
-	var addr string
 	qs, addr := newTCPEnabledServer(t, func(cfg *config.Config) {
 		cfg.Server.MaxConns = 2
 	})
@@ -182,10 +199,7 @@ func TestTCPServerMaxConnsNamedRefusal(t *testing.T) {
 	_ = fresh.conn.SetDeadline(time.Now().Add(10 * time.Second))
 	// The fresh connection is admitted; it must be able to AUTH, proving
 	// the slot was freed and the refusal was not permanent.
-	resp := fresh.call(transport.OpAuth, &LoginRequest{Username: "admin", Password: "test123"}, nil)
-	if resp.Opcode != transport.OpAuthOK {
-		t.Fatalf("post-release auth opcode = %s, want AUTH_OK", resp.Opcode)
-	}
+	fresh.loginResponse("admin", testRootPassword)
 }
 
 // TestTCPServerNodeToNodeRefused guards spec 7 over the real server: a

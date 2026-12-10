@@ -34,11 +34,11 @@ func (h *outcomeAuthHandler) handle(ctx context.Context, frame *Frame) (*Frame, 
 		return authEchoHandler(ctx, frame)
 	case "token":
 		if sess, ok := SessionFromContext(ctx); ok {
-			sess.SetIdentity(Identity{Username: "test", Resumed: true})
+			sess.SetIdentity(Identity{Username: "test"})
 		}
 		return NewFrameWithID(OpAuthOK, frame.RequestID, nil), nil
 	case "badtoken":
-		failReason = AuthFailTokenInvalid
+		failReason = AuthFailExchange
 	}
 	payload, err := bson.Marshal(struct {
 		Reason uint8 `bson:"reason"`
@@ -64,7 +64,7 @@ func authOn(t *testing.T, conn *tls.Conn, reader *bufio.Reader, payload string) 
 func (a *authAttemptLimiter) failureCount(ip string) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if rec := a.failures[ip]; rec != nil {
+	if rec := a.failures[ledgerKey(ip)]; rec != nil {
 		return rec.count
 	}
 	return 0
@@ -125,9 +125,6 @@ func TestFailedLoginLedgerHoldsAcrossConnections(t *testing.T) {
 				handler := &outcomeAuthHandler{}
 				ln := startTestTCPListener(t, testTCPConfig(TCPConfig{AuthMaxFails: ledgerTestMaxFails}), handler.handle, nil)
 				ln.authLim.recordDelay.Store(int64(lag))
-				// The first good login's clear is slow here; its reply waits
-				// for it, so the first failure cannot be wiped by it.
-				ln.authLim.clearDelay.Store(int64(2 * lag))
 				addr := ln.Addr().String()
 
 				held := dialTestTCP(t, addr)
@@ -171,10 +168,10 @@ func TestFailedLoginLedgerHoldsAcrossConnections(t *testing.T) {
 	}
 }
 
-// TestOnlyAPasswordLoginClearsTheAddressCount pins which login on a new
-// connection resets the per-IP failure count (spec 5.5): a password login
-// does; a token login and a failed token login do not.
-func TestOnlyAPasswordLoginClearsTheAddressCount(t *testing.T) {
+// TestNoLoginClearsTheAddressCount pins that no login on a new connection
+// resets the per-IP failure count (BUG-1020): a password login and a token
+// login leave it alone, and a failed token login adds to it.
+func TestNoLoginClearsTheAddressCount(t *testing.T) {
 	cases := []struct {
 		login      string
 		wantOpcode Opcode
@@ -182,7 +179,7 @@ func TestOnlyAPasswordLoginClearsTheAddressCount(t *testing.T) {
 		// make after the login before the next AUTH is refused.
 		failuresLeft int
 	}{
-		{login: "good", wantOpcode: OpAuthOK, failuresLeft: ledgerTestMaxFails},
+		{login: "good", wantOpcode: OpAuthOK, failuresLeft: 1},
 		{login: "token", wantOpcode: OpAuthOK, failuresLeft: 1},
 		{login: "badtoken", wantOpcode: OpAuthFail, failuresLeft: 0},
 	}
@@ -206,9 +203,8 @@ func TestOnlyAPasswordLoginClearsTheAddressCount(t *testing.T) {
 				return opcode
 			}
 			plusOne := func(n int) int { return n + 1 }
-			clearsTheCount := func(int) int { return 0 }
 			unchanged := func(n int) int { return n }
-			loginEffect := map[string]func(int) int{"good": clearsTheCount, "token": unchanged, "badtoken": plusOne}[tc.login]
+			loginEffect := map[string]func(int) int{"good": unchanged, "token": unchanged, "badtoken": plusOne}[tc.login]
 
 			for i := 0; i < ledgerTestMaxFails-1; i++ {
 				if got := authOnNewConnection("bad", plusOne); got != OpAuthFail {
@@ -272,7 +268,7 @@ func backToBackAuths(t *testing.T, ln *TCPListener, count int, sameConnection bo
 func TestTCPAuthLimitHoldsForBackToBackRetries(t *testing.T) {
 	reasons := map[string]AuthFailReason{
 		"wrong password or unknown user": AuthFailCredentials,
-		"rejected token":                 AuthFailTokenInvalid,
+		"refused exchange":               AuthFailExchange,
 		"malformed request":              AuthFailProtocolMismatch,
 	}
 	for name, reason := range reasons {
@@ -432,7 +428,7 @@ func (h *uncountedAuthHandler) handle(ctx context.Context, frame *Frame) (*Frame
 		return nil, errors.New("test handler failure")
 	case "token login":
 		if sess, ok := SessionFromContext(ctx); ok {
-			sess.SetIdentity(Identity{Username: "test", Resumed: true})
+			sess.SetIdentity(Identity{Username: "test"})
 		}
 		return NewFrameWithID(OpAuthOK, frame.RequestID, nil), nil
 	}
@@ -480,7 +476,7 @@ func TestTCPAuthReservationsAreReleasedWhenNothingIsCounted(t *testing.T) {
 func (a *authAttemptLimiter) reservedAttempts(ip string) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if rec := a.failures[ip]; rec != nil {
+	if rec := a.failures[ledgerKey(ip)]; rec != nil {
 		return rec.inflight
 	}
 	return 0
@@ -538,6 +534,27 @@ func TestLedgerRefusalMessageSaysConnectionClosed(t *testing.T) {
 	for _, want := range []string{"closing this connection", "reconnect"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("the ledger refusal %q does not contain %q; a client reading it would retry on the closed socket", msg, want)
+		}
+	}
+}
+
+// TestLoginRefusalTextsSayWhatCountsNow: the ledger's refusal says what
+// counts since the exchange (a refused login, and not a login challenge) and promises neither
+// tokens nor a busy server's refusal; the in-flight refusal does not describe a password check.
+func TestLoginRefusalTextsSayWhatCountsNow(t *testing.T) {
+	ledger := ledgerRefusalMessage(ledgerTestMaxFails)
+	if !strings.Contains(ledger, "a login challenge") {
+		t.Errorf("the ledger refusal %q does not say that a login challenge does not count", ledger)
+	}
+	inFlight := inFlightRefusalMessage(authAdmission{checking: 20, waiting: 80}, ledgerTestMaxFails)
+	for text, banned := range map[string][]string{
+		ledger:   {"token", "busy", "password was not checked"},
+		inFlight: {"token", "password was not checked"},
+	} {
+		for _, word := range banned {
+			if strings.Contains(text, word) {
+				t.Errorf("the refusal %q still says %q", text, word)
+			}
 		}
 	}
 }
@@ -713,7 +730,7 @@ func TestTCPAuthLimitHoldsForWrongPasswordsInABurst(t *testing.T) {
 func (a *authAttemptLimiter) waitingLogins(ip string) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if rec := a.failures[ip]; rec != nil {
+	if rec := a.failures[ledgerKey(ip)]; rec != nil {
 		return rec.waiting
 	}
 	return 0

@@ -1,6 +1,11 @@
 package wire
 
 import (
+	"context"
+	"net"
+	"time"
+
+	"github.com/hashicorp/go-hclog"
 	"testing"
 
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
@@ -53,6 +58,36 @@ func TestTheNodeWiresTheReceiverDiskCheck(t *testing.T) {
 	}
 	if parts.puller.cfg.DiskUsedPct == nil {
 		t.Error("PullerConfig.DiskUsedPct is nil: a receiver on a full disk pulls anyway")
+	}
+}
+
+// TestTheReceiverDiskCheckReadsTheDiskReaderTheNodeWasGiven: the seed source of a node reads the
+// disk through ClusterOptions.Seed.DiskUsedPct when it is set, and the puller of the same node
+// must read through the same function; a puller that always statfs-es the data directory makes the
+// two sides of one node disagree, and a harness on a 93% full host never finished re-replicating
+// (BUG-1096). [BREAK: build PullerConfig.DiskUsedPct from diskUsedPct(n.cfg.Dir) unconditionally]
+func TestTheReceiverDiskCheckReadsTheDiskReaderTheNodeWasGiven(t *testing.T) {
+	const pinned = 7
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	opts := &ClusterOptions{Listener: listener, InsecureTestOnly: true, RaftLogger: hclog.NewNullLogger(),
+		Seed: SeedOptions{DiskUsedPct: func() (int, error) { return pinned, nil }}}
+	node, err := OpenNode(ctx, vouchedTestConfig(t, NodeConfig{Dir: t.TempDir(), NodeID: "s0", Cluster: opts}))
+	if err != nil {
+		t.Fatalf("opening the cluster node: %v", err)
+	}
+	t.Cleanup(func() { _ = node.Close() })
+	parts := node.cl.seeding.Load()
+	if parts == nil {
+		t.Fatal("the node has no seed parts")
+	}
+	used, err := parts.puller.cfg.DiskUsedPct()
+	if err != nil || used != pinned {
+		t.Fatalf("the puller reads the disk as %d%% (%v), want the %d%% the node was given", used, err, pinned)
 	}
 }
 

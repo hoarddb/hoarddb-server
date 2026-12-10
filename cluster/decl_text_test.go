@@ -22,3 +22,26 @@ func TestDeclUnavailableNamesAnUnansweredReadAndTheCheck(t *testing.T) {
 		}
 	}
 }
+
+// TestDeclHolderSilentNamesTheHolderTheSlotAndTheCheck is BUG-1042: when the one member that
+// holds a bucket document does not answer, the refusal names that member and the slot, says
+// nothing was written and gives the check. It keeps what BUG-0770 settled: the holder may only
+// be busy, and nobody is sent to replace a node.
+func TestDeclHolderSilentNamesTheHolderTheSlotAndTheCheck(t *testing.T) {
+	text := CodeDeclUnavailable.Text(CondDeclHolderSilent, map[string]string{
+		"what": `the declaration of bucket "users"`, "db": "app", "holder": "n2", "slot": "8124", "cause": "context deadline exceeded",
+	})
+	for _, want := range []string{
+		`cannot read the declaration of bucket "users" in database "app"`, "is stored on n2", "_buckets slot 8124",
+		"n2 did not answer", "context deadline exceeded", "busy", "Nothing was written", "Run 'nodes'", "'status' on n2", "Serving: ok", "send the request again",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the text lacks %q:\n%s", want, text)
+		}
+	}
+	for _, banned := range []string{"replace-node", "is down", "<"} {
+		if strings.Contains(text, banned) {
+			t.Errorf("the text has %q:\n%s", banned, text)
+		}
+	}
+}

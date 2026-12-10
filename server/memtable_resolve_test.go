@@ -515,7 +515,7 @@ func TestStartLineUpgrade(t *testing.T) {
 }
 
 // upgradeAt128 resolves an earlier build's 128 MiB store against limitBytes.
-func upgradeAt128(t *testing.T, limitBytes int64, clustered bool) memtableResolution {
+func upgradeAt128(t *testing.T, limitBytes int64) memtableResolution {
 	t.Helper()
 	storeDir := filepath.Join(t.TempDir(), nodeStoreDirName)
 	if err := os.MkdirAll(storeDir, 0o700); err != nil {
@@ -527,7 +527,6 @@ func upgradeAt128(t *testing.T, limitBytes int64, clustered bool) memtableResolu
 		}
 	}
 	inputs := memtableTestInputs(storeDir, limitBytes)
-	inputs.clustered = clustered
 	resolution, err := resolveMemtable(inputs)
 	if err != nil {
 		t.Fatalf("resolveMemtable: %v", err)
@@ -536,18 +535,11 @@ func upgradeAt128(t *testing.T, limitBytes int64, clustered bool) memtableResolu
 }
 
 func TestTooLargeWarn(t *testing.T) {
-	warning, warns := upgradeAt128(t, limit28GiB, false).tooLargeWarning()
+	warning, warns := upgradeAt128(t, limit28GiB).tooLargeWarning()
 	want := "memtable: 128 MiB is large for this node's memory limit of 2.8 GiB: write bursts can peak near 1.25 GB, 42% of the limit, before caches and other work. " +
-		"Give this node at least 3.5 GiB of memory, or stop it cleanly (SIGTERM) and set storage.memtable_mb: 32 in the config file (the size a new store on this host would choose)."
-	if !warns || warning != want {
-		t.Errorf("too-large WARN (fires %v):\n got %s\nwant %s", warns, warning, want)
-	}
-
-	warning, warns = upgradeAt128(t, limit28GiB, true).tooLargeWarning()
-	want = "memtable: 128 MiB is large for this node's memory limit of 2.8 GiB: write bursts can peak near 1.25 GB, 42% of the limit, before caches and other work. " +
 		"Give this node at least 3.5 GiB of memory, or lower it to 32 MiB on every member, one at a time, stopping each cleanly (SIGTERM); a member alone at another size is refused by its peers."
 	if !warns || warning != want {
-		t.Errorf("too-large WARN on a cluster member (fires %v):\n got %s\nwant %s", warns, warning, want)
+		t.Errorf("too-large WARN (fires %v):\n got %s\nwant %s", warns, warning, want)
 	}
 }
 
@@ -626,7 +618,7 @@ func TestShrinkRefusalNamesAnExplicitSource(t *testing.T) {
 // TestStartLineAfterTheChoiceIsKept: on later starts a kept size says when and
 // why it was kept.
 func TestStartLineAfterTheChoiceIsKept(t *testing.T) {
-	resolution := upgradeAt128(t, limit3GBVM, false)
+	resolution := upgradeAt128(t, limit3GBVM)
 	later, err := resolveMemtable(memtableTestInputs(filepath.Dir(resolution.choicePath), limit3GBVM))
 	if err != nil {
 		t.Fatalf("resolveMemtable: %v", err)

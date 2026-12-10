@@ -51,6 +51,24 @@ type report struct {
 	ListedDistinct int
 	ServerCount    int64
 
+	// Buffered says the database acknowledges before fsync: an acknowledged write may be
+	// missing, so only the shape of what survived is judged (Gaps).
+	Buffered bool
+	// Gaps are ids that survived although an earlier write of the same writer did not: what a
+	// buffered database may lose is a suffix of each writer's sends, never a middle.
+	Gaps []string
+
+	// SyncJudged says the drill also called sync_database: every write acknowledged before a
+	// confirmed sync must be present, buffered or not.
+	SyncJudged     bool
+	SyncsSent      int
+	SyncsConfirmed int
+	SyncsFailed    int
+	// Covered counts the acknowledged writes a confirmed sync covers; CoveredMissing are those a
+	// Get answered NOT_FOUND for.
+	Covered        int
+	CoveredMissing []string
+
 	// Database and Bucket name where the drill wrote, for the commands a failure prints.
 	Database string
 	Bucket   string
@@ -152,7 +170,18 @@ func (r report) failures() []string {
 	if r.Acknowledged == 0 {
 		failures = append(failures, "no write was acknowledged, so the drill proved nothing. Check that the server was serving before the load started (durabilitydrill ready --addr HOST:PORT --insecure) and run the round again")
 	}
-	if len(r.Missing) > 0 {
+	if len(r.Gaps) > 0 {
+		failures = append(failures, fmt.Sprintf("%s survived although an earlier write of the same writer did not. Ids: %s. A buffered database may lose the last writes of a writer, never one in the middle: the store holds a write whose log entry was lost",
+			plural(len(r.Gaps), "write", "writes"), sample(r.Gaps)))
+	}
+	if r.SyncJudged && r.SyncsConfirmed == 0 {
+		failures = append(failures, fmt.Sprintf("no sync_database call was confirmed (%d sent, %d failed), so the drill proved nothing about sync. Check the sync ledger's detail column for the refusals, and that the database is buffered", r.SyncsSent, r.SyncsFailed))
+	}
+	if len(r.CoveredMissing) > 0 {
+		failures = append(failures, fmt.Sprintf("%s acknowledged before a sync_database call that returned success and missing after the restart. Ids: %s. Sync promised those writes were durable: this is data lost after a confirmed sync; keep the data directory, the ledger and the sync ledger, and read one id again in the hoarddb CLI: %s",
+			plural(len(r.CoveredMissing), "write was", "writes were"), sample(r.CoveredMissing), r.readCommand(r.CoveredMissing[0])))
+	}
+	if len(r.Missing) > 0 && !r.Buffered {
 		failures = append(failures, fmt.Sprintf("%s missing after the restart: the server answered \"applied\" and a Get now answers NOT_FOUND. Ids: %s. This is acknowledged data lost; keep the data directory and the ledger, and read one id again in the hoarddb CLI: %s",
 			plural(len(r.Missing), "acknowledged write is", "acknowledged writes are"), sample(r.Missing), r.readCommand(r.Missing[0])))
 	}
@@ -210,7 +239,22 @@ func (r report) text() string {
 		}
 		fmt.Fprintf(out, "%-25s %d%s\n", "server's own count", r.ServerCount, note)
 	}
+	if r.Buffered {
+		line("lost (buffered)", len(r.Missing), "   (acknowledged, absent: allowed in a buffered database)")
+		line("survived after a loss", len(r.Gaps), "   (must be 0)")
+	}
+	if r.SyncJudged {
+		line("syncs sent", r.SyncsSent, "")
+		line("syncs confirmed", r.SyncsConfirmed, "   (sync_database returned success)")
+		line("syncs failed", r.SyncsFailed, "   (an error, or cut off by the kill)")
+		line("covered by a sync", r.Covered, "   (acknowledged before a confirmed sync was sent)")
+		line("covered and missing", len(r.CoveredMissing), "   (must be 0)")
+	}
 	failures := r.failures()
+	if len(failures) == 0 && r.Buffered {
+		fmt.Fprintf(out, "RESULT PASS: %d of %d acknowledged writes present, %d lost at the end of a writer's sends (allowed when buffered), 0 survived a loss, 0 duplicates, 0 never sent\n", r.Present, r.Acknowledged, len(r.Missing))
+		return out.String()
+	}
 	if len(failures) == 0 {
 		fmt.Fprintf(out, "RESULT PASS: %d of %d acknowledged writes present, 0 missing, 0 duplicates, 0 never sent\n", r.Present, r.Acknowledged)
 		return out.String()
@@ -228,6 +272,34 @@ func (r report) print(out io.Writer) error {
 		return fmt.Errorf("printing the report: %w", err)
 	}
 	return nil
+}
+
+// prefixGaps lists the ids that were read back present after an earlier send of the same
+// round and writer was read back absent. The ledger rows are in each writer's send order.
+func prefixGaps(rows []ledgerRow, seen observations) []string {
+	type writerKey struct{ round, writer int }
+	ordered := map[writerKey][]ledgerRow{}
+	for _, row := range rows {
+		key := writerKey{row.Round, row.Writer}
+		ordered[key] = append(ordered[key], row)
+	}
+	var gaps []string
+	for _, sends := range ordered {
+		sort.Slice(sends, func(i, j int) bool { return sends[i].Seq < sends[j].Seq })
+		lost := false
+		for _, row := range sends {
+			switch seen.Gets[row.ID] {
+			case stateAbsent:
+				lost = true
+			case statePresent:
+				if lost {
+					gaps = append(gaps, row.ID)
+				}
+			}
+		}
+	}
+	sort.Strings(gaps)
+	return gaps
 }
 
 func plural(count int, one, many string) string {

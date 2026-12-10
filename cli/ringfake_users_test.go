@@ -97,13 +97,13 @@ func (f *u52Fake) AlterUser(_ context.Context, name string, change ring.UserChan
 		func(account *ring.UserInfo) error {
 			if change.Enabled != nil {
 				account.Enabled = *change.Enabled
-				account.Epoch++
+				account.LoginGeneration++
 			}
 			if change.Roles != nil {
 				account.Roles = *change.Roles
 			}
 			if change.Password != nil {
-				account.Epoch++
+				account.LoginGeneration++
 			}
 			return nil
 		})

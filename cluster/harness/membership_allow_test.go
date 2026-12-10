@@ -37,7 +37,7 @@ func TestAllowMembershipFalseRefusesEveryStatement(t *testing.T) {
 	assertLocked(t, err, "n1")
 	_, err = ops.Leave(ctx, joiner)
 	assertLocked(t, err, "n1")
-	_, err = ops.RemoveNode(ctx, joiner)
+	_, err = ops.RemoveNode(ctx, joiner, false)
 	assertLocked(t, err, "n1")
 	_, err = ops.ReplaceNode(ctx, joiner, c.Addr(joiner), c.KeyID(joiner), false)
 	assertLocked(t, err, "n1")

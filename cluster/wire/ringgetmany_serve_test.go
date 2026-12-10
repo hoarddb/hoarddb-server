@@ -390,8 +390,8 @@ func TestGetManyAKeyErrorIsThatKeysAnswer(t *testing.T) {
 }
 
 // TestGetManyWithMoreThanSixteenHeldKeysOnOneOwner: 30 keys parked in a hold on owner A take at
-// most A's share of the frame's 16 slots; owner B's keys are read while A's are parked, and A's
-// keys beyond its slots wait for the release (spec section 3.4).
+// most the frame's share of in-flight reads; owner B's keys are read while A's are parked, and A's
+// keys beyond that share wait for the release (spec section 3.4).
 func TestGetManyWithMoreThanSixteenHeldKeysOnOneOwner(t *testing.T) {
 	world := newGetManyWorld(t, u70AllowAll{})
 	ids := map[string][]string{}
@@ -452,14 +452,16 @@ func TestGetManyWithMoreThanSixteenHeldKeysOnOneOwner(t *testing.T) {
 		close(release)
 		t.Fatal("owner B's keys were not read while owner A's keys were parked")
 	}
-	// B is done, so A has the whole frame: 16 of its 30 keys park and the other 14 wait for the
-	// release. Nothing else may be launched meanwhile.
+	// B is done, so A has the whole frame, bounded by the frame's in-flight bound when that is the
+	// smaller: that many of its 30 keys park and the rest wait for the release. Nothing else may be
+	// launched meanwhile.
+	wantParked := min(ringBatchInFlight, getManyFrameInFlight)
 	parkedA := 0
 	for wait := time.Now().Add(5 * time.Second); time.Now().Before(wait); time.Sleep(5 * time.Millisecond) {
 		mu.Lock()
 		parkedA = inFlightA
 		mu.Unlock()
-		if parkedA >= ringBatchInFlight {
+		if parkedA >= wantParked {
 			break
 		}
 	}
@@ -467,9 +469,9 @@ func TestGetManyWithMoreThanSixteenHeldKeysOnOneOwner(t *testing.T) {
 	mu.Lock()
 	parkedA = inFlightA
 	mu.Unlock()
-	if parkedA != ringBatchInFlight {
+	if parkedA != wantParked {
 		close(release)
-		t.Fatalf("%d of owner A's keys parked while the hold lasted, want %d", parkedA, ringBatchInFlight)
+		t.Fatalf("%d of owner A's keys parked while the hold lasted, want %d", parkedA, wantParked)
 	}
 	close(release)
 	reply := <-replies

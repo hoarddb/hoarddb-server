@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -404,19 +405,19 @@ func TestRingUserOutputKeepsTheShapeOfV1(t *testing.T) {
 	u52Want(t, got,
 		"USERS (revision 1)",
 		"---",
-		"root: enabled, roles [root@*], epoch 0",
+		"root: enabled, roles [root@*], login_generation 0",
 		`user "ada" created (revision 2)`,
 		`granted writer@app to "ada" (revision 3)`,
 		`revoked reader@app from "ada" (revision 4)`,
 		`user "ada" altered (revision 5)`,
 		"USERS (revision 5)",
 		"---",
-		"ada: disabled, roles [writer@app], epoch 1",
-		"root: enabled, roles [root@*], epoch 0",
+		"ada: disabled, roles [writer@app], login_generation 1",
+		"root: enabled, roles [root@*], login_generation 0",
 		"user:  root",
 		"status: enabled",
 		"roles:  [root@*]",
-		"epoch:  0",
+		"login_generation: 0",
 		"created: 2026-09-19T06:45:01Z",
 		"password changed: 2026-09-19T06:45:01Z",
 		`user "ada" dropped`)
@@ -551,6 +552,10 @@ const driverAdminNoAnswerText = "ring: no answer to RING_ADMIN (request id 0a0b)
 // drop), never the document read-back of a data write; the change was sent exactly once (L5); and
 // a data write on the same session keeps its read-back.
 func TestAUserChangeOfUnknownOutcomeNamesUserDescribe(t *testing.T) {
+	// The driver's error type is unexported, so the fixture stands in for it with a sentinel the
+	// seam is replaced with: the production question is the predicate, not the text.
+	lost := errors.New("the answer was lost")
+	stubFrameUnknown(t, func(err error) bool { return errors.Is(err, lost) })
 	cases := []struct{ statement, method, advice string }{
 		{"create user ada", "CreateUser", "Run 'user describe ada' to see whether the change landed before running it again"},
 		{"alter user ada disable", "AlterUser", "Run 'user describe ada' to see whether the change landed before running it again"},
@@ -563,7 +568,7 @@ func TestAUserChangeOfUnknownOutcomeNamesUserDescribe(t *testing.T) {
 		if c.method != "CreateUser" {
 			u80WithAda(fake)
 		}
-		fake.failures[c.method] = errors.New(driverAdminNoAnswerText)
+		fake.failures[c.method] = fmt.Errorf("%s: %w", driverAdminNoAnswerText, lost)
 		_, err := session.Execute(context.Background(), c.statement)
 		var failed *RingError
 		if !errors.As(err, &failed) {
@@ -581,7 +586,7 @@ func TestAUserChangeOfUnknownOutcomeNamesUserDescribe(t *testing.T) {
 	if _, err := u52Run(session, "create database app", "use app", "create bucket User { Name string }"); err != nil {
 		t.Fatal(err)
 	}
-	fake.failures["Insert"] = errors.New(driverAdminNoAnswerText)
+	fake.failures["Insert"] = fmt.Errorf("%s: %w", driverAdminNoAnswerText, lost)
 	_, err := session.Execute(context.Background(), `db.User.insert({_id_: "ada", Name: "Ada"})`)
 	var failed *RingError
 	if !errors.As(err, &failed) || failed.Exit != ExitUnavailable || !strings.Contains(failed.Message, unknownWriteReadBack) {

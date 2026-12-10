@@ -14,7 +14,6 @@ import (
 
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/store"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // The lease verbs on the wire (claim-ack-spec 9): claim, ack, release and
@@ -361,51 +360,6 @@ func (s *Server) ClaimCtx(ctx context.Context, req ClaimRequest) (*ClaimResponse
 		queueClaimedEntries.Add(float64(len(claimed.Items)))
 	}
 	return claimAnswer(req, engine, leaseMs, items, claimed), nil
-}
-
-// unloggedEmptyClaim is the owner's answer to a claim that would take nothing
-// and return nothing (claim-ack-spec 5.3, CA-15), read from a fresh snapshot
-// before anything is logged: found false, the type's absence message, pending
-// and dead when non-zero, and no write outcome, because nothing was written.
-// It is nil when the claim must be logged: a bucket this node does not hold,
-// or not a fifo, lifo or heap bucket, takes the logged path, whose handler
-// answers bucket-not-found or the type refusal exactly as before; so does a
-// claim whose state says it would take or return an entry.
-func (s *Server) unloggedEmptyClaim(payload []byte) (*ReplResponse, error) {
-	var req ClaimRequest
-	if err := bson.Unmarshal(payload, &req); err != nil {
-		// The logged path's handler refuses it, in its own words.
-		return nil, nil
-	}
-	bucket, snap, err := s.resolveForRead(req.Database, req.Bucket)
-	if err != nil {
-		// Not held here: the logged path answers bucket-not-found.
-		return nil, nil
-	}
-	defer snap.Discard()
-	engine, ok := leaseEngineOf(bucket)
-	if !ok {
-		// The logged path answers the type refusal (claimRefusal).
-		return nil, nil
-	}
-	counts, idle, err := engine.idleClaim(s.leaseClockMillis())
-	if err != nil || !idle {
-		// A state the read cannot judge is the logged apply's to judge, and
-		// to refuse in its own words if it must.
-		if err != nil {
-			s.logger.Warn("answering a claim from its log: its idle check could not read the bucket",
-				"database", req.Database, "bucket", req.Bucket, "error", err)
-		}
-		return nil, nil
-	}
-	answer := claimAnswer(req, engine, 0, nil, store.Claim{Pending: counts.Pending, Dead: counts.Dead})
-	encoded, err := bson.Marshal(answer)
-	if err != nil {
-		return nil, fmt.Errorf("encoding the empty claim of bucket %q in database %q: %w", req.Bucket, req.Database, err)
-	}
-	queueClaims.Inc()
-	queueEmptyClaimsUnlogged.Inc()
-	return &ReplResponse{Opcode: int32(transport.OpQueueClaim), Payload: encoded}, nil
 }
 
 // claimAnswer is the response of a claim that was not refused.

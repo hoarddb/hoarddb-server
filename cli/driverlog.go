@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"sync"
 	"sync/atomic"
 )
@@ -37,17 +38,36 @@ var driverLogInstall sync.Mutex
 // installDriverLog puts the driver filter in front of the slog default and points it at this
 // command's stderr. The filter wraps once: a dial finding it already installed only moves the
 // target, so a second dial does not nest it. The wrapped handler is whatever was the default
-// (installClientLogger's, with its level and -debug), so everything but the driver's own records
-// keeps its behaviour. The target is released when ctx ends.
+// (installClientLogger's, with its level and -debug), except slog's built-in default, which is
+// replaced rather than wrapped (driverLogNext), so everything but the driver's own records keeps
+// its behaviour. The target is released when ctx ends.
 func installDriverLog(ctx context.Context, stderr io.Writer, entry string) {
 	target := &driverLogTarget{out: stderr, entry: entry}
 	driverLogInstall.Lock()
 	defer driverLogInstall.Unlock()
 	if _, wrapped := slog.Default().Handler().(*driverLogFilter); !wrapped {
-		slog.SetDefault(slog.New(&driverLogFilter{next: slog.Default().Handler()}))
+		slog.SetDefault(slog.New(&driverLogFilter{next: driverLogNext(slog.Default().Handler())}))
 	}
 	driverLogTargetPointer.Store(target)
 	context.AfterFunc(ctx, func() { driverLogTargetPointer.CompareAndSwap(target, nil) })
+}
+
+// builtinSlogHandlerType is the type of the handler slog installs before any call to SetDefault,
+// which is the handler a process has under go test and before installClientLogger. It is
+// unexported, so the type name is the only way to recognise it.
+const builtinSlogHandlerType = "*slog.defaultHandler"
+
+// driverLogNext is the handler the filter wraps. It must never be slog's built-in default handler:
+// that one writes by calling log.Output, and slog.SetDefault points log's output back at this
+// filter, so the record re-enters Handle while log's mutex is already held and the process
+// deadlocks (golang/go#61892; SetDefault's own guard covers only an unwrapped default). A process
+// that has not installed the client logger yet gets a plain stderr handler at the same level
+// instead; every other handler is wrapped as before, keeping its level and its stream.
+func driverLogNext(handler slog.Handler) slog.Handler {
+	if fmt.Sprintf("%T", handler) == builtinSlogHandlerType {
+		return slog.NewTextHandler(os.Stderr, nil)
+	}
+	return handler
 }
 
 // driverLogFilter turns the driver's records into the CLI's lines and hands every other

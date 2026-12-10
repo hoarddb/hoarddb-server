@@ -223,17 +223,6 @@ func describeFieldTypes(holder *bucketFieldTypes) ([]FieldInfo, string) {
 	return described, mode
 }
 
-// fieldTypeOptions is the create options that carry a recorded declaration,
-// as storeOptions is for store fields: a migrated bucket adopts it, unread
-// fields included, rather than declaring it afresh. The fields travel as
-// []catalogField, a form no client request decodes into.
-func fieldTypeOptions(fields []catalogField, mode string) map[string]interface{} {
-	if len(fields) == 0 && mode == "" {
-		return nil
-	}
-	return map[string]interface{}{"fields": fields, "field_types": mode}
-}
-
 // readableFields is fields without the ones this binary cannot read.
 func readableFields(fields []catalogField) []catalogField {
 	readable := make([]catalogField, 0, len(fields))

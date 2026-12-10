@@ -110,8 +110,11 @@ func TestAJoinOnAClusterWithAnRF1DatabaseIsRefusedAndNamesIt(t *testing.T) {
 			t.Errorf("the RF 1 refusal lacks %q:\n%s", text, refusal.Message)
 		}
 	}
-	// The advice names the statement as the fix; whether this build has it is one separate
-	// sentence (wire.alterDatabaseNotYet), which the build that makes alter database available deletes.
+	// BUG-1035: the advice names 'alter database' as the fix and this build has it, so the refusal
+	// must not append that the statement is unavailable: that turned the one way out into a dead end.
+	if strings.Contains(refusal.Message, "is not available in this build yet") {
+		t.Errorf("the RF 1 refusal says the 'alter database' it names is not available in this build:\n%s", refusal.Message)
+	}
 	if strings.Contains(refusal.Message, "(this one does not yet)") {
 		t.Errorf("the RF 1 refusal still hedges the fix inside its advice:\n%s", refusal.Message)
 	}
@@ -249,7 +252,7 @@ func TestPromoteAtTheCapIsRefusedNamingLeave(t *testing.T) {
 	_, err := c.Membership("n1").Promote(askCtx(t), "n4")
 	var refusal *cluster.Error
 	if !errors.As(err, &refusal) || refusal.Code != cluster.CodeInvalidArgument ||
-		!strings.Contains(refusal.Message, "promote n4 would make 4 voters and cluster.voters is 3") || !strings.Contains(refusal.Message, "'leave <voter>'") {
+		!strings.Contains(refusal.Message, "promote n4 would make 4 voters and cluster.voters is 3") || !strings.Contains(refusal.Message, "'remove-node <node>'") {
 		t.Fatalf("a promotion past the cap: %v", err)
 	}
 }

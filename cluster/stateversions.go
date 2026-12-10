@@ -36,6 +36,29 @@ var stateVersions = []StateVersionRow{
 	// The peers exchange POSITION_BATCH_QUERY and POSITION_BATCH_REPLY (kinds 0x2F and 0x30,
 	// BUG-0973): a build without them must be refused at the handshake.
 	{Level: LevelPositionBatch},
+	// The state and its snapshot carry prior_stop_bound_ms and prior_stop_bound_seq, and SET_SETTING
+	// keeps them: the stop bound in force before the latest lowering of step_down_ms or heartbeat_ms
+	// (BUG-0814). A build without them cannot read the state, and one that reads it ignores the
+	// history a lowering needs. The user row and the credential of USER_BOOTSTRAP, USER_CREATE and
+	// USER_ALTER hold algo "scram-argon2id", mask_nonce, stored_key and server_key in place of hash:
+	// logins became a challenge-response exchange, and a build without the fields cannot read them.
+	// The user row also loses epoch, the token revocation counter, with the tokens it revoked
+	// (login_generation stays and ends sessions); this level ships in no release before 1.3, so the
+	// goldens were regenerated here rather than a level 8 added. The peers exchange READ_INDEX_REQ
+	// and READ_INDEX_REPLY (kinds 0x31 and 0x32), a login's read index apart from LEASE_REQ.
+	// Release 1.3 shipped at this level, so the row records it: without it MinStateLevel of the
+	// next cycle is the level itself (8), and release 1.4 refuses a 1.3 directory and its peers.
+	{Level: 7, FirstRelease: "1.3"},
+	// A removed member is marked removed only after its vote is taken (the applier refuses a removed
+	// row that still votes), REMOVE_MEMBER (kind 0x04) is deleted, and a finalize leaves removed rows
+	// out of the members it compares. The ring format moves with it (16). This is the one row of
+	// the 1.4 cycle: buffered durability's bump shares it, and a level 9 is never added for it.
+	// CREATE_DATABASE carries durability ("durable" or "buffered", absent is durable), ALTER_DATABASE
+	// carries durability in place of rf (one of the two), and a database row of the snapshot carries
+	// durability when it is buffered (buffered-durability spec 3.0). A build without them cannot read
+	// the row, and a buffered database must not be created in a cluster that still runs a build that
+	// would acknowledge it as durable.
+	{Level: 8},
 }
 
 // LevelPositionBatch is the cluster version that brought POSITION_BATCH_QUERY: a build below it
@@ -58,11 +81,13 @@ func ReleaseOf(level uint8) string {
 	return ""
 }
 
-// firstRollingLevel is the level v1.2 shipped at. v1.2 broke from v1.1 by dump and restore, so no
-// build runs a cluster version or opens a directory below it, whatever the release table says.
-const firstRollingLevel uint8 = 6
+// firstRollingLevel is the first level v1.3 reads. v1.2 shipped at level 6, and there is no v1.2 to
+// v1.3 path (owner, 2026-12-03: no v1.2 cluster exists), so no build runs a cluster version or opens
+// a directory below it, whatever the release table says; a v1.2 directory is refused at the FORMAT
+// marker (RingFormatV12Refusal). Rolling upgrades begin from this level.
+const firstRollingLevel uint8 = 7
 
-// FirstRollingLevel is the level v1.2 shipped at, below which no build runs a cluster version or
+// FirstRollingLevel is the first level v1.3 reads, below which no build runs a cluster version or
 // opens a directory. The ring format check reads it to tell a directory one release behind, which
 // the cluster can bring up, from one of the v1.1 line, which only dump and restore moves.
 func FirstRollingLevel() uint8 { return firstRollingLevel }

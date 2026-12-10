@@ -109,6 +109,27 @@ type ReadVerdict struct {
 // Answerable reports a verdict that lets this node answer from its own store.
 func (v ReadVerdict) Answerable() bool { return !v.Held && !v.Forward }
 
+// MissCause says why this node cannot vouch that a document it does not hold is absent: the pair is
+// in a hold (a restart that has not replayed, a handoff that has not proved the previous owner
+// stopped, a catch-up, a seed). It is "" when a miss from this node is final. A document the node
+// does hold is never in question, so only the miss path asks (BUG-0981).
+func (g *ReadGate) MissCause(slot uint16, db uint64) string {
+	dbRow, ok := g.cfg.Topology.Database(db)
+	if !ok {
+		return ""
+	}
+	owner, held := g.owner(slot, dbRow.RF)
+	rank1 := held && owner.ID == g.cfg.Topology.Self()
+	settled := g.cfg.Settled == nil || g.cfg.Settled(g.cfg.Topology.Committed())
+	pair := g.cfg.Pairs.ReadView(slot, db)
+	req := ReadRequest{Slot: slot, DBID: db}
+	cause := g.holdCause(pair, rank1, settled, req)
+	if cause != "" && rank1 && g.cfg.Demand != nil {
+		g.cfg.Demand(slot, db)
+	}
+	return cause
+}
+
 // leaseDecision is one serve check; a refusal that names the lapse is given this decision.
 func (g *ReadGate) leaseDecision() machine.LeaseDecision {
 	return g.cfg.Lease.Serve(machine.ServeCheck{At: g.cfg.Clock.BootNow(), CommittedEpoch: g.cfg.Topology.Committed()})
@@ -266,6 +287,9 @@ func (g *ReadGate) admit(ctx context.Context, req ReadRequest, budget *readBudge
 	// The fence stops asking once the budget reaches the bound, so this loop ends.
 	for run.decision.ReAdmit {
 		if err := g.cfg.Schema.Refetch(ctx, req.DBID, req.BucketID); err != nil {
+			if refusal, silent := silentHolderRefusal(err); silent {
+				return ReadVerdict{}, refusal
+			}
 			return ReadVerdict{}, g.refusal(refetchCode(err), req)
 		}
 		budget.readmits++
@@ -368,22 +392,132 @@ func (g *ReadGate) holdRefusal(req ReadRequest, cause string) error {
 // coordinator already follows to the current owner; a slot this node owns but holds is
 // a retryable UNAVAILABLE with the cause, because the owner is this node and sending
 // the caller to it again would loop (BUG-0764).
+//
+// The verdict is the per-slot loop's: the same code, text and first refusing slot. Slots
+// this node owns and holds nothing on are admitted together (cleanRunEnd); every other slot,
+// the first masked slot after each run included, goes through Admit itself, so a refusal is
+// built by the one path that builds it.
 func (g *ReadGate) AdmitMask(ctx context.Context, db, bucketID uint64, mask *cluster.SlotMask) error {
-	for slot := uint16(0); slot < storage.SlotCount; slot++ {
+	slot, found := nextMasked(mask, 0)
+	for found {
+		if err := g.admitScanSlot(ctx, db, bucketID, slot); err != nil {
+			return err
+		}
+		run := g.cleanRunEnd(db, mask, slot)
+		if run.lastClean > slot {
+			if err := g.confirmRun(ctx, db, bucketID, mask, slot, run); err != nil {
+				return err
+			}
+		}
+		slot, found = nextMasked(mask, run.next)
+	}
+	return nil
+}
+
+// admitScanSlot is Admit of one scanned slot as the scan reads it: a refusal, or a hold the
+// scan cannot wait for, is the error.
+func (g *ReadGate) admitScanSlot(ctx context.Context, db, bucketID uint64, slot uint16) error {
+	req := ReadRequest{Slot: slot, DBID: db, BucketID: bucketID, ID: "(any document of the slot)", Hop: 1}
+	verdict, err := g.Admit(ctx, req)
+	if err != nil {
+		return err
+	}
+	// Hop 1 makes a slot this node does not own a NOT_OWNER error in machine.Check, so a
+	// verdict is never a Forward.
+	if verdict.Held {
+		return g.holdRefusal(req, verdict.HoldCause)
+	}
+	return nil
+}
+
+// nextMasked is the first slot at or after from that mask holds.
+func nextMasked(mask *cluster.SlotMask, from uint16) (uint16, bool) {
+	for slot := from; slot < storage.SlotCount; slot++ {
+		if mask.Has(slot) {
+			return slot, true
+		}
+	}
+	return 0, false
+}
+
+// cleanRun is the stretch of a scan cleanRunEnd cleared without Admit.
+type cleanRun struct {
+	// lastClean is the last slot cleared; it is the first slot itself when none was.
+	lastClean uint16
+	// next is where the scan goes on: the first slot not cleared, storage.SlotCount when none.
+	next uint16
+	// committed and table are the epoch and slot table the run was judged on.
+	committed uint64
+	table     *cluster.SlotTable
+}
+
+// cleanRunEnd clears the masked slots after first that need no Admit of their own: this node
+// owns the slot at the committed table and its pair is one the gate admits. Per slot it
+// reads what Admit reads, in Admit's order: the owner row, the pair's published view
+// (ReadView, which takes the map's read lock and the pair's view lock for one copy), the
+// target position and the pair record's state. It takes no lock of its own, holds none from one
+// slot to the next and waits on nothing, so it adds no lock order. It stops at the first slot
+// it cannot clear, which then goes through Admit. The checks every slot shares (declaration,
+// lease, quorum, epoch) are not read here; confirmRun re-reads them through Admit.
+func (g *ReadGate) cleanRunEnd(db uint64, mask *cluster.SlotMask, first uint16) cleanRun {
+	table := g.cfg.Topology.Table()
+	committed := g.cfg.Topology.Committed()
+	run := cleanRun{lastClean: first, next: storage.SlotCount, committed: committed, table: table}
+	dbRow, known := g.cfg.Topology.Database(db)
+	if !known || (g.cfg.Settled != nil && !g.cfg.Settled(committed)) {
+		// Every owned pair is held until the epoch is settled; Admit says so for the next slot.
+		run.next = first + 1
+		return run
+	}
+	self := g.cfg.Topology.Self()
+	for slot := first + 1; slot < storage.SlotCount; slot++ {
 		if !mask.Has(slot) {
 			continue
 		}
-		req := ReadRequest{Slot: slot, DBID: db, BucketID: bucketID, ID: "(any document of the slot)", Hop: 1}
-		verdict, err := g.Admit(ctx, req)
-		if err != nil {
+		if !g.slotIsClean(table, dbRow.RF, self, db, slot) {
+			run.next = slot
+			return run
+		}
+		run.lastClean = slot
+	}
+	return run
+}
+
+// slotIsClean reports that this node owns slot and holdCause finds nothing to hold it
+// on. A pair whose flags would make holdCause note a missing replay or ask the Handoff
+// for the slot is not clean here: those side effects belong to the one slot that refuses,
+// which goes through Admit.
+func (g *ReadGate) slotIsClean(table *cluster.SlotTable, rf int, self string, db uint64, slot uint16) bool {
+	ownerID, owned := table.OwnerID(slot, rf)
+	if !owned || ownerID != self {
+		return false
+	}
+	pair := g.cfg.Pairs.ReadView(slot, db)
+	const mustBeClear = flagAwaiting | flagSending | flagBootReplay | flagReplayNeeded
+	const mustBeSet = flagReplayed | flagStopProved
+	if pair.Flags&mustBeClear != 0 || pair.Flags&mustBeSet != mustBeSet {
+		return false
+	}
+	return g.holdCause(pair, true, true, ReadRequest{Slot: slot, DBID: db}) == ""
+}
+
+// confirmRun is the check that no slot of the run was cleared on a moment the slot-independent
+// checks refused. Admit on the run's last slot, after every pair was read, shows the declaration,
+// lease, quorum and epoch checks admit, as Admit did for the run's first slot before them, and
+// the committed epoch and table are still the ones the run was judged on. When any of that
+// fails, the run is admitted slot by slot, which is what the loop did.
+func (g *ReadGate) confirmRun(ctx context.Context, db, bucketID uint64, mask *cluster.SlotMask, first uint16, run cleanRun) error {
+	if g.cfg.Topology.Committed() == run.committed && g.cfg.Topology.Table() == run.table &&
+		g.admitScanSlot(ctx, db, bucketID, run.lastClean) == nil &&
+		g.cfg.Topology.Committed() == run.committed {
+		return nil
+	}
+	slot, found := nextMasked(mask, first+1)
+	for found && slot <= run.lastClean {
+		if err := g.admitScanSlot(ctx, db, bucketID, slot); err != nil {
 			return err
 		}
-		switch {
-		case verdict.Held:
-			return g.holdRefusal(req, verdict.HoldCause)
-		case verdict.Forward:
-			return g.refusal(cluster.CodeNotOwner, req)
-		}
+		slot, found = nextMasked(mask, slot+1)
 	}
 	return nil
 }
@@ -457,6 +591,10 @@ func (g *ReadGate) refusalFor(code cluster.Code, req ReadRequest, lease machine.
 		g.nameArgs(req, args)
 	}
 	if _, named := args["owner"]; code == cluster.CodeNotOwner && !named {
+		if dbRow, known := g.cfg.Topology.Database(req.DBID); known && isDownCopy(g.cfg.Topology.Table(), dbRow.RF, req.Slot, g.cfg.Topology.Self()) {
+			return &cluster.Error{Code: cluster.CodeUnavailable, Message: downCopyText(
+				fmt.Sprintf("slot %d of %s", req.Slot, g.where(req)), g.cfg.Topology.Self(), "Nothing was returned.")}
+		}
 		// Nobody owns the slot, so there is no node to send the caller to.
 		return &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
 			"every copy of slot %d of %s is down, so no node owns it. Nothing was returned. Run 'nodes' to see which members are down", req.Slot, g.where(req))}
@@ -464,9 +602,16 @@ func (g *ReadGate) refusalFor(code cluster.Code, req ReadRequest, lease machine.
 	if seen != 0 {
 		args["e_seen"], args["kind"] = strconv.FormatUint(seen, 10), "request"
 	}
+	if code == cluster.CodeEpochFenced && seen == 0 {
+		fillFencedFrame(args, req.FrameEpoch, g.cfg.Topology.Committed())
+	}
 	// The same two figures the writer prints (BUG-0965, BUG-1016): a dump's reads reach this text.
 	args["v"], args["age"] = voterFigure(g.cfg.Topology), quorumAgeFigure(g.cfg.Lease)
 	condition := refusalConditions[code]
+	if code == cluster.CodeNotOwner {
+		// A read is told what it was not given, not what was not written (BUG-0789).
+		condition = cluster.CondNotOwnerRead
+	}
 	if _, dbKnown := g.cfg.Topology.Database(req.DBID); code == cluster.CodeNotFound && dbKnown {
 		condition = bucketIDNotFound(args, req.BucketID)
 	}
@@ -474,9 +619,21 @@ func (g *ReadGate) refusalFor(code cluster.Code, req ReadRequest, lease machine.
 		condition = fillSchemaNotCurrent(args, g.cfg.Schema, g.cfg.Topology, req.DBID, req.BucketID)
 	}
 	if code == cluster.CodeLeaseLapsed {
+		// A read gets the read's own text: the figures are the same and a read wrote
+		// nothing (BUG-0787).
+		condition = cluster.CondLeaseLapsedRead
 		fillLeaseLapsed(args, lease, g.cfg.Clock.BootNow(), g.cfg.Topology)
 	}
 	return &cluster.Error{Code: code, Message: code.Text(condition, args)}
+}
+
+// staleFieldRefusal is the answer to a forwarded read whose field this node's copy of the
+// declaration does not hold (BUG-0789): the sender sent it against an older declaration, the
+// read lost nothing, and sending it again once this node holds the declaration in force
+// answers it, so the text says that instead of the write path's "retrying will not help".
+func (g *ReadGate) staleFieldRefusal(req ReadRequest) error {
+	return &cluster.Error{Code: cluster.CodeSchemaNotCurrent,
+		Message: cluster.CodeSchemaNotCurrent.Text(cluster.CondSchemaNotCurrentRead, g.refusalArgs(req))}
 }
 
 func (g *ReadGate) quorumLost() bool {

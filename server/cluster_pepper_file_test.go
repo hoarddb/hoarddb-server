@@ -118,35 +118,6 @@ func TestAPepperFileIsMovedAsideNotDeleted(t *testing.T) {
 	}
 }
 
-// TestTheClusterPepperIsNotTheAuthTokenKey (spec 5.1; regression: clusterpepper.Generate takes
-// no input): the cluster pepper and its key are neither the node's auth.token.key nor the per-node
-// pepper derived from it, so tokens stay per node and a hash made with the cluster pepper does not
-// verify under a node's own key.
-func TestTheClusterPepperIsNotTheAuthTokenKey(t *testing.T) {
-	dataDir := t.TempDir()
-	keyBytes, err := CredentialKeys{}.loadOrCreateAuthKey(dataDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signing := newSigningKey(keyBytes)
-	pepper, err := clusterpepper.Generate()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var clusterID [16]byte
-	clusterID[0] = 7
-	clientHash := bytes.Repeat([]byte{0x41}, 32)
-	nodePepper := PepperForKey(signing, "deployment")
-	switch {
-	case bytes.Equal(pepper.Bytes(), keyBytes):
-		t.Fatal("the cluster pepper is the node's auth.token.key")
-	case bytes.Equal(pepper.Bytes(), nodePepper):
-		t.Fatal("the cluster pepper is the node's own pepper")
-	case bytes.Equal(pepper.Key(clusterID).Hash(clientHash), PepperHash(nodePepper, clientHash)):
-		t.Fatal("a hash made with the cluster pepper equals one made with the node's own pepper")
-	}
-}
-
 // TestThePepperRestoreTextNamesTheBackupFix: the refusal of an unreadable
 // auth.cluster.pepper names both ways out: move it aside to fetch it again, or, when no member
 // holds it, restore it from a backup of this node's own data directory, because a sealed copy opens

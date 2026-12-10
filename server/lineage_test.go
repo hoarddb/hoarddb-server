@@ -4,22 +4,10 @@ import (
 	"testing"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
-
-	"github.com/hoarddb/hoarddb-server/store"
 )
 
 // Dispatch 9, step 9.1: a term and a position in the bucket's state document
 // (T-114, T-115, T-116; A-9.1).
-
-// lineageOf reads a node's own state document for a bucket.
-func lineageOf(t *testing.T, s *Server, database, bucket string) store.BucketState {
-	t.Helper()
-	st, err := s.bucketStateNamed(database, bucket)
-	if err != nil {
-		t.Fatalf("reading the state of %s.%s: %v", database, bucket, err)
-	}
-	return st
-}
 
 // TestACreatesTermTravelsAsTerm pins the wire name of a create's first term
 // (A-9.1), and that a create without one — logged before this build — carries

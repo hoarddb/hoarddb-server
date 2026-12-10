@@ -21,6 +21,23 @@ const sqlFixtureDir = "testdata/plan/sql/"
 // defaults. None of them may reach any output.
 var sqlCanaries = []string{"7731", "Canary", "canary", "CANARY", "Neil", "4412", "9921", "@example.test"}
 
+// canaryIn reports the first planted string in text, or "" when there is none.
+// The paths this test chose are replaced first: stderr is required to name them
+// ("wrote the model to <path>"), and such a path is not an output of the plan.
+// It can spell a canary without a leak, because a temp dir carries the test
+// name and a random number (BUG-1114).
+func canaryIn(text string, chosen ...string) string {
+	for _, path := range chosen {
+		text = strings.ReplaceAll(text, path, "<path>")
+	}
+	for _, canary := range sqlCanaries {
+		if strings.Contains(text, canary) {
+			return canary
+		}
+	}
+	return ""
+}
+
 // planSQLRun runs hoarddb plan and returns the exit code and both streams.
 func planSQLRun(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
@@ -135,10 +152,8 @@ func TestPlanSQLWritesNoLiteral(t *testing.T) {
 				if text == "" && label != "stdout" && label != "answers file" {
 					t.Errorf("%s is empty: the test would prove nothing", label)
 				}
-				for _, canary := range sqlCanaries {
-					if strings.Contains(text, canary) {
-						t.Errorf("%s carries the planted string %q", label, canary)
-					}
+				if canary := canaryIn(text, dir); canary != "" {
+					t.Errorf("%s carries the planted string %q", label, canary)
 				}
 			}
 			if !strings.Contains(outputs["stdout plan"], "data in the dump was skipped unread") {

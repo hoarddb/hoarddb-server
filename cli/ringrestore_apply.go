@@ -10,8 +10,8 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // restoreGroupEntities is the most entities one group of inserts holds: the operations of
@@ -33,15 +33,17 @@ type restoreRefusedError struct {
 }
 
 func (e *restoreRefusedError) Error() string {
-	var refusal *ringclient.Error
-	if errors.As(e.cause, &refusal) {
+	if refusal, isRefusal := ringRefusalOf(e.cause); isRefusal {
 		text := fmt.Sprintf("%s was refused: %s: %s", e.op.describe(), refusal.Code, terminalSafeText(refusal.Message))
-		if e.resent && e.op.kind == restoreInsert && refusal.Code == cluster.CodeDocumentExists {
+		if e.resent && e.op.kind == restoreInsert && refusal.Code == ringwire.CodeDocumentExists {
 			text += " This frame was sent more than once after a lost reply, so the document may have been created by this restore's own first send and not by another writer: read it before you decide."
+		}
+		if ringCatchUpRefusal(e.cause) {
+			text += " " + writeCatchUpFix()
 		}
 		return text
 	}
-	return fmt.Sprintf("%s was refused: %s", e.op.describe(), terminalSafeText(strings.TrimPrefix(e.cause.Error(), "ringclient: ")))
+	return fmt.Sprintf("%s was refused: %s", e.op.describe(), terminalSafeText(strings.TrimPrefix(e.cause.Error(), "ring: ")))
 }
 
 func (e *restoreRefusedError) Unwrap() error { return e.cause }
@@ -373,12 +375,12 @@ func (a *restoreApplier) applyDoc(record *dumpDoc) error {
 // restoreDocFields copies a doc record's scalar members into the Doc an insert carries. The
 // values are copied because the reader's buffer is reused by the next read and a group is
 // held across reads.
-func restoreDocFields(record *dumpDoc) (ringclient.Doc, error) {
+func restoreDocFields(record *dumpDoc) (ring.Doc, error) {
 	members, err := record.F.Elements()
 	if err != nil {
 		return nil, err
 	}
-	fields := make(ringclient.Doc, len(members))
+	fields := make(ring.Doc, len(members))
 	for _, member := range members {
 		value := member.Value()
 		fields[member.Key()] = bson.RawValue{Type: value.Type, Value: bytes.Clone(value.Value)}

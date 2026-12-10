@@ -3,13 +3,10 @@ package server
 import (
 	"bytes"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/hoarddb/hoarddb-bson/bson"
 
 	"github.com/hoarddb/hoarddb-server/sealed"
 	"github.com/hoarddb/hoarddb-server/storage/kvfault"
@@ -200,146 +197,6 @@ func TestSealedPayloadIsSweptByTheOrphanPassAndUnlinkedByDropBucket(t *testing.T
 	lapUntilDrained(t, s)
 	if left := payloadFilesOf(t, s.blobRoot(), bucket.id.Load()); len(left) != 0 {
 		t.Fatalf("dropping the bucket left sealed payload files %v", left)
-	}
-}
-
-// TestSealedBlobMigratesBetweenSealedNodesWithDifferentMasters: the source
-// opens the payload with its own epoch key before it ships, so the stream does
-// not carry ciphertext the target cannot read; the target seals what it
-// receives under its own registry and the payload's name on the target. No key
-// is shared between the nodes.
-func TestSealedBlobMigratesBetweenSealedNodesWithDifferentMasters(t *testing.T) {
-	useReclaimClock(t, newFakeReclaimClock())
-	source, _ := newSealedKVFaultServer(t, 0x10)
-	target, _ := newSealedKVFaultServer(t, 0x70)
-	content := sealedTestContent()
-	createBlobBucket(t, source, "moved")
-	writeBlobOrFail(t, source, "app", "moved", "big", content)
-	writeBlobOrFail(t, source, "app", "moved", "small", []byte("inline"))
-	moved := lookupBucket(source, "app", "moved")
-	var stream bytes.Buffer
-	if err := source.streamBucketRange(&stream, source.kv, moved.slot, moved.databaseID, moved.id.Load()); err != nil {
-		t.Fatalf("streaming the sealed bucket: %v", err)
-	}
-
-	if resp, err := target.CreateDatabase("app"); err != nil || !resp.Success {
-		t.Fatalf("create database on the target: %+v, %v", resp, err)
-	}
-	live, err := target.liveGenerations("app")
-	if err != nil || len(live) != 1 {
-		t.Fatalf("live generations on the target: %v, %v", live, err)
-	}
-	if err := target.materializeRange(migratedBucket{database: "app", name: "moved", storeType: BucketTypeBlob, generation: live[0]}, stream.Bytes(), 0); err != nil {
-		t.Fatalf("materializing the sealed bucket on a sealed target with another master: %v", err)
-	}
-	if got := readBlobOrFail(t, target, "app", "moved", "big"); !bytes.Equal(got, content) {
-		t.Fatalf("the target returned %d bytes that differ from the %d the source held", len(got), len(content))
-	}
-	if got := readBlobOrFail(t, target, "app", "moved", "small"); string(got) != "inline" {
-		t.Fatalf("the target returned %q for the inline blob", got)
-	}
-	targetPayloads := payloadFilesOf(t, target.blobRoot(), lookupBucket(target, "app", "moved").id.Load())
-	if len(targetPayloads) != 1 {
-		t.Fatalf("the target holds payload files %v, want one", targetPayloads)
-	}
-	assertPayloadIsSealed(t, targetPayloads[0])
-
-	// The target's file is sealed under the target's key: the source's key
-	// source does not open it.
-	sourceKeyed := store.PayloadRead{
-		Root: target.blobRoot(), Path: relativeToRoot(t, target, targetPayloads[0]), Slot: lookupBucket(target, "app", "moved").slot,
-		BucketID: lookupBucket(target, "app", "moved").id.Load(), BlobID: blobIDOfPayload(t, targetPayloads[0]),
-		Size: int64(len(content)), Keys: source.blobKeys,
-	}
-	if _, err := store.ReadPayload(sourceKeyed); !errors.Is(err, sealed.ErrBlobCorrupt) {
-		t.Errorf("the source's keys opened the target's payload (or failed another way): %v", err)
-	}
-}
-
-func relativeToRoot(t *testing.T, s *Server, path string) string {
-	t.Helper()
-	rel, err := filepath.Rel(s.blobRoot(), path)
-	if err != nil {
-		t.Fatalf("locating %s under the blob root: %v", path, err)
-	}
-	return rel
-}
-
-func blobIDOfPayload(t *testing.T, path string) string {
-	t.Helper()
-	parsed, ok := store.ParsePayloadFileName(filepath.Base(path))
-	if !ok {
-		t.Fatalf("%s is not a payload file name", path)
-	}
-	return parsed.BlobID
-}
-
-// rewriteStreamPayloads returns a migration stream with every payload record's
-// data replaced by change(data).
-func rewriteStreamPayloads(t *testing.T, stream []byte, change func([]byte) []byte) []byte {
-	t.Helper()
-	records, err := readMigrateStream(stream, migratedLayout{storeType: BucketTypeBlob})
-	if err != nil {
-		t.Fatalf("decoding the stream: %v", err)
-	}
-	var rewritten bytes.Buffer
-	for _, record := range records {
-		var encoded []byte
-		if record.BlobID != "" {
-			encoded, err = bson.Marshal(migratePayloadRecord{BlobID: record.BlobID, Data: change(record.Data)})
-		} else {
-			encoded, err = bson.Marshal(migrateRangeRecord{Key: record.Key, Value: record.Value})
-		}
-		if err != nil {
-			t.Fatalf("encoding a stream record: %v", err)
-		}
-		rewritten.Write(encoded)
-	}
-	return rewritten.Bytes()
-}
-
-// TestMigratedPayloadOfTheWrongLengthIsRefusedBeforeSealing is spec §4.2.1 c's
-// last sentence: a target checks a migrated payload against its metadata's size
-// before sealing it, and a refusal leaves no payload file and no bucket.
-func TestMigratedPayloadOfTheWrongLengthIsRefusedBeforeSealing(t *testing.T) {
-	useReclaimClock(t, newFakeReclaimClock())
-	source, _ := newSealedKVFaultServer(t, 0x10)
-	target, _ := newSealedKVFaultServer(t, 0x70)
-	createBlobBucket(t, source, "moved")
-	writeBlobOrFail(t, source, "app", "moved", "big", sealedTestContent())
-	moved := lookupBucket(source, "app", "moved")
-	var stream bytes.Buffer
-	if err := source.streamBucketRange(&stream, source.kv, moved.slot, moved.databaseID, moved.id.Load()); err != nil {
-		t.Fatalf("streaming: %v", err)
-	}
-	truncated := rewriteStreamPayloads(t, stream.Bytes(), func(data []byte) []byte { return data[:len(data)-1] })
-
-	if resp, err := target.CreateDatabase("app"); err != nil || !resp.Success {
-		t.Fatalf("create database on the target: %+v, %v", resp, err)
-	}
-	live, err := target.liveGenerations("app")
-	if err != nil || len(live) != 1 {
-		t.Fatalf("live generations on the target: %v, %v", live, err)
-	}
-	err = target.materializeRange(migratedBucket{database: "app", name: "moved", storeType: BucketTypeBlob, generation: live[0]}, truncated, 0)
-	if err == nil {
-		t.Fatal("the target accepted a payload one byte shorter than its metadata's size")
-	}
-	if !strings.Contains(err.Error(), "size") {
-		t.Errorf("the refusal does not name the size mismatch: %v", err)
-	}
-	var written []string
-	walkErr := filepath.WalkDir(target.blobRoot(), func(path string, entry fs.DirEntry, err error) error {
-		if err == nil && !entry.IsDir() {
-			written = append(written, path)
-		}
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return err
-	})
-	if walkErr != nil || len(written) != 0 {
-		t.Fatalf("the refused migration left files %v (%v)", written, walkErr)
 	}
 }
 

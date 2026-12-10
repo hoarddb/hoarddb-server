@@ -50,7 +50,15 @@ type Config struct {
 	State func() cluster.MemberState
 	// VerifyLeader runs the leader's quorum round and returns the round trip
 	// it measured. A grant is sent only if it succeeds (conventions section 15).
+	// It must not wait for the FSM: a lease's safety rests on the quorum round
+	// alone, and a new leader whose FSM is behind still renews every lease
+	// (final review F4).
 	VerifyLeader func(ctx context.Context) (time.Duration, error)
+	// ReadIndex is the leader's read index: the state_seq its FSM holds once it
+	// has applied everything committed before its term and confirmed a quorum
+	// round after the call (cluster.Raft.ReadIndex). It answers READ_INDEX_REQ;
+	// nil refuses the kind.
+	ReadIndex func(ctx context.Context) (uint64, error)
 	// Hello is this node's handshake for a new connection; the channel is set
 	// by the transport.
 	Hello func() transport.Handshake
@@ -132,6 +140,28 @@ func (c *Control) Close() error {
 		delete(c.clients, id)
 	}
 	return errors.Join(errs...)
+}
+
+// Forget closes the connection to member id and drops it, for a member that was removed: its
+// address is no longer resolved, so nothing makes a new one.
+func (c *Control) Forget(id string) error {
+	c.mu.Lock()
+	entry, ok := c.clients[id]
+	delete(c.clients, id)
+	delete(c.firstFailure, id)
+	c.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	return entry.client.Close()
+}
+
+// Held reports whether a connection to member id is held, for tests.
+func (c *Control) Held(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.clients[id]
+	return ok
 }
 
 // client returns the connection to a member, created on first use and
@@ -243,6 +273,27 @@ func (c *Control) AskLeaseRound(ctx context.Context, sentAt time.Duration) (mach
 		At: at, Wall: wall, Nonce: grant.Nonce, Epoch: grant.GrantEpoch, CommittedEpoch: committed, Term: grant.GrantTerm,
 		RTT: max(round.Grantor, at-sentAt),
 	}, round, nil
+}
+
+// ReadIndex asks the leader for the state_seq a read of the committed state must wait for (login
+// spec §17 item 1) with READ_INDEX_REQ. It is not a lease round: the leader answers it only after
+// its term's barrier and a quorum round (Config.ReadIndex), where a LEASE_REQ needs the quorum
+// round alone, and nothing of it reaches this node's lease (final review F4).
+func (c *Control) ReadIndex(ctx context.Context) (uint64, error) {
+	leader, ok := c.cfg.Leader()
+	if !ok {
+		return 0, errors.New("no leader is known yet")
+	}
+	nonce := c.nonce.Add(1)
+	reply, err := c.call(ctx, leader, transport.ReadIndexReq{Nonce: nonce})
+	if err != nil {
+		return 0, fmt.Errorf("read index from the leader %s: %w", leader, err)
+	}
+	answer, ok := reply.(transport.ReadIndexReply)
+	if !ok || answer.Nonce != nonce {
+		return 0, fmt.Errorf("leader %s answered READ_INDEX_REQ with %T (nonce %d), want READ_INDEX_REPLY for nonce %d", leader, reply, answer.Nonce, nonce)
+	}
+	return answer.ReadIndex, nil
 }
 
 // Apply feeds one event to this node's lease. The caller writes no field of
@@ -359,6 +410,8 @@ func (c *Control) Handle(ctx context.Context, from transport.Handshake, req tran
 	switch m := msg.(type) {
 	case transport.LeaseReq:
 		reply, err = c.grant(ctx, m)
+	case transport.ReadIndexReq:
+		reply, err = c.readIndex(ctx, m)
 	case transport.Probe:
 		_, stateSeq := c.cfg.Committed()
 		reply = transport.ProbeReply{Nonce: m.Nonce, State: byte(c.cfg.State()), AppliedStateSeq: stateSeq}
@@ -431,6 +484,22 @@ func (c *Control) grant(ctx context.Context, req transport.LeaseReq) (transport.
 	epoch, _ := c.cfg.Committed()
 	micros := min(rtt.Microseconds(), math.MaxInt32)
 	return transport.LeaseGrant{Nonce: req.Nonce, GrantEpoch: epoch, GrantTerm: c.cfg.Term(), RTTMicros: int32(max(micros, 0))}, nil
+}
+
+// readIndex answers READ_INDEX_REQ, only as the leader.
+func (c *Control) readIndex(ctx context.Context, req transport.ReadIndexReq) (transport.ControlMessage, error) {
+	if c.cfg.ReadIndex == nil {
+		return nil, errors.New("this node answers no read index; ask the leader of a cluster")
+	}
+	leader, ok := c.cfg.Leader()
+	if !ok || leader != c.cfg.SelfID {
+		return nil, fmt.Errorf("%s is not the leader; ask %q, or run 'nodes' to see who leads", c.cfg.SelfID, leader)
+	}
+	index, err := c.cfg.ReadIndex(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%s gives no read index: %w", c.cfg.SelfID, err)
+	}
+	return transport.ReadIndexReply{Nonce: req.Nonce, ReadIndex: index}, nil
 }
 
 // RefeedDown returns a DownApplied for every member the applied state shows

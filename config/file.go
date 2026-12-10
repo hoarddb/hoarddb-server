@@ -82,6 +82,18 @@ func describeTypeErrors(path string, typeErr *yaml.TypeError) error {
 				continue
 			}
 		}
+		if section.name == "auth" {
+			if removed := removedAuthFileKey(path, line, key); removed != "" {
+				problems = append(problems, removed)
+				continue
+			}
+		}
+		if section.name == "hash_ring" {
+			if removed := removedSeedFileKey(path, line, key); removed != "" {
+				problems = append(problems, removed)
+				continue
+			}
+		}
 		problems = append(problems, unknownKeyProblem(path, line, key, section))
 	}
 	return errors.New(strings.Join(problems, "\n"))

@@ -149,7 +149,6 @@ var catalogEntryLiteralsExemptFromPlacement = map[string]string{
 	"catalog.go:readCatalogEntry:1":            "the zero value returned beside a read error; nothing is written",
 	"catalog.go:readCatalogEntry:2":            "the zero value returned beside a decode error; nothing is written",
 	"fieldtypes_schema.go:prepareFieldTypes:0": "a carrier handing the recorded typed fields to adoptFieldTypes; never written",
-	"migrate.go:materializeRange:0":            "only DatabaseGeneration is read from it, by entryGeneration; never written",
 }
 
 // TestEveryCatalogEntryWriterCopiesPlacement is T-63: every catalogEntry

@@ -31,14 +31,3 @@ func blobOnOwnFilesystem(dataDir, blobDir string, deviceOf func(string) (uint64,
 		}
 	}
 }
-
-// diskDirs are the directories whose filesystems the join guard and the
-// capacity sampler read: the data directory's always, and the blob
-// directory's when it is a filesystem of its own. Each filesystem is read
-// once.
-func (s *Server) diskDirs() []string {
-	if s.blobDiskSeparate {
-		return []string{s.config.Storage.DataDir, s.blobRoot()}
-	}
-	return []string{s.config.Storage.DataDir}
-}

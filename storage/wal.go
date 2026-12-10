@@ -2304,7 +2304,7 @@ func (w *WAL) Truncate(upToSeq uint64) error {
 	return nil
 }
 
-// Close stops the filler, fsyncs the active file and closes it. It writes
+// Close stops the filler, fsyncs the active file, advances the synced sequence to the last one and closes it. It writes
 // nothing else: the next open derives the log's state from the segments and
 // the incarnation chain. It does not cut a preallocated segment's zero tail:
 // every open retires the tail, after a crash as after Close, so a cut here
@@ -2326,6 +2326,15 @@ func (w *WAL) Close() error {
 		if err := w.sys.fsync(w.activeFile); err != nil {
 			return fmt.Errorf("fsyncing WAL on close: %w", err)
 		}
+		// The fsync covered every entry written: no append is in flight (syncWG was waited for under mu)
+		// and the log is closed. A caller that asks afterwards whether an entry is durable, as the node's
+		// store does in its closing flush (buffered durability), must hear yes, not ErrLogClosed.
+		// Not for a poisoned log: a successful fsync after a failed one proves nothing (waitForSync).
+		w.syncMu.Lock()
+		if w.syncErr == nil {
+			w.syncedSeq = max(w.syncedSeq, w.lastSeq)
+		}
+		w.syncMu.Unlock()
 		if err := w.activeFile.Close(); err != nil {
 			return fmt.Errorf("closing WAL active file: %w", err)
 		}

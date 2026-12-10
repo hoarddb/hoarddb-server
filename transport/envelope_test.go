@@ -133,7 +133,7 @@ func TestKindOnTheWrongChannelIsRefused(t *testing.T) {
 }
 
 func TestUnknownKindNamesTheNumber(t *testing.T) {
-	for _, kind := range []byte{0x00, 0x1F, 0x31, 0xFF} {
+	for _, kind := range []byte{0x00, 0x1F, 0x35, 0xFF} {
 		if _, ok := KindChannel(kind); ok {
 			t.Fatalf("kind 0x%02x is registered", kind)
 		}

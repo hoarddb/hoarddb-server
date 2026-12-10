@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -225,8 +226,9 @@ func scheduleStepsToRun(t *testing.T) int {
 	return max(steps, 2)
 }
 
-// TestRandomSchedule runs seeded fault schedules against a fresh three-voter, RF 2 cluster at
-// timing profile P1 with two clients, and fails on any verdict the ledger does not call OK.
+// TestRandomSchedule runs seeded wide fault schedules (the seed draws three nodes at RF 2 or RF 1,
+// or a lone member, and the compound restart and DDL steps) at timing profile P1 with two
+// clients, and fails on any verdict the ledger and the audit do not call OK.
 // A violation is a finding: the log holds the schedule (paste it into the bug) and the
 // computed loss set. Replay a seed with HOARDDB_HARNESS_SEED=<n>, or walk HOARDDB_HARNESS_SEEDS=<n>
 // fresh seeds (default 1). TestAShortScheduleOfFixedSeedsLeavesTheLedgerClean runs seeds 1 and 2
@@ -240,7 +242,24 @@ func TestRandomSchedule(t *testing.T) {
 	t.Logf("seeds %v, %d steps each", seeds, steps)
 	for _, seed := range seeds {
 		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
-			runSeededSchedule(t, seed, steps)
+			runSeededSchedule(t, harness.NewWideSchedule(seed, 2, steps, harness.P1))
+		})
+	}
+}
+
+// TestRandomStopSchedule is TestRandomSchedule for plain schedules that also stop members cleanly: a member
+// stopped the way SIGTERM stops it drains its copies, and the loss rule no longer excuses what a drained
+// stop acknowledged. Same variables, same replay.
+func TestRandomStopSchedule(t *testing.T) {
+	if os.Getenv("HOARDDB_HARNESS_FAULT") != "1" {
+		t.Skip("set HOARDDB_HARNESS_FAULT=1 to run the seeded fault schedules")
+	}
+	seeds := seedsToRun(t)
+	steps := scheduleStepsToRun(t)
+	t.Logf("seeds %v, %d steps each", seeds, steps)
+	for _, seed := range seeds {
+		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
+			runSeededSchedule(t, harness.NewStopSchedule(seed, 3, 2, steps, harness.P1))
 		})
 	}
 }
@@ -251,25 +270,42 @@ func TestRandomSchedule(t *testing.T) {
 func TestAShortScheduleOfFixedSeedsLeavesTheLedgerClean(t *testing.T) {
 	for _, seed := range []int64{1, 2} {
 		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
-			runSeededSchedule(t, seed, 8)
+			runSeededSchedule(t, harness.NewSchedule(seed, 3, 2, 8, harness.P1))
 		})
 	}
+}
+
+// scheduleClusterOptions is the cluster every seeded schedule runs on. JoinerActivation is on
+// because a server's member that was committed down asks the leader to activate it once its pairs
+// are ready; without it nothing returns a restarted member to active until the runner's own wait,
+// and a restart-ddl step's alter could never be acknowledged in its window (BUG-1023).
+func scheduleClusterOptions() harness.Options {
+	return harness.Options{Timings: harness.P1, JoinerActivation: true}
 }
 
 // runSeededSchedule builds one fault schedule for seed, runs it against a fresh cluster and
 // fails on any verdict the ledger does not call OK. It is the body of each TestRandomSchedule
 // subtest and of the fixed-seed test.
-func runSeededSchedule(t *testing.T, seed int64, steps int) {
+func runSeededSchedule(t *testing.T, schedule harness.Schedule) {
 	began := time.Now()
-	c := ledgerSetup(t, 2, harness.Options{Timings: harness.P1})
+	seed := schedule.Seed
+	options := scheduleClusterOptions()
+	if schedule.Stops {
+		// The default drain: a schedule that stops members cleanly must exercise the wait a server does.
+		options.StopDrain = 8 * time.Second
+	}
+	c := ledgerSetupN(t, schedule.N, schedule.ReplicationFactor(), options)
 	l := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket, ProbeID: "c1-0"})
-	schedule := harness.NewSchedule(seed, 3, 2, steps, harness.P1)
 	verdicts := schedule.Run(t, c, l)
-	if running := c.Running(); len(running) != 3 {
+	if running := c.Running(); len(running) != schedule.N {
 		t.Errorf("seed %d: after settling, only %v are running: the runner must leave the cluster whole before the ledger judges it", seed, running)
 	}
-	if len(verdicts) != 7 {
-		t.Fatalf("seed %d: the ledger and the audit returned %d verdicts, want 7", seed, len(verdicts))
+	wantVerdicts := 7
+	if schedule.Wide {
+		wantVerdicts = 8
+	}
+	if len(verdicts) != wantVerdicts {
+		t.Fatalf("seed %d: the ledger and the audit returned %d verdicts, want %d", seed, len(verdicts), wantVerdicts)
 	}
 	for _, v := range verdicts {
 		if !v.OK {
@@ -306,5 +342,162 @@ func TestASeedReplaysFromTheLog(t *testing.T) {
 
 	if _, err := harness.ScheduleFromLog("nothing useful"); err == nil {
 		t.Fatalf("a log without a schedule header was accepted")
+	}
+}
+
+func isCompound(kind harness.StepKind) bool {
+	return kind == harness.StepRestartAll || kind == harness.StepRollingRestart || kind == harness.StepRestartDDL
+}
+
+// TestTheWideScheduleDrawsEveryLayoutAndCompoundStep: over a thousand seeds the wide schedule
+// draws all three layouts and all three compound steps, a compound step is drawn only on a calm
+// cluster (nothing killed, stalled, cut off or disk-faulted), a rolling restart names every
+// member once, a lone ring never draws a step it cannot apply, and the old mix never draws a
+// compound step at all.
+func TestTheWideScheduleDrawsEveryLayoutAndCompoundStep(t *testing.T) {
+	layouts := map[string]int{}
+	kinds := map[harness.StepKind]int{}
+	for seed := int64(1); seed <= 1000; seed++ {
+		s := harness.NewWideSchedule(seed, 2, 14, harness.P1)
+		layouts[fmt.Sprintf("n%d-rf%d", s.N, s.ReplicationFactor())]++
+		if again := harness.NewWideSchedule(seed, 2, 14, harness.P1); again.String() != s.String() || again.Header() != s.Header() {
+			t.Fatalf("seed %d built two wide schedules", seed)
+		}
+		if legacy := harness.NewSchedule(seed, 3, 2, 14, harness.P1); slices.ContainsFunc(legacy.Steps, func(st harness.Step) bool { return isCompound(st.Kind) }) {
+			t.Fatalf("seed %d: the old mix drew a compound step:\n%s", seed, legacy)
+		}
+		var diskUntil time.Duration
+		walk(s, func(i int, st harness.Step, w *walkState) {
+			kinds[st.Kind]++
+			switch st.Kind {
+			case harness.StepFailDisk, harness.StepSlowDisk:
+				diskUntil = st.At + s.Hold()
+			}
+			if s.N == 1 && (st.Kind == harness.StepRollingRestart || st.Kind == harness.StepKill || st.Kind == harness.StepPartition) {
+				t.Fatalf("seed %d: a lone ring drew %s\n%s", seed, st, s)
+			}
+			if !isCompound(st.Kind) {
+				return
+			}
+			if len(w.killed)+len(w.stalled)+len(w.cutOff) > 0 || w.open > 0 || diskUntil > st.At {
+				t.Fatalf("seed %d step %d (%s) is drawn while the cluster is not calm\n%s", seed, i+1, st, s)
+			}
+			if st.Kind == harness.StepRollingRestart {
+				sorted := slices.Sorted(slices.Values(st.Nodes))
+				if !slices.Equal(sorted, []string{"n1", "n2", "n3"}) {
+					t.Fatalf("seed %d step %d (%s) does not name each member once", seed, i+1, st)
+				}
+			}
+		})
+	}
+	for _, layout := range []string{"n3-rf2", "n3-rf1", "n1-rf1"} {
+		if layouts[layout] < 100 {
+			t.Fatalf("1000 seeds drew layout %s only %d times: %v", layout, layouts[layout], layouts)
+		}
+	}
+	for _, kind := range []harness.StepKind{harness.StepRestartAll, harness.StepRollingRestart, harness.StepRestartDDL} {
+		if kinds[kind] < 200 {
+			t.Fatalf("1000 wide schedules drew step kind %d only %d times: %v", kind, kinds[kind], kinds)
+		}
+	}
+}
+
+// TestAWideSeedReplaysFromTheLog: the header of a wide schedule rebuilds it, layout included.
+func TestAWideSeedReplaysFromTheLog(t *testing.T) {
+	for _, seed := range []int64{3, 7, 11, 19, 23, 31} {
+		original := harness.NewWideSchedule(seed, 2, 14, harness.P1)
+		logged := original.Header() + "\n" + original.String()
+		rebuilt, err := harness.ScheduleFromLog("    schedule_test.go:1: " + logged)
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		if got := rebuilt.Header() + "\n" + rebuilt.String(); got != logged || rebuilt.N != original.N || rebuilt.RF != original.RF {
+			t.Fatalf("seed %d: the schedule rebuilt from the log differs:\n%s\nwant\n%s", seed, got, logged)
+		}
+	}
+}
+
+// TestAScheduleWithStopsReplaysFromItsLog (H9): a schedule built with clean stops prints stops=1 in
+// its header, and the log alone rebuilds it, plain and wide. One without stops draws no stop step
+// and prints no stops=1, so every existing seed replays as it did.
+func TestAScheduleWithStopsReplaysFromItsLog(t *testing.T) {
+	for name, build := range map[string]func(seed int64) harness.Schedule{
+		"plain": func(seed int64) harness.Schedule { return harness.NewStopSchedule(seed, 3, 2, 24, harness.P1) },
+		"wide":  func(seed int64) harness.Schedule { return harness.NewWideStopSchedule(seed, 2, 24, harness.P1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			drewStop := false
+			for seed := int64(1); seed <= 40; seed++ {
+				original := build(seed)
+				if !strings.Contains(original.Header(), " stops=1") {
+					t.Fatalf("seed %d: the header %q does not say stops=1", seed, original.Header())
+				}
+				logged := original.Header() + "\n" + original.String()
+				fromLog, err := harness.ScheduleFromLog("    schedule_test.go:1: " + logged)
+				if err != nil {
+					t.Fatalf("seed %d: rebuilding from the log: %v", seed, err)
+				}
+				if got := fromLog.Header() + "\n" + fromLog.String(); got != logged {
+					t.Fatalf("seed %d: the schedule rebuilt from the log differs:\n%s\nwant\n%s", seed, got, logged)
+				}
+				for _, st := range original.Steps {
+					drewStop = drewStop || st.Kind == harness.StepStop
+				}
+			}
+			if !drewStop {
+				t.Error("no stop step was drawn in 40 seeds")
+			}
+		})
+	}
+	for seed := int64(1); seed <= 40; seed++ {
+		plain := harness.NewSchedule(seed, 3, 2, 24, harness.P1)
+		wide := harness.NewWideSchedule(seed, 2, 24, harness.P1)
+		for _, s := range []harness.Schedule{plain, wide} {
+			if strings.Contains(s.Header(), "stops=1") {
+				t.Errorf("seed %d: a schedule built without stops prints %q", seed, s.Header())
+			}
+			for _, st := range s.Steps {
+				if st.Kind == harness.StepStop {
+					t.Errorf("seed %d: a schedule built without stops drew %s", seed, st)
+				}
+			}
+		}
+	}
+}
+
+// TestNoScheduleStopsAMemberThatIsCutOff: a stop between a partition and its heal keeps the member away
+// longer than dead_ms, the cluster commits it dead, and only replace-node admits it again, so the run
+// would wait for a rejoin that cannot come. [BREAK: the stop option draws from members that are cut off]
+func TestNoScheduleStopsAMemberThatIsCutOff(t *testing.T) {
+	for name, build := range map[string]func(seed int64) harness.Schedule{
+		"plain": func(seed int64) harness.Schedule { return harness.NewStopSchedule(seed, 3, 2, 24, harness.P1) },
+		"wide":  func(seed int64) harness.Schedule { return harness.NewWideStopSchedule(seed, 2, 24, harness.P1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			stops := 0
+			for seed := int64(1); seed <= 300; seed++ {
+				cut := map[string]bool{}
+				for _, st := range build(seed).Steps {
+					switch st.Kind {
+					case harness.StepPartition:
+						for _, node := range st.Nodes {
+							cut[node] = true
+						}
+					case harness.StepHeal:
+						clear(cut)
+					case harness.StepStop:
+						stops++
+						for _, node := range st.Nodes {
+							if cut[node] {
+								t.Errorf("seed %d: %s is stopped while it is partitioned", seed, node)
+							}
+						}
+					}
+				}
+			}
+			if stops == 0 {
+				t.Error("no stop step was drawn in 300 seeds")
+			}
+		})
 	}
 }

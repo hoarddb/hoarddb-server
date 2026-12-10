@@ -23,6 +23,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 
 	"github.com/hoarddb/hoarddb-server/config"
+	"github.com/hoarddb/hoarddb-server/ringclient"
 	"github.com/hoarddb/hoarddb-server/server"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
@@ -262,7 +263,7 @@ func startInProcess(ctx context.Context, workDir string, p profile, key nodeKey,
 	if err != nil {
 		return nil, fmt.Errorf("creating the %s server: %w", p.name, err)
 	}
-	if err := service.BootstrapUsers(rootUser, rootPassword, true); err != nil {
+	if err := service.BootstrapUsers(rootUser, rootPassword, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
 		return nil, fmt.Errorf("bootstrapping the %s root user: %w", p.name, err)
 	}
 	if err := service.Start(); err != nil {
@@ -279,7 +280,35 @@ func startInProcess(ctx context.Context, workDir string, p profile, key nodeKey,
 		started.stop()
 		return nil, err
 	}
+	if err := waitForRootLogin(ctx, started.endpoint); err != nil {
+		started.stop()
+		return nil, err
+	}
 	return started, nil
+}
+
+// waitForRootLogin dials until root logs in: a cluster's root task creates the first administrator
+// just after the start, and a login before that is answered "this cluster has no users yet".
+func waitForRootLogin(ctx context.Context, target endpoint) error {
+	deadline := time.Now().Add(30 * time.Second)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		conn, err := dial(ctx, target)
+		if err == nil {
+			err = conn.authenticate()
+			conn.close()
+			if err == nil {
+				return nil
+			}
+		}
+		lastErr = err
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return fmt.Errorf("root could not log in on server %s at %s within 30 s: %w", target.name, target.driverAddr, lastErr)
 }
 
 // stop stops the server and closes its log. The data directory goes with the
@@ -375,26 +404,30 @@ func (c *wireConn) close() {
 	_ = c.conn.Close()
 }
 
-// authenticate sends the root password AUTH and requires AUTH_OK.
+// authenticate logs the connection in as root and requires AUTH_OK.
 func (c *wireConn) authenticate() error {
 	return c.authenticateAs(rootUser, rootPassword)
 }
 
-// authenticateAs sends a password AUTH and requires AUTH_OK.
+// authenticateAs logs the connection in with the login exchange, through ringclient's Login: the
+// way a client of this version logs in.
 func (c *wireConn) authenticateAs(username, password string) error {
-	payload, err := bson.Marshal(server.AuthRequest{
-		Username: username, Password: password, ProtocolVersion: 1,
-		Capabilities: []string{}, Client: "hoarddb-vectors/1",
-	})
-	if err != nil {
-		return fmt.Errorf("encoding AUTH: %w", err)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	// An ERROR frame (a connection refused by its cap) is returned with its text, which the
+	// callers match on; ringclient names only its size.
+	roundTrip := func(op transport.Opcode, payload []byte) (*transport.Frame, error) {
+		answer, err := c.roundTrip(op, fixedRequestID(0), payload)
+		if err != nil {
+			return nil, err
+		}
+		if answer.Opcode == transport.OpError {
+			return nil, fmt.Errorf("%s answered ERROR: %s", op, describePayload(answer.Payload))
+		}
+		return answer, nil
 	}
-	answer, err := c.roundTrip(transport.OpAuth, fixedRequestID(0), payload)
-	if err != nil {
-		return err
-	}
-	if answer.Opcode != transport.OpAuthOK {
-		return fmt.Errorf("AUTH as %s answered %s: %s", username, answer.Opcode, describePayload(answer.Payload))
+	if _, err := ringclient.NewLogin(username, password).Exchange(ctx, c.conn.RemoteAddr().String(), roundTrip); err != nil {
+		return fmt.Errorf("logging in as %s: %w", username, err)
 	}
 	return nil
 }

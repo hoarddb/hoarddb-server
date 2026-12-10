@@ -49,7 +49,7 @@ func requireKeyOutOfClientText(t *testing.T, message string, key []byte) {
 // first() whose read fails answers without the key's encoding, and the key goes
 // to the log.
 func TestBTreeEdgeReadFailureOmitsStorageKey(t *testing.T) {
-	s, kv, _, _ := newFaultNodeWithBucket(t, BucketTypeBTree)
+	s, kv := newFaultNodeWithBucket(t, BucketTypeBTree)
 	if resp, err := s.Insert(InsertRequest{Database: "app", Bucket: "held", Key: "alpha", Data: map[string]interface{}{"n": 1}}); err != nil || !resp.Success {
 		t.Fatalf("insert: %+v, %v", resp, err)
 	}
@@ -147,4 +147,22 @@ func TestFieldGetDamagedKeyOmitsStorageKey(t *testing.T) {
 	if !strings.Contains(logged.String(), hex.EncodeToString(damaged)) {
 		t.Errorf("the node log does not carry the key; log: %q", logged.String())
 	}
+}
+
+// rawDocumentKey is the store key a document lives at, so a test can aim the
+// fault store's one-shot read fault at exactly the read a handler makes.
+func rawDocumentKey(t *testing.T, s *Server, database, bucket, key string) []byte {
+	t.Helper()
+	b := lookupBucket(s, database, bucket)
+	if b == nil {
+		t.Fatalf("%s/%s is not served", database, bucket)
+	}
+	if b.bucketType == BucketTypeBTree {
+		encoded, err := store.EncodeComponent(key)
+		if err != nil {
+			t.Fatalf("encoding the btree key %q: %v", key, err)
+		}
+		return storage.Key(b.slot, b.databaseID, b.id.Load(), storage.NSDocuments, encoded)
+	}
+	return storage.Key(b.slot, b.databaseID, b.id.Load(), storage.NSDocuments, []byte(key))
 }

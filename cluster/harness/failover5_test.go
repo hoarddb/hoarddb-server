@@ -54,7 +54,10 @@ func fiveSetupWith(t *testing.T, opts harness.Options) *harness.Cluster {
 	// create it (ledgerSetup does the same), and the row starts on a cluster that serves.
 	c.AwaitLeases(30 * time.Second)
 	if err := ledgerRetrySetup(c, func() error {
-		_, createErr := leader.CreateBucket(proofCtx(t), proofDB, fiveBucket, wire.Field{Name: "name", Type: "string"}, wire.Field{Name: "seq", Type: "int"})
+		// A leader of five voters steps down for an instant under load, so the declaration
+		// asks which node leads now instead of holding the one found above (BUG-1088,
+		// BUG-1103).
+		_, createErr := c.Node(c.AwaitLeader(10*time.Second)).CreateBucket(proofCtx(t), proofDB, fiveBucket, wire.Field{Name: "name", Type: "string"}, wire.Field{Name: "seq", Type: "int"})
 		return createErr
 	}); err != nil {
 		t.Fatalf("creating the bucket: %v", err)
@@ -121,6 +124,19 @@ func fiveWritePre(t *testing.T, l *harness.Ledger, c *harness.Cluster, via, clie
 	t.Helper()
 	for _, id := range ids {
 		got, err := rowPreWrite(t, l, c, via, client, id)
+		// The first record of a pair goes to copies that have not served it yet, and on a host
+		// loaded with other test runs their acknowledgement can arrive after the write
+		// concern's wait. The write is then acknowledged with the owner's copy alone, and the
+		// owner stops waiting for those copies for a couple of seconds, so a write sent at once
+		// is answered the same way. A healthy cluster is asked again once the copies hold the
+		// document and that hold has lapsed; the row's claim starts with a majority.
+		retryUntil := time.Now().Add(quorumFailoverBudget)
+		for err == nil && got.Outcome == machine.OutcomeAppliedDegraded && time.Now().Before(retryUntil) {
+			fiveHolds(t, c, id)
+			// sleep-lint:allow polling interval inside a loop that already has the failover budget as its deadline
+			time.Sleep(250 * time.Millisecond)
+			got, err = l.Upsert(proofCtx(t), c, via, client, id)
+		}
 		if err != nil || got.Outcome != machine.OutcomeApplied || got.CopiesConfirmed < 2 {
 			t.Fatalf("before the fault %s answered %v/%d err %v, want applied with a majority of 2", id, got.Outcome, got.CopiesConfirmed, err)
 		}
@@ -773,19 +789,16 @@ func TestFiveVotersADeadMemberKeepsItsVote(t *testing.T) {
 	voters("before the kill")
 	fiveKillToDead(t, c, l, func() {})
 	voters("after the dead commit")
-	leader := c.Node(c.AwaitLeader(10 * time.Second))
 	// The dead commit changes the ranking, and a pair whose handoff is still running refuses the
 	// create's write UNAVAILABLE with "Retry it in a few seconds" (seen once on a test VM, at
 	// the reverse-index insert). The row's claim is that the bucket commits with a dead member,
 	// not that it commits during the handoff, so the create is repeated as that text says,
-	// within the failover budget.
-	_, err := leader.CreateBucket(proofCtx(t), proofDB, "fiveextra", wire.Field{Name: "name", Type: "string"})
-	for began := time.Now(); (refusalCode(err) == cluster.CodeUnavailable || harness.IsTransientRefusal(err)) && time.Since(began) < quorumFailoverBudget; {
-		// sleep-lint:allow polling interval inside a loop that already has the failover budget as its deadline
-		time.Sleep(200 * time.Millisecond)
-		_, err = leader.CreateBucket(proofCtx(t), proofDB, "fiveextra", wire.Field{Name: "name", Type: "string"})
-	}
-	if err != nil {
+	// within the failover budget. The dead commit also steps the leader down for an instant
+	// (BUG-1088), so every try asks which node leads now and sends there (BUG-1103).
+	if err := c.ProposeAsLeader(quorumFailoverBudget, func(ctx context.Context, leader *wire.Node) error {
+		_, createErr := leader.CreateBucket(ctx, proofDB, "fiveextra", wire.Field{Name: "name", Type: "string"})
+		return createErr
+	}); err != nil {
 		t.Errorf("creating a bucket with a dead member: %v", err)
 	}
 	for _, id := range ids[3:] {

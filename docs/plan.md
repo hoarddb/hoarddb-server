@@ -1,27 +1,27 @@
 # Let hoardDB suggest a design: `hoarddb plan`
 
-`hoarddb plan` reads what your application stores and how it reads it, and prints a
-design you can read, edit and run: `create bucket` statements, the evidence for each,
-what each design costs, and a scorecard that says how well the application fits
-hoardDB at all. It creates nothing, and it connects to a server only when you pass
-`--from`. **You pick the
-structure; the command never applies its own suggestion.**
+`hoarddb plan` reads what your application stores and how it reads it, and prints a design
+you can read, edit and run: `create bucket` statements, the evidence for each, what each
+design costs, and a scorecard that says how well the application fits hoardDB at all. It
+creates nothing, and it connects to a server only when you pass `--from`.
+
+**You pick the structure; the command never applies its own suggestion.**
 
 It takes one of four inputs:
 
-- **a sample of your data**: BSON files or JSON Lines files, read the way
-  [`hoarddb ingest`](ingest.md) reads them, at most 10,000 documents per file;
-- **a model file**: a small JSON description of your kinds, their fields and what
-  refers to what. You, a script or an AI agent can write one. A single file ending in `.json` is read as a model
-  when its first object has `version` and `kinds`; otherwise it is read as a JSON Lines dump;
+- **a sample of your data**: BSON or JSON Lines files, read the way
+  [`hoarddb ingest`](ingest.md) reads them, up to 10,000 documents per file.
+- **a model file**: a small JSON description of your kinds, their fields and what refers to
+  what. You, a script or an AI agent can write one. A single file ending in `.json` is read as a
+  model when its first object has `version` and `kinds`; otherwise as a JSON Lines dump.
 - **a running database**: `--from <database>` reads the declarations of a database you
-  already created (see [Plan from a database that is running](#plan-from-a-database-that-is-running));
-- **a MySQL or PostgreSQL schema**: the file `mysqldump --no-data` or `pg_dump --schema-only`
-  writes (see [Plan from a SQL schema](#plan-from-a-sql-schema)).
+  already created (see [Plan from a database that is running](#plan-from-a-database-that-is-running)).
+- **a SQL schema**: the file a schema-only dump writes (see
+  [Plan from a SQL schema](#plan-from-a-sql-schema)).
 
-Either input can come with an **access trace**: one line per thing your application
-does ("list comments by post, oldest first"). The data cannot tell a queue from a
-stack; the trace can.
+Any input can come with an **access trace**: one line per thing your application does
+("list comments by post, oldest first"). The data cannot tell a queue from a stack; the
+trace can.
 
 ## Try it in two minutes
 
@@ -184,12 +184,12 @@ create bucket User { name string }
 
 ## Next
 
-1. In a hoardDB shell, pick a database: `create database app`, then `use app`.
+1. In a hoardDB shell, pick a database: `create database blog`, then `use blog`.
 2. Run the statement you picked for each bucket.
 3. Load the files, one command each, with your connection flags added:
-   - `hoarddb ingest <posts-file> --into app.Post`
+   - `hoarddb ingest <posts-file> --into blog.Post`
    - comments (<comments-file>) has no ingest target: it becomes the Comments field of Post, and ingest loads documents into buckets, not elements into a store field. Add its elements from your application, or choose the design that makes it its own bucket and load it into that bucket
-   - `hoarddb ingest <users-file> --into app.User`
+   - `hoarddb ingest <users-file> --into blog.User`
 ````
 
 Read it in this order:
@@ -251,22 +251,29 @@ beneath it, marked `overruled:`.
 The plan's statements are for you to run. Pick a database and run one statement per bucket:
 
 ```text
-create database app
-use app
+create database blog
+use blog
 create bucket Post { title string, author_id string, Comments fifoStore }
 create bucket User { name string }
 ```
 
+The plan names one database everywhere: the `app` your model file declares, or `app` when it
+names none. The `create database` line, the `use` line and every `--into` line use that same
+name, so the load commands run in the database the statements create.
+
 The buckets keep your field names (`author_id`, not `AuthorId`), so the files load as they
 are. A bucket is named for the kind it came from, in the singular (`posts` becomes `Post`).
+A kind whose name starts with a digit becomes a bucket name starting with `F`, and the plan
+marks the rename under the statement, the same way it marks a renamed field; the heading,
+the statement and the load line then all use that one name.
 The last step of the plan prints one load command per file, with the bucket it goes to. When
 you planned from your own files, the file names are yours and the commands run as printed once
 you add your connection flags; a model file has no files, so the plan prints
 `<users-file>` for you to fill in:
 
 ```sh
-$ hoarddb ingest users.bson --into app.User
-ingest: users.bson → app.User — 3 read, 3 written in <time>
+$ hoarddb ingest users.bson --into blog.User
+ingest: users.bson → blog.User — 3 read, 3 written in <time>
 ```
 
 A kind the plan folds into a store field of another bucket, such as `comments` becoming the
@@ -282,20 +289,19 @@ is; the statement then carries a note naming the field and the name it was given
 field in the file before you load it, because ingest refuses a field the bucket does not
 declare.
 
-Lines that start with `--` under a statement are notes, not part of it. `-- not available yet:` marks
-something hoardDB does not accept today, such as a unique field or an index; keep the line
-as a reminder.
-`-- cannot be written on this build:` marks a store that a build cannot write to yet,
-with the alternative that works today.
+Lines that start with `--` under a statement are notes, not part of it. `-- not available yet:`
+marks something hoardDB does not accept yet, such as a unique field or an index. Keep the
+line as a reminder: it names what would remove the note. `-- cannot be written on this
+build:` marks a store this build cannot write to yet, with the alternative that works.
 
 ## Plan from a SQL schema
 
-If your application runs on MySQL, MariaDB or PostgreSQL, the schema already says what
-refers to what. Dump it with no data, and give the file to `hoarddb plan`:
+If your application already has a SQL schema, it already says what refers to what.
+Dump it with no data, and give the file to `hoarddb plan`:
 
 ```sh
-mysqldump --no-data app > schema.sql      # MySQL or MariaDB
-pg_dump --schema-only app > schema.sql    # PostgreSQL
+mysqldump --no-data app > schema.sql      # schema-only SQL dump
+pg_dump --schema-only app > schema.sql    # schema-only SQL dump
 ```
 
 Here is a small schema, and the row counts that come from the database's own statistics
@@ -390,20 +396,21 @@ What to know about the result:
   `--force`.
 - **Loading is not one command.** `hoarddb ingest` reads BSON and JSON Lines, and refuses a
   document with no `_id` or with a field the bucket did not declare. So the plan's Next part
-  prints, for each bucket, the command that exports its table as JSON Lines with the key as
-  `_id` and the columns under the declared field names, then the ingest line. A table placed
-  as a store field is marked not loadable by ingest today: your application or a driver
-  writes it.
+  prints, for each bucket, the command that exports its table as JSON Lines (key as `_id`,
+  columns under the declared field names), then the ingest line. A table placed as a store
+  field is marked not loadable by ingest: your application or a driver writes it.
 - **The export commands are written to run against a real server.** Every table and column
   name is quoted, so a column called `user` or a table called `groups` exports its own
-  values; dates are written as UTC with their fractions, decimals, money and uuids as the
-  extended JSON `hoarddb ingest` reads, and a key of two or more columns is joined with
-  `:` into `_id` (check that no key column can hold a `:`). Numbered tables that become one
-  bucket have their own ids, so each `_id` is written as `<table>:<id>`. Binary columns are
-  not exported: add them from your application. A column of `bigint unsigned` can hold a
-  value an int cannot, and the plan lists those columns. A PostgreSQL table outside the
-  default schema is read from its schema, and two tables of one name in two schemas are
-  refused: plan one schema at a time with `pg_dump --schema-only -n <schema>`.
+  values. Dates are written as UTC with their fractions, decimals, money and uuids as the
+  extended JSON `hoarddb ingest` reads. A key of two or more columns is joined with `:` into
+  `_id` (check that no key column can hold a `:`), and numbered tables that become one bucket
+  write each id as `<table>:<id>`.
+
+  Some columns need your help: binary columns are not exported, so add them from your
+  application, and a `bigint unsigned` column can hold a value an int cannot (the plan lists
+  those columns). A table outside the dump's default schema is read from its own schema, and
+  two tables of one name in two schemas are refused: plan one schema at a time with `pg_dump
+  --schema-only -n <schema>`.
 - A file that is not a schema is refused with the command that makes one, a dump that holds
   no `CREATE TABLE` is refused, and so is a compressed file (run `gunzip -k` first), a dump
   that is cut off, UTF-16 text (convert it with `iconv -f UTF-16 -t UTF-8`) and a `pg_dump`
@@ -424,11 +431,11 @@ recorded against, so make the schema file first (the part above):
 
 | Log | How to capture it |
 | --- | --- |
-| MySQL general log | `SET GLOBAL general_log = ON;` then `OFF` when you are done |
-| MySQL slow log of every query | `SET GLOBAL long_query_time = 0; SET GLOBAL slow_query_log = ON;`, reconnect the application (open sessions keep the old value), capture, then set it back |
-| MySQL digest table | `mysql -B -e "SELECT COUNT_STAR, DIGEST_TEXT FROM performance_schema.events_statements_summary_by_digest WHERE SCHEMA_NAME = DATABASE() AND DIGEST_TEXT IS NOT NULL" app > digest.tsv`; it needs no logging, so it is the lowest-friction capture on a production server |
-| PostgreSQL text log | `ALTER SYSTEM SET log_min_duration_statement = 0; SELECT pg_reload_conf();`, with `log_destination = 'stderr'` and a `log_line_prefix` that has `%p` (the default `'%m [%p] '` does), then `ALTER SYSTEM RESET log_min_duration_statement; SELECT pg_reload_conf();` |
-| PostgreSQL statement statistics | `\copy (SELECT calls, query FROM pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())) TO 'pgss.csv' WITH (FORMAT csv, HEADER)` |
+| General query log | `SET GLOBAL general_log = ON;` then `OFF` when you are done |
+| Slow query log of every query | `SET GLOBAL long_query_time = 0; SET GLOBAL slow_query_log = ON;`, reconnect the application (open sessions keep the old value), capture, then set it back |
+| Statement digest table | `mysql -B -e "SELECT COUNT_STAR, DIGEST_TEXT FROM performance_schema.events_statements_summary_by_digest WHERE SCHEMA_NAME = DATABASE() AND DIGEST_TEXT IS NOT NULL" app > digest.tsv`; it needs no logging, so it is the lowest-friction capture on a production server |
+| Text query log | `ALTER SYSTEM SET log_min_duration_statement = 0; SELECT pg_reload_conf();`, with `log_destination = 'stderr'` and a `log_line_prefix` that has `%p` (the default `'%m [%p] '` does), then `ALTER SYSTEM RESET log_min_duration_statement; SELECT pg_reload_conf();` |
+| Statement statistics export | `\copy (SELECT calls, query FROM pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())) TO 'pgss.csv' WITH (FORMAT csv, HEADER)` |
 
 `--log` may be given more than once, for the rotated files of one log. Files of two
 formats are refused together: plan them separately.
@@ -457,7 +464,8 @@ What the plan does with it:
   table by different keys are not a family.
 - **Transactions need connections.** Writes between `BEGIN` and `COMMIT` on one
   connection to two or more tables are one atomic group (rule 5), unless a write is
-  guarded. A MySQL log and a PostgreSQL log whose prefix has `%p` carry the connection.
+  guarded. A general or slow query log, and a text log whose prefix has `%p`, carry
+  the connection.
   The statement-statistics export and the digest table do not, and the plan says rule 5
   is not decided. At most 4,096 connections are tracked; the oldest is dropped, with its
   open transaction, and the plan counts them.
@@ -475,8 +483,7 @@ What the plan does with it:
   plus the reads that will not port are 50 % or more of the understood executions, the
   reason says so (for example `94.8 % of statement executions in the log have no hoardDB
   read that serves them`). This is the one place where how often a statement runs decides
-  the verdict, because only a log measures it. The constant is printed by `--thresholds`
-  and is not yet ratified.
+  the verdict, because only a log measures it. `--thresholds` prints the constant.
 - **A source map says where each decision came from.** After the kinds, each bucket lists
   its tables and, for each store field and each read, the statement shape behind it (cut at
   160 bytes) and how many times it ran.
@@ -496,8 +503,8 @@ Workload: of 123 understood statement executions in the log, 85.3 % are seeks or
 
 A log is refused, with the command that fixes it, when it is not a format above, when it
 is compressed (run `gunzip -k`), when it holds no statement (a slow log with
-`long_query_time` above the time of any query, a PostgreSQL log with
-`log_min_duration_statement` off), when it is PostgreSQL's csvlog or jsonlog (set
+`long_query_time` above the time of any query, a text log with
+`log_min_duration_statement` off), when it is a CSV or JSON log (set
 `log_destination = 'stderr'`, or export `pg_stat_statements`), when it is decoded binary
 log output (which records writes only), when none of its statements names a table of the
 schema (the log and the schema come from different databases), and when `--log` is given
@@ -517,10 +524,12 @@ hoarddb plan --from app --address localhost:7433 --insecure --trace app.trace.js
 It takes the connection flags `dump` and `restore` take: `--address`, `--user`,
 `--password` (or the environment and the configuration file they read), `--fingerprint`
 and `--insecure`. It is the only form of `hoarddb plan` that connects, and it sends
-three kinds of read: the cluster topology (to count the members), `show buckets in
-<database>`, and `describe bucket` for each bucket. It reads declarations, never
-documents, and it creates nothing. Document counts are left out unless you ask with
-`--count`.
+two kinds of read: `show buckets in <database>`, and `describe bucket` for each
+bucket. Both are answered for the whole cluster, not for the member you dialled:
+the listing is read from every owner of a slot and a declaration from its own
+owner, so one member plans the same database on a ring of one and a ring of many.
+It reads declarations, never documents, and it creates nothing. Document counts are
+left out unless you ask with `--count`.
 
 What to know about the result:
 
@@ -533,11 +542,8 @@ What to know about the result:
 - The trace names buckets (`"coll": "Post"`), because a bucket is what the database has.
   A store field is not a name a trace line can use yet.
 - The closing steps of the plan assume a new database; skip the `create database` step,
-  because yours exists.
-- A cluster of more than one member is refused. A member lists only the buckets it owns,
-  so a plan built through one member would be built from part of your database. Dump it
-  with `hoarddb dump --db app` and plan from the dump files, or point `--address` at a
-  single-node ring.
+  because yours exists. The `use` line and every `--into` line already name the database you
+  planned, so the rest runs as printed.
 - A database with more than `--max-buckets` buckets (default 1000) is refused, with the
   number to pass.
 
@@ -572,9 +578,9 @@ line number and the accepted values.
 
 ## Make a trace from a profiler dump
 
-If your application runs on MongoDB today, its profiler has already recorded what the
-application does. `trace-from-profile` turns a profiler dump from MongoDB (a BSON file of
-`system.profile` documents) into an access trace you can hand to `--trace`:
+If your application already keeps an operation profiler dump, it has recorded what the
+application does. `trace-from-profile` turns a profiler dump (a BSON file of profile
+documents) into an access trace you can hand to `--trace`:
 
 ```sh
 mongodump --db app --collection system.profile --out profile/
@@ -584,7 +590,8 @@ hoarddb plan dump/ --trace app.trace.jsonl
 
 It reads the file, or standard input when you pass `-`. It writes the trace to stdout (or to a new file with `--out`, which never replaces a file
 unless you add `--force`), and everything else to stderr. It reads documents that have a
-`command` member, which is the profiler of MongoDB 3.6 and later. For each operation it keeps
+`command` member, which is the operation profiler's document shape from version 3.6
+onward. For each operation it keeps
 the shape and drops every value:
 
 | The profiler recorded | The trace line |
@@ -605,7 +612,8 @@ The fields of `by` are listed in name order, so the same shape always groups tog
 
 It refuses what it cannot describe in one line and goes on with the rest. Each of the first
 20 refused documents gets a message with its position in the file and the reason; after that
-the rest are counted by reason, because a profiler holds millions of repeats:
+the rest are counted by reason, because a profiler records the same operations over and
+over:
 
 ```text
 profile document 30: refused: the stage $lookup has no trace form (a join or a write stage); write the trace line by hand
@@ -651,16 +659,16 @@ The agent does not pick the structure either: you do.
 | Flag | Meaning |
 | --- | --- |
 | `<file-or-dir>...` | BSON or JSON Lines files, a directory of `.bson` files, one `model.json`, or one SQL schema file |
-| `--log <file>` | a query log the schema was recorded against: a MySQL slow, general or digest log, a PostgreSQL text log or a `pg_stat_statements` CSV; repeat it for rotated files; not with `--trace` |
+| `--log <file>` | a query log the schema was recorded against: a slow, general or digest query log, a text query log or a statement-statistics CSV; repeat it for rotated files; not with `--trace` |
 | `--counts <file>` | row counts for a SQL schema, one `table<TAB>rows` per line |
 | `--dialect mysql` or `--dialect postgres` | the SQL of a schema file, when its header and syntax do not say |
-| `--database <name>` | for a MySQL dump of several databases: the one to plan; the server's own databases (`mysql`, `sys`, `information_schema`, `performance_schema`) are never planned |
+| `--database <name>` | for a SQL dump of several databases: the one to plan; the server's own databases (`mysql`, `sys`, `information_schema`, `performance_schema`) are never planned |
 | `--save-model <file>` | write the model built from the inputs, to edit and plan again |
 | `--trace <file>` | the access trace |
 | `--answers <file>`, `--save-answers <file>` | read, or write, the answers to the questions |
 | `--sample <n>` or `--sample all` | documents read per file; default 10000 |
 | `--out <file>` or `--out -` | where the plan goes; default `hoarddb-plan.md`. A file the command did not write is never replaced unless you add `--force` |
-| `--json` | the plan as one JSON object on stdout: `inputs`, `scorecard` (with `decided_by` and `limits`), `reductions`, `suggestions`, `wont_port`, `cost`, `hql`, `load`; a plan made from a log adds `workload` and `source_map` |
+| `--json` | the plan as one JSON object on stdout: `inputs`, `database` (the name its commands use), `scorecard` (with `decided_by` and `limits`), `reductions`, `suggestions`, `wont_port`, `cost`, `hql`, `load` (one line per file: the `hoarddb ingest` command, or why that kind has no ingest target); a plan made from a log adds `workload` and `source_map` |
 | `--no-input` | ask nothing; leave every choice open. This is the default when stdin is not a terminal |
 | `--from <database>` | plan from the declarations of a database on a running server; takes `--address`, `--user`, `--password`, `--fingerprint`, `--insecure` |
 | `--count` | with `--from`: count each bucket's documents too (the server walks every document of every bucket) |

@@ -76,7 +76,7 @@ func stateFull() ClusterState {
 // element per line, worked out by hand from that section's byte tables.
 func stateMinimalGolden(t *testing.T) []byte {
 	return stateHex(t,
-		"61020000",       // document length, little-endian
+		"9c020000",       // document length, little-endian
 		"10760001000000", // v
 		"10636c75737465725f76657273696f6e0001000000",                         // cluster_version
 		"05636c75737465725f69640010000000000102030405060708090a0b0c0d0e0f10", // cluster_id
@@ -101,10 +101,12 @@ func stateMinimalGolden(t *testing.T) []byte {
 		"04736565645f6269746d6170730005000000", // seed_bitmaps: type, name, array length
 		"00",                                   // seed_bitmaps array terminator
 		"0373657474696e677300ae000000087374616c655f72656164730000126865617274626561745f6d7300640000000000000012737465705f646f776e5f6d7300d007000000000000126661696c6f7665725f6d7300881300000000000012646561645f6d7300c0270900000000001270726f62655f696e74657276616c5f6d7300e8030000000000001270726f62655f74696d656f75745f6d7300f4010000000000001070726f62655f6661696c75726573000300000000", // settings
-		"047573657273000500000000",                       // users: type, name, empty array
-		"027065707065725f6b69640001000000"+"00",          // pepper_kid: empty string
-		"12757365725f64726f705f736571000000000000000000", // user_drop_seq: 0
-		"04757365725f7265717565737473000500000000",       // user_requests: type, name, empty array
+		"127072696f725f73746f705f626f756e645f6d73000000000000000000",   // prior_stop_bound_ms: none
+		"127072696f725f73746f705f626f756e645f736571000000000000000000", // prior_stop_bound_seq: none
+		"047573657273000500000000",                                     // users: type, name, empty array
+		"027065707065725f6b69640001000000"+"00",                        // pepper_kid: empty string
+		"12757365725f64726f705f736571000000000000000000",               // user_drop_seq: 0
+		"04757365725f7265717565737473000500000000",                     // user_requests: type, name, empty array
 		"00", // document terminator
 	)
 }
@@ -112,7 +114,7 @@ func stateMinimalGolden(t *testing.T) []byte {
 // stateFullGolden is the fully populated state, worked out the same way.
 func stateFullGolden(t *testing.T) []byte {
 	return stateHex(t,
-		"7b080000",       // document length, little-endian
+		"b6080000",       // document length, little-endian
 		"10760001000000", // v
 		"10636c75737465725f76657273696f6e0001000000",                         // cluster_version
 		"05636c75737465725f69640010000000000102030405060708090a0b0c0d0e0f10", // cluster_id
@@ -177,10 +179,12 @@ func stateFullGolden(t *testing.T) []byte {
 		"00",                                               //   bitmap terminator
 		"00",                                               // seed_bitmaps array terminator
 		"0373657474696e677300ae000000087374616c655f72656164730000126865617274626561745f6d7300640000000000000012737465705f646f776e5f6d7300d007000000000000126661696c6f7665725f6d7300881300000000000012646561645f6d7300c0270900000000001270726f62655f696e74657276616c5f6d7300e8030000000000001270726f62655f74696d656f75745f6d7300f4010000000000001070726f62655f6661696c75726573000300000000", // settings
-		"047573657273000500000000",                       // users: type, name, empty array
-		"027065707065725f6b69640001000000"+"00",          // pepper_kid: empty string
-		"12757365725f64726f705f736571000000000000000000", // user_drop_seq: 0
-		"04757365725f7265717565737473000500000000",       // user_requests: type, name, empty array
+		"127072696f725f73746f705f626f756e645f6d73000000000000000000",   // prior_stop_bound_ms: none
+		"127072696f725f73746f705f626f756e645f736571000000000000000000", // prior_stop_bound_seq: none
+		"047573657273000500000000",                                     // users: type, name, empty array
+		"027065707065725f6b69640001000000"+"00",                        // pepper_kid: empty string
+		"12757365725f64726f705f736571000000000000000000",               // user_drop_seq: 0
+		"04757365725f7265717565737473000500000000",                     // user_requests: type, name, empty array
 		"00", // document terminator
 	)
 }
@@ -195,8 +199,8 @@ func stateWantInvalid(t *testing.T, err error) {
 
 func TestClusterStateGoldenBytes(t *testing.T) {
 	min := stateMinimalGolden(t)
-	if len(min) != 609 {
-		t.Fatalf("the hand-written minimal golden is %d bytes, membership Formats 2 says 516 with joined_state_seq, cluster_version adds 21 and the four empty user fields 72", len(min))
+	if len(min) != 668 {
+		t.Fatalf("the hand-written minimal golden is %d bytes, membership Formats 2 says 516 with joined_state_seq, cluster_version adds 21, the four empty user fields 72 and the stop bound history 59", len(min))
 	}
 	got, err := EncodeClusterState(stateMinimal())
 	if err != nil {
@@ -206,8 +210,8 @@ func TestClusterStateGoldenBytes(t *testing.T) {
 		t.Fatalf("minimal state: encoder gave %d bytes\n got %x\nwant %x", len(got), got, min)
 	}
 	full := stateFullGolden(t)
-	if len(full) != 2171 {
-		t.Fatalf("the hand-written full golden is %d bytes, want 2171 (2099 before the four empty user fields)", len(full))
+	if len(full) != 2230 {
+		t.Fatalf("the hand-written full golden is %d bytes, want 2230 (2099 before the four empty user fields and the 59 bytes of stop bound history)", len(full))
 	}
 	got, err = EncodeClusterState(stateFull())
 	if err != nil {
@@ -359,7 +363,7 @@ func TestClusterStateHoldsNoBucketsAndIsCanonical(t *testing.T) {
 	for _, e := range elems {
 		keys = append(keys, e.Key())
 	}
-	want := []string{"v", "cluster_version", "cluster_id", "epoch", "state_seq", "next_database_id", "voters", "members", "databases", "seed_bitmaps", "settings", "users", "pepper_kid", "user_drop_seq", "user_requests"}
+	want := []string{"v", "cluster_version", "cluster_id", "epoch", "state_seq", "next_database_id", "voters", "members", "databases", "seed_bitmaps", "settings", "prior_stop_bound_ms", "prior_stop_bound_seq", "users", "pepper_kid", "user_drop_seq", "user_requests"}
 	if !reflect.DeepEqual(keys, want) {
 		t.Fatalf("top-level fields %v, want %v", keys, want)
 	}
@@ -491,8 +495,8 @@ func TestClusterStateVectorsCarryJoinedStateSeq(t *testing.T) {
 		t.Fatalf("the element is %d bytes, the spec says 26", elementBytes)
 	}
 	min := stateMustEncode(t, stateMinimal())
-	if len(min) != 490+elementBytes+21+72 {
-		t.Fatalf("the minimal state is %d bytes, want 490 plus the 26-byte element, the 21-byte cluster_version and the 72 bytes of the four empty user fields", len(min))
+	if len(min) != 490+elementBytes+21+72+59 {
+		t.Fatalf("the minimal state is %d bytes, want 490 plus the 26-byte element, the 21-byte cluster_version, the 72 bytes of the four empty user fields and the 59 of the stop bound history", len(min))
 	}
 	if !bytes.Contains(min, []byte("joined_state_seq\x00")) {
 		t.Fatal("the encoded member row names no joined_state_seq")
@@ -582,7 +586,7 @@ func TestADatabaseRowWithNoStorageElementIsRefusedAsMissing(t *testing.T) {
 	row = vendorbsoncore.AppendInt64Element(row, "schema_version", 1)
 	oldRow := vendorbsoncore.BuildDocument(nil, row)
 	const want = `database is missing field "storage"`
-	if _, err := decodeStateDatabase(oldRow); err == nil || !strings.Contains(err.Error(), want) {
+	if _, err := decodeStateDatabase(oldRow, StateLevel); err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("decodeStateDatabase of a row with no storage element = %v, want it to contain %q", err, want)
 	}
 

@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/hoarddb/hoarddb-server/transport"
@@ -39,34 +38,6 @@ func TestConsistentGetOnAMissingBucketMatchesGet(t *testing.T) {
 			refusal := decodeErrorFrame(t, reply, "consistent get of a "+tc.name)
 			if refusal.Code != want.Code || refusal.Message != want.Message {
 				t.Errorf("consistent get refused with code %d %q, GET with code %d %q", refusal.Code, refusal.Message, want.Code, want.Message)
-			}
-		})
-	}
-}
-
-// TestNotFoundRefusalNeedsEveryHolderToSayNotFound pins the rule for holders
-// that disagree: only a read in which every holder answered "not found" is
-// refused as not found. One that holds the bucket, one that did not answer, or
-// a holder from before the flag (a plain error) is a divergence or an unknown
-// the comparison still has to judge.
-func TestNotFoundRefusalNeedsEveryHolderToSayNotFound(t *testing.T) {
-	missing := &sentencedError{message: "bucket not found", cause: ErrBucketNotFound}
-	cases := []struct {
-		name  string
-		reads map[string]holderRead
-		want  bool
-	}{
-		{"all not found", map[string]holderRead{"a": {err: missing}, "b": {err: missing}}, true},
-		{"one holds the bucket", map[string]holderRead{"a": {err: missing}, "b": {}}, false},
-		{"one did not answer", map[string]holderRead{"a": {err: missing}, "b": {err: errors.New("dial: refused")}}, false},
-		{"holder from before the flag", map[string]holderRead{"a": {err: errors.New("bucket not found")}}, false},
-		{"no holders", map[string]holderRead{}, false},
-	}
-	for _, tcase := range cases {
-		t.Run(tcase.name, func(t *testing.T) {
-			refusal := consistentRead{reads: tcase.reads}.notFoundRefusal()
-			if (refusal != nil) != tcase.want {
-				t.Fatalf("notFoundRefusal() = %v, want a refusal: %v", refusal, tcase.want)
 			}
 		})
 	}

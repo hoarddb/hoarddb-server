@@ -43,7 +43,7 @@ const (
 // varyNames are the field names whose value differs run to run wherever they
 // appear in an answer outside a stored document.
 var varyNames = []string{
-	"token", "token_expires_at", "token_deadline", "server_version",
+	"server_final", "server_version",
 	"uptime", "version", "seq", "bucket_id", "blobid", "blob_id",
 	"joinedat", "entry_id", "lease_id", "lease_deadline",
 }

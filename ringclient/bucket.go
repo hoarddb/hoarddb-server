@@ -218,12 +218,17 @@ func (b *Bucket) scalarFields(info BucketInfo, doc Doc) ([]cluster.FieldOp, erro
 }
 
 func (b *Bucket) writeDocument(ctx context.Context, class byte, id string, doc Doc, options []CallOption) (WriteResult, error) {
-	if config := newCallConfig(options); len(config.guard) > 0 || config.returnMode != "" {
-		return WriteResult{}, noGuardOnWholeWrite(class)
-	}
 	encoded, typedID, err := encodedID(id)
 	if err != nil {
 		return WriteResult{}, err
+	}
+	return b.writeDocumentEncoded(ctx, class, encoded, typedID, doc, options)
+}
+
+// writeDocumentEncoded writes a document whose key and typed id value are already made.
+func (b *Bucket) writeDocumentEncoded(ctx context.Context, class byte, encoded, typedID []byte, doc Doc, options []CallOption) (WriteResult, error) {
+	if config := newCallConfig(options); len(config.guard) > 0 || config.returnMode != "" {
+		return WriteResult{}, noGuardOnWholeWrite(class)
 	}
 	reply, err := b.keyed(ctx, options, func(info BucketInfo) (wire.RingKeyedRequest, error) {
 		fields, err := b.scalarFields(info, doc)

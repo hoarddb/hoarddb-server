@@ -102,7 +102,7 @@ func parseSeedArgs(args []string, env seedEnv) (*seedFlags, error) {
 			if errors.Is(err, flag.ErrHelp) {
 				_, _ = io.WriteString(env.stdout, seedUsageText)
 				fs.SetOutput(env.stdout)
-				fs.PrintDefaults()
+				printFlagDefaults(fs)
 				return nil, flag.ErrHelp
 			}
 			return nil, &ingestUsageError{Message: fmt.Sprintf("%s. Run 'hoarddb seed --help' for the flags and examples.", firstLine(usage.String(), err))}

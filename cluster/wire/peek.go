@@ -36,11 +36,11 @@ func (r *Reader) Peek(ctx context.Context, field PeekField) (FieldElements, erro
 		})
 }
 
-// peekReplyBytes is the most element bytes one peek reads: a frame holds maxSubScanBody
-// bytes and the reply's own members and the array framing take the rest. A peek reads
-// elements of up to 1 MiB each, so without this bound 100 of them are 100 MiB, built for a
-// reply the frame cannot carry.
-const peekReplyBytes = maxSubScanBody - 64<<10
+// peekReplyBytes is the most element bytes one peek reads, the bound of every store read reply
+// (forwardedReplyBytes): a frame holds maxSubScanBody bytes, a peer message 16 MiB, and a peek
+// reads elements of up to 1 MiB each, so without this bound 100 of them are 100 MiB, built for
+// a reply the link cannot carry.
+const peekReplyBytes = forwardedReplyBytes
 
 // peekElementFraming is what one element adds to a reply besides its bytes: the array
 // entries of elements, keys and priorities (type byte, index text, terminator, length).

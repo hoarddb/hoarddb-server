@@ -339,6 +339,9 @@ func opcodecCheckEncID(encID []byte) error {
 	if width != len(encID) {
 		return opcodecError("document id encoding is %d bytes but its component is %d", len(encID), width)
 	}
+	if !storage.ClientIDTextValid(encID) {
+		return opcodecError("the document id is a string that is not valid UTF-8. Nothing was written. Send the id as UTF-8 text, for example the id's bytes written in hex or base64")
+	}
 	return nil
 }
 

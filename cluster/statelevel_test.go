@@ -74,6 +74,15 @@ func goldenCorpus() []goldenCommand {
 		{"create cache", CommandCreateDatabase, func(st ClusterState) []byte {
 			return fsmDoc(fsmStr("name", "cache"), fsmI64("id", st.NextDatabaseID), fsmI32("rf", 1), fsmI64("schema_version", 1), fsmStr("storage", "memory"))
 		}},
+		// Two buffered databases, one of which becomes durable again: "alpha" sorts first and stays
+		// buffered, so the snapshot's first database row carries durability and the golden records it.
+		{"create alpha buffered", CommandCreateDatabase, func(st ClusterState) []byte {
+			return fsmDoc(fsmStr("name", "alpha"), fsmI64("id", st.NextDatabaseID), fsmI32("rf", 1), fsmI64("schema_version", 1), fsmStr("durability", "buffered"))
+		}},
+		{"create beta buffered", CommandCreateDatabase, func(st ClusterState) []byte {
+			return fsmDoc(fsmStr("name", "beta"), fsmI64("id", st.NextDatabaseID), fsmI32("rf", 1), fsmI64("schema_version", 1), fsmStr("durability", "buffered"))
+		}},
+		{"alter beta durable", CommandAlterDatabase, goldenBody(fsmDoc(fsmI64("id", 4), fsmStr("durability", "durable")))},
 		{"alter app", CommandAlterDatabase, goldenBody(fsmDoc(fsmI64("id", 1), fsmI32("rf", 2)))},
 		{"seed n2", CommandSeeded, goldenBody(fsmNodeBitsBody("n2", 1, fsmBitsAt(5, 6)))},
 		{"retire n2", CommandRetire, goldenBody(fsmNodeBitsBody("n2", 1, fsmBitsAt(5)))},
@@ -85,9 +94,9 @@ func goldenCorpus() []goldenCommand {
 		{"setting heartbeat_ms", CommandSetSetting, goldenBody(fsmDoc(fsmStr("key", "heartbeat_ms"), fsmI64("value", 700)))},
 		{"down n3", CommandSetMemberState, goldenBody(fsmDoc(fsmStr("id", "n3"), fsmStr("state", "down")))},
 		{"replace n3", CommandSetMemberState, goldenBody(fsmReplaceBody("n3", 2, true))},
-		{"remove n4", CommandRemoveMember, goldenBody(fsmDoc(fsmStr("id", "n4")))},
 		{"drop cache", CommandDropDatabase, goldenBody(fsmDoc(fsmI64("id", 2), fsmI64("schema_version", 1)))},
 		{"down n2", CommandSetMemberState, goldenBody(fsmDoc(fsmStr("id", "n2"), fsmStr("state", "down")))},
+		{"voter off n2", CommandSetVoters, goldenBody(fsmVotersBody("n2", false))},
 		{"removed n2", CommandSetMemberState, goldenBody(fsmDoc(fsmStr("id", "n2"), fsmStr("state", "removed")))},
 		{"user bootstrap", CommandUserBootstrap, goldenBody(UserBootstrapBody{Request: goldenRequest(1), Name: "root", Credential: userCred(1), CreatedMs: 1}.Encode())},
 		{"user create", CommandUserCreate, func(st ClusterState) []byte {
@@ -302,6 +311,18 @@ func vocabularyLines(t *testing.T) []string {
 	}
 	_, storageErr := ParseStorageWord("\x00probe")
 	lines = append(lines, "domain storage: "+strings.SplitN(storageErr.Error(), ". ", 2)[1])
+	// Durability words are the table ParseDurabilityWord reads, with the same canaries. Scratch proof:
+	// add {"lazy", DurabilityBuffered} to durabilityWordTable and this is red.
+	for _, entry := range durabilityWordTable() {
+		lines = append(lines, fmt.Sprintf("domain durability word %q -> %d", entry.word, entry.durability))
+	}
+	for _, canary := range []string{"", "lazy", "async", "Buffered", "durable ", "sync"} {
+		if _, err := ParseDurabilityWord(canary); err == nil {
+			t.Fatalf("ParseDurabilityWord accepts %q, which durabilityWordTable does not list", canary)
+		}
+	}
+	_, durabilityErr := ParseDurabilityWord("\x00probe")
+	lines = append(lines, "domain durability: "+strings.SplitN(durabilityErr.Error(), ": ", 2)[1])
 	for b := 0; b <= 0xFF; b++ {
 		if state, err := DecodeMemberState(byte(b)); err == nil {
 			lines = append(lines, fmt.Sprintf("domain member state byte %d -> %s", b, state))
@@ -517,12 +538,28 @@ func TestAMalformedRangeOverlapsNothing(t *testing.T) {
 	}
 }
 
-// TestBuildStateRangeIsTheLevelAlone: v1.2 broke from v1.1 by dump and restore and opens no
-// directory of level 1 to 5, so the range it declares starts at the level it shipped at.
+// TestBuildStateRangeIsTheLevelAlone: there is no v1.2 to v1.3 path, so v1.3 opens no
+// directory of level 1 to 6, so the range it declares starts at the level it shipped at.
 func TestBuildStateRangeIsTheLevelAlone(t *testing.T) {
 	got := BuildStateRange()
-	want := StateRange{Min: 6, Max: StateLevel, Writes: StateLevel}
+	want := StateRange{Min: 7, Max: StateLevel, Writes: StateLevel}
 	if got != want {
-		t.Fatalf("BuildStateRange() = %+v, want %+v: Min is the first rolling level, 6", got, want)
+		t.Fatalf("BuildStateRange() = %+v, want %+v: Min is the first rolling level, 7", got, want)
+	}
+}
+
+// TestThisBuildRunsTheLevelOfRelease13: [release 1.3 shipped at level 7, so the table records it and
+// this build, at level 8, reads level 7 as its Min; without the row MinStateLevel is the build's own
+// level and the build refuses a 1.3 directory and its peers. The cycle adds one row, level 8].
+// BREAK: drop FirstRelease "1.3" from level 7.
+func TestThisBuildRunsTheLevelOfRelease13(t *testing.T) {
+	if got := ReleaseOf(7); got != "1.3" {
+		t.Fatalf("ReleaseOf(7) = %q, want \"1.3\"", got)
+	}
+	if StateLevel != 8 {
+		t.Fatalf("StateLevel = %d, want 8: the 1.4 cycle adds one level, shared with buffered durability", StateLevel)
+	}
+	if got := MinStateLevel(); got != 7 {
+		t.Fatalf("MinStateLevel = %d, want 7", got)
 	}
 }

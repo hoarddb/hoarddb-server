@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -156,6 +157,33 @@ func TestAForwardedStoreReadOfAFieldTheOwnerDoesNotDeclareIsRefused(t *testing.T
 	got, err := world.reader.ServeFieldForward(context.Background(), FieldForward{Req: req, Op: FieldOpCount, FieldID: 4, Engine: store.FieldFIFO})
 	if err != nil || got.Total != 2 {
 		t.Fatalf("the declared field answers %+v, %v, want its count of 2", got, err)
+	}
+}
+
+// TestAForwardedReadOfAStaleFieldSaysSendItAgain (BUG-0789): a forwarded read whose field the
+// owner's declaration does not hold was sent with a declaration older than the owner's. The
+// read wrote nothing, and sending it again once the sender has the declaration in force
+// answers it, so the text must not borrow the write's "not writable" and "will not help".
+func TestAForwardedReadOfAStaleFieldSaysSendItAgain(t *testing.T) {
+	world := bug0759Named(t)
+	world.insertWithStore("p1", 2, 2)
+	req := ReadRequest{Slot: world.slot, DBID: testDB, BucketID: testBucket, EncID: world.encID("p1"), ID: "p1", FromNode: true, Hop: 1, FrameEpoch: testEpoch}
+	_, err := world.reader.ServeFieldForward(context.Background(), FieldForward{Req: req, Op: FieldOpCount, FieldID: 4, Engine: store.FieldHash})
+	u36Refusal(t, err, cluster.CodeSchemaNotCurrent)
+	text := u57refusal(t, err)
+	for _, bad := range []string{"written", "will not help", "not writable"} {
+		if strings.Contains(text, bad) {
+			t.Errorf("the refusal of a read says %q: %s", bad, text)
+		}
+	}
+	if !strings.Contains(text, "app.users") {
+		t.Errorf("the refusal does not name the bucket: %s", text)
+	}
+	if !strings.Contains(text, "Nothing was returned") {
+		t.Errorf("the refusal does not say that nothing was returned: %s", text)
+	}
+	if !strings.Contains(text, "Send the read again") {
+		t.Errorf("the refusal does not say the read may be sent again: %s", text)
 	}
 }
 

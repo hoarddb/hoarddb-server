@@ -226,9 +226,9 @@ func TestEngineVerbsNameNearest(t *testing.T) {
 	}
 }
 
-// TestNearestRefusesAReplyAboveThePeekCeiling writes count elements of 1 MB, about 35 MB and above
+// TestNearestRefusesAReplyAboveThePeekCeiling writes count elements of 1 MB, about 10 MB and above
 // peekReplyBytes, and asks for all of them: the reply is refused before it is built and names the field.
-// The same query for ten elements (about 10 MB) is answered.
+// The same query for seven elements (about 7 MB) is answered.
 func TestNearestRefusesAReplyAboveThePeekCeiling(t *testing.T) {
 	node, _ := u63Fresh(t)
 	count := peekReplyBytes/1_000_000 + 2
@@ -245,12 +245,12 @@ func TestNearestRefusesAReplyAboveThePeekCeiling(t *testing.T) {
 	if coded.Message != want {
 		t.Fatalf("message = %q, want %q", coded.Message, want)
 	}
-	got, err := node.Nearest(context.Background(), u90Nearest("Table", 10))
+	got, err := node.Nearest(context.Background(), u90Nearest("Table", 7))
 	if err != nil {
-		t.Fatalf("K 10 refused: %v", err)
+		t.Fatalf("K 7 refused: %v", err)
 	}
-	if len(got.Elements) != 10 {
-		t.Fatalf("K 10 returned %d elements, want 10", len(got.Elements))
+	if len(got.Elements) != 7 {
+		t.Fatalf("K 7 returned %d elements, want 7", len(got.Elements))
 	}
 }
 

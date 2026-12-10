@@ -18,14 +18,13 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/server"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // frameVectors are the codec-only vectors: frames built by the server's own
 // encoder, each checked against the server's own decoder.
 func frameVectors() ([]vector, error) {
-	getPayload, err := bson.Marshal(server.FindRequest{Database: "v000", Bucket: "users", Key: "ada"})
+	getPayload, err := bson.Marshal(wireFindRequest{Database: "v000", Bucket: "users", Key: "ada"})
 	if err != nil {
 		return nil, fmt.Errorf("encoding the frame vectors' payload: %w", err)
 	}
@@ -95,8 +94,8 @@ func frameVectors() ([]vector, error) {
 	return vectors, nil
 }
 
-// decodeVector builds a decode vector from a frame the server's types and
-// encoder produce.
+// decodeVector builds a decode vector from a frame the wire structs and the
+// server's encoder produce.
 func decodeVector(name, notes string, frame *transport.Frame, expect frameExpect) vector {
 	return vector{
 		Name: name, Group: "decode", Kind: "decode", Status: "frozen", Notes: notes,
@@ -107,11 +106,12 @@ func decodeVector(name, notes string, frame *transport.Frame, expect frameExpect
 func intPointer(value int) *int { return &value }
 
 // decodeVectors are the answers a test cannot provoke on demand, built with
-// the server's own response types and encoder. The "retained_bytes absent"
-// row was captured once from the retired single-engine SCAN; its frame is
-// rebuilt here from the server's response type and the captured message, byte
-// for byte (a scan over one 1.5 MB document under a 1 MiB ceiling), because the
-// published row is frozen and no ring opcode refuses the same way.
+// the local wire structs (staticwire.go) and the server's encoder. The
+// "retained_bytes absent" row was captured once from the retired
+// single-engine SCAN; its frame is rebuilt here from the wire struct and the
+// captured message, byte for byte (a scan over one 1.5 MB document under a
+// 1 MiB ceiling), because the published row is frozen and no ring opcode
+// refuses the same way.
 func decodeVectors() ([]vector, error) {
 	encode := func(value any) ([]byte, error) {
 		encoded, err := bson.Marshal(value)
@@ -120,7 +120,7 @@ func decodeVectors() ([]vector, error) {
 		}
 		return encoded, nil
 	}
-	firstElementRefusal, err := encode(server.ErrorResponse{
+	firstElementRefusal, err := encode(wireError{
 		Code: int(transport.ErrResultTooLarge),
 		Message: "find() on v900.big would return more than 1 MiB (stopped at 0.0 MiB after 0 documents, limit 100). " +
 			"Ask for fewer documents per request \u2014 {limit: 1000} and page with skip \u2014 or add a projection to return fewer fields. " +
@@ -131,7 +131,7 @@ func decodeVectors() ([]vector, error) {
 		return nil, err
 	}
 	firstElement := transport.NewFrameWithID(transport.OpError, fixedRequestID(9002), firstElementRefusal)
-	codeZero, err := encode(server.ErrorResponse{Code: 0, Message: "an error frame whose code was never set"})
+	codeZero, err := encode(wireError{Code: 0, Message: "an error frame whose code was never set"})
 	if err != nil {
 		return nil, err
 	}
@@ -141,66 +141,33 @@ func decodeVectors() ([]vector, error) {
 	if err != nil {
 		return nil, err
 	}
-	unknownCode, err := encode(server.ErrorResponse{Code: 0x63, Message: "a code this driver does not know"})
+	unknownCode, err := encode(wireError{Code: 0x63, Message: "a code this driver does not know"})
 	if err != nil {
 		return nil, err
 	}
-	resultTooLarge, err := encode(server.ErrorResponse{
+	resultTooLarge, err := encode(wireError{
 		Code: int(transport.ErrResultTooLarge), Message: "this query's result is larger than the node holds for one answer",
 		MaxResultBytes: 16 << 20, RetainedBytes: 16<<20 + 4096,
 	})
 	if err != nil {
 		return nil, err
 	}
-	// 5,033,164 bytes and 52,428 entries are the bound of a node at the 32 MiB
-	// floor memtable; 60 documents of 100 KiB are what refuses at it.
-	batchTooLarge, err := encode(server.ErrorResponse{
-		Code:         int(transport.ErrBatchTooLarge),
-		Message:      server.OverBoundBatchMessage(5_033_164, 52_428, false, 60, 6_144_000),
-		WriteOutcome: "not_applied",
-	})
+	retiredReasons := make([][]byte, 3)
+	for index := range retiredReasons {
+		if retiredReasons[index], err = encode(wireAuthFail{Reason: uint8(index + 2)}); err != nil {
+			return nil, err
+		}
+	}
+	exchangeRefused, err := encode(wireAuthFail{Reason: uint8(transport.AuthFailExchange),
+		Message: "the login exchange was refused: the AUTH frame carries a password. hoardDB logs in with a challenge-response " +
+			"exchange (scram-argon2id) and never takes a password or token at login; use hoarddb-go or the hoarddb CLI of this version"})
 	if err != nil {
 		return nil, err
 	}
-	timeout, err := encode(server.ErrorResponse{
-		Code: int(transport.ErrTimeout),
-		Message: "write concern all was not met in 5s: the write is stored on the owner and confirmed by 1 of 3 in-sync copies, " +
-			"and will reach the others when they are reachable. Do not retry a push or an $inc — it is already stored",
-		WriteOutcome: "applied", CopiesConfirmed: 1, ReplicationFactor: 3,
-	})
-	if err != nil {
-		return nil, err
-	}
-	ownershipMoved, err := encode(server.ErrorResponse{
-		Code:         int(transport.ErrUnavailable),
-		Message:      server.OwnershipMovedMessage("v000", "users"),
-		WriteOutcome: "unknown",
-	})
-	if err != nil {
-		return nil, err
-	}
-	tokenUnsupported, err := encode(server.AuthFailResponse{Reason: uint8(transport.AuthFailTokenUnsupported)})
-	if err != nil {
-		return nil, err
-	}
-	configMissing, err := encode(server.AuthFailResponse{
+	configMissing, err := encode(wireAuthFail{
 		Reason:  uint8(transport.AuthFailInternal),
 		Message: "this node has no auth config yet; it is waiting for the cluster master to send it — retry shortly",
 	})
-	if err != nil {
-		return nil, err
-	}
-	skipped, err := encode(server.DeleteResponse{
-		Success: false, Skipped: true,
-		Message: `Document "s1" in bucket "sessions" of database "v000" has expired and was not deleted: its store fields ` +
-			`hold too many elements to delete in one step (Events: 125,000). It is left whole and every TTL sweep tries ` +
-			`it again. Empty its store fields — db.sessions["s1"].Events.pop() until len() is 0 — and the next sweep ` +
-			`expires it, or delete the document yourself once they are empty.`,
-	})
-	if err != nil {
-		return nil, err
-	}
-	skippedJSON, err := extendedJSON(skipped)
 	if err != nil {
 		return nil, err
 	}
@@ -226,43 +193,31 @@ func decodeVectors() ([]vector, error) {
 				"over the ceiling, so nothing was retained and the server sends no retained_bytes (it does not send a zero), which a "+
 				"driver reads as 0. max_result_bytes is present, and the connection is unaffected.",
 			firstElement, transport.ErrResultTooLarge),
-		decodeVector("batch over the store's atomic bound",
-			"BATCH_TOO_LARGE with write_outcome not_applied: nothing of the batch was written; halve it and resend. "+
-				"A driver splits on the code and never on the message. Built with the server's own message "+
-				"(server/errors.go:OverBoundBatchMessage) because the live request is about 5 MB, which the file's "+
-				"size budget leaves to harness leg 6.",
-			transport.NewFrameWithID(transport.OpError, id, batchTooLarge),
-			frameExpect{Result: "error", Code: intPointer(int(transport.ErrBatchTooLarge)), Name: "BATCH_TOO_LARGE", RequestIDZero: boolPointer(false), ConnectionFatal: boolPointer(false)}),
-		decodeVector("write concern not met in time",
-			"TIMEOUT with write_outcome applied: the write is stored; never resend it. Message format of "+
-				"server/write_path.go:concernNotMet.",
-			transport.NewFrameWithID(transport.OpError, id, timeout),
-			frameExpect{Result: "error", Code: intPointer(int(transport.ErrTimeout)), Name: "TIMEOUT", RequestIDZero: boolPointer(false), ConnectionFatal: boolPointer(false)}),
-		decodeVector("unavailable with an unknown write outcome",
-			"The owner changed under the write: write_outcome unknown, so the caller reads back before resending. "+
-				"Message format of server/write_path.go:ownershipMovedErr.",
-			transport.NewFrameWithID(transport.OpError, id, ownershipMoved),
-			frameExpect{Result: "error", Code: intPointer(int(transport.ErrUnavailable)), Name: "UNAVAILABLE", RequestIDZero: boolPointer(false), ConnectionFatal: boolPointer(false)}),
 		decodeVector("auth refused with an empty payload", "An empty AUTH_FAIL, which older servers send, is CREDENTIALS.",
 			transport.NewFrameWithID(transport.OpAuthFail, id, nil),
 			frameExpect{Result: "auth_fail", AuthFailReason: intPointer(int(transport.AuthFailCredentials)), Name: "CREDENTIALS", RequestIDZero: boolPointer(false)}),
-		decodeVector("auth refused: tokens unsupported",
-			"Reason 4: a server without the auth_token capability. This server never sends it; a driver discards its tokens.",
-			transport.NewFrameWithID(transport.OpAuthFail, id, tokenUnsupported),
-			frameExpect{Result: "auth_fail", AuthFailReason: intPointer(int(transport.AuthFailTokenUnsupported)), Name: "TOKEN_UNSUPPORTED", RequestIDZero: boolPointer(false)}),
+		decodeVector("auth refused: unknown reason 2",
+			"Reasons 2 to 4 were the resumption-token refusals, retired with tokens and never reassigned. A driver reports a "+
+				"reason it does not know as a refusal with its number and the server's message, never as a credential failure.",
+			transport.NewFrameWithID(transport.OpAuthFail, id, retiredReasons[0]),
+			frameExpect{Result: "auth_fail", AuthFailReason: intPointer(2), Name: "UNKNOWN(2)", RequestIDZero: boolPointer(false)}),
+		decodeVector("auth refused: unknown reason 3", "A retired reason, as reason 2.",
+			transport.NewFrameWithID(transport.OpAuthFail, id, retiredReasons[1]),
+			frameExpect{Result: "auth_fail", AuthFailReason: intPointer(3), Name: "UNKNOWN(3)", RequestIDZero: boolPointer(false)}),
+		decodeVector("auth refused: unknown reason 4", "A retired reason, as reason 2.",
+			transport.NewFrameWithID(transport.OpAuthFail, id, retiredReasons[2]),
+			frameExpect{Result: "auth_fail", AuthFailReason: intPointer(4), Name: "UNKNOWN(4)", RequestIDZero: boolPointer(false)}),
+		decodeVector("auth refused: exchange",
+			"Reason 9: the login exchange broke a rule (a frame out of order, a malformed message, a password or token sent). "+
+				"It ends the login: the same client would break the same rule again. Message of server/auth_exchange.go:exchangeRefusal.",
+			transport.NewFrameWithID(transport.OpAuthFail, id, exchangeRefused),
+			frameExpect{Result: "auth_fail", AuthFailReason: intPointer(int(transport.AuthFailExchange)), Name: "EXCHANGE", RequestIDZero: boolPointer(false)}),
 		decodeVector("auth refused: internal",
-			"Reason 8: here, a cluster node that has not received its user configuration. Not a credential failure; "+
-				"retry on another node or after a short wait. Message of server/authconfig.go:Server.authConfigUnavailableReason.",
+			"Reason 8: the server could not check the login, here a cluster node that has not received its user configuration. "+
+				"Not a credential failure; retry on another node or after a short wait. A member that is behind on the cluster's user changes "+
+				"answers with this reason and the message of server/auth_users_current.go:usersCurrentRefusal.",
 			transport.NewFrameWithID(transport.OpAuthFail, id, configMissing),
 			frameExpect{Result: "auth_fail", AuthFailReason: intPointer(int(transport.AuthFailInternal)), Name: "INTERNAL", RequestIDZero: boolPointer(false)}),
-		decodeVector("delete answered skipped",
-			"a conditional delete (expire_if) of an expired document whose store fields hold more elements "+
-				"than one atomic batch deletes answers success false and skipped true, and leaves the document whole. "+
-				"Provoking it takes about 125,000 store-field elements, so it is built with the server's own "+
-				"DeleteResponse; the message follows server/fieldstore.go:expirySkippedMessage. The live delete "+
-				"vectors with expire_if (expired, and spared) are exchanges.",
-			transport.NewFrameWithID(transport.OpDelete, id, skipped),
-			frameExpect{Result: "answer", PayloadJSON: skippedJSON}),
 		decodeVector("error frame with a zero request ID and no payload fields", "A refusal is read as the answer to whatever was in flight.",
 			transport.NewFrameWithID(transport.OpError, zero, codeZero),
 			frameExpect{Result: "error", Code: intPointer(0), Name: "INTERNAL", RequestIDZero: boolPointer(true), ConnectionFatal: boolPointer(true)}),
@@ -315,14 +270,14 @@ func (g *generation) liveDecodeVectors(ctx context.Context) ([]vector, error) {
 	header := make([]byte, transport.FrameHeaderSize)
 	header[0] = transport.ProtocolVersion
 	binary.LittleEndian.PutUint32(header[1:5], 3*transport.MaxFrameLength)
-	header[5] = byte(transport.OpBatchPut)
+	header[5] = byte(transport.OpRingList)
 	copy(header[6:], oversizeID[:])
 	answer, err := g.captureConnectionRefusal(ctx, single, nil, header)
 	if err != nil {
 		return nil, fmt.Errorf("capturing the oversize answer: %w", err)
 	}
 	oversize := liveDecode("an oversize request is answered by its request ID",
-		"Captured live: request_header_hex is a BATCH_PUT header whose length word is 96 MiB, sent before AUTH with no "+
+		"Captured live: request_header_hex is a RING_LIST header whose length word is 96 MiB, sent before AUTH with no "+
 			"body. The server answers INVALID_ARGUMENT echoing the request ID, naming the size, the 32 MiB limit and "+
 			"the remedy, then closes (before AUTH, or over 64 MiB). A driver refuses such a frame itself, before writing it.",
 		answer, transport.ErrInvalidArgument)

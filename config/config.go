@@ -3,13 +3,14 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"math"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
-	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -64,7 +65,10 @@ type ServerConfig struct {
 	// NodeIDDefaulted is set by Load when no node id was configured and NodeID
 	// holds the hostname. Cloned hosts share a hostname, so a defaulted id is
 	// never matched against the seed list by id alone (BUG-0598).
-	NodeIDDefaulted   bool   `yaml:"-" env:"-"`
+	NodeIDDefaulted bool `yaml:"-" env:"-"`
+	// NodeIDHostname is set by Load when the node kept the id recorded in its data directory
+	// (NodeIDFileName) because this machine's host name has changed since: the host name now.
+	NodeIDHostname    string `yaml:"-" env:"-"`
 	MaxConns          int    `yaml:"max_conns" env:"HOARDDB_MAX_CONNS"`
 	RootUser          string `yaml:"-" env:"HOARDDB_ROOT_USER"`
 	RootPassword      string `yaml:"-" env:"HOARDDB_ROOT_PASSWORD"`
@@ -201,39 +205,11 @@ type TLSConfig struct {
 }
 
 type AuthConfig struct {
-	Argon2Memory      uint32 `yaml:"argon2_memory"`
-	Argon2Iterations  uint32 `yaml:"argon2_iterations"`
-	Argon2Parallelism uint8  `yaml:"argon2_parallelism"`
-	Argon2SaltLen     int    `yaml:"argon2_salt_length"`
-	Argon2HashLen     int    `yaml:"argon2_hash_length"`
-
-	// TokenExpiry is deprecated: use TokenMaxLifetimeHours. It is YAML-only
-	// (there is no HOARDDB_TOKEN_EXPIRY_HOURS), and 0 means "not set" — a
-	// non-zero value is honoured only when TokenMaxLifetimeHours is absent,
-	// because defaults are applied before the YAML is unmarshalled and
-	// otherwise "unset" and "explicitly 24" are indistinguishable (spec 7).
-	TokenExpiry int `yaml:"token_expiry_hours"`
-	// TokenTTLSeconds is the per-token lifetime; a token is refreshed by use.
-	TokenTTLSeconds int `yaml:"token_ttl_seconds" env:"HOARDDB_TOKEN_TTL"`
-	// TokenMaxLifetimeHours is the absolute deadline carried across refresh.
-	TokenMaxLifetimeHours int `yaml:"token_max_lifetime_hours" env:"HOARDDB_TOKEN_MAX_LIFETIME"`
-	// AuthSkewSeconds is the clock-skew leeway on exp/iat, both directions.
-	AuthSkewSeconds int `yaml:"auth_skew_seconds" env:"HOARDDB_AUTH_SKEW"`
 	// AuthMaxDerivations bounds concurrent Argon2 derivations cluster-wide.
 	AuthMaxDerivations int `yaml:"auth_max_derivations" env:"HOARDDB_AUTH_MAX_DERIVATIONS"`
-	// AuthKeyringWindowSeconds is how long the previous signing key keeps
-	// validating after a rotation; 0 disables the overlap.
-	AuthKeyringWindowSeconds int `yaml:"auth_keyring_window_seconds" env:"HOARDDB_AUTH_KEYRING_WINDOW"`
-	// AuthDeploymentID is the domain-separation suffix in the HKDF info:
-	// "auth-token-v1:" + id. Empty means the literal prefix only.
+	// AuthDeploymentID is the domain-separation suffix in the HKDF info the
+	// password pepper of a one-voter node is derived under. Empty means the literal prefix only.
 	AuthDeploymentID string `yaml:"auth_deployment_id" env:"HOARDDB_AUTH_DEPLOYMENT_ID"`
-	// AuthConfigMaxStalenessSeconds bounds how far behind the master a node
-	// may fall before it refuses new password AUTHs and token refreshes
-	// (spec 5.3.5).
-	AuthConfigMaxStalenessSeconds int `yaml:"auth_config_max_staleness_seconds" env:"HOARDDB_AUTH_CONFIG_MAX_STALENESS"`
-	// AuthMasterRetrySeconds is the backoff between replication retries to a
-	// lagging member (spec 5.3.3).
-	AuthMasterRetrySeconds int `yaml:"auth_master_retry_seconds" env:"HOARDDB_AUTH_MASTER_RETRY"`
 	// PasswordMinLength is the minimum accepted password length, named in the
 	// error when refused (spec 7).
 	PasswordMinLength int `yaml:"password_min_length" env:"HOARDDB_PASSWORD_MIN_LENGTH"`
@@ -373,10 +349,6 @@ type StorageConfig struct {
 
 type HashRingConfig struct {
 	SeedNodes []string `yaml:"seed_nodes" env:"HOARDDB_SEED_NODES"`
-	// SeedFingerprints is read only by the old replicated mode, which no start reaches. A server
-	// start that sets it is refused (refuseSeedFingerprints): a ring node is started with no peer
-	// key, and a join names the newcomer's key with --key-id. DELETE with the old mode.
-	SeedFingerprints []string `yaml:"seed_fingerprints" env:"HOARDDB_SEED_FINGERPRINTS"`
 }
 
 // The values of storage.badger_table_sync. storage.BadgerTuning.TableSync
@@ -442,61 +414,6 @@ const MaxDocumentBytesCeiling = 30 << 20 // 30 MiB
 // writes, which is a misconfiguration and not a policy.
 const MinDocumentBytes = 4 << 10 // 4 KiB
 
-// The Argon2 work-factor bounds. The credential validator in server clamps a
-// client-submitted work factor against the configured default by
-// Argon2WorkFactorScale and against the absolute floors and ceilings below;
-// Config.Validate refuses a configured default outside the same range at load,
-// so a mistyped auth.argon2_* key is reported at start-up rather than at the
-// first user seed (BUG-0228). None of the three keys has an environment
-// variable: they are YAML-only (cluster-settings-spec.md).
-const (
-	// MinArgon2Memory is the smallest auth.argon2_memory accepted, in KiB,
-	// and the credential validator's memory floor. The default is 64 MiB.
-	MinArgon2Memory uint32 = 65536
-	// MaxArgon2Memory is the largest auth.argon2_memory accepted, in KiB.
-	// Each password hash allocates this much, so the ceiling is a resource
-	// bound on one derivation, not a credential-format rule; 1 GiB is 16×
-	// the default and leaves room for the work factors BUG-0326 supports.
-	MaxArgon2Memory uint32 = 1 << 20 // 1 GiB
-	// MinArgon2Iterations is the smallest auth.argon2_iterations accepted,
-	// and the credential validator's iteration floor. The default is 3.
-	MinArgon2Iterations uint32 = 3
-	// MaxArgon2Iterations is the largest auth.argon2_iterations accepted.
-	// Each pass repeats the memory cost, so the ceiling bounds work per
-	// derivation.
-	MaxArgon2Iterations uint32 = 16
-	// MinArgon2Parallelism is the smallest auth.argon2_parallelism accepted.
-	MinArgon2Parallelism uint8 = 1
-	// MaxArgon2Parallelism is the largest auth.argon2_parallelism accepted.
-	// It is a constant, not runtime.GOMAXPROCS(0), because a host-dependent
-	// bound made one users.json valid on one node and invalid on another:
-	// the server refused its own default-4 root user on a 1-CPU host, at
-	// seed, at restart and on a pushed config (BUG-0226).
-	//
-	// Lanes are not a cost multiplier, which is why a fixed bound is safe.
-	// In golang.org/x/crypto/argon2, deriveKey allocates
-	// make([]block, memory) once (initBlocks) and processBlocks splits those
-	// blocks into `threads` lanes, filling each block once per pass; so
-	// memory is the Memory field and CPU time is about iterations × memory
-	// whatever the lane count. What lanes do add is one goroutine per lane
-	// per segment, so the bound keeps a client from fanning one derivation
-	// out to 255 goroutines (IDKey takes threads as a uint8 and sets no
-	// ceiling of its own below that). 16 is four times the default.
-	MaxArgon2Parallelism uint8 = 16
-	// Argon2WorkFactorScale is how far above the configured
-	// auth.argon2_memory or auth.argon2_iterations the credential validator
-	// accepts a client-submitted value: the upper cap on submitted work
-	// factors, in one place.
-	Argon2WorkFactorScale uint32 = 2
-)
-
-// defaultArgon2HashLen is the only auth.argon2_hash_length the credential
-// validator accepts (server/auth.go:defaultArgon2HashLen, checked by
-// server/users.go:validateCredentialClamp). The hash length is part of the
-// credential format, so Validate refuses any other value at load (BUG-0739)
-// rather than letting the node start and then refuse every credential it makes.
-const defaultArgon2HashLen = 32
-
 // DefaultConfig returns a Config with sensible defaults.
 func DefaultConfig() *Config {
 	return &Config{
@@ -532,25 +449,12 @@ func DefaultConfig() *Config {
 		Replication: DefaultReplicationConfig(),
 		TLS:         TLSConfig{Mode: "auto"},
 		Auth: AuthConfig{
-			Argon2Memory:      65536,
-			Argon2Iterations:  3,
-			Argon2Parallelism: 4,
-			Argon2SaltLen:     16,
-			Argon2HashLen:     defaultArgon2HashLen,
-			// TokenExpiry is deprecated; 0 means unset (spec 7).
-			TokenExpiry:                   0,
-			TokenTTLSeconds:               900,
-			TokenMaxLifetimeHours:         12,
-			AuthSkewSeconds:               60,
-			AuthMaxDerivations:            runtime.GOMAXPROCS(0),
-			AuthKeyringWindowSeconds:      1800,
-			AuthConfigMaxStalenessSeconds: 300,
-			AuthMasterRetrySeconds:        5,
-			PasswordMinLength:             12,
-			AuthBootstrapRoot:             true,
+			AuthMaxDerivations: runtime.GOMAXPROCS(0),
+			PasswordMinLength:  12,
+			AuthBootstrapRoot:  true,
 		},
 		Logging: LoggingConfig{Level: "info", Format: "json", Output: "stdout"},
-		Metrics: MetricsConfig{Listen: "127.0.0.1:9090"},
+		Metrics: MetricsConfig{Enabled: true, Listen: "127.0.0.1:9433"},
 		Audit:   AuditConfig{Output: "/var/log/hoarddb/audit.jsonl"},
 		Storage: StorageConfig{DataDir: "./data", MaxBlobBytes: DefaultMaxBlobBytes, MaxDocumentBytes: DefaultMaxDocumentBytes, BadgerTableSync: TableSyncMsync, WALPreallocate: WALPreallocateAuto},
 		Encryption: EncryptionConfig{
@@ -560,25 +464,30 @@ func DefaultConfig() *Config {
 	}
 }
 
+// hostnameFunc reads this machine's host name; a test replaces it.
+var hostnameFunc = os.Hostname
+
+// NodeIDFileName is the file in the data directory that records the node's id at its first
+// cluster start, so a host name that changes later does not strand the node's cluster state.
+const NodeIDFileName = "node.id"
+
+// readRecordedNodeID returns the id the data directory records, or "" when it records none.
+func readRecordedNodeID(dataDir string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(dataDir, NodeIDFileName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the node id recorded in %s: %w. Make the file readable by the user this server runs as, or delete it to name the node again with HOARDDB_NODE_ID", filepath.Join(dataDir, NodeIDFileName), err)
+	}
+	return strings.TrimSpace(string(raw)), nil
+}
+
 // Load builds the configuration in three layers, lowest first: the built-in
 // defaults, the YAML file at yamlPath (skipped when empty), then the HOARDDB_*
 // environment variables. A file that cannot be read, is not valid YAML, or
 // holds a key Config does not define is an error.
 func Load(yamlPath string) (*Config, error) {
-	return load(yamlPath, true)
-}
-
-// LoadAllowingOldReplicatedMode is Load without the refusal of the old replicated mode. The tests of
-// that mode use it, and so does the CLI's connection (cli/connect.go): the refusal belongs to a
-// server start, not to a client that reads the same environment. A start never uses it.
-// DELETE with the old mode: the load(path, refuseOldMode) split (fold load back into Load) and
-// the two tests in server/ that call this, TestJoinRequiresSeedFingerprints and
-// TestANodeNeverTakesAListedIDAtAnotherAddress; the CLI then calls Load again.
-func LoadAllowingOldReplicatedMode(yamlPath string) (*Config, error) {
-	return load(yamlPath, false)
-}
-
-func load(yamlPath string, refuseOldMode bool) (*Config, error) {
 	cfg := DefaultConfig()
 	var yamlData []byte
 	if yamlPath != "" {
@@ -594,6 +503,12 @@ func load(yamlPath string, refuseOldMode bool) (*Config, error) {
 	if err := refuseRemovedClusterEnv(); err != nil {
 		return nil, err
 	}
+	if err := refuseRemovedAuthEnv(); err != nil {
+		return nil, err
+	}
+	if err := refuseSeedFingerprintsEnv(); err != nil {
+		return nil, err
+	}
 	fromFile := *cfg
 	if err := applyEnvOverrides(cfg); err != nil {
 		return nil, fmt.Errorf("environment: %w", err)
@@ -603,20 +518,32 @@ func load(yamlPath string, refuseOldMode bool) (*Config, error) {
 	if err := applySecretFileOverrides(cfg); err != nil {
 		return nil, err
 	}
-	resolveAuthConfig(cfg, yamlData)
-	if cfg.Server.NodeID == "" {
-		hostname, _ := os.Hostname()
+	clampAuthConfig(cfg)
+	recorded, err := readRecordedNodeID(cfg.Storage.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case cfg.Server.NodeID == "":
+		hostname, hostErr := hostnameFunc()
+		if hostErr != nil || hostname == "" {
+			return nil, fmt.Errorf("this machine's host name could not be read (%v), and server.node_id is not set, so the node has no name. "+
+				"Set 'server.node_id: <unique name>' in the configuration file, or HOARDDB_NODE_ID=<unique name>, then restart this node", hostErr)
+		}
+		if recorded != "" && recorded != hostname {
+			// The cluster state is keyed by the id, so a renamed machine keeps the old one.
+			cfg.Server.NodeID, cfg.Server.NodeIDHostname = recorded, hostname
+			break
+		}
 		cfg.Server.NodeID = hostname
 		cfg.Server.NodeIDDefaulted = true
+	case recorded != "" && recorded != cfg.Server.NodeID:
+		return nil, fmt.Errorf("this node's data directory %s belongs to node %q, but server.node_id is %q: its cluster state is keyed by the id it was created with, "+
+			"so under another id the node would start with no members. Set HOARDDB_NODE_ID=%s (or 'server.node_id: %s') and restart this node",
+			cfg.Storage.DataDir, recorded, cfg.Server.NodeID, recorded, recorded)
 	}
 	if env := os.Getenv("HOARDDB_SEED_NODES"); env != "" {
 		cfg.HashRing.SeedNodes = strings.Split(env, ",")
-	}
-	if env := os.Getenv("HOARDDB_SEED_FINGERPRINTS"); env != "" {
-		cfg.HashRing.SeedFingerprints = strings.Split(env, ",")
-	}
-	if refuseOldMode && len(cfg.HashRing.SeedFingerprints) > 0 {
-		return nil, refuseSeedFingerprints()
 	}
 	// The start-up cluster check (E11) runs on every start, not only when the
 	// node has peers. The defaults pass it, so a single node with no cluster
@@ -634,14 +561,17 @@ func load(yamlPath string, refuseOldMode bool) (*Config, error) {
 	if err := cfg.ValidateRetentionCheck(); err != nil {
 		return nil, err
 	}
-	// Before Validate: a seed list without cluster mode would otherwise be reported as a
-	// missing fingerprint, when the fix is to use the ring.
-	if refuseOldMode {
-		if err := cfg.RefuseOldReplicatedMode(); err != nil {
-			return nil, err
-		}
+	if err := cfg.ValidateStopDrain(); err != nil {
+		return nil, err
 	}
+	// Last, because Validate reads every layer: the file, the environment and the defaults. It
+	// refuses a setting that selected the earlier replicated mode before it refuses the seed list's
+	// own problems, so the fix an operator is given is the ring.
 	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	// After Validate, so only a start that goes on is told the line can be deleted.
+	if err := noteRetiredClusterEnabled(yamlData); err != nil {
 		return nil, err
 	}
 	return cfg, nil
@@ -664,13 +594,18 @@ func walPreallocateInFile(yamlData []byte) bool {
 }
 
 // Validate fails closed on a configuration the server must not start with.
-// It checks the storage ranges (blob cap, document limit, memtable size), the
-// encryption settings, and the one combination whose absence silently turns a
-// protection off: seed nodes configured without a trust anchor. Without a
-// fingerprint there is nothing to verify a seed's certificate against, so any
-// host could impersonate a member of the cluster. Single-node configurations — no seed
-// nodes — are unaffected by that last check.
+// It checks the settings that selected the earlier replicated mode (which is
+// no longer supported), the storage ranges (blob cap, document limit,
+// memtable size), the encryption settings, and the cluster's addresses and
+// seed list. Single-node configurations — no seed nodes — are unaffected by
+// the seed checks.
 func (c *Config) Validate() error {
+	if err := c.refuseClusterEnabledFalse(); err != nil {
+		return err
+	}
+	if err := c.refuseOldReplicatedMode(); err != nil {
+		return err
+	}
 	if err := validateWriteConcern(c.Server.WriteConcern); err != nil {
 		return err
 	}
@@ -716,10 +651,6 @@ func (c *Config) Validate() error {
 			w, WALPreallocateOff, WALPreallocateOn, WALPreallocateAuto, WALPreallocateAuto, WALPreallocateOn, WALPreallocateAuto)
 	}
 
-	if err := validateArgon2Settings(c.Auth); err != nil {
-		return err
-	}
-
 	if err := validateTLS(c.TLS); err != nil {
 		return err
 	}
@@ -750,126 +681,24 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("encryption.keystore=command requires encryption.key_command to be set")
 	}
 
-	// Validate seed nodes and fingerprints
+	// Validate the seed nodes.
 	if len(c.HashRing.SeedNodes) == 0 {
 		return nil
 	}
-	for _, entry := range c.HashRing.SeedFingerprints {
-		entry = strings.TrimSpace(entry)
-		if entry == "" {
-			continue
-		}
-		value := entry
-		if _, after, ok := strings.Cut(entry, "="); ok {
-			value = after
-		}
-		if _, err := transport.ParseFingerprint(value); err != nil {
-			return fmt.Errorf("seed_fingerprints: %w", err)
-		}
-	}
+	// The seed checks run on every start, not only when the node has peers. The defaults pass
+	// them, so a single node with no cluster settings is unaffected, and the join path reuses the
+	// same function instead of a copy.
 	if err := c.validateClusterReachability(); err != nil {
 		return err
 	}
-	return c.validateListenMatchesSeeds()
-}
-
-// validateArgon2Settings refuses a configured work factor the credential
-// validator would not accept. It runs at load, so a mistyped auth.argon2_*
-// key is refused before the store is opened, naming the key, the range and
-// the default — an error here says what to change — instead of failing at the
-// first user seed
-// (BUG-0228). The default in the message comes from DefaultConfig so the
-// stated number cannot drift from the value the server actually starts with.
-func validateArgon2Settings(auth AuthConfig) error {
-	defaults := DefaultConfig().Auth
-	if auth.Argon2Memory < MinArgon2Memory || auth.Argon2Memory > MaxArgon2Memory {
-		return fmt.Errorf(`auth.argon2_memory is %d KiB, but the permitted range is [%d, %d] KiB (%d MiB to %d MiB)
-       set it inside that range, or remove it to use the default of %d MiB
-       each password hash allocates this much, so the ceiling bounds one derivation`,
-			auth.Argon2Memory, MinArgon2Memory, MaxArgon2Memory, MinArgon2Memory>>10, MaxArgon2Memory>>10, defaults.Argon2Memory>>10)
-	}
-	if auth.Argon2Iterations < MinArgon2Iterations || auth.Argon2Iterations > MaxArgon2Iterations {
-		return fmt.Errorf(`auth.argon2_iterations is %d, but the permitted range is [%d, %d]
-       set it inside that range, or remove it to use the default of %d
-       each pass repeats the memory cost, so the ceiling bounds work per derivation`,
-			auth.Argon2Iterations, MinArgon2Iterations, MaxArgon2Iterations, defaults.Argon2Iterations)
-	}
-	if auth.Argon2Parallelism < MinArgon2Parallelism || auth.Argon2Parallelism > MaxArgon2Parallelism {
-		return fmt.Errorf(`auth.argon2_parallelism is %d, but the permitted range is [%d, %d]
-       set it inside that range, or remove it to use the default of %d
-       lanes split the memory cost rather than multiply it (BUG-0226)`,
-			auth.Argon2Parallelism, MinArgon2Parallelism, MaxArgon2Parallelism, defaults.Argon2Parallelism)
-	}
-	if auth.Argon2HashLen != defaultArgon2HashLen {
-		return fmt.Errorf(`auth.argon2_hash_length is %d, but this build accepts only %d
-       remove the key to use the default of %d, or set it to %d
-       the hash length is part of the credential format and cannot be changed`,
-			auth.Argon2HashLen, defaultArgon2HashLen, defaultArgon2HashLen, defaultArgon2HashLen)
-	}
 	return nil
-}
-
-// resolveAuthConfig applies the defaults that depend on other auth values and
-// the token_expiry_hours deprecation. It runs after env overrides, because
-// the keyring-window default depends on the effective token TTL and the
-// deprecated key's precedence depends on whether the new key was set at all.
-func resolveAuthConfig(cfg *Config, yamlData []byte) {
-	// Defaults are applied before the YAML is unmarshalled, so presence must
-	// be recovered from a shadow decode — otherwise an omitted
-	// token_max_lifetime_hours is indistinguishable from an explicit 12 and
-	// the deprecated key could never be honoured.
-	var raw struct {
-		Auth struct {
-			TokenExpiryHours         *int `yaml:"token_expiry_hours"`
-			TokenMaxLifetimeHours    *int `yaml:"token_max_lifetime_hours"`
-			AuthKeyringWindowSeconds *int `yaml:"auth_keyring_window_seconds"`
-		} `yaml:"auth"`
-	}
-	if len(yamlData) > 0 {
-		if err := yaml.Unmarshal(yamlData, &raw); err != nil {
-			slog.Warn("could not inspect auth config for deprecated keys", "error", err)
-		}
-	}
-
-	deprecatedSet := raw.Auth.TokenExpiryHours != nil && *raw.Auth.TokenExpiryHours != 0
-	maxLifetimeSet := raw.Auth.TokenMaxLifetimeHours != nil || os.Getenv("HOARDDB_TOKEN_MAX_LIFETIME") != ""
-	keyringWindowSet := raw.Auth.AuthKeyringWindowSeconds != nil || os.Getenv("HOARDDB_AUTH_KEYRING_WINDOW") != ""
-
-	if deprecatedSet {
-		if maxLifetimeSet {
-			slog.Warn("token_expiry_hours is deprecated and ignored because token_max_lifetime_hours is set",
-				"token_expiry_hours", cfg.Auth.TokenExpiry,
-				"token_max_lifetime_hours", cfg.Auth.TokenMaxLifetimeHours)
-		} else {
-			slog.Warn("token_expiry_hours is deprecated; use token_max_lifetime_hours (the deprecated key is honoured until it is removed)",
-				"token_expiry_hours", cfg.Auth.TokenExpiry,
-				"replacement", "token_max_lifetime_hours")
-			cfg.Auth.TokenMaxLifetimeHours = cfg.Auth.TokenExpiry
-		}
-	}
-
-	if !keyringWindowSet {
-		window := 2 * time.Duration(cfg.Auth.TokenTTLSeconds) * time.Second
-		if window < 15*time.Minute {
-			window = 15 * time.Minute
-		}
-		cfg.Auth.AuthKeyringWindowSeconds = int(window.Seconds())
-	}
-
-	clampAuthConfig(cfg)
 }
 
 // clampAuthConfig bounds auth values whose zero or negative form is
 // dangerous, warning and naming each clamped value so a misconfiguration is
 // visible rather than silently accepted.
 func clampAuthConfig(cfg *Config) {
-	clampConfigInt("HOARDDB_TOKEN_TTL", &cfg.Auth.TokenTTLSeconds, 1, 86400)
-	clampConfigInt("token_max_lifetime_hours", &cfg.Auth.TokenMaxLifetimeHours, 1, 8760)
-	clampConfigInt("HOARDDB_AUTH_SKEW", &cfg.Auth.AuthSkewSeconds, 0, 300)
 	clampConfigInt("HOARDDB_AUTH_MAX_DERIVATIONS", &cfg.Auth.AuthMaxDerivations, 1, 1024)
-	clampConfigInt("auth_keyring_window_seconds", &cfg.Auth.AuthKeyringWindowSeconds, 0, 86400)
-	clampConfigInt("HOARDDB_AUTH_CONFIG_MAX_STALENESS", &cfg.Auth.AuthConfigMaxStalenessSeconds, 1, 86400)
-	clampConfigInt("HOARDDB_AUTH_MASTER_RETRY", &cfg.Auth.AuthMasterRetrySeconds, 1, 3600)
 	clampConfigInt("HOARDDB_PASSWORD_MIN_LENGTH", &cfg.Auth.PasswordMinLength, 1, 1024)
 }
 
@@ -983,14 +812,8 @@ func applyEnvOverrides(cfg *Config) error {
 	setInt(&cfg.Storage.MemtableMB, "HOARDDB_MEMTABLE_MB")
 	setInt(&cfg.Storage.ReclaimKeysPerSecond, "HOARDDB_RECLAIM_KEYS_PER_SECOND")
 	setBool(&cfg.Storage.UnsafeAckBeforeSync, "HOARDDB_UNSAFE_ACK_BEFORE_SYNC")
-	setInt(&cfg.Auth.TokenTTLSeconds, "HOARDDB_TOKEN_TTL")
-	setInt(&cfg.Auth.TokenMaxLifetimeHours, "HOARDDB_TOKEN_MAX_LIFETIME")
-	setInt(&cfg.Auth.AuthSkewSeconds, "HOARDDB_AUTH_SKEW")
 	setInt(&cfg.Auth.AuthMaxDerivations, "HOARDDB_AUTH_MAX_DERIVATIONS")
-	setInt(&cfg.Auth.AuthKeyringWindowSeconds, "HOARDDB_AUTH_KEYRING_WINDOW")
 	setString(&cfg.Auth.AuthDeploymentID, "HOARDDB_AUTH_DEPLOYMENT_ID")
-	setInt(&cfg.Auth.AuthConfigMaxStalenessSeconds, "HOARDDB_AUTH_CONFIG_MAX_STALENESS")
-	setInt(&cfg.Auth.AuthMasterRetrySeconds, "HOARDDB_AUTH_MASTER_RETRY")
 	setInt(&cfg.Auth.PasswordMinLength, "HOARDDB_PASSWORD_MIN_LENGTH")
 	setBool(&cfg.Auth.AuthBootstrapRoot, "HOARDDB_AUTH_BOOTSTRAP_ROOT")
 	setBool(&cfg.Auth.RequireRootPassword, "HOARDDB_REQUIRE_ROOT_PASSWORD")

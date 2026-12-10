@@ -6,14 +6,29 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // ringConnectExit maps a failed dial to the exit table: a refused login is
 // ExitAuth (never retry), anything else is ExitConnect (nothing was sent). Only the refusal
 // counts: "reading the login reply" may be the server's per-host connection limit, which is
 // retryable.
+//
+// The driver exports no predicate for a refused login (its marker error is unexported), so the
+// wording is the marker: the driver's "the server refused the scram-argon2id login for ..." for a
+// refusal the server gave, apart from RATE_LIMITED, which a retry clears; ErrPasswordChanged and
+// ErrServerProofFailed, which end a Login for good; and the older ringclient's "rejected the
+// login". TestALoginReplyThatNeverCameIsExitConnect and TestDriverDialRefusedLoginIsExitAuth pin
+// them.
 func ringConnectExit(err error) int {
-	if strings.Contains(err.Error(), "rejected the login") {
+	text := err.Error()
+	switch {
+	case errors.Is(err, ring.ErrPasswordChanged), errors.Is(err, ring.ErrServerProofFailed):
+		return ExitAuth
+	case strings.Contains(text, "refused the scram-argon2id login") && !strings.Contains(text, "(RATE_LIMITED)"):
+		return ExitAuth
+	case strings.Contains(text, "rejected the login"):
 		return ExitAuth
 	}
 	return ExitConnect
@@ -41,7 +56,7 @@ func runRingSession(inv Invocation, flags *globalFlags, connection []CLIOption) 
 		stdoutTTY = statErr == nil && info.Mode()&os.ModeCharDevice != 0
 	}
 	_, _ = fmt.Fprintf(inv.Stdout, "Authenticated as %s\nConnected to %s\n", username, addr)
-	options := []RingOption{WithRingTheme(resolveTheme(flags.theme, stdoutTTY)), WithRingPretty(flags.pretty), WithRingExtJSON(flags.extJSON), WithRingInput(inv.Stdin), WithRingIdentity(addr, username)}
+	options := []RingOption{WithRingTheme(resolveTheme(flags.theme, stdoutTTY)), WithRingPretty(flags.pretty), WithRingExtJSON(flags.extJSON), WithRingInput(inv.Stdin), WithRingIdentity(addr, username), WithRingWarnings(inv.Stderr)}
 	if flags.noPager {
 		options = append(options, WithRingNoPager())
 	}

@@ -313,7 +313,7 @@ func TestExitStatusPerCode(t *testing.T) {
 		}
 	}
 	session, fake := u52Session()
-	fake.failures["CreateDatabaseWithStorage"] = fmt.Errorf("ringclient: the connection to x ended: %w", io.ErrUnexpectedEOF)
+	fake.failures["CreateDatabaseWithStorage"] = fmt.Errorf("ring: the connection to x ended: %w", io.ErrUnexpectedEOF)
 	_, err := u52Run(session, "create database app")
 	var failed *RingError
 	if !errors.As(err, &failed) || failed.Exit != ExitUnavailable {

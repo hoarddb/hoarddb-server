@@ -4,11 +4,10 @@ Every setting hoardDB reads, with the value it has when you set nothing. The
 server needs none of them to start: `hoarddb-server` with no arguments and no
 configuration file runs on these values.
 
-A setting is changed by an environment variable, or by a key in the YAML
-configuration file, and the environment wins. [Configuration](configuration.md) says
-how, what each setting does and what happens when its value is wrong. Where a
-default is not a fixed number (it depends on the machine, or on another setting)
-the cell says what it depends on.
+Set a value with an environment variable or a YAML key; the environment wins.
+[Configuration](configuration.md) says what each setting does and what happens
+when its value is wrong. Where a default depends on the machine or on another
+setting, the cell says so.
 
 ## Listening and connections
 
@@ -37,7 +36,7 @@ Who the node is, and the user it creates on its first start.
 |----------------------|---------|--------------|
 | `HOARDDB_NODE_ID` | (empty): the host name | The node's name, unique in a cluster. (`server.node_id`) |
 | `HOARDDB_ROOT_USER` | `admin` | The name of the root user created on the first start. |
-| `HOARDDB_ROOT_PASSWORD` | (none) | The root password for the first start. Without it a terminal asks for one, and a start with no terminal refuses. Only its hash is kept. |
+| `HOARDDB_ROOT_PASSWORD` | (none) | The root password for the first start. Without it a terminal asks for one, and a start with no terminal refuses. The password is not kept: only a salted record that cannot log in by itself. |
 | `HOARDDB_ROOT_PASSWORD_FILE` | (none) | A file holding the root password, read instead of the environment variable. |
 | `HOARDDB_REQUIRE_ROOT_PASSWORD` | `false` | When `true`, a first start with no password supplied refuses instead of asking. (`auth.require_root_password`) |
 | `HOARDDB_AUTH_BOOTSTRAP_ROOT` | `true` | Whether the root user variables may create the root user in an empty user store. (`auth.auth_bootstrap_root`) |
@@ -48,26 +47,23 @@ The server creates a self-signed certificate on its first start.
 
 | Environment variable | Default | What it sets |
 |----------------------|---------|--------------|
-| `HOARDDB_TLS_MODE` | `auto` | `auto` is the only mode in this version: the node serves a certificate it generated itself. Any other value stops the server at start-up. (`tls.mode`) |
-| `HOARDDB_TLS_CERT` | (none) | Not available in this version: setting it stops the server at start-up. (`tls.cert`) |
-| `HOARDDB_TLS_KEY` | (none) | Not available in this version: setting it stops the server at start-up. (`tls.key`) |
-| `HOARDDB_TLS_CA` | (none) | Not available in this version: setting it stops the server at start-up. (`tls.ca`) |
+| `HOARDDB_TLS_MODE` | `auto` | The only mode: the node serves the certificate it generated itself. Any other value stops the server at start-up. (`tls.mode`) |
+| `HOARDDB_TLS_CERT` | (none) | Refused at start: a node serves only its generated certificate, and the refusal names this setting. (`tls.cert`) |
+| `HOARDDB_TLS_KEY` | (none) | Refused at start: a node serves only its generated certificate, and the refusal names this setting. (`tls.key`) |
+| `HOARDDB_TLS_CA` | (none) | Refused at start: there is no certificate authority to configure, and the refusal names this setting. (`tls.ca`) |
 
 ## Authentication
 
-Password and token settings.
+Password settings. Every password is derived at one work factor, the one every
+hoardDB client uses (Argon2id, 64 MiB, 3 passes, 4 lanes, a 16-byte salt and a
+32-byte key), so the login challenge for a name that has no account looks like a
+real account's.
 
 | Environment variable | Default | What it sets |
 |----------------------|---------|--------------|
 | `HOARDDB_PASSWORD_MIN_LENGTH` | `12` | The shortest password accepted, in characters. (`auth.password_min_length`) |
-| `HOARDDB_TOKEN_TTL` | `900` | Seconds a login token lasts; using it refreshes it. (`auth.token_ttl_seconds`) |
-| `HOARDDB_TOKEN_MAX_LIFETIME` | `12` | Hours after which a token stops refreshing and the user must log in again. (`auth.token_max_lifetime_hours`) |
-| `HOARDDB_AUTH_SKEW` | `60` | Seconds of clock difference tolerated when checking a token. (`auth.auth_skew_seconds`) |
-| `HOARDDB_AUTH_MAX_DERIVATIONS` | (empty): the number of CPUs | Password hashes computed at once. (`auth.auth_max_derivations`) |
-| `HOARDDB_AUTH_KEYRING_WINDOW` | `1800` | Seconds a previous signing key still validates after a rotation. When unset it is twice the token lifetime, and at least 15 minutes. (`auth.auth_keyring_window_seconds`) |
-| `HOARDDB_AUTH_DEPLOYMENT_ID` | (empty) | A suffix that separates this deployment's token keys from another's. (`auth.auth_deployment_id`) |
-| `HOARDDB_AUTH_CONFIG_MAX_STALENESS` | `300` | No effect on a node this build starts: a cluster member serves logins from the users it last applied, with no time bound. (`auth.auth_config_max_staleness_seconds`) |
-| `HOARDDB_AUTH_MASTER_RETRY` | `5` | Seconds between retries when copying users to a node that is behind. (`auth.auth_master_retry_seconds`) |
+| `HOARDDB_AUTH_MAX_DERIVATIONS` | (empty): the number of CPUs | Password derivations computed at once on this node (an administrative path; a login runs none). (`auth.auth_max_derivations`) |
+| `HOARDDB_AUTH_DEPLOYMENT_ID` | (empty) | A suffix that separates this deployment's password pepper from another's. (`auth.auth_deployment_id`) |
 
 ## Storage
 
@@ -77,8 +73,8 @@ Where data lives, and the limits on what one write may hold.
 |----------------------|---------|--------------|
 | `HOARDDB_DATA_DIR` | `./data` | The directory for the node's data, keys and users. (`storage.data_dir`) |
 | `HOARDDB_BLOB_DIR` | (empty): `<data dir>/blobs` | Where large blob payloads are kept. (`storage.blob_dir`) |
-| `HOARDDB_MAX_BLOB_BYTES` | `16777216` (16 MiB) | No effect on a node this build starts: a ring node does not read this key, and a blob store cannot be written yet ([Limitations](limitations.md)). The ceiling on what one write may carry is fixed at 16,711,680 bytes (about 15.9 MiB), see [Limits](limits.md). (`storage.max_blob_bytes`) |
-| `HOARDDB_MAX_DOCUMENT_BYTES` | `25165824` (24 MiB) | No effect on a node this build starts: a ring node does not read this key, so setting it changes nothing. The ceiling is fixed at 16,711,680 bytes (about 15.9 MiB) per write, see [Limits](limits.md). (`storage.max_document_bytes`) |
+| `HOARDDB_MAX_BLOB_BYTES` | `16777216` (16 MiB) | No effect on a ring node, which does not read this key, and a blob store takes no writes. One write carries at most 16,711,680 bytes (about 15.9 MiB), see [Limits](limits.md). (`storage.max_blob_bytes`) |
+| `HOARDDB_MAX_DOCUMENT_BYTES` | `25165824` (24 MiB) | No effect on a ring node, which does not read this key. One write carries at most 16,711,680 bytes (about 15.9 MiB), see [Limits](limits.md). (`storage.max_document_bytes`) |
 | `HOARDDB_MEMTABLE_MB` | (empty): chosen at the first start from the node's memory | The store's write buffer, in MiB. The choice is saved and kept on every restart. (`storage.memtable_mb`) |
 | `HOARDDB_BADGER_BLOCK_CACHE_MB` | `128` | Block cache of the store, in MiB (the default applies when the setting is `0`). (`storage.badger_block_cache_mb`) |
 | `HOARDDB_BADGER_INDEX_CACHE_MB` | `64` | Index cache of the store, in MiB (the default applies when the setting is `0`). (`storage.badger_index_cache_mb`) |
@@ -108,15 +104,15 @@ Limits on one query.
 
 ## Logging, metrics and audit
 
-The log goes to standard output as JSON. Metrics, the audit log and profiling are off.
+The log goes to standard output as JSON. Metrics are on and listen on loopback; the audit log and profiling are off. The setting values below are all the endpoint needs; what it serves and how to alert on it is on [Monitoring](monitoring.md).
 
 | Environment variable | Default | What it sets |
 |----------------------|---------|--------------|
 | `HOARDDB_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. (`logging.level`) |
 | `HOARDDB_LOG_FORMAT` | `json` | `json` or `text`. (`logging.format`) |
 | `HOARDDB_LOG_OUTPUT` | `stdout` | Where the log is written. (`logging.output`) |
-| `HOARDDB_METRICS_ENABLED` | `false` | Serve Prometheus metrics. (`metrics.enabled`) |
-| `HOARDDB_METRICS_LISTEN` | `127.0.0.1:9090` | The address of the metrics endpoint, when enabled. (`metrics.listen`) |
+| `HOARDDB_METRICS_ENABLED` | `true` | Serve Prometheus metrics. (`metrics.enabled`) |
+| `HOARDDB_METRICS_LISTEN` | `127.0.0.1:9433` | The address of the metrics endpoint. Loopback by default; set an address of your monitoring network to scrape from another host. (`metrics.listen`) |
 | `HOARDDB_AUDIT_ENABLED` | `false` | Write the audit log. (`audit.enabled`) |
 | `HOARDDB_AUDIT_OUTPUT` | `/var/log/hoarddb/audit.jsonl` | The audit log file, when enabled. (`audit.output`) |
 | `HOARDDB_PPROF_ENABLED` | `false` | Serve the Go profiling endpoint on port 6060. (`debug.pprof_enabled`) |
@@ -135,11 +131,11 @@ Off.
 
 ## Cluster
 
-A node is a one-node cluster until you set `HOARDDB_CLUSTER_ENABLED`. [Configuration](configuration.md#cluster-mode) has the steps to add a node.
+Every node is a cluster member: a node with no settings is a one-node cluster. [Configuration](configuration.md#cluster-mode) has the steps to add a node.
 
 | Environment variable | Default | What it sets |
 |----------------------|---------|--------------|
-| `HOARDDB_CLUSTER_ENABLED` | `false` | Start the node as a member of a ring cluster, with a peer listener. (`cluster.enabled`) |
+| `HOARDDB_CLUSTER_ENABLED` | `true` | Every node starts as a member of a ring cluster, with a peer listener. `false` is refused at start: there is no node without a cluster. (`cluster.enabled`) |
 | `HOARDDB_CLUSTER_LISTEN` | (empty): `HOARDDB_LISTEN` | The peer listener address. (`cluster.listen`) |
 | `HOARDDB_CLUSTER_ADVERTISE` | (empty): the peer listener address | The address other nodes are told to dial. A wildcard listen address needs it set. (`cluster.advertise`) |
 | `HOARDDB_CLUSTER_WITNESS` | `false` | Join as a witness: the node votes and holds no data. (`cluster.witness`) |
@@ -147,17 +143,16 @@ A node is a one-node cluster until you set `HOARDDB_CLUSTER_ENABLED`. [Configura
 | `HOARDDB_CLUSTER_VOTERS` | `3` | Voting members, witnesses included: `3` or `5`. (`cluster.voters`) |
 | `HOARDDB_SEED_NODES` | (none) | The nodes this node knows about, as `node-id@host:port`. A node with none starts a new cluster. (`hash_ring.seed_nodes`) |
 | `HOARDDB_CLUSTER_IDENTITY` | (none) | The identity of the cluster this node may join, `SHA256:<64 hex>`, as a member prints it on its start-up line. With it the node refuses any other cluster from the start; without it, the node is bound to the first cluster that admits it. (`cluster.identity`, flag `--cluster-identity`) |
-| `HOARDDB_SEED_FINGERPRINTS` | (none) | Removed: a start that sets it, or `hash_ring.seed_fingerprints`, is refused. Use `HOARDDB_CLUSTER_IDENTITY` on the new node and `join <node>@<host:port> --key-id <key id>` on a member instead. (`hash_ring.seed_fingerprints`) |
 
 ## Cluster timing and limits
 
-Tuning. The Raft and connection limits below can be set. The lease and failure-detection timings cannot: in this release every cluster runs on fixed values, and a configuration file or environment variable that sets `cluster.heartbeat_ms`, `cluster.step_down_ms`, `cluster.failover_ms`, `cluster.dead_ms`, `cluster.probe_interval_ms`, `cluster.probe_timeout_ms`, `cluster.probe_failures` or `cluster.stale_reads` is refused at start. Remove the key. The fixed values are: a lease grant every 100 ms, a data node serving for up to 2000 ms after its last grant, a second report of a failure within 5000 ms, a member declared dead after 600000 ms down, a probe every 1000 ms that fails after 500 ms, 3 failed probes in a row before a node is suspected, and reads that never answer from a copy unless the request asks for it.
+Tuning. The Raft and connection limits below can be set. The lease and failure-detection timings cannot: every cluster runs on fixed values, and a configuration file or environment variable that sets `cluster.heartbeat_ms`, `cluster.step_down_ms`, `cluster.failover_ms`, `cluster.dead_ms`, `cluster.probe_interval_ms`, `cluster.probe_timeout_ms`, `cluster.probe_failures` or `cluster.stale_reads` is refused at start. Remove the key. The fixed values are: a lease grant every 100 ms, a data node serving for up to 2000 ms after its last grant, a second report of a failure within 5000 ms, a member declared dead after 600000 ms down, a probe every 1000 ms that fails after 500 ms, 3 failed probes in a row before a node is suspected, and reads that never answer from a copy unless the request asks for it.
 
 | Environment variable | Default | What it sets |
 |----------------------|---------|--------------|
-| `HOARDDB_CLUSTER_RAFT_HEARTBEAT_MS` | `1000` | Milliseconds between the leader's heartbeats. (`cluster.raft_heartbeat_ms`) |
-| `HOARDDB_CLUSTER_RAFT_ELECTION_MS` | `1000` | Milliseconds without a heartbeat before an election starts. (`cluster.raft_election_ms`) |
-| `HOARDDB_CLUSTER_RAFT_LEADER_LEASE_MS` | `500` | Milliseconds a leader holds its lease without contact from a majority. (`cluster.raft_leader_lease_ms`) |
+| `HOARDDB_CLUSTER_RAFT_HEARTBEAT_MS` | `200` | Milliseconds between the leader's heartbeats. (`cluster.raft_heartbeat_ms`) |
+| `HOARDDB_CLUSTER_RAFT_ELECTION_MS` | `200` | Milliseconds without a heartbeat before an election starts. (`cluster.raft_election_ms`) |
+| `HOARDDB_CLUSTER_RAFT_LEADER_LEASE_MS` | `100` | Milliseconds a leader holds its lease without contact from a majority. (`cluster.raft_leader_lease_ms`) |
 | `HOARDDB_CLUSTER_RAFT_SNAPSHOT_THRESHOLD` | `128` | Log entries between snapshots of the cluster state. (`cluster.raft_snapshot_threshold`) |
 | `HOARDDB_CLUSTER_RAFT_TRAILING_LOGS` | `64` | Log entries kept after a snapshot. (`cluster.raft_trailing_logs`) |
 | `HOARDDB_CLUSTER_RAFT_MAX_CONNS` | `64` | Inbound connections from other voters. (`cluster.raft_max_conns`) |
@@ -172,14 +167,14 @@ Tuning. The Raft and connection limits below can be set. The lease and failure-d
 
 ## Replication, retention and seeding
 
-Copying data between nodes is not a promise end to end yet ([Limitations](limitations.md#cluster)). These are its settings, and their defaults.
+Settings for copying data between nodes.
 
 | Environment variable | Default | What it sets |
 |----------------------|---------|--------------|
-| `HOARDDB_REPLICATION_FACTOR` | `1` | Refused above `1` at start, in every mode: without `HOARDDB_CLUSTER_ENABLED=true` it selected the old replicated mode, which is gone, and the ring would ignore it. A database gets its copies from `create database <name> { replication_factor: N }` and has one copy when it names none. (`server.replication_factor`) |
+| `HOARDDB_REPLICATION_FACTOR` | `1` | Refused above `1` at start: a database gets its copies from `create database <name> { replication_factor: N }` and has one copy when it names none. (`server.replication_factor`) |
 | `HOARDDB_WRITE_CONCERN` | (empty): `majority` when the factor is above 1, otherwise `one` | How many copies a write waits for: `one`, `majority` or `all`. (`server.write_concern`) |
-| `HOARDDB_AUTO_REBALANCE` | `true` | Start moving data as soon as the membership changes. (`server.auto_rebalance`) |
-| `HOARDDB_WAL_RETENTION_INTERVAL` | `60` | Nothing on a ring node: the earlier stack's log-retention pass, which a ring node never runs. No pass removes the ring node's log segments, so the log grows with writes ([Replication](replication.md#the-log-only-grows)). (`server.wal_retention_seconds`) |
+| `HOARDDB_AUTO_REBALANCE` | `true` | No effect: nothing reads it. (`server.auto_rebalance`) |
+| `HOARDDB_WAL_RETENTION_INTERVAL` | `60` | No effect on a ring node: nothing removes its log segments, so the log grows with writes ([Replication](replication.md#the-log-only-grows)). (`server.wal_retention_seconds`) |
 | `HOARDDB_REPLICATION_RETAINED_LOG_SECONDS` | `1800` | Accepted and bounds nothing: the write-ahead log is not trimmed by age. (`replication.retained_log_seconds`) |
 | `HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS` | `60` | Seconds between the ring node's background reclaim ticks, from 1 to 3600: dedupe entries past `replication.dedupe_window`, retired fields, dropped buckets and expired records. A tick removes no log segment. (`replication.retention_check_seconds`) |
 | `HOARDDB_REPLICATION_LOG_MAX_BYTES` | `4294967296` (4 GiB) | Accepted and bounds nothing: the write-ahead log is not capped, and it grows until the disk does. (`replication.log_max_bytes`) |
@@ -189,6 +184,7 @@ Copying data between nodes is not a promise end to end yet ([Limitations](limita
 | `HOARDDB_REPLICATION_HANDOFF_DRAIN_MS` | `2000` | Milliseconds allowed for handing off writes in flight when ownership moves. (`replication.handoff_drain_ms`) |
 | `HOARDDB_REPLICATION_HANDOFF_RETRY_MS` | `200` | Milliseconds between retries of a hand-off request. (`replication.handoff_retry_ms`) |
 | `HOARDDB_REPLICATION_WC_TIMEOUT_MS` | `5000` | Milliseconds a write waits for its copies. (`replication.wc_timeout_ms`) |
+| `HOARDDB_REPLICATION_STOP_DRAIN_MS` | `8000` | Milliseconds a node being stopped cleanly waits, counted from the start of its stop, for its copies to receive what it acknowledged, from 0 to 120000. While it waits it answers new writes `STOPPING`. `0` does not wait. (`replication.stop_drain_ms`) |
 | `HOARDDB_REPLICATION_SEED_SLOTS_IN_FLIGHT` | `2` | Slots copied to a new node at once. (`replication.seed_slots_in_flight`) |
 | `HOARDDB_REPLICATION_SEED_BYTES_PER_SECOND` | `67108864` (64 MiB) | The most bytes per second a node takes in while it is seeded, shared by the pulls running at once; `0` is unlimited. When a source has all its seed places taken, it gives the place of a node that has not called for 15 seconds to the next node that asks, and a pull paced below about 70 KiB/s (one 1 MiB chunk per 15 seconds; for example 120 KiB/s shared by two pulls) is that silent between two chunks: it then copies the pair again from the start, so keep each pull's share above that on a cluster where several nodes copy from one source. A share too small to pay for one chunk within half of `seed_idle_seconds` (below about 17 KiB/s per pull at the defaults) is not held. (`replication.seed_bytes_per_second`) |
 | `HOARDDB_REPLICATION_SEED_WINDOW_BYTES` | `8388608` (8 MiB) | Seeding data in flight before an acknowledgement. (`replication.seed_window_bytes`) |
@@ -207,10 +203,4 @@ These are set only in the YAML file.
 
 | YAML key | Default | What it sets |
 |----------|---------|--------------|
-| `auth.argon2_memory` | `65536` (KiB, so 64 MiB) | Memory the password hash uses. |
-| `auth.argon2_iterations` | `3` | Passes of the password hash. |
-| `auth.argon2_parallelism` | `4` | Threads of the password hash. |
-| `auth.argon2_salt_length` | `16` (bytes) | Length of the random salt. |
-| `auth.argon2_hash_length` | `32` (bytes) | Length of the stored hash. |
-| `auth.token_expiry_hours` | `0` (not set) | Deprecated: use `HOARDDB_TOKEN_MAX_LIFETIME`. |
 | `encryption.key_command` | (none) | The command that prints the key, for the `command` keystore. A list of arguments, not a shell string. |

@@ -30,9 +30,6 @@ type spreadNode struct {
 func newSpreadNode(t *testing.T, options map[string]interface{}) *spreadNode {
 	t.Helper()
 	s := newTestServer(t)
-	if s.cluster != nil {
-		t.Fatal("newTestServer started a cluster; this test is about a node with none")
-	}
 	n := &spreadNode{t: t, s: s, handler: NewHandler(s)}
 	create := map[string]interface{}{"placement": "spread"}
 	for key, value := range options {

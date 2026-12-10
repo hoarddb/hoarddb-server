@@ -22,7 +22,7 @@ import (
 // answered. Whether the node has a log does not decide
 // it: a node with one that is alone in its ring — a seed before its peers
 // join, seeds that name only itself, a cluster removed down to one member —
-// does not route (Cluster.Enabled), so its writes are dispatched locally and
+// does not route, so its writes are dispatched locally and
 // never logged. What decides is whether this write was logged, which an
 // apply sequence in its context says.
 //

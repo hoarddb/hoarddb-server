@@ -62,13 +62,11 @@ func DecodeMemberState(b byte) (MemberState, error) {
 }
 
 // memberStateNeedsVersion is the refusal of a member state the cluster's version does not carry
-// yet, in the words of the feature refusal (cluster-version spec 7.5), or nil. It is the writer's
-// check: readers accept every state their build knows.
+// yet, or nil. It is the writer's check: readers accept every state their build knows. The words
+// are the feature refusal's (cluster-version spec 7.5), which owns the sentence.
 func memberStateNeedsVersion(state MemberState, clusterVersion uint8) error {
-	if state != MemberRemoved || clusterVersion >= LevelMemberRemoved {
+	if state != MemberRemoved {
 		return nil
 	}
-	return &Error{Code: CodeInvalidArgument, Message: fmt.Sprintf(
-		"The member state %s needs cluster version %d, and this cluster runs version %d, so it is off. Every member must run a build that supports version %d, and the cluster must then be finalized to it.",
-		state, LevelMemberRemoved, clusterVersion, LevelMemberRemoved)}
+	return RequireFeature(clusterVersion, Feature{Name: "The member state " + state.String(), Level: LevelMemberRemoved})
 }

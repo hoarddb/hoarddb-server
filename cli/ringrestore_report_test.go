@@ -9,8 +9,8 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // writeShapedRestoreDump writes a dump of the given databases, each with the given buckets,
@@ -74,7 +74,7 @@ func failingOn(database, bucket string) func(int, []restoreOp) []ringDocAnswer {
 		answers := make([]ringDocAnswer, len(ops))
 		if !failed && ops[0].kind == restoreInsert && ops[0].database == database && ops[0].bucket == bucket {
 			failed = true
-			answers[0].Err = &ringclient.Error{Code: cluster.CodePermissionDenied, Message: "no role to write here"}
+			answers[0].Err = &ring.Error{Code: ringwire.CodePermissionDenied, Message: "no role to write here"}
 		}
 		return answers
 	}
@@ -84,7 +84,7 @@ func failingOn(database, bucket string) func(int, []restoreOp) []ringDocAnswer {
 // the output of the report, as the verb prints them.
 func runFailedRestore(t *testing.T, path string, flags ringRestoreFlags, answer func(int, []restoreOp) []ringDocAnswer) (int, string, *restoreHarness) {
 	t.Helper()
-	targetAddr, _ := newRingTestHost(t)
+	targetAddr, _ := newRingDriverHost(t)
 	harness := newRestoreHarness(t, targetAddr, path, flags)
 	harness.sender.transport = &scriptedRestoreTransport{answer: answer}
 	err := harness.applier.apply()
@@ -145,8 +145,8 @@ func TestKilledRestoreReportsThePartialBucket(t *testing.T) {
 // by a refused frame; running it again as it was is refused by pass 2, and the retry command
 // the report prints, --as another name, restores everything.
 func TestKilledRestoreThenRestoreAsANewNameSucceeds(t *testing.T) {
-	sourceAddr, source := newRingTestHost(t)
-	targetAddr, target := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
+	targetAddr, target := newRingDriverHost(t)
 	fillRestoreUsers(t, source, "app")
 	path := dumpToFile(t, sourceAddr)
 
@@ -189,7 +189,7 @@ func (f *failingAfterTransport) Send(ctx context.Context, ops []restoreOp, id [1
 	f.sent++
 	if f.sent > f.healthyFrames {
 		answers := make([]ringDocAnswer, len(ops))
-		answers[0].Err = &ringclient.Error{Code: cluster.CodePermissionDenied, Message: "no role to write here"}
+		answers[0].Err = &ring.Error{Code: ringwire.CodePermissionDenied, Message: "no role to write here"}
 		return answers, nil
 	}
 	return f.inner.Send(ctx, ops, id)
@@ -205,7 +205,7 @@ func TestRestoreRefusedOperationStopsAndNamesTheEntity(t *testing.T) {
 		frames++
 		answers := make([]ringDocAnswer, len(ops))
 		if ops[0].kind == restorePush {
-			answers[0].Err = &ringclient.Error{Code: cluster.CodePermissionDenied, Message: "no role to push here"}
+			answers[0].Err = &ring.Error{Code: ringwire.CodePermissionDenied, Message: "no role to push here"}
 		}
 		return answers
 	})
@@ -226,7 +226,7 @@ func TestRestoreRefusedOperationStopsAndNamesTheEntity(t *testing.T) {
 // restore stops it at the next call, exits 4 and still says what was created.
 func TestInterruptedRestoreExitsFourAndReports(t *testing.T) {
 	path := writeShapedRestoreDump(t, [][]string{{"B1", "B2", "B3"}})
-	targetAddr, _ := newRingTestHost(t)
+	targetAddr, _ := newRingDriverHost(t)
 	harness := newRestoreHarness(t, targetAddr, path, ringRestoreFlags{})
 	ctx, cancel := context.WithCancel(harness.run.ctx)
 	defer cancel()
@@ -257,7 +257,7 @@ func TestInterruptedRestoreExitsFourAndReports(t *testing.T) {
 // is complete, the second and third get plain commands and nothing is renamed with --as.
 func TestRestoreWhoseDatabaseCreateFailsListsThatDatabaseAndTheRestAsNotStarted(t *testing.T) {
 	path := writeShapedRestoreDumpWithRF(t, [][]string{{"A1"}, {"B1"}, {"C1"}}, map[int]int32{1: 3})
-	targetAddr, _ := newRingTestHost(t)
+	targetAddr, _ := newRingDriverHost(t)
 	harness := newRestoreHarness(t, targetAddr, path, ringRestoreFlags{})
 	err := harness.applier.apply()
 	if err == nil {

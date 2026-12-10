@@ -47,18 +47,18 @@ func TestClusterModeEnvConstantsMatchTags(t *testing.T) {
 	}
 }
 
-// TestClusterModeKeysDefaultToOff checks that a start with no cluster settings
-// leaves every cluster mode key at its zero value, so the node is the one-voter
-// ring node it was before these keys existed.
-func TestClusterModeKeysDefaultToOff(t *testing.T) {
+// TestClusterModeKeysDefaults checks that a start with no cluster settings is a cluster
+// member (every node is one) and leaves the listen, advertise and witness keys at their
+// zero values, so the node is a cluster of one on its own address.
+func TestClusterModeKeysDefaults(t *testing.T) {
 	clearClusterModeEnv(t)
 	cfg, err := Load("")
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 	cluster := cfg.Cluster
-	if cluster.Enabled || cluster.Listen != "" || cluster.Advertise != "" || cluster.Witness {
-		t.Errorf("cluster mode keys with no settings = enabled:%v listen:%q advertise:%q witness:%v, want all off and empty",
+	if !cluster.Enabled || cluster.Listen != "" || cluster.Advertise != "" || cluster.Witness {
+		t.Errorf("cluster mode keys with no settings = enabled:%v listen:%q advertise:%q witness:%v, want enabled and the rest off and empty",
 			cluster.Enabled, cluster.Listen, cluster.Advertise, cluster.Witness)
 	}
 }
@@ -69,7 +69,7 @@ func TestClusterModeEnvOverridesReachTheKeys(t *testing.T) {
 	clearClusterModeEnv(t)
 	t.Setenv("HOARDDB_NODE_ID", "node-a")
 	t.Setenv("HOARDDB_CLUSTER_ENABLED", "true")
-	t.Setenv("HOARDDB_CLUSTER_LISTEN", "127.0.0.1:4443")
+	t.Setenv("HOARDDB_CLUSTER_LISTEN", "0.0.0.0:4443")
 	t.Setenv("HOARDDB_CLUSTER_ADVERTISE", "192.0.2.1:4443")
 	t.Setenv("HOARDDB_CLUSTER_WITNESS", "true")
 	cfg, err := Load("")
@@ -77,7 +77,7 @@ func TestClusterModeEnvOverridesReachTheKeys(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	cluster := cfg.Cluster
-	if !cluster.Enabled || cluster.Listen != "127.0.0.1:4443" || cluster.Advertise != "192.0.2.1:4443" ||
+	if !cluster.Enabled || cluster.Listen != "0.0.0.0:4443" || cluster.Advertise != "192.0.2.1:4443" ||
 		!cluster.Witness {
 		t.Errorf("environment did not reach the cluster mode keys: enabled:%v listen:%q advertise:%q witness:%v",
 			cluster.Enabled, cluster.Listen, cluster.Advertise, cluster.Witness)
@@ -114,17 +114,17 @@ func TestClusterModeRefusalsNameTheFix(t *testing.T) {
 	}{
 		{
 			name: "defaulted node id",
-			body: "cluster:\n  enabled: true\n",
-			want: "cluster.enabled is true but server.node_id is not set",
+			body: "cluster:\n  enabled: true\nhash_ring:\n  seed_nodes: [\"192.0.2.9:4433\"]\n",
+			want: "server.node_id is not set",
 		},
 		{
 			name: "wildcard listen without advertise",
-			body: "server:\n  node_id: node-a\ncluster:\n  enabled: true\n  listen: \"0.0.0.0:4443\"\n",
+			body: "server:\n  node_id: node-a\ncluster:\n  enabled: true\n  listen: \"0.0.0.0:4443\"\nhash_ring:\n  seed_nodes: [\"node-b@192.0.2.9:4433\"]\n",
 			want: "cluster.advertise is not set",
 		},
 		{
 			name: "wildcard server.listen without advertise",
-			body: "server:\n  node_id: node-a\n  listen: \"0.0.0.0:4433\"\ncluster:\n  enabled: true\n",
+			body: "server:\n  node_id: node-a\n  listen: \"0.0.0.0:4433\"\ncluster:\n  enabled: true\nhash_ring:\n  seed_nodes: [\"node-b@192.0.2.9:4433\"]\n",
 			want: "cluster.advertise is not set",
 		},
 		{
@@ -163,33 +163,6 @@ func TestClusterModeRefusalsNameTheFix(t *testing.T) {
 	}
 }
 
-// TestAllowMembershipWithoutClusterIsRefusedAtStart (M2): an explicit true with no cluster has
-// nothing to allow, and the refusal names the key and the fix; false, unset, and true with a
-// cluster all load.
-func TestAllowMembershipWithoutClusterIsRefusedAtStart(t *testing.T) {
-	clearClusterModeEnv(t)
-	t.Setenv(envClusterAllowMembership, "")
-	wantM2 := "cluster.allow_membership is true but cluster.enabled is false: there is no cluster to change the membership of. " +
-		"Set 'cluster.enabled: true' (HOARDDB_CLUSTER_ENABLED=1) as well, or remove cluster.allow_membership."
-	if _, err := Load(writeYAML(t, "cluster:\n  allow_membership: true\n")); err == nil || err.Error() != wantM2 {
-		t.Errorf("allow_membership true with the cluster off = %v\nwant %q", err, wantM2)
-	}
-	t.Setenv(envClusterAllowMembership, "1")
-	if _, err := Load(""); err == nil || err.Error() != wantM2 {
-		t.Errorf("HOARDDB_CLUSTER_ALLOW_MEMBERSHIP=1 with the cluster off = %v\nwant %q", err, wantM2)
-	}
-	t.Setenv(envClusterAllowMembership, "")
-	for name, body := range map[string]string{
-		"false, cluster off": "cluster:\n  allow_membership: false\n",
-		"unset, cluster off": "server:\n  node_id: node-a\n",
-		"true, cluster on":   "server:\n  node_id: node-a\ncluster:\n  enabled: true\n  allow_membership: true\n",
-	} {
-		if _, err := Load(writeYAML(t, body)); err != nil {
-			t.Errorf("%s: Load = %v, want no error", name, err)
-		}
-	}
-}
-
 // TestAllowMembershipDefaultsToTrueInClusterMode: unset reads as allowed, an explicit false locks,
 // and the environment variable reaches the key.
 func TestAllowMembershipDefaultsToTrueInClusterMode(t *testing.T) {
@@ -224,7 +197,7 @@ func TestAllowMembershipDefaultsToTrueInClusterMode(t *testing.T) {
 // [BREAK: validateClusterMode skips the advertise zone check].
 func TestClusterAdvertiseRefusesAZone(t *testing.T) {
 	clearClusterModeEnv(t)
-	head := "server:\n  node_id: node-a\ncluster:\n  enabled: true\n  listen: \"127.0.0.1:4443\"\n  advertise: "
+	head := "server:\n  node_id: node-a\ncluster:\n  enabled: true\n  listen: \"0.0.0.0:4443\"\n  advertise: "
 	refused := map[string]string{
 		"[fe80::1%eth0]:4433":   `cluster.advertise is "[fe80::1%eth0]:4433", which names a network zone (%eth0)`,
 		"[fe80::1%25eth0]:4433": `cluster.advertise is "[fe80::1%25eth0]:4433", which names a network zone (%25eth0)`,
@@ -290,8 +263,5 @@ func TestServerListenZoneIsRefusedWhenItIsThePeerListener(t *testing.T) {
 	}
 	if _, err := Load(writeYAML(t, "server:\n  node_id: node-a\n  listen: \""+zoned+"\"\ncluster:\n  enabled: true\n  advertise: \"192.0.2.1:4443\"\n")); err != nil {
 		t.Errorf("zoned server.listen with a real cluster.advertise: Load = %v, want no error", err)
-	}
-	if _, err := Load(writeYAML(t, "server:\n  node_id: node-a\n  listen: \""+zoned+"\"\n")); err != nil {
-		t.Errorf("zoned server.listen with cluster mode off: Load = %v, want no error", err)
 	}
 }

@@ -9,28 +9,19 @@ import (
 	"time"
 )
 
-// peekSites are the lookup sites of spec §5.4 classes P, PL and PW outside the
-// repl-path files (catalog-gc build doc CG-10): rows 1, 16, 17, 19, 20, 21, 23,
-// 24 and 25, and openBucketIdentity, which the create-beside-copy fix added (as
-// openBucketGeneration) after the spec's table was drawn, and the four
-// repl-path rows of CG-11 (13, 14, 15, 18). Each reads copies a peek took; none
-// holds the bucket's struct.
+// peekSites are the lookup sites of spec §5.4 classes P, PL and PW (catalog-gc
+// build doc CG-10 and CG-11) that are left now that the earlier cluster
+// engine's sites went with it. Each reads copies a peek took; none holds the
+// bucket's struct.
 var peekSites = map[string]bool{
 	"blob_limit.go:Server.refuseBlobBucketPut":      true,
-	"owed.go:Server.bucketOwesApplies":              true,
-	"lineage.go:Cluster.shippedTerm":                true,
-	"lineage.go:Server.bucketLineage":               true,
 	"ttl_sweeper.go:Server.logTTLIndexes":           true,
 	"ttl_sweeper.go:Server.sweepBucket":             true,
-	"repl_recover.go:Server.bucketStateNamed":       true,
+	"spread_router.go:Server.bucketStateNamed":      true,
 	"manage.go:Server.ListBuckets":                  true,
-	"unique.go:Cluster.uniquePrecheck":              true,
-	"unique.go:Server.bucketDeclaresUnique":         true,
-	"catalog_question.go:Server.openBucketIdentity": true,
-	"cluster_join.go:Server.bucketStoreOpen":        true,
+	"spread_router.go:Server.bucketStoreOpen":       true,
 	"cluster_join.go:Server.bucketServed":           true,
 	"generation.go:Server.decideGenerationOfCreate": true,
-	"migrate.go:Cluster.snapshotBucket":             true,
 }
 
 // holdsTheStruct names what, inside a function, means it holds a bucket's

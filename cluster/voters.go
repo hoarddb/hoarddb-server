@@ -183,6 +183,11 @@ func (r *Raft) barrierWithin(d time.Duration) bool {
 	return true
 }
 
+// SettledWithin waits at most d for this node to apply every command its log holds, and reports
+// whether it did. A leader reads the state it decides a membership change on only after this: a
+// new leader may not have applied the tail of its predecessor's log yet.
+func (r *Raft) SettledWithin(d time.Duration) bool { return r.barrierWithin(d) }
+
 // hasUnrecordedServer reports whether a server of the configuration has no member row in state and
 // no join running here, and is not a voter already reported as an orphan: that one is known and
 // stays unrecorded until an operator acts, so waiting for the log on its account every step would

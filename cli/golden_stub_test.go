@@ -10,7 +10,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/server"
+	"github.com/hoarddb/hoarddb-server/authscram"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -26,6 +26,8 @@ type stubServer struct {
 	// OpError frame naming the omission, so a test never hangs on a request it
 	// did not expect.
 	script map[transport.Opcode]interface{}
+	// loginKeys are the keys of the account the stub logs in (admin, goldenPassword).
+	loginKeys authscram.Keys
 	// replyOpcode overrides the reply frame's opcode (default: the request's
 	// own opcode is answered with itself, which the CLI accepts).
 	requests []transport.Opcode
@@ -96,7 +98,7 @@ func newStubServer(t *testing.T, script map[transport.Opcode]interface{}, out io
 	if err != nil {
 		t.Fatalf("stub server listen: %v", err)
 	}
-	stub := &stubServer{addr: listener.Addr().String(), script: script}
+	stub := &stubServer{addr: listener.Addr().String(), script: script, loginKeys: stubKeysFor(t, goldenPassword)}
 
 	var connections sync.WaitGroup
 	var open sync.Map
@@ -137,14 +139,14 @@ func newStubServer(t *testing.T, script map[transport.Opcode]interface{}, out io
 // serve answers frames on one connection until it closes.
 func (s *stubServer) serve(conn net.Conn) {
 	reader := bufio.NewReader(conn)
+	login := &stubLogin{keys: s.loginKeys}
 	for {
 		frame, err := transport.DecodeFrame(reader)
 		if err != nil {
 			return
 		}
-		if frame.Opcode == transport.OpAuth {
-			payload, _ := bson.Marshal(server.AuthResponse{Success: true})
-			if err := transport.WriteFrame(conn, transport.NewFrameWithID(transport.OpAuthOK, frame.RequestID, payload)); err != nil {
+		if handled, err := login.answer(conn, frame); handled {
+			if err != nil {
 				return
 			}
 			continue

@@ -19,9 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/argon2"
-
 	"github.com/hoarddb/hoarddb-server/authrules"
+	"github.com/hoarddb/hoarddb-server/authscram"
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/harness"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
@@ -36,25 +35,57 @@ import (
 
 const pepperTestPassword = "correct horse battery staple, 2026"
 
-// userCredential derives a client hash from password and peppers it under node's key, as the
-// binding of M2a will; it returns the credential and the unpeppered client hash.
+// userCredential derives SaltedPassword and the two SCRAM keys from password and masks the keys
+// under node's key, as the binding does; it returns the credential, the
+// SaltedPassword a client sends (clientHash) and the unmasked StoredKey, neither of which may
+// reach a disk.
 type userCredential struct {
 	cred       cluster.UserCredential
 	clientHash []byte
+	storedKey  []byte
 }
 
-func clientHashOf(password string, salt []byte) []byte {
-	return argon2.IDKey([]byte(password), salt, authrules.MinArgon2Iterations, uint32(authrules.MinArgon2MemoryKiB), 4, authrules.Argon2HashLen)
-}
-
-func credentialUnder(key clusterpepper.Key, kid, password string, saltFill byte) userCredential {
+func credentialUnder(t *testing.T, key clusterpepper.Key, kid, password string, saltFill byte) userCredential {
+	t.Helper()
 	salt := bytes.Repeat([]byte{saltFill}, authrules.MinSaltLen)
-	clientHash := clientHashOf(password, salt)
-	return userCredential{
-		cred: cluster.UserCredential{Salt: salt, Hash: key.Hash(clientHash), Memory: authrules.MinArgon2MemoryKiB,
-			Iterations: authrules.MinArgon2Iterations, Parallelism: 4, PepperKID: kid},
-		clientHash: clientHash,
+	salted, err := authscram.SaltedPassword([]byte(password), salt, authscram.Params{Iterations: authrules.MinArgon2Iterations, MemoryKiB: authrules.MinArgon2MemoryKiB, Parallelism: 4})
+	if err != nil {
+		t.Fatal(err)
 	}
+	keys := authscram.KeysFromSaltedPassword(salted)
+	nonce := [authscram.MaskNonceLen]byte{saltFill, 0x4E}
+	cred := cluster.UserCredential{Salt: salt, MaskNonce: bytes.Clone(nonce[:]), Memory: authrules.MinArgon2MemoryKiB,
+		Iterations: authrules.MinArgon2Iterations, Parallelism: 4, PepperKID: kid}
+	for _, field := range []struct {
+		label string
+		key   [authscram.KeyLen]byte
+		dst   *[]byte
+	}{{authscram.LabelStoredKey, keys.StoredKey, &cred.StoredKey}, {authscram.LabelServerKey, keys.ServerKey, &cred.ServerKey}} {
+		mask, err := key.Mask(field.label, nonce, salt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range mask {
+			mask[i] ^= field.key[i]
+		}
+		*field.dst = mask[:]
+	}
+	return userCredential{cred: cred, clientHash: bytes.Clone(salted[:]), storedKey: bytes.Clone(keys.StoredKey[:])}
+}
+
+// unmasksToStoredKey reports whether key unmasks row's stored_key field to want.
+func unmasksToStoredKey(t *testing.T, key clusterpepper.Key, row cluster.UserRow, want []byte) bool {
+	t.Helper()
+	var nonce [authscram.MaskNonceLen]byte
+	copy(nonce[:], row.MaskNonce)
+	mask, err := key.Mask(authscram.LabelStoredKey, nonce, row.Salt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range mask {
+		mask[i] ^= row.StoredKey[i]
+	}
+	return bytes.Equal(mask[:], want)
 }
 
 var pepperRequestSeq atomic.Uint32
@@ -76,7 +107,7 @@ func bootstrapUsersOn(t *testing.T, c *harness.Cluster, id string) (clusterpeppe
 	if err != nil {
 		t.Fatalf("BootstrapPepper on %s: %v", id, err)
 	}
-	root := credentialUnder(pepper.Key(node.State().ClusterID), pepper.KID(), pepperTestPassword, 0x51)
+	root := credentialUnder(t, pepper.Key(node.State().ClusterID), pepper.KID(), pepperTestPassword, 0x51)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	body := cluster.UserBootstrapBody{Request: userRequestID(), Name: "root", Credential: root.cred, CreatedMs: time.Now().UnixMilli()}.Encode()
@@ -101,10 +132,11 @@ func derivedKeyBytes(t *testing.T, pepper clusterpepper.Pepper, clusterID [16]by
 	if err != nil {
 		t.Fatal(err)
 	}
-	clientHash := bytes.Repeat([]byte{9}, 32)
+	salt, nonce := bytes.Repeat([]byte{9}, authrules.MinSaltLen), [authscram.MaskNonceLen]byte{9}
 	mac := hmac.New(sha256.New, key)
-	mac.Write(clientHash)
-	if !bytes.Equal(pepper.Key(clusterID).Hash(clientHash), mac.Sum(nil)) {
+	mac.Write(append(append(append([]byte(authscram.LabelStoredKey), 0), nonce[:]...), salt...))
+	mask, err := pepper.Key(clusterID).Mask(authscram.LabelStoredKey, nonce, salt)
+	if err != nil || !bytes.Equal(mask[:], mac.Sum(nil)) {
 		t.Fatal("the recomputed pepper key is not the one the node uses")
 	}
 	return key
@@ -171,7 +203,7 @@ func TestAJoinerHoldsTheClustersPepperAndAWitnessHoldsNone(t *testing.T) {
 		t.Fatalf("the joiner's PasswordKey: kid %q, %v", kid, err)
 	}
 	committed, ok := c.Node(joiner).State().Users[0], len(state.Users) == 1
-	if !ok || !key.Verify(root.clientHash, committed.Hash) {
+	if !ok || !unmasksToStoredKey(t, key, committed, root.storedKey) {
 		t.Fatal("the joiner's key does not verify the root hash the bootstrap proposer made")
 	}
 	if got := c.Node("n3").PasswordKeyStatus(); got != wire.PasswordKeyWitness {
@@ -269,7 +301,7 @@ func TestAJoinerWithoutThePepperCannotLogAnyoneIn(t *testing.T) {
 	held.Store(false)
 	awaitHeld(t, c, joiner, 40*time.Second)
 	key, _, err := c.Node(joiner).PasswordKey()
-	if err != nil || !key.Verify(root.clientHash, c.Node(joiner).State().Users[0].Hash) {
+	if err != nil || !unmasksToStoredKey(t, key, c.Node(joiner).State().Users[0], root.storedKey) {
 		t.Fatalf("after the fetch the joiner cannot verify root: %v", err)
 	}
 }
@@ -372,11 +404,11 @@ func TestTwoBootstrappersEndWithOnePepperOnEveryNode(t *testing.T) {
 	results := map[string]error{}
 	var mu sync.Mutex
 	for id, p := range peppers {
+		node := c.Node(id)
+		root := credentialUnder(t, p.Key(node.State().ClusterID), p.KID(), pepperTestPassword, 0x60+byte(len(id)))
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			node := c.Node(id)
-			root := credentialUnder(p.Key(node.State().ClusterID), p.KID(), pepperTestPassword, 0x60+byte(len(id)))
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			_, err := node.ProposeUserCommand(ctx, cluster.CommandUserBootstrap,
@@ -443,28 +475,30 @@ func scenarioWithUsers(t *testing.T) (*harness.Cluster, map[string][]byte, map[s
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	rootRow := state.Users[0]
-	clientHashes := map[string][]byte{"root's client hash": root.clientHash}
+	clientHashes := map[string][]byte{"root's client hash": root.clientHash, "root's StoredKey": root.storedKey}
 	passwords := map[string][]byte{"root's password": []byte(pepperTestPassword)}
 	for i, name := range []string{"ada", "bob"} {
 		password := fmt.Sprintf("password of %s %d", name, i)
-		cred := credentialUnder(key, kid, password, byte(0x70+i))
+		cred := credentialUnder(t, key, kid, password, byte(0x70+i))
 		body := cluster.UserCreateBody{Request: userRequestID(), By: "root", BySeq: rootRow.CreatedSeq, Name: name, Credential: cred.cred, Enabled: true, CreatedMs: 2, ExpectDropSeq: n2.State().UserDropSeq}.Encode()
 		if _, err := n2.ProposeUserCommand(ctx, cluster.CommandUserCreate, body); err != nil {
 			t.Fatalf("creating %s: %v", name, err)
 		}
 		clientHashes[name+"'s client hash"] = cred.clientHash
+		clientHashes[name+"'s StoredKey"] = cred.storedKey
 		passwords[name+"'s password"] = []byte(password)
 	}
 	ada, ok := n2.State().Users[0], n2.State().Users[0].Name == "ada"
 	if !ok {
 		t.Fatalf("the first row is %s, want ada", ada.Name)
 	}
-	changed := credentialUnder(key, kid, "ada's new password", 0x7F)
+	changed := credentialUnder(t, key, kid, "ada's new password", 0x7F)
 	alter := cluster.UserAlterBody{Request: userRequestID(), By: "root", BySeq: rootRow.CreatedSeq, Name: "ada", ExpectSeq: ada.ChangedSeq, Credential: &changed.cred, PasswordChangedMs: 3}.Encode()
 	if _, err := n2.ProposeUserCommand(ctx, cluster.CommandUserAlter, alter); err != nil {
 		t.Fatalf("changing ada's password: %v", err)
 	}
 	clientHashes["ada's new client hash"] = changed.clientHash
+	clientHashes["ada's new StoredKey"] = changed.storedKey
 	passwords["ada's new password"] = []byte("ada's new password")
 	c.AwaitConverged(20 * time.Second)
 	for _, id := range c.IDs() {

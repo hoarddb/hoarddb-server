@@ -48,7 +48,7 @@ func TestTopologyReportsMemoryDatabases(t *testing.T) {
 // TestCreateDatabaseRFWritesNoStorageElement pins that a create with no storage word
 // writes the same body it always did, and that a memory create writes the storage element.
 func TestCreateDatabaseRFWritesNoStorageElement(t *testing.T) {
-	disk := createDatabaseBody("app", 7, 1, "")
+	disk := createDatabaseBody("app", 7, 1, "", "")
 	want := bsoncore.BuildDocument(nil, joinElements(
 		bsoncore.AppendStringElement(nil, "name", "app"),
 		bsoncore.AppendInt64Element(nil, "id", 7),
@@ -58,7 +58,7 @@ func TestCreateDatabaseRFWritesNoStorageElement(t *testing.T) {
 	if !bytes.Equal(disk, want) {
 		t.Fatalf("createDatabaseBody with no storage = %x, want the pre-storage body %x", disk, want)
 	}
-	memory := createDatabaseBody("app", 7, 1, "memory")
+	memory := createDatabaseBody("app", 7, 1, "memory", "")
 	value, err := bsoncore.Document(memory).LookupErr("storage")
 	if err != nil || value.StringValue() != "memory" {
 		t.Fatalf("createDatabaseBody with storage memory: storage element = %q (err %v), want memory", value.StringValue(), err)

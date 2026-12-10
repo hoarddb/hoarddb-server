@@ -37,7 +37,7 @@ func TestAcceptanceWriteBlob(t *testing.T) {
 	if marker == "" || (mode != "off" && mode != "require") {
 		t.Fatalf("%s must be off or require and %s must be set (mode %q, marker %q)", acceptanceBlobModeEnv, acceptanceBlobMarkerEnv, mode, marker)
 	}
-	cfg := sealedServiceConfig(dataDir, keyPath, mode)
+	cfg := sealedClusterConfig(t, dataDir, keyPath, mode)
 	cfg.Server.ReplicationFactor = 1
 	if mode == "off" {
 		cfg.Encryption.Keystore, cfg.Encryption.KeyFile = "off", ""

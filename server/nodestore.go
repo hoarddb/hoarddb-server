@@ -278,14 +278,6 @@ func (s *Server) commitDatabaseDrop(database string, droppedSeq uint64) error {
 	if err := batch.Commit(true); err != nil {
 		return fmt.Errorf("committing the drop of database %q: %w", database, err)
 	}
-	// Still under the allocator's mutex: a materialise re-checks its
-	// pull under the same mutex before its catalog commit, so it either
-	// committed before this drop, under max_id, or sees the cancel.
-	if s.cluster != nil {
-		s.cluster.dropDatabaseClearsPulls(database, nil)
-		s.cluster.forgetAwaitingDatabase(database, nil)
-		s.cluster.forgetPendingCopiesOf(database, nil)
-	}
 	return nil
 }
 
@@ -446,9 +438,9 @@ func (e *legacyLayoutError) Error() string {
 // refuseSealedStoreWithEncryptionOff is nodeStoreDataKey's first refusal on
 // its own, with no side effect: a node whose store is sealed, started with
 // encryption off. NewService asks it before anything reads a sealed file,
-// because users.json is sealed under the same node master, and reading it
-// first answered this start with "node master is nil" — which names neither
-// the store nor the setting to change.
+// because every sealed file the node holds is sealed under the same node
+// master, and reading one first answered this start with "node master is nil" —
+// which names neither the store nor the setting to change.
 func refuseSealedStoreWithEncryptionOff(cfg *config.Config) error {
 	mode := cfg.Encryption.Mode
 	if mode == "on" || mode == "require" {
@@ -818,55 +810,6 @@ type materializeTracker struct {
 	inFlight map[uint64]struct{}
 }
 
-// reserveBucketID allocates an id and persists the allocator's mark on its
-// own, for a bucket whose data is written before its catalog entry (a
-// migrated range, which can exceed one batch). The mark and the id's
-// materialise record are committed before any key of the id exists, so no
-// restart can hand the id out again, and a materialise that never reaches its
-// catalog batch leaves a record the reclaimer finds. The id is registered as in
-// flight before the tracker's mutex is released; the caller ends it with
-// endMaterialize once it has returned from every write to the id.
-func (s *Server) reserveBucketID(record materializeRecord) (uint64, error) {
-	s.materializations.mu.Lock()
-	defer s.materializations.mu.Unlock()
-	s.bucketIDs.mu.Lock()
-	defer s.bucketIDs.mu.Unlock()
-	id, err := storage.NextBucketID(s.bucketIDs.last)
-	if err != nil {
-		return 0, &bucketIDsExhaustedError{bucket: record.Name, last: s.bucketIDs.last}
-	}
-	record.ID = int64(id)
-	encoded, err := bson.Marshal(record)
-	if err != nil {
-		return 0, fmt.Errorf("encoding the materialise record of bucket id %d: %w", id, err)
-	}
-	batch := s.kv.NewBatch()
-	defer batch.Discard()
-	if err := batch.Set(allocatorKey(), encodeBucketID(id)); err != nil {
-		return 0, fmt.Errorf("advancing the bucket id allocator to %d: %w", id, err)
-	}
-	if err := batch.Set(materializeKey(id), encoded); err != nil {
-		return 0, fmt.Errorf("writing the materialise record of bucket id %d: %w", id, err)
-	}
-	if err := batch.Commit(false); err != nil {
-		return 0, fmt.Errorf("reserving bucket id %d for %q: %w", id, record.Name, err)
-	}
-	s.bucketIDs.last = id
-	if s.materializations.inFlight == nil {
-		s.materializations.inFlight = make(map[uint64]struct{})
-	}
-	s.materializations.inFlight[id] = struct{}{}
-	return id, nil
-}
-
-// endMaterialize retires an id reserveBucketID registered. From here on a
-// materialise record left under the id is the reclaimer's.
-func (s *Server) endMaterialize(id uint64) {
-	s.materializations.mu.Lock()
-	defer s.materializations.mu.Unlock()
-	delete(s.materializations.inFlight, id)
-}
-
 // reclaimFailedMaterialize converts the materialise record of id into a
 // reclaim record, in one batch, when no materialise of the id is running — the
 // residue of one that stopped before its catalog batch, in this process or
@@ -954,28 +897,9 @@ type databaseMarker struct {
 
 // generationSeq is the log position a new database generation is stamped
 // with: the apply sequence of the logged entry creating it, or — for a create
-// that carries none, a direct call or a materialised copy's database — the
-// log's tail, at or above every entry already logged and so every drop that
-// could precede this generation, the same floor a materialised bucket takes
-// (build doc SA-18). A node with no log replays nothing and records 0.
+// that carries none, 0: the legacy core keeps no log and replays nothing.
 func (s *Server) generationSeq(applySeq uint64) uint64 {
-	if applySeq != 0 || s.wal == nil {
-		return applySeq
-	}
-	return s.wal.LastSequence()
-}
-
-func (s *Server) databaseMarkerMissing(database string) (bool, error) {
-	snap := s.kv.NewSnapshot()
-	defer snap.Discard()
-	_, err := snap.Get(catalogKey(database, ""))
-	if errors.Is(err, storage.ErrKeyNotFound) {
-		return true, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("reading the catalog entry of database %q: %w", database, err)
-	}
-	return false, nil
+	return applySeq
 }
 
 // addGenerationToMarker adds to batch database's marker with generation among

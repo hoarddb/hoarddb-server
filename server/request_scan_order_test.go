@@ -4,9 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
-	"log/slog"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -14,7 +11,6 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-bson/x/bsonx/bsoncore"
 
-	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -102,8 +98,8 @@ func sendOrderFrame(t *testing.T, ctx context.Context, handler transport.Request
 	return answer
 }
 
-// requestOrderCases builds one standalone node for the client classes and one
-// cluster-only node for the node-to-node class.
+// requestOrderCases builds one node with no cluster, which is what every start
+// builds, and sends every class through its handler.
 func requestOrderCases(t *testing.T) []orderCase {
 	t.Helper()
 	s := newTestServer(t)
@@ -119,18 +115,6 @@ func requestOrderCases(t *testing.T) []orderCase {
 			return sendOrderFrame(t, ctx, h, op, payload), payload
 		}
 	}
-
-	// A node whose cluster knows only its token, as replicatedPushSite builds
-	// it: a node-to-node request reaches its handler, which reads it.
-	token, err := GenerateClusterToken()
-	if err != nil {
-		t.Fatalf("generating a cluster token: %v", err)
-	}
-	node := &Server{}
-	node.cluster = &Cluster{s: node, token: ClusterToken{Token: token}, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	nodeHandler := NewHandler(node)
-	ordinaryEntry := mustMarshalBSON(t, ReplEntry{Seq: 1, Op: int32(transport.OpPut), Bucket: "docs",
-		Payload: wireRequest(wireString("database", "app"), wireString("bucket", "docs"), wireString("key", "k1"), wireDocument("data", wireRequest(wireString("n", "1"))))})
 
 	return []orderCase{
 		{
@@ -162,14 +146,6 @@ func requestOrderCases(t *testing.T) []orderCase {
 			refused: frameCase(unauthenticated, handler, transport.OpPong, wireString("database", "zqdb-refused-3317"), wireString("bucket", "zqbucket-refused-8842"),
 				wireDocument("a", pastTheBound())),
 			accepted: frameCase(unauthenticated, handler, transport.OpPong, wireString("ok", "1")),
-		},
-		{
-			name: "node-to-node REPL_PUSH", subject: "The node-to-node request",
-			distinctive: []string{"zqnode-refused-9153", "zqdb-refused-3317", "zqbucket-refused-8842"},
-			refused: frameCase(context.Background(), nodeHandler, transport.OpReplPush, wireString("token", token), wireString("from_node", "zqnode-refused-9153"),
-				wireString("database", "zqdb-refused-3317"), wireString("bucket", "zqbucket-refused-8842"), wireDocument("a", pastTheBound())),
-			accepted: frameCase(context.Background(), nodeHandler, transport.OpReplPush, wireString("token", token), wireString("from_node", "peer"),
-				bsoncore.AppendArrayElement(nil, "entries", wireRequest(wireDocument("0", ordinaryEntry)))),
 		},
 		restoreOrderCase(t, s, handler, root),
 	}
@@ -294,118 +270,4 @@ func readsDuring(t *testing.T, send func() []byte) []decodeRead {
 		}
 	}
 	return reads
-}
-
-// TestRefusedReplicatedEntryIsNeverRead: a replicated push whose envelope the
-// request's scan accepts carries each entry's payload as a binary value, which
-// that scan does not descend into; handleReplPush scans each entry before
-// anything reads it. For a stream push and for a forwarded request, sent
-// through NewHandler, an entry one level past the bound is refused by that
-// per-entry scan and its bytes are never read.
-//
-// The node knows only its token, so it applies nothing: an entry past the
-// per-entry scan is answered by the stream's incarnation check or the epoch
-// check instead, which is why the refusal's wording is asserted.
-func TestRefusedReplicatedEntryIsNeverRead(t *testing.T) {
-	token, err := GenerateClusterToken()
-	if err != nil {
-		t.Fatalf("generating a cluster token: %v", err)
-	}
-	node := &Server{}
-	node.cluster = &Cluster{s: node, token: ClusterToken{Token: token}, logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		streamFromMu: make(map[string]*sync.Mutex), gossipWake: make(chan struct{})}
-	handler := NewHandler(node)
-
-	entryPayload := func(database, bucket, key string, data []byte) []byte {
-		return wireRequest(wireString("database", database), wireString("bucket", bucket), wireString("key", key), wireDocument("data", data))
-	}
-	distinctive := []string{"zqdb-refused-3317", "zqbucket-refused-8842", "zqkey-refused-1207"}
-	refusedEntry := entryPayload("zqdb-refused-3317", "zqbucket-refused-8842", "zqkey-refused-1207", pastTheBound())
-	ordinaryEntry := entryPayload("app", "docs", "ordinary", wireRequest(wireString("n", "1")))
-
-	variants := []struct {
-		name string
-		push func(entry []byte) ReplPushRequest
-	}{
-		{name: "stream push", push: func(entry []byte) ReplPushRequest {
-			return ReplPushRequest{Token: token, FromNode: "peer", Stream: &ReplStream{Incarnation: []byte("peer-incarnation")},
-				Entries: []ReplEntry{{Seq: 1, Op: int32(transport.OpPut), Bucket: "docs", Payload: entry}}}
-		}},
-		{name: "forwarded request", push: func(entry []byte) ReplPushRequest {
-			return ReplPushRequest{Token: token, FromNode: "peer", ReturnResponse: true, Epoch: 7,
-				Entries: []ReplEntry{{Seq: 1, Op: int32(transport.OpPut), Bucket: "docs", Payload: entry}}}
-		}},
-	}
-	for _, variant := range variants {
-		t.Run(variant.name, func(t *testing.T) {
-			send := func(entry []byte) ReplPushResponse {
-				t.Helper()
-				answer := sendOrderFrame(t, context.Background(), handler, transport.OpReplPush, mustMarshalBSON(t, variant.push(entry)))
-				if answer.Opcode != transport.OpReplAck {
-					t.Fatalf("answered %s %q, want a REPL_ACK", answer.Opcode, answer.Payload)
-				}
-				var ack ReplPushResponse
-				if err := bson.Unmarshal(answer.Payload, &ack); err != nil {
-					t.Fatalf("decoding the REPL_ACK: %v", err)
-				}
-				return ack
-			}
-
-			var ack ReplPushResponse
-			reads := readsDuring(t, func() []byte {
-				ack = send(refusedEntry)
-				return refusedEntry
-			})
-			if ack.Success || !strings.Contains(ack.Error, "The document nests more than 100 levels deep") {
-				t.Errorf("answered success=%v %q, want the per-entry scan's refusal", ack.Success, ack.Error)
-			}
-			if len(reads) > 0 {
-				t.Errorf("the refused entry's bytes were read before the scan answered: %v", reads)
-			}
-			for _, word := range distinctive {
-				if strings.Contains(ack.Error, word) {
-					t.Errorf("the refusal carries %q, taken from the refused entry: %q", word, ack.Error)
-				}
-			}
-
-			if ordinary := send(ordinaryEntry); strings.Contains(ordinary.Error, nestingRefusalPhrase) {
-				t.Errorf("an ordinary entry was refused by the scan: %q", ordinary.Error)
-			}
-		})
-	}
-}
-
-// TestReplayDoesNotReadALoggedEntryTheDepthScanRefuses: replayWALOnce meets
-// each logged entry with the same depth scan the request door uses, and an
-// entry the scan refuses is passed over before any of our code reads it. The
-// entry is logged as over-bound bytes, the node restarts, and replay meets it.
-func TestReplayDoesNotReadALoggedEntryTheDepthScanRefuses(t *testing.T) {
-	s := newTestServer(t)
-	w, err := storage.OpenWAL(filepath.Join(t.TempDir(), "wal"), nil)
-	if err != nil {
-		t.Fatalf("opening the WAL: %v", err)
-	}
-	defer func() { _ = w.Close() }()
-	attachWALToStartedServer(s, w)
-	logEntry := func(op transport.Opcode, bucket, key string, payload []byte) {
-		t.Helper()
-		if _, err := w.Append(bucket, byte(op), []byte(key), payload); err != nil {
-			t.Fatalf("logging %s: %v", op, err)
-		}
-	}
-	logEntry(transport.OpCreateDB, "", "", mustMarshalBSON(t, CreateDatabaseRequest{Name: "app"}))
-	logEntry(transport.OpCreateBucket, "docs", "", mustMarshalBSON(t, CreateBucketRequest{Database: "app", Name: "docs", Type: BucketTypeHash}))
-	replayed := wireRequest(wireString("database", "app"), wireString("bucket", "docs"), wireString("key", "over"),
-		wireDocument("data", pastTheBound()))
-	logEntry(transport.OpPut, "docs", "over", replayed)
-
-	reads := readsDuring(t, func() []byte {
-		if err := s.replayWAL(context.Background()); err != nil {
-			t.Fatalf("replaying the WAL: %v", err)
-		}
-		return replayed
-	})
-	if len(reads) > 0 {
-		t.Errorf("replay read the entry the depth scan refused: %v", reads)
-	}
 }

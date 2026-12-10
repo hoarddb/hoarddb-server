@@ -203,40 +203,6 @@ func TestBlobSizeRefusalTextIsTheDocumentedShape(t *testing.T) {
 	}
 }
 
-// The ceiling reserves config.BlobFrameReserve for the envelope and the
-// replication wrapper. This measures the wrapper against the constant the
-// door uses for it.
-func TestBlobReplicationOverheadFitsItsReserve(t *testing.T) {
-	const (
-		payloadBytes = 1 << 20
-		keyBytes     = 200
-		bucketBytes  = 64
-	)
-	key, bucket := strings.Repeat("k", keyBytes), strings.Repeat("b", bucketBytes)
-	push := ReplPushRequest{
-		Token:    strings.Repeat("t", 256),
-		FromNode: strings.Repeat("n", 256),
-		Entries: []ReplEntry{{
-			Seq: 1<<63 - 1, Op: int32(transport.OpBlobWrite), Bucket: bucket,
-			Key: []byte(key), Payload: make([]byte, payloadBytes), OwnerOutcome: 1,
-		}},
-		WriteConcern: 3, ReturnResponse: true, Epoch: 1<<63 - 1,
-		// A stream push names the sender's incarnation instead of asking for
-		// responses; both are counted, so the bound covers either.
-		Stream: &ReplStream{Incarnation: make([]byte, 16)},
-	}
-	body := 1 + transport.RequestIDLen + len(mustMarshalBSON(t, push))
-	fixed := body - payloadBytes - keyBytes - bucketBytes
-	if fixed > blobReplicationFixedBytes {
-		t.Errorf("the replication wrapper adds %d bytes beyond payload, key and bucket name; blobReplicationFixedBytes is %d",
-			fixed, blobReplicationFixedBytes)
-	}
-	if config.BlobFrameReserve < blobReplicationFixedBytes+2*(16<<10) {
-		t.Errorf("BlobFrameReserve %d leaves no room for a 16 KiB key sent twice beside %d bytes of fixed overhead",
-			config.BlobFrameReserve, blobReplicationFixedBytes)
-	}
-}
-
 // Server.BlobWrite is the embedded entry point; it is a client write too.
 func TestServerBlobWriteMethodIsCapped(t *testing.T) {
 	s, _ := blobLimitServer(t, 1<<20)

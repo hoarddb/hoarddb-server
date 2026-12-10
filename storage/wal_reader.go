@@ -110,6 +110,16 @@ func (w *WAL) SetFsyncHook(hook func()) {
 	w.fsyncHook.Store(&hook)
 }
 
+// FailWholeFileFsync makes every later whole-file fsync of the log (Close's, a rotation's cut, a birth's
+// header) fail with cause, as a failing disk does; the group commit's flush is unchanged. It exists so a
+// test in another package can see what a node does when its log's closing fsync fails: production code
+// must not call it.
+func (w *WAL) FailWholeFileFsync(cause error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.sys.fsync = func(*os.File) error { return cause }
+}
+
 // SetMaxSegmentBytes lowers the size at which the log rotates to a new segment.
 // It exists so a test in another package can rotate and prune a log with
 // kilobytes instead of writing 64 MB; nothing else calls it.

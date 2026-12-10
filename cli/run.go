@@ -66,6 +66,7 @@ func ProcessInvocation() Invocation {
 // flag set. They take the arguments after the verb and, for now, use the
 // process's own streams; they still have to move to the Invocation.
 var verbRunners = map[string]func(args []string) int{
+	"help":    RunHelpCommand,
 	"dump":    RunRingDumpCommand,
 	"restore": restoreEntry,
 	"ingest":  RunRingIngestCommand,
@@ -78,7 +79,6 @@ type globalFlags struct {
 	address        string
 	debug          bool
 	configPath     string
-	authToken      string
 	user           string
 	password       string
 	passwordPrompt bool
@@ -101,6 +101,8 @@ type globalFlags struct {
 // (the dump-restore-build record, trap 9). Everything else is a
 // session.
 func RunMain(inv Invocation) int {
+	inv.Args = withoutRetiredTokenValue(inv.Args)
+	warnDeprecatedFlags(inv.Stderr, inv.Args)
 	if len(inv.Args) > 0 {
 		if runVerb, isVerb := verbRunners[inv.Args[0]]; isVerb {
 			return runVerb(inv.Args[1:])
@@ -200,8 +202,8 @@ func registerGlobalFlags(fs *flag.FlagSet) *globalFlags {
 	fs.StringVar(&flags.address, "address", "localhost:7433", addressFlagUsage)
 	fs.BoolVar(&flags.debug, "debug", false, "enable debug output")
 	fs.StringVar(&flags.configPath, "config", "", "path to YAML configuration file")
-	fs.StringVar(&flags.authToken, "auth-token", "", "AUTH resumption token, a bearer credential (env: HOARDDB_AUTH_TOKEN)")
 	fs.StringVar(&flags.user, "user", "", "root username (env: HOARDDB_ROOT_USER)")
+	registerRetiredTokenFlag(fs)
 	fs.Var(&passwordFlag{flags: flags}, "password", "root password: a bare -password asks for it on a terminal, -password=VALUE gives it on the command line (env: HOARDDB_ROOT_PASSWORD)")
 	fs.BoolVar(&flags.insecure, "insecure", false, "skip TLS certificate verification (local development only — the connection cannot be trusted)")
 	fs.Var(&flags.fingerprints, "fingerprint", "pin the server's certificate fingerprint, SHA256:<64 hex>, which the server prints when it starts")
@@ -223,7 +225,7 @@ func registerGlobalFlags(fs *flag.FlagSet) *globalFlags {
 func printUsage(fs *flag.FlagSet) {
 	output := fs.Output()
 	_, _ = fmt.Fprint(output, `Usage: hoarddb [flags]
-       hoarddb dump|restore|ingest|plan|seed [flags] ...   (a verb must come first)
+       hoarddb help|dump|restore|ingest|plan|seed [flags] ...   (a verb must come first)
 
 With no verb, hoarddb opens an interactive session, or runs the statements
 piped on its standard input.
@@ -236,11 +238,12 @@ Examples:
   hoarddb ingest users.bson --into app.users                          load a file into a bucket
   hoarddb plan users.bson posts.bson --no-input                       suggest a design from your data
   hoarddb seed agent --insecure                                       load an example data set from the how-to pages
+  hoarddb help --json                                                 every statement as one JSON document
   hoarddb dump -h                                                     the flags of one verb
 
 Flags:
 `)
-	fs.PrintDefaults()
+	printFlagDefaults(fs)
 }
 
 // leftoverArgumentsMessage is the usage error for a word that is neither a
@@ -277,7 +280,7 @@ func runSession(inv Invocation, fs *flag.FlagSet, flags *globalFlags) int {
 	}
 	spec := ConnectSpec{
 		Address: flags.address, ExplicitAddress: flagWasProvided(fs, "address"), Config: flags.configPath,
-		AuthToken: flags.authToken, User: flags.user, Password: flags.password,
+		User: flags.user, Password: flags.password,
 		Insecure: flags.insecure,
 		Stdin:    inv.Stdin, Getenv: inv.Getenv,
 	}

@@ -3,11 +3,8 @@ package server
 import (
 	"context"
 	"fmt"
-	"strings"
 
-	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/store"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // readApplyFailure marks a handler's pre-write store read failure as the store
@@ -76,39 +73,4 @@ func (s *Server) settleReplayedNoEffect(ctx context.Context, write appliedWrite,
 		return fmt.Errorf("settling the replayed update of bucket %q in database %q: %w", write.bucket, write.database, settleErr)
 	}
 	return nil
-}
-
-// settleReplayedRefusal consumes the sequence of a recorded failed write whose
-// replay a handler refused before it reached the store, and reports it as
-// SA-27 reports a recorded failure refused beneath the mark (BUG-0586). The
-// handler's refusals (a type check, a guard, an operator on a field a later
-// write changed) return before store.Apply, the only call that consumes a
-// recorded sequence, so one would stay in failed_seqs until the log's floor
-// passed it and a "can never be replayed" ERROR followed. It is done here once
-// rather than in each handler, and it is never quiet: the owner cannot tell a
-// write a later one superseded from one its replicas applied. Nothing happens
-// for an entry whose handler reached the store (noteApplyOutcome ran: Apply
-// settles or deliberately leaves its own refusals, and a store failure stays
-// owed for the next retry), for a bucket that is gone, or for a sequence that
-// is no recorded failure.
-func (s *Server) settleReplayedRefusal(ctx context.Context, entry storage.WALEntry, outcome *applyOutcome) {
-	if outcome.noted {
-		return
-	}
-	database := decodeFrameMeta(entry.Data).Database
-	b, unlock, err := s.lockBucket(database, entry.Bucket)
-	if err != nil {
-		// The bucket is gone or was never created here: no state document to
-		// hold a recorded failure.
-		return
-	}
-	defer unlock()
-	write := appliedWrite{database: database, bucket: entry.Bucket, b: b, op: strings.ToUpper(transport.Opcode(entry.Op).String())}
-	request := store.ApplyRequest{KV: b.kv, Slot: b.slot, DatabaseID: b.databaseID, ID: b.id.Load(),
-		Info: applyInfoFrom(ctx, s), Owed: b.owedApplies()}
-	// A store failure of the state write is carried as Apply carries one, and
-	// the entry stays owed for the next restart; it does not stop replay.
-	if settleErr := store.RefuseRecordedFailure(request); settleErr != nil {
-		s.noteApplyOutcome(ctx, write, settleErr)
-	}
 }

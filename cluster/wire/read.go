@@ -199,6 +199,14 @@ type readRoute[T any] struct {
 // reroute is refused. Sharing the loop is the point (BUG-0766): a verb that copied only the
 // gate call refused what a document read waits for or forwards.
 func routeRead[T any](ctx context.Context, r *Reader, req ReadRequest, route readRoute[T]) (T, error) {
+	// A read the owner refused as a race with a membership change is sent again whole, gate
+	// included, so the owner is chosen again from the table as it is by then (BUG-1030).
+	return resendRacedForward(ctx, func() (T, error) { return routeReadOnce(ctx, r, req, route) })
+}
+
+// routeReadOnce is one pass of routeRead. A refusal of the owner that may be a race comes out
+// marked (racedForward).
+func routeReadOnce[T any](ctx context.Context, r *Reader, req ReadRequest, route readRoute[T]) (T, error) {
 	var none T
 	budget := &readBudget{}
 	admitted, err := r.cfg.Gate.admit(ctx, req, budget)
@@ -252,7 +260,8 @@ func forwardRead[T any](ctx context.Context, r *Reader, owner string, req ReadRe
 		var none T
 		return none, r.cfg.Gate.refusal(cluster.CodeNotOwner, req)
 	}
-	return send(ctx, owner, req)
+	answer, err := send(ctx, owner, req)
+	return answer, markRacedForward(err)
 }
 
 // hold parks a read with the Holder; its budget is the caller's deadline.

@@ -15,7 +15,6 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/store"
 )
@@ -56,16 +55,13 @@ func fillField(tb testing.TB, s *Server, key string, n, size int) {
 // benchServer is newTestServer for a benchmark.
 func benchServer(tb testing.TB) *Server {
 	tb.Helper()
-	cfg, err := config.Load("")
-	if err != nil {
-		tb.Fatalf("loading default config: %v", err)
-	}
-	cfg.Storage.DataDir = tb.TempDir()
+	cfg, ports := clusterTestConfig(tb)
 	cfg.Server.ReplicationFactor = 1
 	qs, err := NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		tb.Fatalf("creating server: %v", err)
 	}
+	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
 	tb.Cleanup(func() { _ = qs.Stop() })
 	return qs.core
 }

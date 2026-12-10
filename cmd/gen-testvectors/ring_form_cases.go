@@ -60,7 +60,8 @@ func (b *ringBuilder) operatorVectors(stamp func(wire.RingReply) wire.RingReply,
 	mixed := header
 	mixed.Class = hc.OpUpdate
 	mixed.Fields = []hc.FieldOp{
-		{FieldID: 2, OpCode: hc.UpdateUnset, Value: b.valueOf(primitive.Null{})},
+		// An unset names the field and carries nothing, so its value length is zero.
+		{FieldID: 2, OpCode: hc.UpdateUnset},
 		{FieldID: 3, OpCode: hc.UpdateInc, Value: b.valueOf(int32(2))},
 		{FieldID: 4, OpCode: hc.UpdateMul, Value: b.valueOf(int32(3))},
 		{FieldID: 5, OpCode: hc.UpdatePush, Value: b.valueOf(bson.A{"c"})},
@@ -71,7 +72,7 @@ func (b *ringBuilder) operatorVectors(stamp func(wire.RingReply) wire.RingReply,
 		{FieldID: 9, OpCode: hc.UpdateRenameTo, Value: []byte{0x00, 0x0a}},
 		{FieldID: 10, OpCode: hc.UpdateSet, Value: b.valueOf("shipped")},
 	}
-	b.exchange("ring update: every operator code", "An update's field entry is the operator code, the 2-byte field id, a 4-byte value length and the value, one entry per field id in request order. The codes are 0x01 set (a typed value), 0x02 unset (the value is BSON null), 0x03 inc, 0x04 mul, 0x05 push and 0x06 add to set (an array), 0x07 min and 0x08 max, and 0x09 rename, whose value is the 2-byte target field id and no type byte. The reply is the ordinary write acknowledgement.",
+	b.exchange("ring update: every operator code", "An update's field entry is the operator code, the 2-byte field id, a 4-byte value length and the value, one entry per field id in request order. The codes are 0x01 set (a typed value), 0x02 unset (it names the field and carries nothing, so its length is zero), 0x03 inc, 0x04 mul, 0x05 push and 0x06 add to set (an array), 0x07 min and 0x08 max, and 0x09 rename, whose value is the 2-byte target field id and no type byte. The reply is the ordinary write acknowledgement.",
 		transport.OpRingKeyed, nil, b.must(wire.EncodeRingKeyed(wire.RingKeyedRequest{Prologue: prologue, Op: mixed})), ringReplyFields,
 		b.must(wire.EncodeRingReply(stamp(applied()))))
 

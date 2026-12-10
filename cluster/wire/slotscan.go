@@ -119,7 +119,11 @@ func (s *SlotScanner) admit(ctx context.Context, epoch, db, bucketID uint64, mas
 		return scanError(cluster.CodeStaleEpoch, cluster.CondStaleEpoch, ids)
 	}
 	if _, ok := s.cfg.Topology.Database(db); !ok {
-		return scanError(cluster.CodeNotFound, cluster.CondBucketNotFound, ids)
+		// The scan names databases by id, so the text may not: the entry node knows the names and
+		// never sends a scan for a database it does not hold, so this member sees the database gone
+		// (dropped while the scan ran). Node.awaitDatabaseApplied covers a member that is only behind.
+		return &cluster.Error{Code: cluster.CodeNotFound, Message: "the database this request reads is not on " + s.cfg.Topology.Self() +
+			" any more: it was dropped while the request ran. Nothing was read. Run 'show databases' to list what exists"}
 	}
 	return s.cfg.Gate.AdmitMask(ctx, db, bucketID, mask)
 }
@@ -306,11 +310,13 @@ func (s *SlotScanner) walk(ctx context.Context, snapshot storage.KVSnapshot, pla
 	return nil
 }
 
-// walkSlot reads one slot with a single Seek. It returns false when visit asked to stop.
+// walkSlot reads one slot with a single Seek that ends where the bucket's documents end in
+// that slot: an unended Seek into an empty slot steps over every delete marker up to the next
+// live key, once per slot (BUG-1083). It returns false when visit asked to stop.
 // advice is added to a CORRUPT_KEY refusal (corruptKey).
 func walkSlot(iter storage.KVIterator, plan scanPlan, slot uint16, after []byte, visit func(scannedDoc) (bool, error), advice string) (bool, error) {
 	prefix := storage.Key(slot, plan.db, plan.bucketID, storage.NSDocuments)
-	iter.Seek(append(bytes.Clone(prefix), after...))
+	iter.SeekWithin(append(bytes.Clone(prefix), after...), storage.PrefixEnd(prefix))
 	var current scannedDoc
 	finish := func() (bool, error) {
 		if current.encID == nil || current.header == nil || (len(current.header) == 1 && current.header[0] == 0x00) || plan.expired(current) {
@@ -319,11 +325,7 @@ func walkSlot(iter storage.KVIterator, plan scanPlan, slot uint16, after []byte,
 		return visit(current)
 	}
 	for ; iter.Valid(); iter.Next() {
-		key := iter.Key()
-		if !bytes.HasPrefix(key, prefix) {
-			break
-		}
-		rest := key[documentPrefixLen:]
+		rest := iter.Key()[documentPrefixLen:]
 		width, err := storage.EncodedComponentLen(rest)
 		if err != nil {
 			return false, corruptKey(plan.bucketID, rest, err, advice)

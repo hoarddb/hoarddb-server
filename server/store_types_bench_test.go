@@ -45,6 +45,10 @@ func newBenchServer(b *testing.B) *Server {
 	}
 	cfg.Storage.DataDir = b.TempDir()
 	cfg.Server.ReplicationFactor = 1
+	cfg.Server.NodeID = "store-types-bench"
+	// Every start is a one-node cluster now. Nothing listens here: the benchmark drives
+	// the service layer the handlers call.
+	cfg.Cluster.Enabled = true
 
 	qs, err := NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {

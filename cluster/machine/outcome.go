@@ -23,7 +23,8 @@ type Outcome uint8
 
 // The three write_outcome values.
 const (
-	// OutcomeApplied: durable and applied, and the write concern was met.
+	// OutcomeApplied: applied, and the write concern was met. The write is durable too, unless the
+	// database is buffered: then it is durable within the buffered window, not at the answer.
 	OutcomeApplied Outcome = iota + 1
 	// OutcomeAppliedDegraded: durable on the owner and on fewer copies than
 	// the concern needs. The answer carries copies_confirmed.
@@ -134,8 +135,13 @@ func levelReallyMet(state WriteState) bool {
 //	E' durable, owner now, lease lapsed at answer time     unknown
 //	F  not durable                                         UNAVAILABLE, no outcome
 //
-// An epoch change inside the critical section is row A/B or C/D, never E: the
-// write was sequenced and applied, so the READY covers it.
+// An epoch change inside the critical section is row A/B or C/D when the new
+// owner's READY names the write's pair alone and carries a position of the
+// epoch the write was ordered in: the write was sequenced and applied, so that
+// READY covers it. A READY that carries a position of a later epoch, or one
+// position for several pairs, covers nothing (the new owner may have opened
+// the pair without this node's log), and the write is row E unless the new
+// owner acknowledged it as a copy (BUG-1057).
 func Answer(state WriteState) (Outcome, cluster.Code) {
 	if !state.Durable {
 		return 0, cluster.CodeUnavailable

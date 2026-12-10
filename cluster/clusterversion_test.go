@@ -953,9 +953,10 @@ func TestABootstrapAboveMaxSaysTheClusterWasBootstrappedThere(t *testing.T) {
 }
 
 // TestMinStateLevelNeverGoesBelowTheFirstRollingLevel (RU-1 T2): the floor applies to any table
-// and level, not only the build's own. v1.2 and v1.3 both run at 6 and must declare Min 6, though
-// the table's answer for them is 1 (v1.1); from the first release after 6 the table's answer is
-// above the floor and wins (contract R10: one release at a time).
+// and level, not only the build's own. v1.3 runs at 7 and must declare Min 7, though the table's
+// answer for it is 6 (v1.2): there is no v1.2 to v1.3 path, so no build reads level 6. From the
+// first release after 7 the table's answer is above the floor and wins (contract R10: one release
+// at a time).
 func TestMinStateLevelNeverGoesBelowTheFirstRollingLevel(t *testing.T) {
 	released := []StateVersionRow{{1, "1.1"}, {2, ""}, {3, ""}, {4, ""}, {5, ""}, {6, "1.2"}}
 	cases := []struct {
@@ -964,11 +965,10 @@ func TestMinStateLevelNeverGoesBelowTheFirstRollingLevel(t *testing.T) {
 		level uint8
 		want  uint8
 	}{
-		{"v1.2 at 6", released, 6, 6},
-		{"v1.3 at 6", released, 6, 6},
-		{"a development build at 7", append(append([]StateVersionRow(nil), released...), StateVersionRow{7, ""}), 7, 6},
-		{"v1.4 released at 7", append(append([]StateVersionRow(nil), released...), StateVersionRow{7, "1.4"}), 7, 6},
-		{"a release at 8 after 7 was released", append(append([]StateVersionRow(nil), released...), StateVersionRow{7, "1.4"}, StateVersionRow{8, "1.5"}), 8, 7},
+		{"v1.3 at 7 after v1.2 at 6", append(append([]StateVersionRow(nil), released...), StateVersionRow{7, ""}), 7, 7},
+		{"a development build at 8", append(append([]StateVersionRow(nil), released...), StateVersionRow{7, ""}, StateVersionRow{8, ""}), 8, 7},
+		{"v1.3 released at 7, a build at 8", append(append([]StateVersionRow(nil), released...), StateVersionRow{7, "1.3"}, StateVersionRow{8, ""}), 8, 7},
+		{"a release at 9 after 8 was released", append(append([]StateVersionRow(nil), released...), StateVersionRow{7, "1.3"}, StateVersionRow{8, "1.4"}, StateVersionRow{9, "1.5"}), 9, 8},
 	}
 	for _, c := range cases {
 		if got := minStateLevelFor(c.rows, c.level); got != c.want {

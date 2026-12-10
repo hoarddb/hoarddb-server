@@ -1,9 +1,9 @@
 # How-to: from your schema to hoardDB
 
 These pages take an application you already know how to build, show the three
-layouts it usually gets, and then show the hoardDB layout and the reason for each
-choice. Each ends with a seeded data set you can load in a minute and the
-statements that walk its reads, so nothing on these pages is only described.
+layouts it usually gets, then show the hoardDB layout and why each store sits
+where it does. Each page ends with a seeded data set and the statements that walk
+its reads.
 
 ## The method, in five steps
 
@@ -22,9 +22,9 @@ statements that walk its reads, so nothing on these pages is only described.
    A read that must find entities by a field ("every room this user is in") is
    either a store the application writes on both sides, or a small bucket whose
    documents are the relationship itself, listed with a filter.
-5. **Say what the layout does not do.** Every page here has that section. A
-   layout that cannot answer an arbitrary filter across a whole kind is not a
-   failure of the layout; it is the trade that buys one owner per entity.
+5. **Name the trade.** An arbitrary filter across a whole kind reads every
+   document of the bucket, and the application keeps the two sides of a
+   relationship equal. That is the price of one owner per entity.
 
 The rule behind all five: data lives with what it describes. A user's feed is
 that user's own queue, not a row in a table of everyone's feeds. You choose the

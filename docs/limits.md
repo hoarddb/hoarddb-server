@@ -2,8 +2,8 @@
 
 Every size and count that hoardDB enforces, with its default, how to change it
 and what you see when you reach it. This page is the numbers;
-[Limitations](limitations.md) is the list of things hoardDB does not do, and
-explains the reasoning behind several of these.
+[Limitations](limitations.md) is what hoardDB does not do the way you might
+expect, and explains the reasoning behind several of these.
 
 A limit that an operator can change is a setting of **one node**; keep these
 settings the same on every node of a cluster.
@@ -34,7 +34,8 @@ more than 16 MiB less 64 KiB (about 15.9 MiB) of values is refused, even
 though a request frame may be up to 32 MiB, because a document travels to its
 owner and to every copy in a message of at most 16 MiB. The request as a whole
 still has to fit one 32 MiB frame.
-A blob store cannot be written yet ([Limitations](limitations.md)).
+A blob store takes no write: it answers `count` and refuses `put`
+([Store types](store-types.md#blob-large-values-and-files)).
 
 **Why a name has a limit.** A node keeps one record per bucket, under a key made
 of the database name and the bucket name, and its store refuses a key over 65,000
@@ -54,16 +55,14 @@ short id.
 
 A node log or a replication report can say `record <position> of slot <n> is <size> bytes, over what a member can send another member, and can never be sent to <node>: the copy stays behind on this slot until the record is removed or the bound is raised`.
 
-- **What it means.** One write of that slot is larger than the 16 MiB one member can send another, so that copy cannot receive it, and it stays behind on this slot (this slot of this database only) because later records of the slot cannot be sent past it. Retrying does not help, and the copy is not marked `suspect` for it. Other slots, and other databases, replicate normally.
-- **It should not happen on this release.** A write over the ceiling in [the table above](#how-big-can-one-thing-be) is refused at the node that receives it, with nothing written on any copy, and this release refuses data directories written by earlier releases, so no older oversize record can be carried in. If you see this message, it is a defect: please report it.
+- **What it means.** One write of that slot is larger than the 16 MiB one member can send another, so that copy cannot receive it, and it stays behind on this slot (this slot of this database only) because later records of the slot cannot be sent past it. Retrying does not help, and the copy is not marked `suspect` for it. Other slots, and other databases, replicate normally. A write over the ceiling in [the table above](#how-big-can-one-thing-be) is refused at the node that receives it, with nothing written on any copy, so this should not happen; if it does, keep the output of `nodes` and `status seeding` with the message text.
 - **What to do.** Bring the stalled copy back as a new copy of its slots: replace it. The node named in the message (`<node>`) is the one that stays behind; the node that holds the record keeps serving, and every write it acknowledged stays on it.
-  1. Run `nodes` and `status seeding` and keep their output and the message text: if you see this message, it is a defect, and the maintainers want them.
-  2. Check that the other copy of every slot the node holds is up and current. `replace-node` refuses a node that is the only holder of a slot unless you pass `--accept-loss`; do not pass it here.
-  3. Stop `<node>` and move its ring directory aside (`mv <data dir>/ring <data dir>/ring.lost`). Do not delete the directory, and keep `<data dir>/keys`.
-  4. Start `<node>` again with its own id and address, wait until `nodes` shows it down on another member, then run `replace-node <node> --with <node>@<address> --key-id <key id>` on another member. The steps, with the exact flags and the checks, are in [If a member lost its data](cluster-add-a-node.md#if-a-member-lost-its-data).
-  5. The node pulls its slots from the other copies and becomes active; `status seeding` shows the progress. It then holds every document of the slot that the other copy holds, the one that could not be sent included, and the message stops.
+  1. Check that the other copy of every slot the node holds is up and current. `replace-node` refuses a node that is the only holder of a slot unless you pass `--accept-loss`; do not pass it here.
+  2. Stop `<node>` and move its ring directory aside (`mv <data dir>/ring <data dir>/ring.lost`). Do not delete the directory, and keep `<data dir>/keys`.
+  3. Start `<node>` again with its own id and address, wait until `nodes` shows it down on another member, then run `replace-node <node> --with <node>@<address> --key-id <key id>` on another member. The steps, with the exact flags and the checks, are in [If a member lost its data](cluster-add-a-node.md#if-a-member-lost-its-data).
+  4. The node pulls its slots from the other copies and becomes active; `status seeding` shows the progress. It then holds every document of the slot that the other copy holds, the one that could not be sent included, and the message stops.
 
-  Without these steps, do not remove the node or its `ring` directory on the strength of this message. Nothing else clears the stall in this release: there is no statement that removes a record from a replication log, and the bound cannot be raised. Until the replacement is active, the other copies of the slot keep serving it.
+  Without these steps, do not remove the node or its `ring` directory on the strength of this message. Nothing else clears the stall: there is no statement that removes a record from a replication log, and the bound cannot be raised. Until the replacement is active, the other copies of the slot keep serving it.
 
 ## How many buckets
 
@@ -134,7 +133,7 @@ a node chose, and why.
 | Requests a client may have in flight on one connection | 16 | 1 to 64 | `HOARDDB_TCP_PIPELINE_FRAMES` |
 | Bytes of those requests | 1 MiB | 1 MiB to 16 MiB (a smaller value is raised to 1 MiB, with a warning) | `HOARDDB_TCP_PIPELINE_BYTES` |
 | Queries running at once | twice the CPU count | 4 to 256 | `HOARDDB_QUERY_CONCURRENCY` |
-| Failed logins in a row before an address is refused; also how many logins from one address are checked at once | 20 | `0` turns the limit off | `HOARDDB_TCP_AUTH_MAX_FAILS` |
+| Failed logins before an address is refused (a successful login does not reset the count; an IPv6 address counts with its /64); also how many logins from one address are checked at once | 20 | `0` turns the limit off | `HOARDDB_TCP_AUTH_MAX_FAILS` |
 | Logins from one address waiting for those being checked | four times `HOARDDB_TCP_AUTH_MAX_FAILS` (80), each for up to 5 seconds | fixed | follows `HOARDDB_TCP_AUTH_MAX_FAILS` |
 | Shortest user password, checked by the CLI on `create user` and `alter user ... password` | 12 characters | 1 to 1024 | `HOARDDB_PASSWORD_MIN_LENGTH` |
 
@@ -165,8 +164,7 @@ other kind: outside their range, the server refuses to start.
 
 ## Checking a limit against your data
 
-Before you rely on a limit, try it at its edge on your own data. The sizes and
-counts above are what the build enforces, and they were read from its
-configuration, not measured on your workload: your hardware, your kernel's
-file-descriptor and memory-mapping limits, and the shape of your documents decide
-where a node becomes slow before any of them is reached.
+Before you rely on a limit, try it at its edge on your own data. Your hardware,
+your kernel's file-descriptor and memory-mapping limits, and the shape of your
+documents decide where a node becomes slow before any of the sizes and counts
+above is reached.

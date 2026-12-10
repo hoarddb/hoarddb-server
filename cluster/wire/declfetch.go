@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strconv"
 	"sync"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
@@ -28,6 +30,55 @@ var ErrBucketNotFound = errors.New("no such bucket")
 // owner, the read failed, or the document did not decode. Entries already cached keep serving.
 var ErrDeclUnavailable = errors.New("declaration unavailable")
 
+// declHolderError is a keyed read of a _buckets document that got no answer from the member it
+// was sent to. That member is the only one asked: a copy of the slot is never read instead,
+// because nothing the asking member holds proves a copy's document current (BUG-1042: a pending
+// table becomes effective at a bump of any bucket of the database, whether or not the copy has
+// applied it yet). So the error carries what the refusal owes the developer: the member that
+// holds the document, the slot and the database. It matches ErrDeclUnavailable.
+type declHolderError struct {
+	holder   string
+	slot     uint16
+	database string
+	// what names the document as the refusal reads it: `the declaration of bucket "users"`.
+	what  string
+	cause error
+}
+
+// Error is the refusal's own text, so a caller that prints the chain prints the fix.
+func (e *declHolderError) Error() string { return e.refusal().Message }
+
+// Unwrap keeps the sentinel and the transport's cause matchable.
+func (e *declHolderError) Unwrap() []error { return []error{ErrDeclUnavailable, e.cause} }
+
+// refusal is the DECL_UNAVAILABLE a client reads: the code a driver retries, naming the holder.
+func (e *declHolderError) refusal() *cluster.Error {
+	return &cluster.Error{Code: cluster.CodeDeclUnavailable, Message: cluster.CodeDeclUnavailable.Text(cluster.CondDeclHolderSilent, map[string]string{
+		"what": e.what, "db": e.database, "holder": e.holder, "slot": strconv.FormatUint(uint64(e.slot), 10), "cause": e.cause.Error(),
+	})}
+}
+
+// silentHolderRefusal is the refusal of a failed declaration read whose holder did not answer.
+// found is false for every other failure, which keeps the text its own path gives it.
+func silentHolderRefusal(failed error) (refusal *cluster.Error, found bool) {
+	var silent *declHolderError
+	if !errors.As(failed, &silent) {
+		return nil, false
+	}
+	return silent.refusal(), true
+}
+
+// unanswered is the error of a keyed read that member did not complete. A member that answered
+// with a refusal did answer, and a read of this node's own store has no other member to name:
+// both keep the plain wrap, whose code and words are the answer's own (BUG-0981).
+func (f *Fetcher) unanswered(member cluster.Member, read DeclarationRead, what string, err error) error {
+	var answered *cluster.Error
+	if member.ID == f.cfg.Topology.Self() || errors.As(err, &answered) {
+		return fmt.Errorf("%w: reading %s from %s: %w", ErrDeclUnavailable, what, member.ID, err)
+	}
+	return &declHolderError{holder: member.ID, slot: read.Slot, database: read.DBName, what: what, cause: err}
+}
+
 // DeclarationRead names one keyed read of a declaration or reverse-index document.
 type DeclarationRead struct {
 	DBID   uint64
@@ -35,6 +86,11 @@ type DeclarationRead struct {
 	Slot   uint16
 	// EncodedID is the EncodeComponent of the document's _id_.
 	EncodedID []byte
+	// WaitOnHold says the read is made inside a DDL statement: a miss this node's own pair cannot
+	// vouch for waits for the pair's hold to end and reads again, instead of answering UNAVAILABLE
+	// (BUG-1062). A client's read leaves it false, because a client has no budget to park.
+	// It never crosses the wire: only the node that owns the slot waits.
+	WaitOnHold bool
 }
 
 // DeclarationReader is the keyed read of conv 20: one seek at the slot's owner, assigning
@@ -197,7 +253,7 @@ func (f *Fetcher) finish(key flightKey, mine *flight, entry machine.Entry, err e
 // will rewrite it. It decodes with the swept bitmap (field 6) so a read-modify-write of a
 // dropping declaration keeps its drop progress; swept is nil when the document has none.
 func (f *Fetcher) Read(ctx context.Context, dbID uint64, name string) (decl machine.Declaration, swept []byte, found bool, err error) {
-	stored, found, err := f.readStored(ctx, dbID, name)
+	stored, found, err := f.readStored(ctx, dbID, name, true)
 	if err != nil || !found {
 		return machine.Declaration{}, nil, false, err
 	}
@@ -210,7 +266,7 @@ func (f *Fetcher) Read(ctx context.Context, dbID uint64, name string) (decl mach
 
 // fetch is the keyed read of one declaration, decoded and sized.
 func (f *Fetcher) fetch(ctx context.Context, dbID uint64, name string) (machine.Entry, error) {
-	stored, found, err := f.readStored(ctx, dbID, name)
+	stored, found, err := f.readStored(ctx, dbID, name, false)
 	if err != nil {
 		return machine.Entry{}, err
 	}
@@ -230,7 +286,7 @@ func (f *Fetcher) fetch(ctx context.Context, dbID uint64, name string) (machine.
 }
 
 // readStored routes the keyed read to the owner of the declaration's slot.
-func (f *Fetcher) readStored(ctx context.Context, dbID uint64, name string) (map[uint16][]byte, bool, error) {
+func (f *Fetcher) readStored(ctx context.Context, dbID uint64, name string, waitOnHold bool) (map[uint16][]byte, bool, error) {
 	encID, err := store.EncodeComponent(name)
 	if err != nil {
 		return nil, false, fmt.Errorf("encoding bucket name %q: %w", name, err)
@@ -240,9 +296,11 @@ func (f *Fetcher) readStored(ctx context.Context, dbID uint64, name string) (map
 		return nil, false, err
 	}
 	f.countFetch()
+	read.WaitOnHold = waitOnHold
 	stored, found, err := f.cfg.Reader.ReadDeclaration(ctx, owner, read)
 	if err != nil {
-		return nil, false, fmt.Errorf("%w: reading bucket %q from %s: %w", ErrDeclUnavailable, name, owner.ID, err)
+		warnOwnerUnsure(err, owner, read)
+		return nil, false, f.unanswered(owner, read, fmt.Sprintf("the declaration of bucket %q", name), err)
 	}
 	return stored, found, nil
 }
@@ -268,9 +326,21 @@ func (f *Fetcher) readName(ctx context.Context, dbID, bucketID uint64) (string, 
 	}
 	name, found, err := f.cfg.Reader.ReadBucketName(ctx, owner, read)
 	if err != nil {
-		return "", false, fmt.Errorf("%w: reading the name of bucket id %d from %s: %w", ErrDeclUnavailable, bucketID, owner.ID, err)
+		warnOwnerUnsure(err, owner, read)
+		return "", false, f.unanswered(owner, read, fmt.Sprintf("the name of bucket id %d", bucketID), err)
 	}
 	return name, found, nil
+}
+
+// warnOwnerUnsure logs, on the asking node, that a slot's owner answered a miss with UNAVAILABLE
+// because its pair is not proven current (BUG-0981). The client gets the retry text and no
+// owner or slot, so this line is how an operator ties the refusal to the node and slot.
+func warnOwnerUnsure(err error, owner cluster.Member, read DeclarationRead) {
+	var refusal *cluster.Error
+	if errors.As(err, &refusal) && refusal.Code == cluster.CodeUnavailable {
+		slog.Warn("the owner of a declaration slot could not say a bucket document is absent: the read is answered UNAVAILABLE, not as a miss",
+			"owner_node", owner.ID, "slot", read.Slot, "database", read.DBName, "error", err)
+	}
 }
 
 // readNameAt is readName asked of one named member instead of the slot's owner: a raw keyed read
@@ -288,7 +358,7 @@ func (f *Fetcher) readNameAt(ctx context.Context, member cluster.Member, dbID, b
 	}
 	name, found, err := f.cfg.Reader.ReadBucketName(ctx, member, read)
 	if err != nil {
-		return "", false, fmt.Errorf("%w: reading the name of bucket id %d from %s: %w", ErrDeclUnavailable, bucketID, member.ID, err)
+		return "", false, f.unanswered(member, read, fmt.Sprintf("the name of bucket id %d", bucketID), err)
 	}
 	return name, found, nil
 }
@@ -316,7 +386,7 @@ func (f *Fetcher) readReverse(ctx context.Context, dbID, bucketID uint64) (strin
 	}
 	state, found, err := reader.ReadReverseState(ctx, owner, read)
 	if err != nil {
-		return "", false, fmt.Errorf("%w: reading the reverse-index document of bucket id %d from %s: %w", ErrDeclUnavailable, bucketID, owner.ID, err)
+		return "", false, f.unanswered(owner, read, fmt.Sprintf("the reverse-index document of bucket id %d", bucketID), err)
 	}
 	return state, found, nil
 }
@@ -331,12 +401,27 @@ func (f *Fetcher) route(dbID uint64, encID []byte) (cluster.Member, DeclarationR
 	if !ok {
 		return cluster.Member{}, DeclarationRead{}, fmt.Errorf("%w: database %q has no committed row", ErrDeclUnavailable, read.DBName)
 	}
-	owner, ok := f.cfg.Topology.Table().Owner(read.Slot, row.RF)
+	table := f.cfg.Topology.Table()
+	owner, ok := table.Owner(read.Slot, row.RF)
 	if !ok {
-		return cluster.Member{}, DeclarationRead{}, fmt.Errorf("%w: no live owner for slot %d of database %q. Run 'nodes' to see which node is down, then bring it back or run 'replace-node <node> --with <node>@<host:port>'",
-			ErrDeclUnavailable, read.Slot, read.DBName)
+		return cluster.Member{}, DeclarationRead{}, f.noLiveOwner(read, table, row.RF)
 	}
 	return owner, read, nil
+}
+
+// noLiveOwner is the refusal of a read whose slot has every copy committed down. When this node
+// is one of those copies it is the node the reader would be sent to bring back, and it is
+// running: it restarted (or was cut off) and serves the slot again once the leader commits it
+// active, which Node.askActivation asks for without an operator. Saying "a node is down, bring it
+// back or replace it" there names the wrong fix (BUG-1055), so the text says what this node waits for.
+func (f *Fetcher) noLiveOwner(read DeclarationRead, table *cluster.SlotTable, rf int) error {
+	self := f.cfg.Topology.Self()
+	if !isDownCopy(table, rf, read.Slot, self) {
+		return fmt.Errorf("%w: no live owner for slot %d of database %q. Run 'nodes' to see which node is down, then bring it back or run 'replace-node <node> --with <node>@<host:port>'",
+			ErrDeclUnavailable, read.Slot, read.DBName)
+	}
+	return fmt.Errorf("%w: %s", ErrDeclUnavailable,
+		downCopyText(fmt.Sprintf("slot %d of database %q", read.Slot, read.DBName), self, "Nothing was done."))
 }
 
 // placement is the keyed read of the _buckets document encID of database dbID, without its owner.

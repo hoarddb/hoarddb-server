@@ -252,7 +252,7 @@ func ringRender(pattern []ringElem, st Statement) []string {
 	return out
 }
 
-// ringRenderDatabaseOptions writes the rf and storage arguments back as the one braced argument the
+// ringRenderDatabaseOptions writes the rf, storage and durability arguments back as the one braced argument the
 // parser read them from, in the order the parser's doc names them; "" when neither was given.
 func ringRenderDatabaseOptions(st Statement) string {
 	var parts []string
@@ -261,6 +261,9 @@ func ringRenderDatabaseOptions(st Statement) string {
 	}
 	if storage, ok := st.Arg("storage"); ok {
 		parts = append(parts, "storage: "+storage.Text)
+	}
+	if durability, ok := st.Arg("durability"); ok {
+		parts = append(parts, "durability: "+durability.Text)
 	}
 	if len(parts) == 0 {
 		return ""

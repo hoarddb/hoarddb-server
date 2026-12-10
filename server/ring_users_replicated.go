@@ -165,10 +165,10 @@ func (r *ringUsersReplicated) refusal(ctx context.Context, change userChange, er
 	seconds := int(r.deadline / time.Second)
 	var undecided *wire.UndecidedError
 	if errors.As(err, &undecided) {
-		return wire.UserOutcome{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+		return wire.UserOutcome{}, wire.OutcomeUnknown(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
 			"%s may or may not have been applied: this node sent it, but no answer came back within %d seconds. "+
 				"Run 'nodes' to see which members are down; when a majority is up, run 'user describe %s' to see whether the change was made before running the statement again.",
-			change.statement, seconds, clipBare(change.name))}
+			change.statement, seconds, clipBare(change.name))})
 	}
 	var decided *cluster.Error
 	if errors.As(err, &decided) && decided.Code != cluster.CodeUnavailable {
@@ -182,9 +182,11 @@ func (r *ringUsersReplicated) refusal(ctx context.Context, change userChange, er
 		return wire.UserOutcome{}, decided
 	}
 	r.server.logger.Warn("a user change found no leader", "statement", change.statement, "error", err)
-	return wire.UserOutcome{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+	// ProposeUserCommand returns UndecidedError for every attempt that may have appended, so this ending
+	// is one where nothing was sent or the cluster refused before an append.
+	return wire.UserOutcome{}, wire.OutcomeNotApplied(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
 		"%s was not applied: no leader of the cluster answered within %d seconds, so nothing changed. Run 'nodes' to see which members are down, and run the statement again when a majority is up.",
-		change.statement, seconds)}
+		change.statement, seconds)})
 }
 
 // settleRemembered reads this node's request list for a short while.
@@ -203,19 +205,31 @@ func (r *ringUsersReplicated) settleRemembered(ctx context.Context, request [16]
 	}
 }
 
-// peppered checks a client credential against the window every member accepts and this node's
-// clamp, and peppers its hash once with the cluster key (spec 4.2, 5.1, F6).
-func (r *ringUsersReplicated) peppered(statement string, c *wire.RingUserCredential, key clusterpepper.Key, kid string) (cluster.UserCredential, error) {
-	if outside := authrules.CredentialWindowViolation(c.Memory, c.Iterations, int64(c.Parallelism), len(c.Salt), len(c.Hash)); outside != "" {
+// masked checks a client credential against the window every member accepts and this node's
+// clamp, and masks its two keys once with the cluster key under a nonce this node draws, which the
+// command carries so every member applies the same row.
+func (r *ringUsersReplicated) masked(statement string, c *wire.RingUserCredential, key clusterpepper.Key, kid string) (cluster.UserCredential, error) {
+	if outside := authrules.CredentialWindowViolation(c.Memory, c.Iterations, int64(c.Parallelism), len(c.Salt), len(c.StoredKey)); outside != "" {
 		return cluster.UserCredential{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
 			"%s was refused: the credential is outside what every member of a cluster accepts: %s. Derive it again with ringclient or a current driver", statement, outside)}
 	}
-	if err := validateCredentialClamp(ringCredentialMaterial(c), r.server.auth.argon2); err != nil {
+	material := ringCredentialMaterial(c)
+	if err := validateCredentialMaterial(material); err != nil {
 		return cluster.UserCredential{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
 			"%s was refused: %v. Derive it again with ringclient or a current driver", statement, err)}
 	}
-	return cluster.UserCredential{Salt: slices.Clone(c.Salt), Hash: key.Hash(c.Hash), Memory: c.Memory, Iterations: c.Iterations,
-		Parallelism: c.Parallelism, PepperKID: kid}, nil
+	salt, keys, err := clientKeys(material)
+	if err != nil {
+		return cluster.UserCredential{}, fmt.Errorf("%s: %w", statement, err)
+	}
+	defer clearKeys(&keys)
+	masked, err := maskKeys(key.Mask, salt, keys)
+	if err != nil {
+		return cluster.UserCredential{}, fmt.Errorf("%s: %w", statement, err)
+	}
+	return cluster.UserCredential{Salt: slices.Clone(c.Salt), MaskNonce: slices.Clone(masked.maskNonce[:]),
+		StoredKey: slices.Clone(masked.storedKey[:]), ServerKey: slices.Clone(masked.serverKey[:]),
+		Memory: c.Memory, Iterations: c.Iterations, Parallelism: c.Parallelism, PepperKID: kid}, nil
 }
 
 // target is the row a change names as this node has applied it, and the fence the command carries:
@@ -262,7 +276,7 @@ func (r *ringUsersReplicated) CreateUser(ctx context.Context, request [16]byte, 
 			if err := actor.grantor.checkCeiling(statement, user.Name, nil, given); err != nil {
 				return nil, ringUserRefusal(err)
 			}
-			cred, err := r.peppered(statement, user.Credential, key, kid)
+			cred, err := r.masked(statement, user.Credential, key, kid)
 			if err != nil {
 				return nil, err
 			}
@@ -306,7 +320,7 @@ func (r *ringUsersReplicated) AlterUser(ctx context.Context, request [16]byte, u
 				return nil, ringUserRefusal(err)
 			}
 			if user.Credential != nil {
-				cred, err := r.peppered(statement, user.Credential, key, kid)
+				cred, err := r.masked(statement, user.Credential, key, kid)
 				if err != nil {
 					return nil, err
 				}
@@ -386,14 +400,14 @@ func (r *ringUsersReplicated) role(ctx context.Context, request [16]byte, user w
 		}})
 }
 
-// clusterUserRow is a row as the wire reports it: never a salt, hash or key id; its revision is
+// clusterUserRow is a row as the wire reports it: never a salt, key or key id; its revision is
 // the row's own changed_seq, what expect_seq means in a cluster (spec 4.2).
 func clusterUserRow(row cluster.UserRow) wire.RingUserRow {
 	roles := make([]wire.RingUserGrant, len(row.Roles))
 	for i, grant := range row.Roles {
 		roles[i] = wire.RingUserGrant{Role: grant.Role, DB: grant.DB}
 	}
-	return wire.RingUserRow{Name: row.Name, Roles: roles, Enabled: row.Enabled, Epoch: row.Epoch, CreatedMs: row.CreatedMs,
+	return wire.RingUserRow{Name: row.Name, Roles: roles, Enabled: row.Enabled, LoginGeneration: row.LoginGeneration, CreatedMs: row.CreatedMs,
 		PasswordChangedMs: row.PasswordChangedMs, Revision: row.ChangedSeq}
 }
 

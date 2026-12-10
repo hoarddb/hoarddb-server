@@ -60,8 +60,25 @@ Forget a retired slot:
 
 Next: status seeding <db> <slot>, to watch it
 [h]oardDB> help status
-status — slot pulls in progress
-===============================
+status — epoch, leader and lease
+================================
+
+Epoch, leader and lease:
+  status
+
+  status
+
+  Show this node's view: its epoch, the leader it knows, whether it is
+  serving, and the voters.
+
+Show what every member can run:
+  status upgrade
+
+  status upgrade
+
+  Ask every member which cluster versions its build can run, and show the
+  version the cluster runs, the newest version a member can run and a row
+  per member. Changes nothing. Needs the cluster-manager role.
 
 List the slots this node is copying:
   status seeding [<db> [<slot>]]
@@ -78,13 +95,5 @@ List the slots this node is copying:
   statement that fixes it. Slots that are ready and serving are not listed.
   Add a database, and a slot, to narrow it; the slot is decimal or 0x hex.
   It lists up to 2000 rows. Needs the cluster-manager role.
-
-Epoch, leader and lease:
-  status
-
-  status
-
-  Show this node's view: its epoch, the leader it knows, whether it is
-  serving, and the voters.
 
 Next: seeding retry <db> <slot>, for a stalled row

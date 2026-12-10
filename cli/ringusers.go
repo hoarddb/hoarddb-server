@@ -46,7 +46,7 @@ const (
 // the advice of a user statement and exit 8, so a script does not resend it blindly. Any other error
 // is returned as it is, for ringFailure. Building the error here keeps the data writes' read-back.
 func userChangeFailure(err error, verb, name string) error {
-	if !strings.Contains(err.Error(), driverUnknownOutcomeMarker) {
+	if !ringFrameUnknown(err) {
 		return err
 	}
 	if !ringNameOK(name) {
@@ -140,7 +140,7 @@ func (s *RingSession) userStatement(ctx context.Context, st Statement) (RingOutp
 		if !user.Enabled {
 			status = "disabled"
 		}
-		out.Lines = append(out.Lines, fmt.Sprintf("%s: %s, roles [%s], epoch %d", user.Name, status, ringRoleList(user.Roles, "(none)"), user.Epoch))
+		out.Lines = append(out.Lines, fmt.Sprintf("%s: %s, roles [%s], login_generation %d", user.Name, status, ringRoleList(user.Roles, "(none)"), user.LoginGeneration))
 	}
 	return out, nil
 }
@@ -223,7 +223,7 @@ func ringDescribeUser(user ring.UserInfo) RingOutput {
 		"user:  "+user.Name,
 		"status: "+status,
 		"roles:  ["+ringRoleList(user.Roles, "")+"]",
-		fmt.Sprintf("epoch:  %d", user.Epoch),
+		fmt.Sprintf("login_generation: %d", user.LoginGeneration),
 		"created: "+user.Created.Format(stamp),
 		"password changed: "+user.PasswordChanged.Format(stamp))
 }

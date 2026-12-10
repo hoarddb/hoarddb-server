@@ -15,9 +15,7 @@ import (
 func TestDroppingTheLastUserManagerIsRefusedWhileAClusterManagerRemains(t *testing.T) {
 	s := userTestServer(t)
 	for name, grant := range map[string]Grant{"ops": {Role: "user-manager", DB: "*"}, "infra": {Role: "cluster-manager", DB: "*"}} {
-		if err := s.auth.CreateUser(name, CredentialMaterial{
-			Algo: "argon2id", Salt: testSalt(name), Hash: testHash(name), Params: defaultArgon2Params(),
-		}, []Grant{grant}, true); err != nil {
+		if err := s.auth.CreateUser(name, testMaterial(name, name, defaultArgon2Params()), []Grant{grant}, true); err != nil {
 			t.Fatalf("CreateUser(%s): %v", name, err)
 		}
 	}

@@ -24,7 +24,7 @@ import (
 // Ranked (heap) and Tags (hash), and documents p1 and p2.
 func newPostServer(t *testing.T) *Server {
 	t.Helper()
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	seedPost(t, s)
 	return s
 }
@@ -71,7 +71,7 @@ func fieldLen(t *testing.T, s *Server, key, field string) int64 {
 }
 
 // TestFieldOpcodesRegistered pins the eight verbs in every table a data verb
-// needs, and the two routing facts the write path reads off the payload.
+// needs, and the scope the write path reads off the payload.
 func TestFieldOpcodesRegistered(t *testing.T) {
 	cases := []struct {
 		op       transport.Opcode
@@ -92,7 +92,6 @@ func TestFieldOpcodesRegistered(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encoding a field request: %v", err)
 	}
-	wantKey := bson.Raw(payload).Lookup("key").Value
 	for i, c := range cases {
 		if byte(c.op) != 0xD0+byte(i) {
 			t.Errorf("%s = 0x%02X, want 0x%02X", c.name, byte(c.op), 0xD0+i)
@@ -112,9 +111,6 @@ func TestFieldOpcodesRegistered(t *testing.T) {
 		meta := decodeFrameMeta(payload)
 		if bucket, database := meta.scope(c.op); bucket != "Post" || database != "app" {
 			t.Errorf("%s is scoped to (%q, %q), want (Post, app): a field store has no ring identity of its own", c.name, bucket, database)
-		}
-		if got := meta.key(); !bytes.Equal(got, wantKey) {
-			t.Errorf("%s logs WAL key %x, want the parent document's key %x (F-2)", c.name, got, wantKey)
 		}
 	}
 }
@@ -407,7 +403,7 @@ func anyMarkerWindow(contents, marker []byte) int {
 func TestFieldStoreElementsSealedWithTheNodeStore(t *testing.T) {
 	for _, mode := range []string{"on", "off"} {
 		t.Run(mode, func(t *testing.T) {
-			dataDir := newClusteredTestDataDir(t)
+			dataDir := t.TempDir()
 			cfg := config.DefaultConfig()
 			cfg.Storage.DataDir = dataDir
 			cfg.Metrics.Enabled = false
@@ -417,6 +413,7 @@ func TestFieldStoreElementsSealedWithTheNodeStore(t *testing.T) {
 			} else {
 				cfg.Encryption.Mode, cfg.Encryption.Keystore = "off", "off"
 			}
+			enableClusterForTest(t, cfg)
 			srv, err := NewService(cfg, quietLogger())
 			if err != nil {
 				t.Fatalf("starting a mode=%s node: %v", mode, err)

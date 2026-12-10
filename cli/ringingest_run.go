@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 	"github.com/hoarddb/hoarddb-server/server"
 )
 
@@ -30,12 +30,19 @@ document is written as an upsert by its _id.
 Ids: the ring's _id_ is text. An ObjectId becomes its 24 lowercase hex digits and a string
 stays as it is; any other type gets a prefix, for example the integer 1 becomes ~i:1.
 
+A buffered database answers a write before it reaches disk, so a crash can lose the last second.
+With --buffered a missing database is created buffered and the run ends by confirming every write
+it made; the database stays buffered so more files can be loaded, and 'alter database <name>
+{ durability: durable }' ends it. A buffered database you load without --buffered is confirmed
+the same way.
+
 Connection: -address, -user and -password say where and who; pass -fingerprint SHA256:<hex>
 (the server prints it when it starts) or, for a node you started yourself, -insecure.
 
 Examples:
   hoarddb ingest users.bson --into app.users
   hoarddb ingest users.bson --into app.users --dry-run
+  hoarddb ingest users.bson --into app_fast.users --buffered
   hoarddb ingest events.jsonl --into app.events --on-error skip --rejects events.rejects.jsonl
 
 Flags:
@@ -85,6 +92,8 @@ type ringIngestFlags struct {
 	batch      int
 	dryRun     bool
 	jsonOut    bool
+	// buffered creates a missing database buffered and refuses an existing durable one.
+	buffered bool
 }
 
 // RunRingIngestCommand implements the standalone 'hoarddb ingest' verb on the ring: one BSON
@@ -165,6 +174,7 @@ func parseRingIngestArgs(args []string, env ringIngestEnv) (*ringIngestFlags, er
 	fs.IntVar(&parsed.batch, "batch", ringDefaultBatch, "documents per request, 1 to 255 (a 2 MiB byte budget applies as well)")
 	fs.BoolVar(&parsed.dryRun, "dry-run", false, "read the file and say what would be created and written, but write nothing")
 	fs.BoolVar(&parsed.jsonOut, "json", false, "print one JSON result object to stdout as well as the text summary on stderr")
+	fs.BoolVar(&parsed.buffered, "buffered", false, "create a missing database buffered (one copy, writes answered before they reach disk, much faster) or load into a buffered one; the run ends by confirming every write")
 
 	var positionals []string
 	remaining := args
@@ -173,7 +183,7 @@ func parseRingIngestArgs(args []string, env ringIngestEnv) (*ringIngestFlags, er
 			if errors.Is(err, flag.ErrHelp) {
 				_, _ = io.WriteString(env.stdout, ringIngestUsageText)
 				fs.SetOutput(env.stdout)
-				fs.PrintDefaults()
+				printFlagDefaults(fs)
 				return nil, flag.ErrHelp
 			}
 			return nil, &ingestUsageError{Message: fmt.Sprintf("%s. Run 'hoarddb ingest --help' for the flags and examples.", firstLine(usage.String(), err))}
@@ -378,7 +388,7 @@ func runRingIngest(ctx context.Context, args []string, env ringIngestEnv) int {
 			}
 		}()
 	}
-	client, redial, exit := dialRingForVerb(ctx, env.stderr, flags.flagSet, flags.connection)
+	client, exit := dialDriverForVerb(ctx, env.stderr, flags.flagSet, flags.connection)
 	if client == nil {
 		if flags.jsonOut {
 			report := newRingIngestReport(input.name, string(input.format), flags.dryRun)
@@ -389,7 +399,7 @@ func runRingIngest(ctx context.Context, args []string, env ringIngestEnv) int {
 		return exit
 	}
 	defer func() { _ = client.Close() }()
-	return run.execute(ctx, client, redial)
+	return run.execute(ctx, client)
 }
 
 // ringIngestOutcome is what pass 2 did, for the summary.
@@ -404,9 +414,13 @@ type ringIngestOutcome struct {
 	unrecorded int64
 	// failures are the first skipped documents by position, for the report.
 	failures []ringIngestFailure
+	// syncedNodes is how many nodes confirmed the closing sync of a buffered target, and syncFailed
+	// is the text of a sync that did not finish.
+	syncedNodes int32
+	syncFailed  string
 }
 
-func (r *ringIngestRun) execute(ctx context.Context, client *ringclient.Client, redial ringRedial) int {
+func (r *ringIngestRun) execute(ctx context.Context, client *ring.Client) int {
 	scan, err := scanFile(r.input.open(ctx))
 	if err != nil {
 		return r.failScan(ctx, err)
@@ -415,10 +429,11 @@ func (r *ringIngestRun) execute(ctx context.Context, client *ringclient.Client, 
 		return refuseRingIngest(r.env, r.flags, &ingestRefusal{Message: fmt.Sprintf("%s Nothing was written. Fix the document, or pass --on-error skip to load the others and list the skipped ones in a file (--rejects).",
 			scan.Refusals[0].text(r.input.name))})
 	}
-	params := ringIngestParams{Database: r.database, Bucket: r.bucket, File: r.input.name, NoCreate: r.flags.noCreate, DryRun: r.flags.dryRun}
+	params := ringIngestParams{Database: r.database, Bucket: r.bucket, File: r.input.name, NoCreate: r.flags.noCreate, DryRun: r.flags.dryRun, Buffered: r.flags.buffered}
+	target := ringClientTarget{client}
 	var prepared preparedTarget
 	if scan.Documents > 0 {
-		if prepared, err = prepareTarget(ctx, ringClientTarget{client}, params, scan); err != nil {
+		if prepared, err = prepareTarget(ctx, target, params, scan); err != nil {
 			return refuseRingIngest(r.env, r.flags, err)
 		}
 	}
@@ -426,10 +441,26 @@ func (r *ringIngestRun) execute(ctx context.Context, client *ringclient.Client, 
 		r.printDryRun(scan, prepared)
 		return ExitOK
 	}
-	sender := newRingBatchSender(client, redial, r.database, r.bucket, r.flags.batch)
+	sender := newRingBatchSender(client, r.database, r.bucket, r.flags.batch)
 	defer sender.close()
 	outcome := r.write(ctx, scan, sender)
+	r.confirmBuffered(ctx, target, prepared, &outcome)
 	return r.finish(scan, prepared, outcome)
+}
+
+// confirmBuffered ends a run whose target is buffered with the sync that makes every write it was
+// answered for durable. An interrupted run is not synced, because its context is gone; running the
+// same command again ends with the sync. A failure is kept for finish to print and exit on.
+func (r *ringIngestRun) confirmBuffered(ctx context.Context, target ringIngestTarget, prepared preparedTarget, outcome *ringIngestOutcome) {
+	if !prepared.Buffered || outcome.interrupted {
+		return
+	}
+	synced, err := target.SyncDatabase(ctx, r.database)
+	if err != nil {
+		outcome.syncFailed = terminalSafeText(strings.TrimPrefix(err.Error(), "ring: "))
+		return
+	}
+	outcome.syncedNodes = synced
 }
 
 // failScan turns an error of pass 1 into its exit code.
@@ -572,7 +603,7 @@ func newRingIngestDoc(next readDocument, id string) (ringIngestDoc, error) {
 	if err != nil {
 		return ringIngestDoc{}, fmt.Errorf("reading its fields: %w", err)
 	}
-	fields := make(ringclient.Doc, len(elements))
+	fields := make(ring.Doc, len(elements))
 	for _, element := range elements {
 		if element.Key() != "_id" {
 			fields[element.Key()] = element.Value()
@@ -617,6 +648,7 @@ func (r *ringIngestRun) finish(scan scanResult, prepared preparedTarget, outcome
 	if outcome.stats.Resends > 0 || outcome.stats.Halvings > 0 {
 		_, _ = fmt.Fprintf(r.out, "  %d resend(s) after a lost reply or a slot that was moving, and %d frame(s) cut in half; no document was added twice\n", outcome.stats.Resends, outcome.stats.Halvings)
 	}
+	r.printDurability(prepared, outcome)
 	code := ExitOK
 	switch {
 	case outcome.interrupted:
@@ -628,10 +660,28 @@ func (r *ringIngestRun) finish(scan scanResult, prepared preparedTarget, outcome
 	case outcome.skipped > 0:
 		code = ExitPartial
 	}
+	if outcome.syncFailed != "" {
+		// Writes that are not confirmed on disk outrank a refusal or skipped documents: the exit says so.
+		code = ExitUnavailable
+	}
 	if r.flags.jsonOut {
 		writeRingIngestJSON(r.env, r.reportOf(scan, prepared, outcome, code))
 	}
 	return code
+}
+
+// printDurability says what the closing sync of a buffered target did. The database stays buffered,
+// so the line names the statement that ends it.
+func (r *ringIngestRun) printDurability(prepared preparedTarget, outcome ringIngestOutcome) {
+	switch {
+	case outcome.syncFailed != "":
+		_, _ = fmt.Fprintf(r.out, "durable: NOT confirmed: %s\n", outcome.syncFailed)
+	case prepared.Buffered && outcome.interrupted:
+		_, _ = fmt.Fprintf(r.out, "durable: NOT confirmed: the run was interrupted before its closing sync; run the same command again, or run 'alter database %s { durability: durable }'\n", r.database)
+	case prepared.Buffered:
+		_, _ = fmt.Fprintf(r.out, "durable: confirmed on %d nodes (database %s stays buffered: when the last file is loaded run 'alter database %s { durability: durable }')\n",
+			outcome.syncedNodes, r.database, r.database)
+	}
 }
 
 // reportOf is the JSON object of a finished run.
@@ -644,6 +694,14 @@ func (r *ringIngestRun) reportOf(scan scanResult, prepared preparedTarget, outco
 	report.DocumentsWritten = outcome.stats.Applied + outcome.stats.Deduped
 	report.DocumentsSkipped = outcome.skipped
 	report.CreatedDatabase, report.CreatedBucket = prepared.CreatedDatabase, prepared.CreatedBucket
+	report.CreatedBuffered = prepared.CreatedBuffered
+	if prepared.Buffered {
+		report.Durability = "buffered"
+		report.DurableError = outcome.syncFailed
+		if outcome.syncFailed == "" && !outcome.interrupted {
+			report.SyncedNodes = &outcome.syncedNodes
+		}
+	}
 	report.EmptyInput = scan.Documents == 0 && scan.Refused == 0
 	report.Declaration = declarationReport(prepared.Declaration)
 	report.Warnings = r.warnings(scan, prepared)
@@ -685,24 +743,33 @@ type ringIngestField struct {
 
 // ringIngestReport is the one object --json prints.
 type ringIngestReport struct {
-	OK               bool                `json:"ok"`
-	Partial          bool                `json:"partial"`
-	DryRun           bool                `json:"dry_run"`
-	Input            string              `json:"input"`
-	Format           string              `json:"format"`
-	Database         string              `json:"database"`
-	Bucket           string              `json:"bucket"`
-	DocumentsRead    int64               `json:"documents_read"`
-	DocumentsWritten int64               `json:"documents_written"`
-	DocumentsSkipped int64               `json:"documents_skipped"`
-	EmptyInput       bool                `json:"empty_input"`
-	CreatedDatabase  bool                `json:"created_database"`
-	CreatedBucket    bool                `json:"created_bucket"`
-	Declaration      []ringIngestField   `json:"declaration"`
-	Warnings         []string            `json:"warnings"`
-	Errors           []ringIngestFailure `json:"errors"`
-	ElapsedMS        int64               `json:"elapsed_ms"`
-	StoppedBecause   string              `json:"stopped_because,omitempty"`
+	OK               bool   `json:"ok"`
+	Partial          bool   `json:"partial"`
+	DryRun           bool   `json:"dry_run"`
+	Input            string `json:"input"`
+	Format           string `json:"format"`
+	Database         string `json:"database"`
+	Bucket           string `json:"bucket"`
+	DocumentsRead    int64  `json:"documents_read"`
+	DocumentsWritten int64  `json:"documents_written"`
+	DocumentsSkipped int64  `json:"documents_skipped"`
+	EmptyInput       bool   `json:"empty_input"`
+	CreatedDatabase  bool   `json:"created_database"`
+	CreatedBucket    bool   `json:"created_bucket"`
+	// CreatedBuffered is true when this run created the database buffered.
+	CreatedBuffered bool `json:"created_buffered"`
+	// Durability is written only for a buffered target, and SyncedNodes with it: how many nodes
+	// confirmed the closing sync.
+	Durability string `json:"durability,omitempty"`
+	// SyncedNodes is a pointer so that a sync that confirmed zero nodes (0) is told apart from a run
+	// that was never confirmed (absent); DurableError says why a sync failed.
+	SyncedNodes    *int32              `json:"synced_nodes,omitempty"`
+	DurableError   string              `json:"durable_error,omitempty"`
+	Declaration    []ringIngestField   `json:"declaration"`
+	Warnings       []string            `json:"warnings"`
+	Errors         []ringIngestFailure `json:"errors"`
+	ElapsedMS      int64               `json:"elapsed_ms"`
+	StoppedBecause string              `json:"stopped_because,omitempty"`
 }
 
 // newRingIngestReport starts a report whose lists are empty rather than null, so a script can
@@ -711,7 +778,7 @@ func newRingIngestReport(input, format string, dryRun bool) *ringIngestReport {
 	return &ringIngestReport{Input: input, Format: format, DryRun: dryRun, Declaration: []ringIngestField{}, Warnings: []string{}, Errors: []ringIngestFailure{}}
 }
 
-func declarationReport(fields []ringclient.FieldDecl) []ringIngestField {
+func declarationReport(fields []ring.FieldDecl) []ringIngestField {
 	report := make([]ringIngestField, len(fields))
 	for i, field := range fields {
 		report[i] = ringIngestField{Name: field.Name, Type: field.Type}
@@ -730,7 +797,7 @@ func writeRingIngestJSON(env ringIngestEnv, report *ringIngestReport) {
 }
 
 // describeDeclaration renders "2 fields: name string, age int".
-func describeDeclaration(fields []ringclient.FieldDecl) string {
+func describeDeclaration(fields []ring.FieldDecl) string {
 	if len(fields) == 0 {
 		return "no fields"
 	}
@@ -783,7 +850,11 @@ func (r *ringIngestRun) printDryRun(scan scanResult, prepared preparedTarget) {
 		_, _ = fmt.Fprintf(r.out, "  %s has no documents, so no bucket would be created\n", r.input.name)
 	}
 	if prepared.WouldCreateDatabase {
-		_, _ = fmt.Fprintf(r.out, "  would create database %s\n", r.database)
+		kind := ""
+		if r.flags.buffered {
+			kind = " (buffered, one copy)"
+		}
+		_, _ = fmt.Fprintf(r.out, "  would create database %s%s\n", r.database, kind)
 	}
 	if prepared.Existing {
 		_, _ = fmt.Fprintf(r.out, "  bucket %s exists and keeps its declaration: %s\n", into, describeDeclaration(prepared.Declaration))

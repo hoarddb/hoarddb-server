@@ -1,21 +1,21 @@
 # hoardDB Query Language (HQL)
 
-HQL is what you type at the `hoarddb` prompt, or pipe into it. The statement list
-is generated from the grammar the CLI parses, so it is always the list that runs on
-the build you have. In a session:
+HQL is what you type at the `hoarddb` prompt, or pipe into it. The grammar the
+CLI parses is the list that runs on this build:
 
 ```text
 [h]oardDB> help all
 ```
 
 `help all` lists every statement, `help <word>` shows every form of one (`help create`,
-`help push`), and `help types` lists the six stores and the verbs each runs. The full
-statement list is in `help all`. [Getting started](getting-started.md) walks through
-the statements below with their output.
+`help push`), and `help types` lists the six stores and the verbs each runs.
+[Getting started](getting-started.md) walks through the statements below with
+their output.
 
 ## The statement families
 
-Each family has one example. All of them run as printed against a fresh server.
+Each family is shown with a runnable example. They run against a fresh server
+in the order shown; `create user` asks for the password twice.
 
 **Databases**
 
@@ -24,7 +24,9 @@ Each family has one example. All of them run as printed against a fresh server.
 ```
 
 **Buckets.** A bucket declares fields; a field is a scalar or a store, and a store
-belongs to each document.
+belongs to each document. There are no indexes: an `index` clause in
+`create bucket` or `alter bucket` is refused, and a filtered `list` reads every
+document of the bucket ([Indexes](indexes.md) shows the lookup that does not).
 
 ```text
 [h]oardDB> use app
@@ -41,7 +43,9 @@ belongs to each document.
 [h]oardDB [app]> db.User.update({_id_: "ada", $set: {Age: 37}})
 ```
 
-`upsert`, `delete` and `count` follow the same shape.
+`upsert`, `delete` and `count` follow the same shape. `filter` matches equality
+on declared scalar fields: there is no sort and no range test, and a page that is
+not the last prints the statement that fetches the next one.
 
 **Store fields.** A document's own stack, queue, map, heap or blob is written and
 read through the field.
@@ -52,7 +56,10 @@ read through the field.
 [h]oardDB [app]> db.User["ada"].Friends.put("grace", {Name: "Grace"})
 ```
 
-`help types` says which verb runs on which store.
+From the prompt, `push` is for a FIFO or LIFO field and `put` for a hash or btree
+field; a queue field also leases elements with `claim`, `ack`, `release` and
+`extend`. A `heapStore` is pushed from a client (`ringclient`'s `PushHeap`), and
+a `blobStore` answers `count`. `help types` says which verb runs on which store.
 
 **Users**
 
@@ -76,13 +83,19 @@ read through the field.
 [h]oardDB> alter database app { replication_factor: 2 }
 ```
 
-`join node-d@<address> --key-id <key id>` adds a node, and
-`alter database app { replication_factor: 2 }` raises a database's copies (a raise,
-never a lowering: the copies are made in the background and `describe database app`
-shows how many are ready). Both need a cluster with the voters and data nodes to
-hold what they add, so neither runs on a server that is a ring of one;
+`join node-d@<address> --key-id <key id>` adds a node. `alter database` raises a
+database's copies; they are made in the background, and `describe database app`
+shows how many are ready. Raising needs at least 3 voters and one data node per
+copy, and a cluster that holds a one-copy database takes no new node:
 [Add a node](cluster-add-a-node.md) has the steps and [Replication](replication.md)
 the rule.
+
+`create database app { replication_factor: 1, durability: buffered }` makes a database
+that acknowledges a write before it is flushed to disk, and keeps one copy. A write the
+node loses in a power cut is lost with it, so keep the default, `durability: durable`,
+for data you cannot load again. `alter database app { durability: durable }` confirms every
+write answered so far and makes the database durable; one alter changes one option, so a
+raise of the factor is its own statement. [Durability](durability.md) has the details.
 
 **Loading and copying data.** `ingest`, `dump` and `restore` are commands of the
 `hoarddb` program, not statements typed at the prompt:
@@ -93,15 +106,6 @@ hoarddb dump --out app.hoarddump
 ```
 
 See [Ingest](ingest.md) and [Backup and restore](backup-restore.md).
-
-## Not available yet
-
-- Indexes: an `index` clause in `create bucket` or `alter bucket` is refused. See [Indexes](indexes.md) for a lookup that does not scan.
-- Search and range reads.
-- `put` on a blob store, and `push` on a heap store from the CLI (the Go client can push to a heap).
-- Dropping a database.
-
-`help <word>` says whether a statement runs on your build.
 
 ## Legal notes
 

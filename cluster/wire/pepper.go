@@ -184,7 +184,7 @@ func (c *clusterParts) notePepperKID(kid string) {
 }
 
 // PasswordKeyStatus is this node's password_key: held, fetching, none_yet or witness; empty on a
-// node that is not a cluster member (zero-config keeps users.json and needs no cluster key).
+// node that is not a cluster member, which holds no cluster password key.
 func (n *Node) PasswordKeyStatus() string {
 	if n.cl == nil || (n.cl.pepper == nil && !n.cfg.Witness) {
 		return ""
@@ -214,7 +214,7 @@ func (n *Node) PasswordKey() (clusterpepper.Key, string, error) {
 	case PasswordKeyNoneYet:
 		return clusterpepper.Key{}, "", &PasswordKeyError{Status: status, text: noUsersYetText}
 	case "":
-		return clusterpepper.Key{}, "", &PasswordKeyError{Status: PasswordKeyFetching, text: "this node keeps no cluster password key: it is not a cluster member, so it checks passwords against its own users.json"}
+		return clusterpepper.Key{}, "", &PasswordKeyError{Status: PasswordKeyFetching, text: "this node keeps no cluster password key: it is not a cluster member"}
 	default:
 		return clusterpepper.Key{}, "", &PasswordKeyError{Status: PasswordKeyFetching, text: fetchingText}
 	}
@@ -274,13 +274,18 @@ func (n *Node) BootstrapPepper() (clusterpepper.Pepper, error) {
 		return clusterpepper.Pepper{}, fmt.Errorf("writing the cluster's new password key before using it: %w", err)
 	}
 	k.held.Store(&p)
+	if len(n.raft.State().Members) == 1 {
+		k.log(fmt.Sprintf("created the cluster's password key (key %s) for the first administrator. It is kept in %s, which is the only copy while this is a one-node cluster: "+
+			"back it up with the data directory. A second data node fetches a copy when it joins.", p.KID(), clusterpepper.FileName))
+		return p, nil
+	}
 	k.log(fmt.Sprintf("created the cluster's password key (key %s) for the first administrator; the cluster's password key has one copy until another data node fetches it", p.KID()))
 	return p, nil
 }
 
 // servePepper answers a PEPPER_REQUEST (spec 5.3). The control channel admitted the asker as a
 // pinned, committed member of this cluster when the connection opened; a pooled connection can
-// outlive a REMOVE_MEMBER, so the asker's committed row is read again here for every request (F12).
+// outlive a removal, so the asker's committed row is read again here for every request (F12).
 func (n *Node) servePepper(_ context.Context, from transport.Handshake, req transport.PepperRequest) transport.PepperReply {
 	reply := transport.PepperReply{Nonce: req.Nonce}
 	refuse := func(text string) transport.PepperReply {

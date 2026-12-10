@@ -61,7 +61,7 @@ func ringBannerFacts(node ring.NodeDescription, who ringBannerWho) bannerFacts {
 	switch node.Serving {
 	case "", "ok":
 	case "no_quorum":
-		rows.Warning = fmt.Sprintf("no quorum: this node cannot reach a majority of the %d voters", node.Voters)
+		rows.Warning = "no quorum: no leader is known; run 'nodes' for who is down"
 	case "lease_lapsed":
 		rows.Warning = "lease lapsed: reads and writes are refused until it renews"
 	case "epoch_behind":

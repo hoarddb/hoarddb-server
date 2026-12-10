@@ -5,8 +5,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	dto "github.com/prometheus/client_model/go"
-
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/store"
 )
@@ -38,13 +36,3 @@ func failNextApplyOn(t *testing.T, kv storage.KV, match func(seq uint64) bool) *
 
 // anySeq matches every apply.
 func anySeq(uint64) bool { return true }
-
-// notReplayedCount reads hoarddb_apply_failures_not_replayed_total.
-func notReplayedCount(t *testing.T) float64 {
-	t.Helper()
-	var metric dto.Metric
-	if err := applyFailuresNotReplayed.Write(&metric); err != nil {
-		t.Fatalf("reading the not-replayed counter: %v", err)
-	}
-	return metric.GetCounter().GetValue()
-}

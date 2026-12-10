@@ -95,7 +95,16 @@ func calledFrom(name string) bool {
 }
 
 func (f *fakeTopology) Database(db uint64) (DatabaseInfo, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.dbRow, db == testDB
+}
+
+// setBuffered makes the database buffered or durable for the writes that start after it.
+func (f *fakeTopology) setBuffered(buffered bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dbRow.Buffered = buffered
 }
 func (f *fakeTopology) Target(uint16, uint64) cluster.Position {
 	f.mu.Lock()
@@ -145,6 +154,8 @@ type fakeSchema struct {
 	staleAfter bool // a refetch leaves seen where it was
 	name       string
 	beforeView func(n int, s *fakeSchema)
+	// refetchErr, when set, is what every Refetch answers: the declaration could not be read.
+	refetchErr error
 }
 
 func (f *fakeSchema) View(db, bucketID uint64) SchemaView {
@@ -161,6 +172,9 @@ func (f *fakeSchema) Refetch(context.Context, uint64, uint64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.refetches++
+	if f.refetchErr != nil {
+		return f.refetchErr
+	}
 	if !f.staleAfter {
 		f.seen = f.published
 	}
@@ -236,9 +250,15 @@ type fakeRepl struct {
 	blockAwait bool
 	awaitDelay time.Duration
 	noted      []cluster.Position
+	// onEnqueue and onAwait run when the writer queues a record and when it starts a concern wait.
+	onEnqueue func()
+	onAwait   func()
 }
 
 func (f *fakeRepl) Enqueue(_ uint16, _ uint64, pos, _ cluster.Position, cursor uint64) {
+	if f.onEnqueue != nil {
+		f.onEnqueue()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.queued = append(f.queued, pos)
@@ -246,6 +266,9 @@ func (f *fakeRepl) Enqueue(_ uint16, _ uint64, pos, _ cluster.Position, cursor u
 }
 
 func (f *fakeRepl) Await(ctx context.Context, _ uint16, _ uint64, _ cluster.Position, copies int) int {
+	if f.onAwait != nil {
+		f.onAwait()
+	}
 	f.mu.Lock()
 	block, delay, acks := f.blockAwait, f.awaitDelay, f.acks
 	f.mu.Unlock()
@@ -408,7 +431,7 @@ func (pairRecorder) RecordApplied(batch storage.KVBatch, rec AppliedRecord) erro
 }
 
 type fixture struct {
-	t      *testing.T
+	t      testing.TB
 	wal    *failLog
 	kv     *failKV
 	pairs  *cluster.PairSet
@@ -421,6 +444,19 @@ type fixture struct {
 	fsyncs atomic.Int64
 	// wcTimeout is the Writer's wc_timeout; zero takes one second.
 	wcTimeout time.Duration
+	// buffered is the Writer's buffered window; nil takes none.
+	buffered *bufferedWindow
+	// recordlessFirst makes the Writer's advancer report the pair's first write as the one that
+	// creates its record, as the ring node's reconciler does.
+	recordlessFirst bool
+}
+
+// recordlessAdvancer reports a pair with no log cursor yet as record-less.
+type recordlessAdvancer struct{ *LocalAdvancer }
+
+func (a recordlessAdvancer) PrepareLocked(pair *cluster.Pair, slot uint16, db uint64) (bool, bool, error) {
+	_, held, err := a.LocalAdvancer.PrepareLocked(pair, slot, db)
+	return pair.TailCursor == 0, held, err
 }
 
 func testMembers(ids ...string) []cluster.Member {
@@ -433,7 +469,7 @@ func testMembers(ids ...string) []cluster.Member {
 
 // newFixture is a one-member cluster (RF 1, no lease) over a real WAL and a real
 // Badger; tests that need a bigger cluster call withCluster.
-func newFixture(t *testing.T) *fixture {
+func newFixture(t testing.TB) *fixture {
 	t.Helper()
 	wal, err := storage.OpenWAL(t.TempDir(), nil)
 	if err != nil {
@@ -482,11 +518,15 @@ func newFixture(t *testing.T) *fixture {
 // rebuildWriter makes the Writer over pairs; a fresh PairSet is a restarted node.
 func (fx *fixture) rebuildWriter(pairs *cluster.PairSet) {
 	fx.pairs = pairs
-	fx.w = NewWriter(WriterConfig{
+	var advancer PairAdvancer
+	if fx.recordlessFirst {
+		advancer = recordlessAdvancer{NewLocalAdvancer(pairs, fx.kv)}
+	}
+	fx.w = NewWriter(WriterConfig{Advancer: advancer,
 		Topology: fx.topo, Pairs: pairs, Log: fx.wal, KV: fx.kv,
 		Applier: NewDocumentApplier(fx.kv, pairRecorder{}), Clock: fixedClock{}, Lease: fx.lease,
 		Dedupe: fx.dedupe, Schema: fx.schema, Replication: fx.repl, WCTimeout: cmp.Or(fx.wcTimeout, time.Second),
-		DedupeWindow: machine.WindowConfig{Window: 8192, MaxResult: 1024},
+		DedupeWindow: machine.WindowConfig{Window: 8192, MaxResult: 1024}, Buffered: fx.buffered,
 	})
 }
 
@@ -913,7 +953,7 @@ func TestTheOneReAdmissionTakesNoPosition(t *testing.T) {
 		req.Op.SchemaVersionSeen = testSeen - 1
 		fx.schema.published = testSeen
 		fx.schema.seen = testSeen - 1
-		adm, res, readmits := fx.w.admitAndReEnter(context.Background(), req)
+		adm, res, readmits, _ := fx.w.admitAndReEnter(context.Background(), req)
 		if !res.Admitted() || readmits != 1 || adm.Seen != testSeen {
 			t.Fatalf("admission = %+v, result %+v after %d re-admissions, want admitted after one at seen %d", adm, res, readmits, testSeen)
 		}

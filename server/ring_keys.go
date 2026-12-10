@@ -70,20 +70,20 @@ func loadRingAtRest(cfg *config.Config, nm *NodeMaster) (*ringAtRest, error) {
 	ringDir := filepath.Join(dataDir, ringDirName)
 	evidence, err := readRingEvidence(ringDir)
 	if err != nil {
-		return nil, adviseRingMember(err, cfg.Cluster.Enabled)
+		return nil, adviseRingMember(err, ringAdviser(cfg))
 	}
 	mode := cfg.Encryption.Mode
 	if !modeSealsStore(mode) {
 		if found := evidence.sealedFound(); len(found) > 0 {
-			return nil, ringSealedModeOffError(dataDir, mode, found, cfg.Cluster.Enabled)
+			return nil, ringSealedModeOffError(dataDir, mode, found, ringAdviser(cfg))
 		}
 		return nil, nil
 	}
 	if found := evidence.plaintextFound(); len(found) > 0 {
-		return nil, ringPlaintextModeOnError(dataDir, mode, found, cfg.Cluster.Enabled)
+		return nil, ringPlaintextModeOnError(dataDir, mode, found, ringAdviser(cfg))
 	}
 	if missing := evidence.missingKeyFiles(ringDir); len(missing) > 0 {
-		return nil, ringKeysMissingError(ringDir, missing, cfg.Cluster.Enabled)
+		return nil, ringKeysMissingError(ringDir, missing, ringAdviser(cfg))
 	}
 	// require's structural check reads ring/badger's files before Badger opens it: opening
 	// rotates the logs, which would destroy the evidence and is itself a write (spec §5.7,
@@ -91,7 +91,7 @@ func loadRingAtRest(cfg *config.Config, nm *NodeMaster) (*ringAtRest, error) {
 	if mode == "require" && evidence.storeExists {
 		storeDir := filepath.Join(ringDir, ringStoreDirName)
 		if problems := storeStructureProblems(storeDir); len(problems) > 0 {
-			return nil, errRequireRingStoreNotSealed(storeDir, problems[0], cfg.Cluster.Enabled)
+			return nil, errRequireRingStoreNotSealed(storeDir, problems[0], ringAdviser(cfg))
 		}
 	}
 	if nm == nil {
@@ -205,13 +205,13 @@ func ringRegistryUnreadableError(registryPath, ringDir string, cause error) erro
 type ringRegistryUnreadable struct {
 	registryPath, ringDir string
 	cause                 error
-	member                bool
+	advise                func(ringDir string) string
 }
 
 func (e *ringRegistryUnreadable) Error() string {
 	recovery := fmt.Sprintf("or, if the disk reports errors, restore %s from a backup of this data directory; then start again", e.ringDir)
-	if e.member {
-		recovery = "then start again. If the disk reports errors: " + wire.ClusterMemberRingAdvice(e.ringDir)
+	if e.advise != nil {
+		recovery = "then start again. If the disk reports errors: " + e.advise(e.ringDir)
 	}
 	return fmt.Sprintf("cannot read %s to tell whether the ring store at %s is encrypted: %v. Nothing was opened or "+
 		"written. Make %s and everything in it readable and writable by the user this server runs as (files left owned "+
@@ -221,13 +221,27 @@ func (e *ringRegistryUnreadable) Error() string {
 func (e *ringRegistryUnreadable) Unwrap() error { return e.cause }
 
 // adviseRingMember gives an unreadable ring key registry in err the advice for a cluster member
-// when member is set, and returns err.
-func adviseRingMember(err error, member bool) error {
+// when advise is set, and returns err.
+func adviseRingMember(err error, advise func(ringDir string) string) error {
 	var unreadable *ringRegistryUnreadable
-	if member && errors.As(err, &unreadable) {
-		unreadable.member = true
+	if advise != nil && errors.As(err, &unreadable) {
+		unreadable.advise = advise
 	}
 	return err
+}
+
+// ringAdviser returns the recovery advice for a start of this configuration. A member never moves
+// its ring aside while its cluster runs. A member that lists no other node may be a cluster of
+// one, where nothing else holds its data, so it is also told the way back that does not need
+// another member.
+func ringAdviser(cfg *config.Config) func(ringDir string) string {
+	return func(ringDir string) string {
+		advice := wire.ClusterMemberRingAdvice(ringDir)
+		if !cfg.HasRemoteSeed() {
+			advice += ". " + wire.LoneNodeRingAdvice(ringDir)
+		}
+		return advice
+	}
 }
 
 // linkRefusedByFilesystem reports whether a link failed because the filesystem does not do hard
@@ -298,64 +312,39 @@ func (e ringEvidence) missingKeyFiles(ringDir string) []string {
 	return missing
 }
 
-// ringSealedModeOffError is R-3: a sealed ring started with encryption off. A single node is told
-// how to move its ring aside to run in plaintext; a cluster member is not (wire.ClusterMemberRingAdvice).
-func ringSealedModeOffError(dataDir, mode string, found []string, member bool) error {
+// ringSealedModeOffError is R-3: a sealed ring started with encryption off. A cluster member is
+// never told to move its ring aside (wire.ClusterMemberRingAdvice): on a node that is alone,
+// the ring holds its data.
+func ringSealedModeOffError(dataDir, mode string, found []string, advise func(ringDir string) string) error {
 	ringDir := filepath.Join(dataDir, ringDirName)
-	if member {
-		return fmt.Errorf("the ring store at %s is encrypted (found: %s), but encryption.mode is %q. A node's "+
-			"encryption is fixed when its ring store is created and is not switched in place. Start this node with "+
-			"encryption.mode on (HOARDDB_ENCRYPTION_MODE=on) and the keystore that sealed it. %s. Every node of a "+
-			"cluster must use the same setting",
-			ringDir, strings.Join(found, ", "), mode, wire.ClusterMemberRingAdvice(ringDir))
-	}
 	return fmt.Errorf("the ring store at %s is encrypted (found: %s), but encryption.mode is %q. A node's "+
 		"encryption is fixed when its ring store is created and is not switched in place. Start this node with "+
-		"encryption.mode on (HOARDDB_ENCRYPTION_MODE=on) and the keystore that sealed it. To run this node in plaintext "+
-		"instead, stop it and move %s aside (keep it: it is the only copy of this node's data), and also the node store "+
-		"this build keeps beside it, %s and %s, keep encryption.keystore set, and start it with "+
-		"encryption.mode off. A cluster member comes back empty and is not reseeded while its cluster holds a database, "+
-		"and every node of a cluster must use the same setting",
-		ringDir, strings.Join(found, ", "), mode, ringDir,
-		filepath.Join(dataDir, nodeStoreDirName), filepath.Join(dataDir, "keys", nodeStoreKeyFileName))
+		"encryption.mode on (HOARDDB_ENCRYPTION_MODE=on) and the keystore that sealed it. %s. Every node of a "+
+		"cluster must use the same setting",
+		ringDir, strings.Join(found, ", "), mode, advise(ringDir))
 }
 
 // ringPlaintextModeOnError is R-4 (and R-9 by its evidence): a plaintext ring started with
 // encryption on or require. A cluster member is not told to move its ring aside.
-func ringPlaintextModeOnError(dataDir, mode string, found []string, member bool) error {
+func ringPlaintextModeOnError(dataDir, mode string, found []string, advise func(ringDir string) string) error {
 	ringDir := filepath.Join(dataDir, ringDirName)
-	if member {
-		return fmt.Errorf("the ring store at %s is not encrypted (found: %s), but encryption.mode is %q. A node's "+
-			"encryption is fixed when its ring store is created and is not switched in place. Start this node with "+
-			"encryption.mode off (HOARDDB_ENCRYPTION_MODE=off). %s. Every node of a cluster must use the same setting",
-			ringDir, strings.Join(found, ", "), mode, wire.ClusterMemberRingAdvice(ringDir))
-	}
 	return fmt.Errorf("the ring store at %s is not encrypted (found: %s), but encryption.mode is %q. A node's "+
 		"encryption is fixed when its ring store is created and is not switched in place. Start this node with "+
-		"encryption.mode off (HOARDDB_ENCRYPTION_MODE=off). To run this node encrypted instead, stop it and move %s "+
-		"aside (keep it: it is the only copy of this node's data), and also the node store this build keeps beside "+
-		"it, %s, then start it with encryption.mode on and a keystore. A cluster member comes back empty and "+
-		"is not reseeded while its cluster holds a database, and every node of a cluster must use the same setting",
-		ringDir, strings.Join(found, ", "), mode, ringDir, filepath.Join(dataDir, nodeStoreDirName))
+		"encryption.mode off (HOARDDB_ENCRYPTION_MODE=off). %s. Every node of a cluster must use the same setting",
+		ringDir, strings.Join(found, ", "), mode, advise(ringDir))
 }
 
 // ringKeysMissingError is R-5: sealed ring data whose key files are gone, every missing file in
-// one text. Without a backup a single node is told to start with an empty ring; a cluster member
-// is not.
-func ringKeysMissingError(ringDir string, missing []string, member bool) error {
+// one text. A cluster member is not told to start with an empty ring.
+func ringKeysMissingError(ringDir string, missing []string, advise func(ringDir string) string) error {
 	verb := "is"
 	if len(missing) > 1 {
 		verb = "are"
 	}
-	without := fmt.Sprintf("Without a backup this node's ring data cannot be read: stop it, move %s aside (keep it) and "+
-		"start it with an empty ring; a cluster member is not reseeded while its cluster holds a database", ringDir)
-	if member {
-		without = wire.ClusterMemberRingAdvice(ringDir)
-	}
 	return fmt.Errorf("the ring data at %s is sealed, but %s %s missing. encryption.mode off cannot open sealed "+
 		"data, and a new key cannot either, so none was created and nothing was written. Restore ring/keys/ from a "+
 		"backup of this data directory: these keys exist nowhere else, and the node-master escrow does not cover them. %s",
-		ringDir, strings.Join(missing, " and "), verb, without)
+		ringDir, strings.Join(missing, " and "), verb, advise(ringDir))
 }
 
 // readRingKeyFile returns a key file's bytes, or nil when it does not exist.

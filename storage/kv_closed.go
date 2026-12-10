@@ -47,6 +47,7 @@ func (closedOverlay) Delete(key []byte) error {
 type closedIterator struct{}
 
 func (closedIterator) Seek(key []byte)        {}
+func (closedIterator) SeekWithin(_, _ []byte) {}
 func (closedIterator) Valid() bool            { return false }
 func (closedIterator) Key() []byte            { return nil }
 func (closedIterator) Value() ([]byte, error) { return nil, ErrStoreClosed }

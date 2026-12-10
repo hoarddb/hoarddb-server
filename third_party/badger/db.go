@@ -60,6 +60,14 @@
  * fsyncs the value-log files before it flushes replayed memtables
  * (DB.syncValueLogFilesAtOpen; hoardDB's BUG-0827, slice 2). See
  * hoardDB/third_party/README.md.
+ *
+ * Modified by the hoardDB project: ErrCompactionNotNamed, the error of a
+ * compaction whose MANIFEST change failed (BUG-0875). See
+ * hoardDB/third_party/README.md.
+ *
+ * Modified by the hoardDB project, 2026-12: a flush on disk calls the caller's
+ * barrier (DB.SetFlushBarrier) before it builds its table, and so before the
+ * MANIFEST can name it. See hoardDB/third_party/README.md.
  */
 
 package badger
@@ -247,6 +255,10 @@ type DB struct {
 	// valueDirSyncFailed is a flush's failed fsync of the value directory,
 	// kept (DB.syncValueLogForFlush). hoardDB.
 	valueDirSyncFailed atomic.Pointer[valueDirSyncFailure]
+
+	// flushBarrier is the caller's function a flush runs before it builds a
+	// table (DB.SetFlushBarrier); nil is upstream's behaviour. hoardDB.
+	flushBarrier atomic.Pointer[func() error]
 }
 
 const (
@@ -1404,6 +1416,11 @@ var ErrL0StalledByDamagedTable = errors.New("level 0 is stalled behind a table t
 // refused until then. hoardDB's BUG-0868.
 var ErrFlushNotNamed = errors.New("a flush could not record its table in the MANIFEST")
 
+// ErrCompactionNotNamed is in the chain of a compaction whose MANIFEST change failed: the new tables'
+// files are kept, whether the MANIFEST names them or the old tables is not known, and every later
+// compaction is refused until the store is reopened. hoardDB's BUG-0875.
+var ErrCompactionNotNamed = errors.New("a compaction could not record its tables in the MANIFEST")
+
 // flushFailuresBeforeRefusal is how many flush attempts in a row must fail
 // before writes are refused. One failure may be transient; the flush is
 // retried every flushRetryInterval regardless, and a success lifts the
@@ -1564,6 +1581,20 @@ func (db *DB) handleMemTableFlush(mt *memTable, dropPrefixes [][]byte) error {
 	return err
 }
 
+// SetFlushBarrier installs a function every flush to disk calls before it
+// builds a table from a memtable, on the flusher's goroutine, with no Badger
+// lock held; nil removes it. A barrier error fails the flush as any other
+// failure does (ErrWritesRefused after repeated failures; Close leaves the
+// memtable unflushed and its log kept). The barrier must not call back into
+// this DB. hoardDB.
+func (db *DB) SetFlushBarrier(barrier func() error) {
+	if barrier == nil {
+		db.flushBarrier.Store(nil)
+		return
+	}
+	db.flushBarrier.Store(&barrier)
+}
+
 // flushToNamedTable is handleMemTableFlush on disk. Like upstream's, it
 // builds the table from every entry (buildL0Table is given no prefixes to
 // drop; DropPrefix drops them from the levels afterwards). hoardDB.
@@ -1573,6 +1604,19 @@ func (db *DB) flushToNamedTable(mt *memTable) error {
 	}
 	tbl := mt.named
 	if tbl == nil {
+		// hoardDB (buffered durability, change 15): the caller's barrier runs
+		// first, before anything that can name a table built from this
+		// memtable. A table vouches every commit it holds, so the caller
+		// makes durable whatever those commits depend on before the table
+		// exists; a failure is a failed flush (change 4 retries it and, once
+		// Close has signalled the flusher, leaves the memtable unflushed with
+		// its log kept). A retry of a memtable whose table is already named
+		// does not come here: the barrier passed before that table was built.
+		if barrier := db.flushBarrier.Load(); barrier != nil {
+			if err := (*barrier)(); err != nil {
+				return fmt.Errorf("the flush barrier failed before the table of memtable log %s was built: %w", mt.wal.path, err)
+			}
+		}
 		// hoardDB (BUG-0827 route (c), slice 2 of the vouched cut): the value
 		// log is synced before the table is built, so before the MANIFEST
 		// names it. A named table vouches every pointer it holds, whatever

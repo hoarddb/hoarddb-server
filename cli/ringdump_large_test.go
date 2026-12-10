@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // largeDocsStub is a bucket of three documents whose list page, unprojected, is refused as
@@ -20,7 +20,7 @@ import (
 func largeDocsStub(t *testing.T) *dumpStub {
 	t.Helper()
 	documents := map[string]bson.Raw{}
-	var entries []ringclient.Entry
+	var entries []ring.Entry
 	for _, id := range []string{"a", "b", "c"} {
 		body, err := bson.Marshal(bson.D{{Key: dumpBucketIDField, Value: id}, {Key: "Name", Value: "name-" + id}})
 		if err != nil {
@@ -31,22 +31,22 @@ func largeDocsStub(t *testing.T) *dumpStub {
 		if err != nil {
 			t.Fatal(err)
 		}
-		entries = append(entries, ringclient.Entry{ID: id, Body: bson.Raw(idOnly)})
+		entries = append(entries, ring.Entry{ID: id, Body: bson.Raw(idOnly)})
 	}
 	return &dumpStub{
-		databasePages: dumpStubDatabasePages([]ringclient.DatabaseSummary{{Name: "app", RF: 1}}, 500),
-		bucketPages: map[string][]ringclient.BucketPage{
-			"app": dumpStubBucketPages([]ringclient.BucketSummary{{Name: "Docs", State: "active"}}, 500),
+		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 500),
+		bucketPages: map[string][]ring.BucketPage{
+			"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "Docs", State: "active"}}, 500),
 		},
-		descriptions: map[string]ringclient.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
-		declarations: map[string]ringclient.BucketInfo{
-			"app/Docs": {Database: "app", Name: "Docs", State: "active", Fields: []ringclient.FieldInfo{
+		descriptions: map[string]ring.DatabaseDescription{"app": {Name: "app", RF: 1, Storage: "disk"}},
+		declarations: map[string]ring.BucketInfo{
+			"app/Docs": {Database: "app", Name: "Docs", State: "active", Fields: []ring.FieldInfo{
 				{Name: dumpBucketIDField, Type: "string"}, {Name: "Name", Type: "string"},
 			}},
 		},
-		documentPages: map[string][]ringclient.EntryPage{"app/Docs": dumpStubDocumentPages(entries, 2)},
-		unprojectedTooLarge: map[string]error{"app/Docs": &ringclient.Error{
-			Code: cluster.CodeResultTooLarge, Message: "list app.Docs: the first document alone is 17825792 bytes",
+		documentPages: map[string][]ring.EntryPage{"app/Docs": dumpStubDocumentPages(entries, 2)},
+		unprojectedTooLarge: map[string]error{"app/Docs": &ring.Error{
+			Code: ringwire.CodeResultTooLarge, Message: "list app.Docs: the first document alone is 17825792 bytes",
 		}},
 		documents: documents,
 	}
@@ -54,7 +54,7 @@ func largeDocsStub(t *testing.T) *dumpStub {
 
 // tooLargeGet is what a get answers for a document no frame can carry.
 func tooLargeGet() error {
-	return &ringclient.Error{Code: cluster.CodeResultTooLarge, Message: "the document is too large for one frame"}
+	return &ring.Error{Code: ringwire.CodeResultTooLarge, Message: "the document is too large for one frame"}
 }
 
 // TestDumpReadsADocumentOverTheListPageCeiling is T12: a page the list refuses as too large
@@ -97,18 +97,18 @@ func TestDumpReadsADocumentOverTheListPageCeiling(t *testing.T) {
 		if testing.Short() {
 			t.Skip("moves 30 MiB of documents through two servers")
 		}
-		sourceAddr, source := newRingTestHost(t)
+		sourceAddr, source := newRingDriverHost(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		if _, err := source.CreateDatabase(ctx, "app", 1); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := source.CreateBucket(ctx, "app", "Docs", []ringclient.FieldDecl{{Name: "Text", Type: "string"}}); err != nil {
+		if _, err := source.CreateBucket(ctx, "app", "Docs", []ring.FieldDecl{{Name: "Text", Type: "string"}}); err != nil {
 			t.Fatal(err)
 		}
 		sizes := map[string]int{"big15a": 15 << 20, "big15b": 15 << 20, "small": 10}
 		for id, size := range sizes {
-			if _, err := source.Bucket("app", "Docs").Insert(ctx, id, ringclient.Doc{"Text": strings.Repeat("y", size)}); err != nil {
+			if _, err := source.Bucket("app", "Docs").Insert(ctx, id, ring.Doc{"Text": strings.Repeat("y", size)}); err != nil {
 				t.Fatalf("storing %s of %d bytes: %v", id, size, err)
 			}
 		}
@@ -119,7 +119,7 @@ func TestDumpReadsADocumentOverTheListPageCeiling(t *testing.T) {
 		if got := len(dumpDocsOf(readDumpRecords(t, outPath), "app", "Docs")); got != 3 {
 			t.Fatalf("the file holds %d documents, want 3", got)
 		}
-		targetAddr, target := newRingTestHost(t)
+		targetAddr, target := newRingDriverHost(t)
 		if code, stdout, stderr := restoreOnHost(t, targetAddr, outPath); code != ExitOK {
 			t.Fatalf("restore: exit %d, want 0\nstdout: %s\nstderr: %s", code, stdout, stderr)
 		}
@@ -147,28 +147,28 @@ func TestRingRefusesA17MiBWriteAndTheDumpIsUnaffected(t *testing.T) {
 	if testing.Short() {
 		t.Skip("moves a 17 MiB write through a server")
 	}
-	sourceAddr, source := newRingTestHost(t)
+	sourceAddr, source := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	if _, err := source.CreateDatabase(ctx, "app", 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := source.CreateBucket(ctx, "app", "Docs", []ringclient.FieldDecl{{Name: "Text", Type: "string"}}); err != nil {
+	if _, err := source.CreateBucket(ctx, "app", "Docs", []ring.FieldDecl{{Name: "Text", Type: "string"}}); err != nil {
 		t.Fatal(err)
 	}
 	docs := source.Bucket("app", "Docs")
 	for _, id := range []string{"one", "two"} {
-		if _, err := docs.Insert(ctx, id, ringclient.Doc{"Text": "kept-" + id}); err != nil {
+		if _, err := docs.Insert(ctx, id, ring.Doc{"Text": "kept-" + id}); err != nil {
 			t.Fatalf("storing %s: %v", id, err)
 		}
 	}
-	_, err := docs.Insert(ctx, "huge", ringclient.Doc{"Text": strings.Repeat("y", 17<<20)})
-	var refusal *ringclient.Error
+	_, err := docs.Insert(ctx, "huge", ring.Doc{"Text": strings.Repeat("y", 17<<20)})
+	var refusal *ring.Error
 	if !errors.As(err, &refusal) {
 		t.Fatalf("a 17 MiB insert answered %v, want an INVALID_ARGUMENT refusal", err)
 	}
-	if refusal.Code != cluster.CodeInvalidArgument {
-		t.Errorf("the refusal has code %v, want %v", refusal.Code, cluster.CodeInvalidArgument)
+	if refusal.Code != ringwire.CodeInvalidArgument {
+		t.Errorf("the refusal has code %v, want %v", refusal.Code, ringwire.CodeInvalidArgument)
 	}
 	for _, want := range []string{"largest document", "15.94 MiB", "Nothing was written"} {
 		if !strings.Contains(refusal.Message, want) {
@@ -235,12 +235,12 @@ func TestDumpInterruptedMidEntityLeavesNoFile(t *testing.T) {
 // 12 writes of 16 MiB through one member of three were refused UNAVAILABLE, none of 15 MiB), so
 // such a document can be written only through the member that owns it, and the test picks ids
 // that member owns. The limit is the server's and outside the dump (build report, finding).
-func upsertDocumentOverTheForwardLimit(ctx context.Context, t *testing.T, bucket *ringclient.Bucket, prefix string, size int) string {
+func upsertDocumentOverTheForwardLimit(ctx context.Context, t *testing.T, bucket *ring.Bucket, prefix string, size int) string {
 	t.Helper()
 	text := strings.Repeat("q", size)
 	for attempt := range 40 {
 		id := fmt.Sprintf("%s-%d", prefix, attempt)
-		if _, err := bucket.Upsert(ctx, id, ringclient.Doc{"Text": text}); err == nil {
+		if _, err := bucket.Upsert(ctx, id, ring.Doc{"Text": text}); err == nil {
 			return id
 		}
 	}
@@ -258,12 +258,12 @@ func TestDumpReadsOversizeDocumentsThroughEveryMember(t *testing.T) {
 	nodes := startDumpCluster(t, dumpClusterOptions{advertise: true})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	writer := ringUsersDial(t, nodes[0].driver, "root", dumpClusterPassword, 30*time.Second)
+	writer := ringDriverDial(t, nodes[0].driver, "root", dumpClusterPassword, 30*time.Second)
 	if _, err := writer.CreateDatabase(ctx, "app", 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := retrySeedWrite(func() error {
-		_, err := writer.CreateBucket(ctx, "app", "Docs", []ringclient.FieldDecl{{Name: "Text", Type: "string"}})
+		_, err := writer.CreateBucket(ctx, "app", "Docs", []ring.FieldDecl{{Name: "Text", Type: "string"}})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -281,7 +281,7 @@ func TestDumpReadsOversizeDocumentsThroughEveryMember(t *testing.T) {
 			continue
 		}
 		if err := retrySeedWrite(func() error {
-			_, err := docs.Upsert(ctx, id, ringclient.Doc{"Text": strings.Repeat("z", size)})
+			_, err := docs.Upsert(ctx, id, ring.Doc{"Text": strings.Repeat("z", size)})
 			return err
 		}); err != nil {
 			t.Fatalf("storing %s: %v", id, err)

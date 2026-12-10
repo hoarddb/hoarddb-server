@@ -7,8 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/hoarddbwire"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 const (
@@ -30,12 +31,18 @@ type ringIngestDoc struct {
 	// ID is the rendered _id (ringid.go).
 	ID string
 	// Fields are the document's top-level members except _id.
-	Fields ringclient.Doc
+	Fields ring.Doc
 	// Source is the document's input bytes, for the rejects file.
 	Source []byte
 	// Bytes is the size that counts against a frame's byte budget.
 	Bytes int
 }
+
+// ringDocOutcomeUnknown is the driver's word for a write the owner holds durably but cannot
+// vouch reached enough copies (ring/types.go:WriteResult.Outcome; the server's
+// cluster/machine/outcome.go:OutcomeUnknown). It is not an applied write, and the port carries
+// it through ringDocAnswer.Outcome instead of dropping it (BUG-1041).
+const ringDocOutcomeUnknown = "unknown"
 
 // ringDocAnswer is what the ring said about one document of a frame.
 type ringDocAnswer struct {
@@ -43,6 +50,11 @@ type ringDocAnswer struct {
 	Err error
 	// Deduped says an earlier send of the frame under the same request id had applied it.
 	Deduped bool
+	// Outcome is the owner's word about the write (ring/types.go:WriteResult.Outcome):
+	// "applied", "applied_degraded" or "unknown". It is carried so a document the owner could
+	// not vouch for is never counted applied; restore turns it into a transient refusal, ingest
+	// into ringOutcomeUnknownError.
+	Outcome string
 }
 
 // ringDocFailure is a document the ring refused or the client could not build.
@@ -53,11 +65,14 @@ type ringDocFailure struct {
 
 // text is the sentence for the report: the document by position, then the ring's own words.
 func (f ringDocFailure) text(file string) string {
-	var refusal *ringclient.Error
-	if errors.As(f.Err, &refusal) {
-		return fmt.Sprintf("Document %s of %s was refused: %s: %s", formatCount(f.Doc.Ordinal), file, refusal.Code, refusal.Message)
+	if refusal, isRefusal := ringRefusalOf(f.Err); isRefusal {
+		text := fmt.Sprintf("Document %s of %s was refused: %s: %s", formatCount(f.Doc.Ordinal), file, refusal.Code, terminalSafeText(refusal.Message))
+		if ringCatchUpRefusal(f.Err) {
+			text += " " + writeCatchUpFix()
+		}
+		return text
 	}
-	return fmt.Sprintf("Document %s of %s was refused: %s", formatCount(f.Doc.Ordinal), file, strings.TrimPrefix(f.Err.Error(), "ringclient: "))
+	return fmt.Sprintf("Document %s of %s was refused: %s", formatCount(f.Doc.Ordinal), file, strings.TrimPrefix(f.Err.Error(), "ring: "))
 }
 
 // ringSendStats counts what the sender did, for the report.
@@ -84,6 +99,18 @@ func (e *ringOutcomeUnknownError) Error() string {
 
 func (e *ringOutcomeUnknownError) Unwrap() error { return e.Cause }
 
+// ringDocAnswersOf turns a batch result into the answers the ingest sender judges. It is the
+// ingest twin of cli/ringrestore_send.go:restoreAnswersOf: the transport and its test both call
+// it, so the owner's word for a write cannot be dropped between the wire and settle, which is
+// BUG-1041's root cause. A refusal stays a refusal and keeps the owner's outcome beside it.
+func ringDocAnswersOf(result ring.BatchResult) []ringDocAnswer {
+	answers := make([]ringDocAnswer, len(result.Answers))
+	for index, answer := range result.Answers {
+		answers[index] = ringDocAnswer{Err: answer.Err, Deduped: answer.Write.Deduped, Outcome: answer.Write.Outcome}
+	}
+	return answers
+}
+
 // ringBatchTransport is what the sender needs of a connection. It is the seam a test
 // replaces; the real one is clientBatchTransport.
 type ringBatchTransport interface {
@@ -96,7 +123,7 @@ type ringBatchTransport interface {
 }
 
 // clientBatchTransport is the ringBatchTransport of a live client.
-type clientBatchTransport struct{ client *ringclient.Client }
+type clientBatchTransport struct{ client *ring.Client }
 
 // NextRequestID implements ringBatchTransport.
 func (t clientBatchTransport) NextRequestID() [16]byte { return t.client.NextRequestID() }
@@ -121,25 +148,23 @@ func (t clientBatchTransport) Upserts(ctx context.Context, database, bucket stri
 	if len(queued) == 0 {
 		return answers, nil
 	}
-	result, err := batch.Send(ctx, ringclient.WithRequestID(id))
+	result, err := batch.Send(ctx, ring.WithRequestID(id))
 	if err != nil {
 		return nil, err
 	}
-	for position, answer := range result.Answers {
-		answers[queued[position]] = ringDocAnswer{Err: answer.Err, Deduped: answer.Write.Deduped}
+	for position, answer := range ringDocAnswersOf(result) {
+		answers[queued[position]] = answer
 	}
 	return answers, nil
 }
 
 // ringBatchSender writes documents to one bucket as upserts in frames of at most maxDocuments
-// documents and maxBytes bytes. A frame keeps one request id for its whole life: on a lost
-// connection the sender dials again, builds the same frame from the same documents and sends
-// it under that id, so the owner answers Deduped for what it had already applied.
+// documents and maxBytes bytes. A frame keeps one request id for its whole life: a frame the
+// ring did not confirm is sent again under that id, so the owner answers Deduped for what it
+// had already applied.
 type ringBatchSender struct {
 	database, bucket string
 	transport        ringBatchTransport
-	// redial returns a transport on a fresh connection, for a frame whose connection died.
-	redial func(ctx context.Context) (ringBatchTransport, error)
 	// pause waits before resend number attempt; a test replaces it.
 	pause func(ctx context.Context, attempt int) error
 
@@ -148,25 +173,15 @@ type ringBatchSender struct {
 
 	pending      []ringIngestDoc
 	pendingBytes int
-	// redialed are the transports this sender opened, closed by close.
-	redialed []ringBatchTransport
 }
 
-// newRingBatchSender sends to bucket through client, and dials again through redial.
-func newRingBatchSender(client *ringclient.Client, redial ringRedial, database, bucket string, batch int) *ringBatchSender {
-	sender := &ringBatchSender{
+// newRingBatchSender sends to bucket through client.
+func newRingBatchSender(client *ring.Client, database, bucket string, batch int) *ringBatchSender {
+	return &ringBatchSender{
 		database: database, bucket: bucket, transport: clientBatchTransport{client},
 		maxDocuments: min(batch, ringMaxBatchDocuments), maxBytes: ringFrameByteBudget,
 		pause: pauseBeforeResend,
 	}
-	sender.redial = func(ctx context.Context) (ringBatchTransport, error) {
-		fresh, err := redial(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return clientBatchTransport{fresh}, nil
-	}
-	return sender
 }
 
 // pauseBeforeResend waits a little longer before each resend, so a slot that is moving has
@@ -182,12 +197,9 @@ func pauseBeforeResend(ctx context.Context, attempt int) error {
 	}
 }
 
-// close closes the connections the sender opened itself. The caller owns the first one.
+// close closes the transport. The caller owns the client.
 func (s *ringBatchSender) close() {
-	for _, transport := range s.redialed {
-		_ = transport.close()
-	}
-	s.redialed = nil
+	_ = s.transport.close()
 }
 
 // add queues a document and sends the frame when it is full, returning the documents of that
@@ -235,15 +247,17 @@ func (s *ringBatchSender) sendFrame(ctx context.Context, docs []ringIngestDoc) (
 			if attempt < ringMaxResends && anyTransient(answers) {
 				continue
 			}
-			return s.settle(docs, answers), nil
+			return s.settle(docs, answers)
 		case isFrameTooLarge(err):
 			return s.halve(ctx, docs, err)
-		case isLostConnection(err):
+		case ringFrameUnknown(err):
+			// The frame was written and its outcome was never confirmed: it may or may not
+			// have been applied. It goes again whole under the same id, where the owner
+			// answers Deduped for what it applied and runs the rest at the same positions,
+			// and after the resends the only honest report is that the outcome is unknown.
 			lost = err
 			if attempt < ringMaxResends {
-				if redialErr := s.reconnect(ctx); redialErr != nil {
-					lost = redialErr
-				}
+				continue
 			}
 		default:
 			return nil, err
@@ -252,31 +266,33 @@ func (s *ringBatchSender) sendFrame(ctx context.Context, docs []ringIngestDoc) (
 	return nil, &ringOutcomeUnknownError{Documents: len(docs), FirstOrdinal: docs[0].Ordinal, LastOrdinal: docs[len(docs)-1].Ordinal, Cause: lost}
 }
 
-// reconnect replaces the dead connection with a fresh one.
-func (s *ringBatchSender) reconnect(ctx context.Context) error {
-	fresh, err := s.redial(ctx)
-	if err != nil {
-		return err
-	}
-	s.transport = fresh
-	s.redialed = append(s.redialed, fresh)
-	return nil
-}
-
-// settle counts the answers and returns the documents that were refused.
-func (s *ringBatchSender) settle(docs []ringIngestDoc, answers []ringDocAnswer) []ringDocFailure {
+// settle counts the answers and returns the documents that were refused, and the span whose
+// outcome the owner could not vouch for. A document answered "unknown" is neither applied nor
+// refused: the owner holds it durably but cannot vouch that it reached enough copies, so the run
+// stops at exit 8 naming the span instead of reporting it written (BUG-1041). Every other answer
+// is counted as before.
+func (s *ringBatchSender) settle(docs []ringIngestDoc, answers []ringDocAnswer) ([]ringDocFailure, error) {
 	var failures []ringDocFailure
+	var unknown []ringIngestDoc
 	for index, answer := range answers {
 		switch {
 		case answer.Err != nil:
 			failures = append(failures, ringDocFailure{Doc: docs[index], Err: answer.Err})
+		case answer.Outcome == ringDocOutcomeUnknown:
+			unknown = append(unknown, docs[index])
 		case answer.Deduped:
 			s.stats.Deduped++
 		default:
 			s.stats.Applied++
 		}
 	}
-	return failures
+	if len(unknown) > 0 {
+		return failures, &ringOutcomeUnknownError{
+			Documents: len(unknown), FirstOrdinal: unknown[0].Ordinal, LastOrdinal: unknown[len(unknown)-1].Ordinal,
+			Cause: errors.New("the owner answered no outcome it could vouch for: it holds the document durably but cannot confirm that it reached enough copies"),
+		}
+	}
+	return failures, nil
 }
 
 // halve splits a frame the ring refused for its size, remembers the smaller size for the
@@ -306,34 +322,28 @@ func (s *ringBatchSender) halve(ctx context.Context, docs []ringIngestDoc, refus
 // moving, an owner that is down): the document is not at fault, so the frame is sent again.
 func anyTransient(answers []ringDocAnswer) bool {
 	for _, answer := range answers {
-		var refusal *ringclient.Error
-		if errors.As(answer.Err, &refusal) && refusal.Code.Exit() == ExitUnavailable {
+		if ringWriteTransient(answer.Err) {
 			return true
 		}
 	}
 	return false
 }
 
-// isFrameTooLarge recognises a frame over the size limit, on either side of the wire. The ring
-// client refuses to encode one before sending it ("a frame holds at most N bytes", a
-// cluster.Error that INVALID_ARGUMENT names), and a server that is sent one anyway answers
-// INVALID_ARGUMENT naming "the frame limit"; the ring has no separate batch code.
+// isFrameTooLarge recognises a frame over the size limit, in the three shapes the driver
+// produces. The wire refuses to number a batch of more operations than a frame carries
+// (ringwire.CheckBatchSize) with an INVALID_ARGUMENT before anything is built; the driver's link
+// refuses to write a frame over the protocol limit (hoarddbwire.ErrFrameTooLarge); and a server
+// that is sent one anyway answers INVALID_ARGUMENT with transport/message.go's own sentence,
+// which names "the frame limit". An INVALID_ARGUMENT that names something else (a field the
+// bucket does not declare) is not a frame to halve.
 func isFrameTooLarge(err error) bool {
-	var refusal *ringclient.Error
-	if errors.As(err, &refusal) {
-		return refusal.Code == cluster.CodeInvalidArgument && strings.Contains(refusal.Message, "frame limit")
+	var encoding *ringwire.Error
+	if errors.As(err, &encoding) && encoding.Code == ringwire.CodeInvalidArgument {
+		return true
 	}
-	var encoding *cluster.Error
-	return errors.As(err, &encoding) && encoding.Code == cluster.CodeInvalidArgument && strings.Contains(encoding.Message, "a frame holds at most")
-}
-
-// isLostConnection reports whether err is the connection ending or a request going
-// unanswered, so that the frame may or may not have been applied. A refusal from the ring is
-// an answer, not a lost connection.
-func isLostConnection(err error) bool {
-	var refusal *ringclient.Error
-	if errors.As(err, &refusal) {
-		return false
+	if errors.Is(err, hoarddbwire.ErrFrameTooLarge) {
+		return true
 	}
-	return ringFailure(err).Exit == ExitUnavailable
+	refusal, isRefusal := ringRefusalOf(err)
+	return isRefusal && refusal.Code == ringwire.CodeInvalidArgument && strings.Contains(refusal.Message, "frame limit")
 }

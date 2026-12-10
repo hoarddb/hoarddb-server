@@ -33,10 +33,23 @@ func reserveLoopbackPort() (string, error) {
 // ringTestHostAttempts is how many ports newRingDriverHostOn tries before it gives up.
 const ringTestHostAttempts = 5
 
+// ringTestRootPassword is the password the fixture node's root logs in with.
+const ringTestRootPassword = "live-test-password"
+
 // startRingTestService reserves a port and starts the service on it. Another process can take
 // the port between the reservation and the bind, so an address-in-use failure starts the whole
 // attempt again with a fresh port and data directory.
 func startRingTestService(t *testing.T, reserve func() (string, error)) (string, *server.Service) {
+	t.Helper()
+	return startRingTestServiceWith(t, reserve, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+// startRingTestServiceWith is startRingTestService with the service's logger taken from the
+// caller, which is how a test reads what a run made connect. The node is a one-member cluster
+// (cluster-always-on spec 7.3, A3-cli): its root comes from the root task the way cmd/server
+// arms it, because a cluster member refuses SeedRootUser. The peer listener gets a reserved
+// loopback address of its own, since a node cannot commit 127.0.0.1:0 as its address.
+func startRingTestServiceWith(t *testing.T, reserve func() (string, error), logger *slog.Logger) (string, *server.Service) {
 	t.Helper()
 	for attempt := 1; ; attempt++ {
 		addr, err := reserve()
@@ -45,23 +58,55 @@ func startRingTestService(t *testing.T, reserve func() (string, error)) (string,
 		}
 		cfg := config.DefaultConfig()
 		cfg.Storage.DataDir = t.TempDir()
-		cfg.Server.Listen = "127.0.0.1:0"
+		cfg.Server.NodeID = clusterTestNodeID
+		cfg.Server.Listen = reserveClusterPeerAddr(t)
 		cfg.TCP.Listen = addr
-		service, err := server.NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		cfg.Cluster.Enabled = true
+		// Metrics are on by default on one fixed loopback port, which every test
+		// node in this package would try to bind; no test here reads them.
+		cfg.Metrics.Enabled = false
+		// Filling a log segment with zeros is a start's worth of I/O (128 MiB, about a second on
+		// this host and ten on a slow disk) and no test reads a preallocated segment back, so the
+		// fixture leaves the fill off and its start depends on the disk less.
+		cfg.Storage.WALPreallocate = config.WALPreallocateOff
+		service, err := server.NewService(cfg, logger)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := service.SeedRootUser("root", "live-test-password"); err != nil {
+		if err := service.BootstrapUsers("root", ringTestRootPassword, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
 			t.Fatal(err)
 		}
 		err = service.Start()
 		if err == nil {
+			// The cluster's first administrator is created through the cluster just after the
+			// start, so a dial made now could be told the cluster has no users yet.
+			ringDriverDial(t, addr, "root", ringTestRootPassword, 30*time.Second)
 			return addr, service
 		}
 		_ = service.Stop() // releases the data directory the failed start opened
 		if !errors.Is(err, syscall.EADDRINUSE) || attempt == ringTestHostAttempts {
 			t.Fatalf("starting the ring test host (attempt %d of %d): %v", attempt, ringTestHostAttempts, err)
 		}
+	}
+}
+
+// TestTheRingTestServiceIsAClusterMember is the ported helper's own test
+// (cluster-always-on spec 7.3, A3-cli): startRingTestService hands every
+// ring-level CLI test its node, and after A2a refuses a cluster-off start that
+// node must be a one-member cluster.
+func TestTheRingTestServiceIsAClusterMember(t *testing.T) {
+	_, service := startRingTestService(t, reserveLoopbackPort)
+	requireClusterMemberDataDir(t, service.Config().Storage.DataDir)
+}
+
+// TestTheRingTestServiceDoesNotPreallocateItsLog is the fixture's own test: it starts a node for
+// every ring-level CLI test, and filling a log segment with zeros before the node opens is a
+// start's worth of I/O that no test reads back.
+func TestTheRingTestServiceDoesNotPreallocateItsLog(t *testing.T) {
+	_, service := startRingTestService(t, reserveLoopbackPort)
+	if got := service.Config().Storage.WALPreallocate; got != config.WALPreallocateOff {
+		t.Errorf("the test service starts its node with storage.wal_preallocate %q, so every ring-level CLI test zero-fills a 128 MiB log segment at start that nothing reads. "+
+			"Set cfg.Storage.WALPreallocate = config.WALPreallocateOff in startRingTestServiceWith", got)
 	}
 }
 

@@ -7,7 +7,7 @@
 │ cpus        4                             load 0.20 0.31 0.40            │
 │ server ram  5.9 GiB of 15.6 GiB                                          │
 │ session     admin — no database selected  2026-10-31 16:38:25            │
-│ warning     no quorum: this node cannot reach a majority of the 3 voters │
+│ warning     no quorum: no leader is known; run 'nodes' for who is down   │
 └──────────────────────────────────────────────────────────────────────────┘
 Type 'help' to get started, 'exit' to quit.
 

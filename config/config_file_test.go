@@ -192,6 +192,25 @@ func TestUserDocsDoNotDocumentTheUnbuiltBucketLimits(t *testing.T) {
 	}
 }
 
+// TestAFileThatOmitsMetricsInheritsTheDefault: Load starts from
+// DefaultConfig and decodes the file over it, so a file that says nothing
+// about metrics keeps the shipped default instead of switching it off.
+func TestAFileThatOmitsMetricsInheritsTheDefault(t *testing.T) {
+	for _, variable := range []string{"HOARDDB_METRICS_ENABLED", "HOARDDB_METRICS_LISTEN"} {
+		t.Setenv(variable, "")
+	}
+	cfg, err := Load(writeConfigFile(t, "server:\n  node_id: n1\n"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.Metrics.Enabled {
+		t.Error("a file that omits metrics switched them off; the default is on")
+	}
+	if cfg.Metrics.Listen != "127.0.0.1:9433" {
+		t.Errorf("a file that omits metrics.listen got %q, want 127.0.0.1:9433", cfg.Metrics.Listen)
+	}
+}
+
 // captureWarnings routes slog's default logger into a buffer for one test and
 // restores it afterwards.
 func captureWarnings(t *testing.T) *bytes.Buffer {

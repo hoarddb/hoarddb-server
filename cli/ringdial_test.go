@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -194,9 +195,6 @@ func TestVerbDialHonoursFingerprint(t *testing.T) {
 			t.Errorf("closing the client: %v", err)
 		}
 	})
-	if strings.Contains(twiceErr.String(), ringFingerprintTwiceText) {
-		t.Fatalf("a verb refused a second pin: %q", twiceErr.String())
-	}
 }
 
 // The driver dial tests below read the process-wide slog handler through stderr, so none of them
@@ -268,7 +266,7 @@ func TestDriverDialRefusedLoginIsExitAuth(t *testing.T) {
 		t.Fatalf("a wrong password: client %v, exit %d, want nil and ExitAuth (%d): %q", client, exit, ExitAuth, stderr.String())
 	}
 	text := stderr.String()
-	if !strings.Contains(text, `rejected the login of user "root"`) || !strings.Contains(text, "HOARDDB_ROOT_PASSWORD") {
+	if !strings.Contains(text, `refused the scram-argon2id login for "root"`) || !strings.Contains(text, "HOARDDB_ROOT_PASSWORD") {
 		t.Fatalf("the refusal text is %q", text)
 	}
 	if strings.Contains(text, "Options") || strings.Contains(text, "ring: ") {
@@ -283,9 +281,19 @@ func TestALoginReplyThatNeverCameIsExitConnect(t *testing.T) {
 	if exit := ringConnectExit(lost); exit != ExitConnect {
 		t.Fatalf("a lost login reply exited %d, want ExitConnect (%d)", exit, ExitConnect)
 	}
-	refused := errors.New(`ring: a:1 rejected the login of user "root": wrong user or password`)
-	if exit := ringConnectExit(refused); exit != ExitAuth {
-		t.Fatalf("a refused login exited %d, want ExitAuth (%d)", exit, ExitAuth)
+	for name, refused := range map[string]error{
+		"refused exchange": errors.New(`ring: a:1: the server refused the scram-argon2id login for "root" (CREDENTIALS): invalid username or password`),
+		"older client":     errors.New(`ring: a:1 rejected the login of user "root": wrong user or password`),
+		"password changed": fmt.Errorf("login ended: %w", ring.ErrPasswordChanged),
+		"server proof":     fmt.Errorf("login ended: %w", ring.ErrServerProofFailed),
+	} {
+		if exit := ringConnectExit(refused); exit != ExitAuth {
+			t.Errorf("%s exited %d, want ExitAuth (%d)", name, exit, ExitAuth)
+		}
+	}
+	rateLimited := errors.New(`ring: a:1: the server refused the scram-argon2id login for "root" (RATE_LIMITED): too many logins`)
+	if exit := ringConnectExit(rateLimited); exit != ExitConnect {
+		t.Errorf("a rate limited login exited %d, want ExitConnect (%d): a retry clears it", exit, ExitConnect)
 	}
 }
 
@@ -323,9 +331,6 @@ func TestTheSessionTakesOneFingerprintPerMember(t *testing.T) {
 		}
 		_ = client.Close()
 		cancel()
-		if strings.Contains(stderr.String()+notice.String(), ringFingerprintTwiceText) {
-			t.Errorf("pins %v: the session still refuses a second -fingerprint", pins)
-		}
 	}
 }
 

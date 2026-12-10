@@ -32,6 +32,16 @@ func ClusterMemberRingAdvice(ringDir string) string {
 		"with the same node id, keys and address, and run 'replace-node <node> --with <node>@<addr>' on any member", ringDir)
 }
 
+// LoneNodeRingAdvice is the sentence added to the member clause for a node whose seed list names
+// nobody else. It may be a cluster of one: then its ring directory is the only copy of the data
+// and there is no other member to run replace-node on, so the way back is a copy of its own data
+// directory or a dump.
+func LoneNodeRingAdvice(ringDir string) string {
+	return fmt.Sprintf("If this node is a cluster of one, no other member holds this data and replace-node has nothing to run on: "+
+		"keep %s, then put back a copy of this node's data directory taken while it was stopped, or start on an empty data "+
+		"directory and run 'hoarddb restore <dump file>' (a dump does not carry users)", ringDir)
+}
+
 // singleNodeKeepAdvice is a single node's advice when a part of its ring directory is missing and
 // is to be put back, and what the storage refusals about its directories end in: nothing else
 // holds the data, so the directory is kept.

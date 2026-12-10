@@ -111,7 +111,11 @@ func TestU67IncArithmetic(t *testing.T) {
 	if after := u67UserPosition(node); after != before {
 		t.Error("an overflowing inc moved the pair")
 	}
-	set(1e308)
+	// Age is declared int, so a set of a double is refused (BUG-0280); inc is not checked against the
+	// declared type, so the double reaches Age by an inc from the int64 maximum.
+	if err := inc(1e308); err != nil {
+		t.Fatal(err)
+	}
 	err = inc(1e308)
 	u30iCode(t, err, cluster.CodeInvalidArgument)
 	if !strings.Contains(err.Error(), "overflow") {

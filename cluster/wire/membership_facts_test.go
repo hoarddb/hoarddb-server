@@ -40,7 +40,7 @@ func TestStatusNamesActualAndDeclaredRFAndTheCommand(t *testing.T) {
 		"3 voters, 2 alive. Declared RF 3, copy set 3, in sync 2. One more failure stops writes.",
 		factsCaveat,
 		"n2 is down",
-		"'replace-node n2 --with n2@n2.example:4433'",
+		"'replace-node n2 --with n2@n2.example:4433 --key-id <key id>'",
 		"the statement takes it out of the vote and promotes it again before it answers: 2 voters, 2 alive in between, so a failure in between stops commits until a voter returns; it votes while it reseeds",
 		"'join <node>@<host:port>'",
 	} {
@@ -49,7 +49,7 @@ func TestStatusNamesActualAndDeclaredRFAndTheCommand(t *testing.T) {
 		}
 	}
 	dead := MembershipFacts(factsState(cluster.MemberDead, 3))
-	for _, want := range []string{"3 voters, 2 alive. Declared RF 3, copy set 2, in sync 2. One more failure stops writes.", factsCaveat, "n2 is dead", "'replace-node n2 --with n2@n2.example:4433'", "the statement takes it out of the vote and promotes it again before it answers: 2 voters, 2 alive in between, so a failure in between stops commits until a voter returns; it votes while it reseeds"} {
+	for _, want := range []string{"3 voters, 2 alive. Declared RF 3, copy set 2, in sync 2. One more failure stops writes.", factsCaveat, "n2 is dead", "'replace-node n2 --with n2@n2.example:4433 --key-id <key id>'", "the statement takes it out of the vote and promotes it again before it answers: 2 voters, 2 alive in between, so a failure in between stops commits until a voter returns; it votes while it reseeds"} {
 		if !strings.Contains(dead, want) {
 			t.Errorf("with n2 dead the facts lack %q:\n%s", want, dead)
 		}

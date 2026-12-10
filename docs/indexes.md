@@ -1,12 +1,14 @@
 # Indexes
 
-There are no indexes yet. `db.<bucket>.list({filter: …})` reads every document of
-the bucket, and an `index` clause in `create bucket` or `alter bucket` is refused.
-To look a document up without a scan, read it by `_id_`:
-`db.User["ada"].get()`.
+hoardDB keeps no indexes. `db.User.list({filter: …})` reads every document of
+the bucket, and an `index` clause in `create bucket` or `alter bucket` is
+refused, so a filtered list costs more as the bucket grows.
 
-For a lookup by some other value that must not scan, give that value its own
-bucket, keyed by the value, and keep the first bucket's `_id_` in it:
+A read by `_id_` does not: `db.User["ada"].get()` goes to the node that owns
+that document.
+
+For a lookup by some other value, give that value its own bucket, keyed by the
+value, and keep the first bucket's `_id_` in it:
 
 ```text
 create bucket UserByEmail { UserId string }

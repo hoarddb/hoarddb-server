@@ -53,7 +53,12 @@ func TestProbe3InstallSnapshotQuietCluster(t *testing.T) {
 	t.Logf("leader first index %d last %d", first, lastLogIndex(t, leader))
 	re := restartOnAddr(t, dir, "n2", addr)
 	t.Logf("opened: openedLastCommand=%d", re.openedLastCommand)
-	end := time.Now().Add(4 * time.Second)
+	// A snapshot install plus the follower's state load is on the order of the 15 s the sibling
+	// voter tests bound their waits by; the 4 s this waited ran out on a loaded VM with the
+	// follower at libApplied=0 lastSnap=0 (BUG-0914, 1 run in 6). A leader that never sends, or a
+	// follower that never receives, still fails here, and the log below says how long it waited.
+	start := time.Now()
+	end := start.Add(15 * time.Second)
 	opened := false
 	for time.Now().Before(end) {
 		if re.StateLoaded() {
@@ -63,8 +68,8 @@ func TestProbe3InstallSnapshotQuietCluster(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	ff, _ := re.store.FirstIndex()
-	t.Logf("opened=%v LogApplied=%v handed=%v libApplied=%d fsmApplied=%d lastSnap=%s followerSeq=%d leaderSeq=%d followerDBs=%d logFirst=%d logLast=%d",
-		opened, re.LogApplied(), re.LogHandedToFSM(), re.raft.AppliedIndex(), re.fsm.applied.Load(), re.raft.Stats()["last_snapshot_index"],
+	t.Logf("opened=%v after %s LogApplied=%v handed=%v libApplied=%d fsmApplied=%d lastSnap=%s followerSeq=%d leaderSeq=%d followerDBs=%d logFirst=%d logLast=%d",
+		opened, time.Since(start).Round(time.Millisecond), re.LogApplied(), re.LogHandedToFSM(), re.raft.AppliedIndex(), re.fsm.applied.Load(), re.raft.Stats()["last_snapshot_index"],
 		re.StateSeq(), leader.StateSeq(), len(re.State().Databases), ff, lastLogIndex(t, re))
 	if !opened {
 		t.Errorf("WEDGE: healthy follower with the leader's full state never opens on a quiet cluster")

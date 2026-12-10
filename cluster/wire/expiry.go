@@ -117,7 +117,7 @@ func elementExpiry(element, path []byte) (millis int64, holds string, ok bool) {
 	}
 	millis, isDatetime := found.DateTimeOK()
 	if !isDatetime {
-		return 0, "a " + found.Type.String(), false
+		return 0, cluster.Articled(found.Type.String()), false
 	}
 	return millis, "", true
 }
@@ -325,8 +325,20 @@ func pushExpiryRefusal(database, bucket, field, path string, element []byte) str
 	if ok {
 		return ""
 	}
-	return fmt.Sprintf("Element pushed to \"%s.%s\" has no datetime at %q (it holds %s). The store expires its elements at that path, so the push was refused and nothing was written. Add the field to the element, e.g. {%q: new Date()}, or run 'describe bucket %s in %s' to see the store's declaration.",
-		bucket, field, path, holds, path, bucket, database)
+	return fmt.Sprintf("Element pushed to \"%s.%s\" has no datetime at %q (it holds %s). The store expires its elements at that path, so the push was refused and nothing was written. Add the field to the element, e.g. %s, or run 'describe bucket %s in %s' to see the store's declaration.",
+		bucket, field, path, holds, expiryElementExample(path), bucket, database)
+}
+
+// expiryElementExample renders the element advice of pushExpiryRefusal: the datetime
+// at the store's expire path, written as Extended JSON the CLI parses, nested for a
+// dotted path so the advice names the same keys the store reads (BUG-1017).
+func expiryElementExample(path string) string {
+	document := `{"$date": "2026-01-01T00:00:00Z"}`
+	parts := strings.Split(path, ".")
+	for i := len(parts) - 1; i >= 0; i-- {
+		document = "{" + strconv.Quote(parts[i]) + ": " + document + "}"
+	}
+	return document
 }
 
 // expiredAt reports whether a document's expire field (the stored scalar bytes, nil when
@@ -534,7 +546,7 @@ func (a *DocumentApplier) expireFieldRefusal(db uint64, op cluster.Op) string {
 		}
 		holds := "bytes that are not a BSON value"
 		if len(field.Value) > 0 {
-			holds = "a " + bsontype.Type(field.Value[0]).String()
+			holds = cluster.Articled(bsontype.Type(field.Value[0]).String())
 		}
 		bucket, expireField := fmt.Sprintf("bucket %d", op.BucketID), fmt.Sprintf("field %d", field.FieldID)
 		if namer, ok := a.engines.(expireNames); ok {
@@ -542,7 +554,7 @@ func (a *DocumentApplier) expireFieldRefusal(db uint64, op cluster.Op) string {
 				bucket, expireField = "bucket "+namedBucket, "field "+namedField
 			}
 		}
-		return fmt.Sprintf("%s of %s is the bucket's expire field and holds %s, not a datetime, so the document would never expire. Nothing was written. Send a datetime, e.g. new Date(), or null to make the document permanent", expireField, bucket, holds)
+		return fmt.Sprintf("%s of %s is the bucket's expire field and holds %s, not a datetime, so the document would never expire. Nothing was written. Send a datetime, e.g. {\"$date\": \"2026-01-01T00:00:00Z\"}, or null to make the document permanent", expireField, bucket, holds)
 	}
 	return ""
 }

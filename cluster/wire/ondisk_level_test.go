@@ -200,7 +200,7 @@ func TestEveryStateLevelBumpBumpsTheRingFormat(t *testing.T) {
 	for level, lowerFormat := range ringFormatOfLevel {
 		for higher, higherFormat := range ringFormatOfLevel {
 			if higher > level && higherFormat <= lowerFormat {
-				t.Fatalf("level %d reuses ring format %d of level %d: every level bump must move the ring format up", higher, higherFormat, level)
+				t.Fatalf("level %d reuses ring format %d of level %d: every level bump must move the ring format up. The admission rule depends on it: the ring format refused at open is the only thing that keeps a node held below its Min out of a cluster (the ring-format decision D12); the state_seq check of the acceptor narrows that admission but does not close it", higher, higherFormat, level)
 			}
 		}
 	}

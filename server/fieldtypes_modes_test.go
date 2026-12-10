@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/hoarddb/hoarddb-server/config"
 )
 
 // The modes strict, warn and off, their two counters and warn's hourly line
@@ -39,7 +37,7 @@ func requireCounterDeltas(t *testing.T, what string, refusedBefore, acceptedBefo
 // the apply that answers the client, so warn counts it once, as strict counts
 // its refusal once.
 func TestWarnCountsOnAStandaloneNode(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTypedBucket(t, s, "Warned", ageFields(), "warn")
 	createTypedBucket(t, s, "Strict", ageFields(), "")
 	refusedBefore, acceptedBefore := typeCounters(t)
@@ -60,7 +58,7 @@ func TestWarnCountsOnAStandaloneNode(t *testing.T) {
 // write unchecked and counts nothing, and the declaration is still recorded
 // and described.
 func TestOffChecksNothingAndKeepsTheDeclaration(t *testing.T) {
-	s := newTestServer(t)
+	s := newClusterTestServer(t)
 	createTypedBucket(t, s, "Loose", ageFields(), "off")
 	refusedBefore, acceptedBefore := typeCounters(t)
 	mustInsert(t, s, "app", "Loose", "k", map[string]interface{}{"Age": "thirty"})
@@ -74,21 +72,18 @@ func TestOffChecksNothingAndKeepsTheDeclaration(t *testing.T) {
 	}
 }
 
-// warnLogServer is a standalone node whose log is captured, stopped by the
+// warnLogServer is a cluster-mode node whose log is captured, stopped by the
 // test itself.
 func warnLogServer(t *testing.T) (*Service, *syncBuffer) {
 	t.Helper()
-	cfg, err := config.Load("")
-	if err != nil {
-		t.Fatalf("loading default config: %v", err)
-	}
-	cfg.Storage.DataDir = t.TempDir()
+	cfg, ports := clusterTestConfig(t)
 	cfg.Server.ReplicationFactor = 1
 	logged := &syncBuffer{}
 	qs, err := NewService(cfg, slog.New(slog.NewTextHandler(logged, nil)))
 	if err != nil {
 		t.Fatalf("creating server: %v", err)
 	}
+	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
 	return qs, logged
 }
 

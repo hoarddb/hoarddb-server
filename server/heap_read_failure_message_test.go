@@ -9,7 +9,23 @@ import (
 	"testing"
 
 	"github.com/hoarddb/hoarddb-server/storage"
+	"github.com/hoarddb/hoarddb-server/storage/kvfault"
 )
+
+// newFaultNodeWithBucket is a server over the fault store holding the bucket
+// "held" of bucketType.
+func newFaultNodeWithBucket(t *testing.T, bucketType BucketType) (*Server, *kvfault.Store) {
+	t.Helper()
+	kv := kvfault.New()
+	s := newKVFaultServer(t.TempDir(), kv)
+	if resp, err := s.CreateBucket(CreateBucketRequest{Database: "app", Name: "held", Type: bucketType}); err != nil || !resp.Success {
+		t.Fatalf("creating the bucket: %+v, %v", resp, err)
+	}
+	if err := kv.Sync(); err != nil {
+		t.Fatalf("syncing the catalog: %v", err)
+	}
+	return s, kv
+}
 
 // heapElementKey is the storage key of the one entry a test pushed into the
 // heap bucket "held": the key the heap's wrappers used to print as hex.
@@ -53,7 +69,7 @@ func pushOneHeapEntry(t *testing.T, s *Server) {
 // for a reason other than a damaged file answers with the bucket and the next
 // step, not the entry's storage key (BUG-0591); the key goes to the log.
 func TestHeapPeekValueReadFailureOmitsStorageKey(t *testing.T) {
-	s, kv, _, _ := newFaultNodeWithBucket(t, BucketTypeHeap)
+	s, kv := newFaultNodeWithBucket(t, BucketTypeHeap)
 	pushOneHeapEntry(t, s)
 	var logged bytes.Buffer
 	s.logger = slog.New(slog.NewTextHandler(&logged, nil))
@@ -75,7 +91,7 @@ func TestHeapPeekValueReadFailureOmitsStorageKey(t *testing.T) {
 
 // TestHeapPopReadFailureOmitsStorageKey is the pop's value read.
 func TestHeapPopReadFailureOmitsStorageKey(t *testing.T) {
-	s, kv, _, _ := newFaultNodeWithBucket(t, BucketTypeHeap)
+	s, kv := newFaultNodeWithBucket(t, BucketTypeHeap)
 	pushOneHeapEntry(t, s)
 	key := heapElementKey(t, s)
 
@@ -106,7 +122,7 @@ func (deleteFailingBatch) Delete(key []byte) error {
 
 // TestHeapPopDeleteFailureOmitsStorageKey: a pop whose delete fails.
 func TestHeapPopDeleteFailureOmitsStorageKey(t *testing.T) {
-	s, _, _, _ := newFaultNodeWithBucket(t, BucketTypeHeap)
+	s, _ := newFaultNodeWithBucket(t, BucketTypeHeap)
 	pushOneHeapEntry(t, s)
 	key := heapElementKey(t, s)
 	s.kv = deleteFailingKV{s.kv}

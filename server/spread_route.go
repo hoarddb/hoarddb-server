@@ -588,3 +588,86 @@ func (r *spreadRouter) partCreateRequest(p int) CreateBucketRequest {
 	return CreateBucketRequest{Database: r.t.database, Name: partName(r.t.name, p), Type: BucketTypeHash, Options: options,
 		ReplicationFactor: int(entry.ReplicationFactor), Part: int32(p), PartOf: r.t.incarnation}
 }
+
+// Node-to-node wire types. These ride on the already-specified cluster
+// opcodes GOSSIP (0x90), REPL_PUSH (0x91) and REPL_ACK (0x92); no new opcodes
+// were needed to make replication real.
+//
+// ReplEntry carries a client opcode together with the original request
+// payload. That is deliberate: a replica applies an entry through exactly the
+// same dispatch path a local client request takes, so there is one
+// implementation of every mutation rather than two that can drift apart.
+type ReplEntry struct {
+	// Seq is the replication sequence assigned by the node that owns the
+	// bucket. It is what acknowledgements are measured against and is only
+	// comparable within one source's stream.
+	Seq uint64 `bson:"seq"`
+	// Op is the client opcode that produced this entry. It is carried as
+	// int32 because the BSON encoder does not encode uint8 directly.
+	Op int32 `bson:"op"`
+	// Bucket is the bucket's name. Its placement key is (database, Bucket),
+	// the database decoded from Payload (entryPlacement): the entry
+	// carries no database column of its own.
+	Bucket string `bson:"bucket,omitempty"`
+	// Key is best-effort WAL key metadata.
+	Key []byte `bson:"key,omitempty"`
+	// Payload is the original request body, replayed verbatim.
+	Payload []byte `bson:"payload,omitempty"`
+	// OwnerOutcome is what the owner's own apply of the entry did — unknown,
+	// applied, or refused by a unique index (ownerOutcome*) — so a replica
+	// that disagrees can say so. The owner applies
+	// before it ships, so it knows. It is not in the WAL: a replica compares
+	// it once, on its live apply.
+	OwnerOutcome int32 `bson:"owner_outcome,omitempty"`
+	// Term is the term of the bucket's copy on the node that ships the entry
+	// (replication spec §20.8.3): the epoch its owner opened it at. It is
+	// absent for a bucket that predates this build, whose entries are the
+	// bytes they were. Nothing reads it until the hand-off of dispatch 10.
+	Term uint64 `bson:"term,omitempty"`
+	// TypeLimitDeferred says the entering node could not resolve the bucket's
+	// type when it measured a client's OpPut, so the owner must apply the
+	// bucket's real size limit when it applies the entry (BUG-0582). Only a
+	// client put at its door sets it; read repair, restore, a replica and a
+	// replay never do, so the owner measures none of them. Optional: a frame
+	// without it means not deferred. It is not in the WAL: appendWAL stores
+	// only bucket, op, key and payload.
+	TypeLimitDeferred bool `bson:"type_limit_deferred,omitempty"`
+	// FilterDeferred says the entering node could not tell whether the bucket
+	// is spread when it met a client's filtered UPDATE, so the owner judges
+	// it when it applies the entry (build step 12c). Only a client update at
+	// its door sets it; a replica and a replay never do. Optional, and not in
+	// the WAL.
+	FilterDeferred bool `bson:"filter_deferred,omitempty"`
+}
+
+// ReplResponse is the framed response produced by applying one entry. Carrying
+// the opcode as well as the payload means the coordinator never needs a
+// hand-maintained table mapping request opcodes to response opcodes: the node
+// that applied the entry already produced the correct response frame.
+type ReplResponse struct {
+	Opcode  int32  `bson:"opcode"`
+	Payload []byte `bson:"payload,omitempty"`
+}
+
+// batchChainOwnerCtxKey carries the owner a batch chain's first item was
+// placed on: Cluster.write refuses, never forwards, a chain item that finds
+// another owner (batch-request spec §4.3, rev 2.1 F3).
+type batchChainOwnerCtxKey struct{}
+
+// batchChainStoppedAnswer is item i's answer when item root, an earlier item
+// of its bucket, was not applied: rootNotApplied says it is known not to be
+// stored, else it may be (§4.3, OC-1).
+func batchChainStoppedAnswer(items []batchItem, i, root int, rootNotApplied bool) batchAnswer {
+	position := fmt.Sprintf("item %s of %s (%s)", groupThousands(root+1), groupThousands(len(items)), describeBatchItem(items[root].op, items[root].payload))
+	message := fmt.Sprintf("Not run: %s, an earlier item for the same bucket, was not applied, and items of one bucket apply in order. Resend from item %s.",
+		position, groupThousands(root+1))
+	if !rootNotApplied {
+		message = fmt.Sprintf("Not run: %s, an earlier item for the same bucket, may or may not be stored. Read it back, then resend from item %s.",
+			position, groupThousands(root+1))
+	}
+	var err error = &sentencedError{message: message, cause: errBatchChainStopped}
+	if items[i].write() {
+		err = withOutcome(outcomeNotApplied, err)
+	}
+	return answerFromFrame(errorFrame(&transport.Frame{Opcode: items[i].op}, err))
+}

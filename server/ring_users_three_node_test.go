@@ -21,8 +21,9 @@ import (
 // a user created through one member logs in on every other once that member has installed the
 // change (its watermark, never a sleep), through a leader change, a restart of every node, a member
 // that was down, a joiner that receives the table in a snapshot, and two creates of one name at
-// once; revocation reaches every node; a login needs no quorum, and a change without one answers
-// the server's own text through a default client within the test budget.
+// once; revocation reaches every node; a login at a member without a majority is refused with the
+// no-quorum text, and so is a change, which answers the server's own
+// text through a default client within the test budget.
 
 var threeNodeIDs = []string{"node-a", "node-b", "node-c"}
 
@@ -340,17 +341,23 @@ func TestANewPasswordEndsTheOldSessionsOnEveryNode(t *testing.T) {
 	}
 }
 
-// TestALoginWithoutAQuorumIsServedFromTheLocalTable (spec 6.4): with the two other members down,
-// node-a has no quorum and still checks logins against the table it applied.
-func TestALoginWithoutAQuorumIsServedFromTheLocalTable(t *testing.T) {
+// TestALoginWithoutAQuorumIsRefusedThroughTheDriver: with the two other members down, node-a has no
+// majority and refuses a login with the
+// no-quorum text, as it refuses reads and writes, whether the password is right or wrong: it checks
+// nothing against a table it cannot confirm is current. Break: serve the login from the local table
+// again; red (the right password logs in).
+func TestALoginWithoutAQuorumIsRefusedThroughTheDriver(t *testing.T) {
 	tr, root := threeMembers(t, 0)
 	tr.installedEverywhere(createUser(t, root, "ada", "ada-password-12", nil), threeNodeIDs...)
 	tr.stop("node-b", "node-c")
-	if _, err := tr.dial("node-a", "ada", "ada-password-12"); err != nil {
-		t.Fatalf("a login on a member without a quorum was refused: %v", err)
-	}
-	if _, err := tr.dial("node-a", "ada", "ada-password-13"); err == nil {
-		t.Fatal("a wrong password logs in on a member without a quorum")
+	for _, password := range []string{"ada-password-12", "ada-password-13"} {
+		_, err := tr.dial("node-a", "ada", password)
+		if err == nil {
+			t.Fatalf("a login with %q on a member without a quorum succeeded", password)
+		}
+		if !strings.Contains(err.Error(), "cannot see a majority of the cluster's 3 voters") || !strings.Contains(err.Error(), "so it refuses reads and writes") {
+			t.Errorf("a login with %q on a member without a quorum answered %q, want the no-quorum text", password, err)
+		}
 	}
 }
 

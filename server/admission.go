@@ -30,12 +30,10 @@ type queryGate struct {
 	execute chan struct{}
 	forward chan struct{}
 	// retainedBytes is what queries executing on this node hold in their
-	// result budgets right now; forwardedBytes is what forwarded read answers
-	// this node holds for its clients. Both are node-wide, O(1), updated by
-	// the query's or the forwarding goroutine, and measure §3.2's and §3.1.1's
-	// bounds directly rather than inferring them from the process heap.
-	retainedBytes  atomic.Int64
-	forwardedBytes atomic.Int64
+	// result budgets right now. It is node-wide, O(1), updated by the query's
+	// goroutine, and measures §3.2's bound directly rather than inferring it
+	// from the process heap.
+	retainedBytes atomic.Int64
 }
 
 // queryGate returns the node's gate, built on first use rather than in

@@ -8,24 +8,24 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // stubRingTarget is a ring in memory: the databases and the declarations in them, and what
 // the run created, so the pure checks of prepareTarget need no server.
 type stubRingTarget struct {
-	databases        map[string]map[string][]ringclient.FieldDecl
+	databases        map[string]map[string][]ring.FieldDecl
 	createdDatabases []string
-	createdBuckets   map[string][]ringclient.FieldDecl
+	createdBuckets   map[string][]ring.FieldDecl
 }
 
 func newStubRingTarget() *stubRingTarget {
-	return &stubRingTarget{databases: map[string]map[string][]ringclient.FieldDecl{}, createdBuckets: map[string][]ringclient.FieldDecl{}}
+	return &stubRingTarget{databases: map[string]map[string][]ring.FieldDecl{}, createdBuckets: map[string][]ring.FieldDecl{}}
 }
 
-func (s *stubRingTarget) withBucket(database, bucket string, fields ...ringclient.FieldDecl) *stubRingTarget {
+func (s *stubRingTarget) withBucket(database, bucket string, fields ...ring.FieldDecl) *stubRingTarget {
 	if s.databases[database] == nil {
-		s.databases[database] = map[string][]ringclient.FieldDecl{}
+		s.databases[database] = map[string][]ring.FieldDecl{}
 	}
 	s.databases[database][bucket] = fields
 	return s
@@ -38,23 +38,31 @@ func (s *stubRingTarget) DatabaseExists(_ context.Context, database string) (boo
 
 func (s *stubRingTarget) CreateDatabase(_ context.Context, database string) error {
 	s.createdDatabases = append(s.createdDatabases, database)
-	s.databases[database] = map[string][]ringclient.FieldDecl{}
+	s.databases[database] = map[string][]ring.FieldDecl{}
 	return nil
 }
 
-func (s *stubRingTarget) DescribeBucket(_ context.Context, database, bucket string) (ringclient.BucketInfo, bool, error) {
+func (s *stubRingTarget) DatabaseIsBuffered(context.Context, string) (bool, error) { return false, nil }
+
+func (s *stubRingTarget) CreateBufferedDatabase(ctx context.Context, database string) error {
+	return s.CreateDatabase(ctx, database)
+}
+
+func (s *stubRingTarget) SyncDatabase(context.Context, string) (int32, error) { return 0, nil }
+
+func (s *stubRingTarget) DescribeBucket(_ context.Context, database, bucket string) (ring.BucketInfo, bool, error) {
 	fields, found := s.databases[database][bucket]
 	if !found {
-		return ringclient.BucketInfo{}, false, nil
+		return ring.BucketInfo{}, false, nil
 	}
-	info := ringclient.BucketInfo{Database: database, Name: bucket, Fields: []ringclient.FieldInfo{{ID: 1, Name: "_id_", Type: "any"}}}
+	info := ring.BucketInfo{Database: database, Name: bucket, Fields: []ring.FieldInfo{{ID: 1, Name: "_id_", Type: "any"}}}
 	for index, field := range fields {
-		info.Fields = append(info.Fields, ringclient.FieldInfo{ID: uint16(index + 2), Name: field.Name, Type: field.Type})
+		info.Fields = append(info.Fields, ring.FieldInfo{ID: uint16(index + 2), Name: field.Name, Type: field.Type})
 	}
 	return info, true, nil
 }
 
-func (s *stubRingTarget) CreateBucket(_ context.Context, database, bucket string, fields []ringclient.FieldDecl) error {
+func (s *stubRingTarget) CreateBucket(_ context.Context, database, bucket string, fields []ring.FieldDecl) error {
 	s.createdBuckets[database+"."+bucket] = fields
 	s.withBucket(database, bucket, fields...)
 	return nil
@@ -85,7 +93,7 @@ func refusalText(t *testing.T, err error) string {
 }
 
 func TestUndeclaredFieldIntoExistingBucketNamesTheAlterFix(t *testing.T) {
-	target := newStubRingTarget().withBucket("app", "users", ringclient.FieldDecl{Name: "name", Type: "string"})
+	target := newStubRingTarget().withBucket("app", "users", ring.FieldDecl{Name: "name", Type: "string"})
 	scan := scanOf(t, bson.D{{Key: "_id", Value: "a"}, {Key: "name", Value: "Ann"}, {Key: "email", Value: "a@x"}})
 	_, err := prepareTarget(context.Background(), target, usersParams(), scan)
 	text := refusalText(t, err)
@@ -99,7 +107,7 @@ func TestUndeclaredFieldIntoExistingBucketNamesTheAlterFix(t *testing.T) {
 }
 
 func TestTypeMismatchNamesTheNewBucketFix(t *testing.T) {
-	target := newStubRingTarget().withBucket("app", "users", ringclient.FieldDecl{Name: "age", Type: "int"})
+	target := newStubRingTarget().withBucket("app", "users", ring.FieldDecl{Name: "age", Type: "int"})
 	var documents []bson.D
 	documents = append(documents, bson.D{{Key: "_id", Value: "first"}, {Key: "age", Value: int32(5)}})
 	for i := 0; i < 12; i++ {
@@ -137,7 +145,7 @@ func TestTypeCompatibilityFollowsTheDeclaredWord(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.declared+"/"+bsonWordOf(t, tc.value), func(t *testing.T) {
-			target := newStubRingTarget().withBucket("app", "users", ringclient.FieldDecl{Name: "f", Type: tc.declared})
+			target := newStubRingTarget().withBucket("app", "users", ring.FieldDecl{Name: "f", Type: tc.declared})
 			scan := scanOf(t, bson.D{{Key: "_id", Value: "a"}, {Key: "f", Value: tc.value}}, bson.D{{Key: "_id", Value: "b"}, {Key: "f", Value: nil}})
 			_, err := prepareTarget(context.Background(), target, usersParams(), scan)
 			if (err == nil) != tc.wantOK {
@@ -227,7 +235,7 @@ func TestSeveralUndeclaredFieldsAreAllNamedInOneAlter(t *testing.T) {
 // TestTypeMismatchUsesTheRightArticle: the refusal reads "is an int" and "is a string", never
 // "is a int".
 func TestTypeMismatchUsesTheRightArticle(t *testing.T) {
-	target := newStubRingTarget().withBucket("app", "users", ringclient.FieldDecl{Name: "age", Type: "string"})
+	target := newStubRingTarget().withBucket("app", "users", ring.FieldDecl{Name: "age", Type: "string"})
 	_, err := prepareTarget(context.Background(), target, usersParams(),
 		scanOf(t, bson.D{{Key: "_id", Value: "a"}, {Key: "age", Value: int32(5)}}))
 	text := refusalText(t, err)

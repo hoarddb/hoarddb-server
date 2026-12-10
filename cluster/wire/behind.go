@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"strconv"
 	"sync"
 	"time"
 
@@ -136,4 +137,13 @@ func behindRefusal(lease ServeChecker, code cluster.Code, committed uint64, from
 		return cluster.CodeEpochFenced, epoch
 	}
 	return cluster.CodeStaleEpoch, epoch
+}
+
+// fillFencedFrame fills the EPOCH_FENCED text of a node frame refused by check 1 on epoch alone
+// (no lease refusal reworded it, so nothing named the epoch the node was told): the frame's epoch
+// and this node's, which are the two figures the text exists to print. The frame carries the
+// sender's epoch and not its name, so the text says "the forwarding node".
+func fillFencedFrame(args map[string]string, frameEpoch, committed uint64) {
+	args["kind"], args["node"] = "forwarded request", "the forwarding node"
+	args["e"], args["e_seen"] = strconv.FormatUint(frameEpoch, 10), strconv.FormatUint(committed, 10)
 }

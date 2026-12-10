@@ -7,13 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
-
-	dto "github.com/prometheus/client_model/go"
 
 	"github.com/hoarddb/hoarddb-server/config"
-	"github.com/hoarddb/hoarddb-server/storage"
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // TestWALPreallocateAutoByFilesystem pins what storage.wal_preallocate=auto
@@ -105,14 +100,13 @@ func startServiceLogging(t *testing.T, edit func(*config.Config)) (*Server, *syn
 	}
 	cfg.Storage.DataDir = t.TempDir()
 	cfg.Server.ReplicationFactor = 1
+	cfg.Server.NodeID = "wal-preallocate"
+	// Every start is a one-node cluster now. Nothing listens here: these tests read the
+	// start-up lines a service writes.
+	cfg.Cluster.Enabled = true
 	cfg.Server.Listen = "127.0.0.1:0"
 	cfg.TCP.Listen = "127.0.0.1:0"
 	edit(cfg)
-	if cfg.Server.ReplicationFactor > 1 {
-		if err := SaveClusterToken(cfg.Storage.DataDir, ClusterToken{Token: strings.Repeat("a", 64)}); err != nil {
-			t.Fatalf("SaveClusterToken: %v", err)
-		}
-	}
 	logged := &syncBuffer{}
 	service, err := NewService(cfg, slog.New(slog.NewTextHandler(logged, nil)))
 	if err != nil {
@@ -140,9 +134,6 @@ func TestWALPreallocateStartupLineNoEffectWithoutAWAL(t *testing.T) {
 				cfg.Storage.WALPreallocate = configured
 				cfg.Storage.WALPreallocateSet = true
 			})
-			if s.wal != nil {
-				t.Fatal("a node with replication factor 1 and no seeds opened a log")
-			}
 			want := "storage.wal_preallocate=" + configured + " has no effect here: this node keeps no node-to-node write-ahead log (replication_factor 1, no seed nodes); the entry-ring node logs its own mode"
 			if !strings.Contains(logged.String(), want) {
 				t.Errorf("the start did not log %q; it logged:\n%s", want, logged.String())
@@ -179,130 +170,6 @@ func TestRingWALStartLineNamesTheRingNode(t *testing.T) {
 	want := "entry-ring: write-ahead log segments are preallocated (storage.wal_preallocate=auto: ext2/3/4)"
 	if !strings.Contains(logged.String(), want) {
 		t.Errorf("the ring node logged:\n%s\nwant a line containing %q", logged.String(), want)
-	}
-}
-
-// TestWALPreallocateStartupLineAndHealthOfANodeWithALog: a node with a log
-// logs the mode in effect once and reports it, with the spare and the log's
-// write refusal, in HEALTH_CHECK.
-func TestWALPreallocateStartupLineAndHealthOfANodeWithALog(t *testing.T) {
-	s, logged := startServiceLogging(t, func(cfg *config.Config) { cfg.Server.ReplicationFactor = 2 })
-	if s.wal == nil {
-		t.Fatal("a node with replication factor 2 opened no log")
-	}
-	if got := strings.Count(logged.String(), "write-ahead log segments are not preallocated"); got != 1 {
-		t.Errorf("the start logged the segment mode %d times, want once:\n%s", got, logged.String())
-	}
-	health, err := s.HealthCheck()
-	if err != nil {
-		t.Fatalf("HealthCheck: %v", err)
-	}
-	if health.WAL == nil {
-		t.Fatal("a node with a log reports no wal in HEALTH_CHECK")
-	}
-	if health.WAL.Preallocated || health.WAL.Configured != "auto" || health.WAL.Refusal != "" {
-		t.Errorf("wal = %+v, want not preallocated, configured auto (the default), no refusal", health.WAL)
-	}
-
-	// A log whose directory is gone refuses every write; HEALTH_CHECK says so in
-	// the wal field, not only in the node's store refusal.
-	if err := os.RemoveAll(filepath.Join(s.config.Storage.DataDir, "wal")); err != nil {
-		t.Fatalf("removing the log directory: %v", err)
-	}
-	// The log's directory guard stats at most once per interval, so poll.
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		health, err = s.HealthCheck()
-		if err != nil {
-			t.Fatalf("HealthCheck: %v", err)
-		}
-		if health.WAL != nil && health.WAL.Refusal != "" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("wal = %+v after the log directory was removed, want its refusal", health.WAL)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !strings.Contains(health.WAL.Refusal, "refuses writes") {
-		t.Errorf("refusal %q does not say the log refuses writes", health.WAL.Refusal)
-	}
-}
-
-// TestWALMetricsCollector: the ten series are node-wide, carry no labels, and
-// are absent on a node with no log. The bytes-appended counter reads the
-// append the test makes.
-func TestWALMetricsCollector(t *testing.T) {
-	want := []string{
-		"hoarddb_wal_preallocated",
-		"hoarddb_wal_flush_seconds",
-		"hoarddb_wal_rotations_total",
-		"hoarddb_wal_rotation_waits_total",
-		"hoarddb_wal_rotation_wait_seconds_total",
-		"hoarddb_wal_zero_fill_bytes_total",
-		"hoarddb_wal_zero_fill_seconds_total",
-		"hoarddb_wal_spare_fill_failures_total",
-		"hoarddb_wal_spare_ready",
-		"hoarddb_wal_bytes_appended_total",
-	}
-	gather := func(s *Server) map[string]*dto.MetricFamily {
-		t.Helper()
-		families, err := metricsGatherer(s).Gather()
-		if err != nil {
-			t.Fatalf("gathering: %v", err)
-		}
-		found := map[string]*dto.MetricFamily{}
-		for _, family := range families {
-			if strings.HasPrefix(family.GetName(), "hoarddb_wal_") {
-				found[family.GetName()] = family
-			}
-		}
-		return found
-	}
-
-	withLog, _ := startServiceLogging(t, func(cfg *config.Config) { cfg.Server.ReplicationFactor = 2 })
-	if _, err := withLog.wal.Append("", uint8(transport.OpCreateDB), nil, []byte("x")); err != nil {
-		t.Fatalf("appending: %v", err)
-	}
-	found := gather(withLog)
-	if len(found) != len(want) {
-		t.Errorf("%d hoarddb_wal_ series, want %d: %v", len(found), len(want), found)
-	}
-	for _, name := range want {
-		family, ok := found[name]
-		if !ok {
-			t.Errorf("series %s is missing", name)
-			continue
-		}
-		if len(family.GetMetric()) != 1 {
-			t.Errorf("%s has %d series, want 1 (node-wide, never per bucket)", name, len(family.GetMetric()))
-			continue
-		}
-		if labels := family.GetMetric()[0].GetLabel(); len(labels) != 0 {
-			t.Errorf("%s has labels %v, want none", name, labels)
-		}
-	}
-	if family := found["hoarddb_wal_bytes_appended_total"]; family != nil && len(family.GetMetric()) == 1 {
-		if got := family.GetMetric()[0].GetCounter().GetValue(); got <= 0 {
-			t.Errorf("hoarddb_wal_bytes_appended_total is %v after an append, want more than 0", got)
-		}
-	}
-	if family := found["hoarddb_wal_flush_seconds"]; family != nil && len(family.GetMetric()) == 1 {
-		histogram := family.GetMetric()[0].GetHistogram()
-		if got := len(histogram.GetBucket()); got != storage.WALFlushBuckets {
-			t.Errorf("flush histogram has %d buckets, want %d", got, storage.WALFlushBuckets)
-		}
-		if histogram.GetSampleCount() == 0 {
-			t.Error("flush histogram counted no flush after a synced append")
-		}
-	}
-	if gauge := found["hoarddb_wal_preallocated"]; gauge != nil && gauge.GetMetric()[0].GetGauge().GetValue() != 0 {
-		t.Error("hoarddb_wal_preallocated is not 0 on a node pinned off")
-	}
-
-	withoutLog, _ := startServiceLogging(t, func(*config.Config) {})
-	if found := gather(withoutLog); len(found) != 0 {
-		t.Errorf("a node with no log exports %d hoarddb_wal_ series, want none", len(found))
 	}
 }
 

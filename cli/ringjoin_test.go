@@ -17,7 +17,9 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-go/ring"
+
 	"github.com/hoarddb/hoarddb-server/config"
+	"github.com/hoarddb/hoarddb-server/ringclient"
 	"github.com/hoarddb/hoarddb-server/server"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
@@ -140,9 +142,6 @@ func startRingJoinNode(t *testing.T, node, first *ringJoinNode, dir string, pick
 		// another's key: join --key-id names each joiner's.
 		if node != first {
 			cfg.HashRing.SeedNodes = []string{"node-a@" + first.listen}
-			if _, _, err := (server.CredentialKeys{}).InitClusterToken(cfg.Storage.DataDir); err != nil {
-				t.Fatal(err)
-			}
 		}
 		service, err := server.NewService(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		if err != nil {
@@ -150,7 +149,7 @@ func startRingJoinNode(t *testing.T, node, first *ringJoinNode, dir string, pick
 		}
 		if node == first {
 			// The cluster's first administrator comes from the root task, as cmd/server arms it.
-			if err := service.BootstrapUsersFrom("root", "live-test-password", true, "HOARDDB_ROOT_PASSWORD"); err != nil {
+			if err := service.BootstrapUsers("root", "live-test-password", true, "HOARDDB_ROOT_PASSWORD"); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -298,4 +297,24 @@ func containsLine(lines []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// ringUsersDial logs in as user on addr over the older client, failing the test unless it works
+// within timeout. The join and route tests hand its client to code still on ringclient.
+func ringUsersDial(t *testing.T, addr, user, password string, timeout time.Duration) *ringclient.Client {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, Login: ringclient.NewLogin(user, password), Insecure: true})
+		cancel()
+		if err == nil {
+			t.Cleanup(func() { _ = client.Close() })
+			return client
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s could not log in on %s within %v: %v", user, addr, timeout, err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }

@@ -6,9 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // The member set's three guards that a dump through a healthy cluster never reaches (BUG-0903):
@@ -23,8 +22,8 @@ func TestTheEndOfRunCheckRefusesWhenAMemberWentDown(t *testing.T) {
 	nodes := startDumpCluster(t, dumpClusterOptions{advertise: true})
 	seedDumpCluster(t, nodes)
 	ctx := context.Background()
-	options := ringclient.Options{Addr: nodes[0].driver, User: "root", Password: dumpClusterPassword, Insecure: true}
-	entry, err := ringclient.Dial(ctx, options)
+	options := ring.Options{Addr: nodes[0].driver, Login: ring.NewLogin("root", dumpClusterPassword), Insecure: true}
+	entry, err := ring.Dial(ctx, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,36 +51,10 @@ func TestTheEndOfRunCheckRefusesWhenAMemberWentDown(t *testing.T) {
 	}
 }
 
-// TestABucketListedByTwoMembersIsRefused: at one epoch the members' shares are disjoint, so a name
-// listed twice means they overlap, and documents would be read twice too. The listing refuses
-// instead of merging. The overlap is made by giving the set one node's connection twice.
-func TestABucketListedByTwoMembersIsRefused(t *testing.T) {
-	_, client := newRingTestHost(t)
-	dumpTestDatabase(t, client, "app")
-	set := &ringMemberSet{members: []ringReadMember{{id: "a", client: client, entry: true}, {id: "b", client: client}}}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	var cursor []byte
-	for {
-		page, err := set.ShowBuckets(ctx, "app", ringclient.PageRequest{Cursor: cursor})
-		if err != nil {
-			failed := ringFailure(err)
-			if failed.Exit != ExitUnavailable || !strings.Contains(failed.Message, `bucket "Seed" of database "app" was listed by two members`) {
-				t.Errorf("the overlap was refused with exit %d %q; want exit %d and the listed-by-two-members text", failed.Exit, failed.Message, ExitUnavailable)
-			}
-			return
-		}
-		if !page.More {
-			t.Fatal("a bucket listed by both members was returned twice without a refusal")
-		}
-		cursor = page.Cursor
-	}
-}
-
 // TestAMemberFlagThatNamesNoMemberIsRefused: a --member with a mistyped id would be ignored while
 // the member it meant is refused for having no address; it is refused itself, naming the members.
 func TestAMemberFlagThatNamesNoMemberIsRefused(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	dumpTestDatabase(t, client, "app")
 	outPath := filepath.Join(t.TempDir(), "never.hoarddump")
 	code, stdout, stderr := dumpOnHost(t, addr, "--out", outPath, "--member", "nope=127.0.0.1:1")

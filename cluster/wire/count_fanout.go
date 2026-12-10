@@ -57,10 +57,12 @@ func (r countBucketTarget) Resolve(context.Context, string, string) (cluster.Buc
 }
 
 // countOwners reaches the owner of a group of slots: this node's own scanner for itself, a
-// SLOT_COUNT call for a peer.
+// SLOT_COUNT call for a peer, a SLOT_LIST call for a listing (list_fanout.go).
 type countOwners struct {
 	node             *Node
 	database, bucket string
+	// verb names the call in a refusal: "count" or "list".
+	verb string
 }
 
 func (o countOwners) ScanCount(ctx context.Context, owner cluster.Member, req cluster.SlotCountRequest) (int64, error) {
@@ -75,18 +77,11 @@ func (o countOwners) ScanCount(ctx context.Context, owner cluster.Member, req cl
 	count, err := o.node.cl.links.ScanCount(askCtx, owner.ID, req)
 	if err != nil && ctx.Err() == nil && askCtx.Err() != nil {
 		return 0, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
-			"count %s.%s: %s did not answer within %d s, so a partial result would look complete. Nothing was returned. "+
+			"%s %s.%s: %s did not answer within %d s, so a partial result would look complete. Nothing was returned. "+
 				"A large bucket can take longer: retry with a longer deadline, or run 'nodes' to see whether %s is up",
-			o.database, o.bucket, owner.ID, int(countOwnerTimeout/time.Second), owner.ID)}
+			o.verb, o.database, o.bucket, owner.ID, int(countOwnerTimeout/time.Second), owner.ID)}
 	}
 	return count, err
-}
-
-// ScanList is part of cluster.OwnerScanner. A list does not fan out (BUG-0765 family): the
-// coordinator's Count never calls it, and refusing keeps a later caller from reading one node's share as
-// the whole.
-func (o countOwners) ScanList(context.Context, cluster.Member, cluster.SlotListRequest) (cluster.SlotListReply, error) {
-	return cluster.SlotListReply{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: "a list is not sent to other owners in this build. List through the node that owns the slots"}
 }
 
 // countBucket returns the number of live documents of the bucket that match filter, summed over
@@ -98,7 +93,7 @@ func (n *Node) countBucket(ctx context.Context, ref bucketRef, filter []byte) (i
 	}
 	coordinator := cluster.NewCoordinator(cluster.CoordinatorConfig{
 		Topology: countTopology{node: n},
-		Scanner:  countOwners{node: n, database: ref.db, bucket: ref.name},
+		Scanner:  countOwners{node: n, database: ref.db, bucket: ref.name, verb: "count"},
 		Buckets:  countBucketTarget{target: cluster.BucketTarget{DatabaseID: ref.dbID, BucketID: ref.entry.Decl.BucketID, RF: info.RF}},
 	})
 	response, err := coordinator.Count(ctx, cluster.CountRequest{Database: ref.db, Bucket: ref.name, Filter: filter})
@@ -111,6 +106,9 @@ func (n *Node) countBucket(ctx context.Context, ref bucketRef, filter []byte) (i
 // countSlots counts the documents in the slots of req.Mask on this node alone. The caller names
 // slots this node owns; the scanner's gate refuses any it does not.
 func (n *Node) countSlots(ctx context.Context, req cluster.SlotCountRequest) (int64, error) {
+	if err := n.awaitDatabaseApplied(ctx, req.DBID); err != nil {
+		return 0, err
+	}
 	owned := ownedSlots(n.topology, req.DBID)
 	for slot := uint16(0); slot < storage.SlotCount; slot++ {
 		if req.Mask.Has(slot) && owned.Has(slot) {

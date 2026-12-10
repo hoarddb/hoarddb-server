@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"log"
 	"log/slog"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -78,5 +81,63 @@ func TestDriverLogHandsAnyOtherRecordToTheCommandsHandler(t *testing.T) {
 	}
 	if logged.Len() != 0 || stderr.Len() != 0 {
 		t.Fatalf("the insecure record printed %q and %q", logged.String(), stderr.String())
+	}
+}
+
+// driverLogChildEnv marks the test binary as the child process of
+// TestDriverLogBuiltinDefaultDoesNotDeadlock.
+const driverLogChildEnv = "HOARDDB_TEST_DRIVERLOG_CHILD"
+
+// TestDriverLogBuiltinDefaultChild is not a test: it is the body of the process that probes the
+// driver log with slog's built-in default in place. A process that never called installClientLogger
+// has that default — go test, and a verb that has not installed its logger yet — and the probe
+// deadlocks it before the fix, holding log's mutex for the rest of the run. It therefore runs in a
+// child process: the child fails on its own 5 s deadline, and the package's other tests, which dial
+// and install the log again, keep running.
+func TestDriverLogBuiltinDefaultChild(t *testing.T) {
+	if os.Getenv(driverLogChildEnv) == "" {
+		t.Skip("child body of TestDriverLogBuiltinDefaultDoesNotDeadlock")
+	}
+	var stderr bytes.Buffer
+	installDriverLog(t.Context(), &stderr, "entry:7433")
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		slog.Warn("a record the CLI does not rewrite")
+		log.Print("a record logged through the standard log package")
+	}()
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a non-driver record deadlocked the process: driverLogFilter wrapped slog's built-in default handler, " +
+			"and that handler writes through log, which slog.SetDefault had pointed back at the same filter")
+	}
+}
+
+// TestDriverLogBuiltinDefaultDoesNotDeadlock: the driver log must survive the handler a process has
+// before installClientLogger, which is slog's built-in default. Wrapping it closes a loop through
+// the log package: the filter hands a record to the built-in handler, which calls log.Output, whose
+// writer re-enters the filter on the mutex log.Output is holding (golang/go#61892). The probe runs
+// in a child process because the deadlock cannot be undone in the process it happens in.
+func TestDriverLogBuiltinDefaultDoesNotDeadlock(t *testing.T) {
+	command := exec.Command(os.Args[0], "-test.run=^TestDriverLogBuiltinDefaultChild$", "-test.timeout=60s")
+	command.Env = append(os.Environ(), driverLogChildEnv+"=1")
+	var output bytes.Buffer
+	command.Stdout = &output
+	command.Stderr = &output
+	if err := command.Start(); err != nil {
+		t.Fatalf("starting the driver log child: %v", err)
+	}
+	finished := make(chan error, 1)
+	go func() { finished <- command.Wait() }()
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatalf("a non-driver record deadlocked the driver log's child process: %v\n%s", err, output.String())
+		}
+	case <-time.After(30 * time.Second):
+		_ = command.Process.Kill()
+		<-finished
+		t.Fatalf("the driver log child neither finished nor failed within 30 s:\n%s", output.String())
 	}
 }

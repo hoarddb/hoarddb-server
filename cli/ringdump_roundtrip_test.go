@@ -62,7 +62,7 @@ func seedRoundTripExtras(t *testing.T, clients []*ringclient.Client) {
 		_, err := client.CreateBucket(ctx, "one", "Huge", []ringclient.FieldDecl{{Name: "Text", Type: "string"}})
 		return err
 	})
-	upsertDocumentOverTheForwardLimit(ctx, t, client.Bucket("one", "Huge"), "huge", 15<<20)
+	upsertDocumentOverTheForwardLimitRingClient(ctx, t, client.Bucket("one", "Huge"), "huge", 15<<20)
 	for id, size := range map[string]int{"near": 15 << 20, "tiny": 4} {
 		must("storing "+id, func() error {
 			_, err := extras.Upsert(ctx, id, ringclient.Doc{"Text": strings.Repeat("q", size)})
@@ -101,7 +101,7 @@ func seedRoundTripExtras(t *testing.T, clients []*ringclient.Client) {
 	var lastErr error
 	for attempt := 0; attempt < 60 && !dropped; attempt++ {
 		for _, member := range clients {
-			if lastErr = member.DropBucket(ctx, "three", "Target"); lastErr == nil {
+			if lastErr = member.DropBucket(ctx, "three", "Target", "Target"); lastErr == nil {
 				dropped = true
 				break
 			}
@@ -216,4 +216,20 @@ func firstDifference(want, got string) string {
 		}
 	}
 	return "no differing line"
+}
+
+// upsertDocumentOverTheForwardLimitRingClient is upsertDocumentOverTheForwardLimit on the older
+// client: this file reads the cluster back through internal/dumpcheck, which D7 keeps on
+// ringclient until restore needs it (C3).
+func upsertDocumentOverTheForwardLimitRingClient(ctx context.Context, t *testing.T, bucket *ringclient.Bucket, prefix string, size int) string {
+	t.Helper()
+	text := strings.Repeat("q", size)
+	for attempt := range 40 {
+		id := fmt.Sprintf("%s-%d", prefix, attempt)
+		if _, err := bucket.Upsert(ctx, id, ringclient.Doc{"Text": text}); err == nil {
+			return id
+		}
+	}
+	t.Fatalf("no id of %s-0 to %s-39 is owned by the member written through", prefix, prefix)
+	return ""
 }

@@ -35,17 +35,19 @@ func TestTheJoinRefusalNamesTheReleaseWhenKnownAndTheFallbackWhenNot(t *testing.
 		t.Fatal("a release the table does not record was named")
 	}
 
+	// A joiner more than one release newer is told the one-release-at-a-time text with the same two
+	// ways out whether or not a release is recorded (RU-2 note D7; the full text is pinned in
+	// TestAJoinerMoreThanOneReleaseNewerIsToldBothWaysOut), never to upgrade every member to its build.
 	newer := cluster.StateRange{Min: 2, Max: 2, Writes: 2}
-	ahead := joinRangeText(joinRefusal{ID: id, Addr: addr, Build: "devel", Joiner: newer, Leader: cluster.StateRange{Min: 1, Max: 1, Writes: 1}, Release: "1.2.0"})
-	if got := knownMessage(t, ahead); !strings.Contains(got, "Start n2 on 1.2.0, the release that carries version 1, or upgrade every member") {
-		t.Fatalf("a newer joiner with a known release is not told which release to start: %s", got)
-	}
-
-	// Spec 9.3 case 2: with no release recorded, a newer joiner is told to start on the cluster's build.
-	aheadUnknown := joinRangeText(joinRefusal{ID: id, Addr: addr, Build: "devel", Joiner: newer, Leader: cluster.StateRange{Min: 1, Max: 1, Writes: 1}})
-	wantAhead := "start n2 on the same build as the cluster, or upgrade every member to n2's build first, then run 'join n2@n2-host:7000' again."
-	if got := knownMessage(t, aheadUnknown); !strings.Contains(got, wantAhead) {
-		t.Fatalf("the newer joiner's fallback is\n%s\nwant it to contain\n%s", got, wantAhead)
+	for _, released := range []string{"1.2.0", ""} {
+		ahead := joinRangeText(joinRefusal{ID: id, Addr: addr, Build: "devel", Joiner: newer, Leader: cluster.StateRange{Min: 1, Max: 1, Writes: 1}, Release: released})
+		got := knownMessage(t, ahead)
+		if !strings.Contains(got, "is more than one release newer than this cluster") || !strings.Contains(got, "or start n2 on a build whose state_range includes 1") {
+			t.Fatalf("a newer joiner (release %q) is not told both ways out: %s", released, got)
+		}
+		if strings.Contains(got, "to n2's build first") {
+			t.Fatalf("a newer joiner (release %q) is told to upgrade every member to its build, a skip: %s", released, got)
+		}
 	}
 }
 

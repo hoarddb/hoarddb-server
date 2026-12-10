@@ -12,7 +12,7 @@ kind of data lives on the thing it describes.
 | --- | --- | --- |
 | Post a message to a room | constantly | one write, in arrival order |
 | Read a page of a room's messages | every time a room is opened | a page of one room's messages |
-| Show the members' names beside the page | every time a room is opened | one lookup per member of one room |
+| Show the members' names beside the page | every time a room is opened | the members of one room, then their documents by id |
 | List the rooms a user is in | on login and in the sidebar | one user's rooms |
 | Join a room | occasionally | writes on the room, the user and the relationship |
 | Who is in room r, with when they joined | admin screens | the memberships whose room is r |
@@ -27,7 +27,7 @@ user_id, joined_at)` with a primary key on the pair and a second index on
 `user_id`, and `messages (room_id, seq, author_id, text, at)` with a key on
 `(room_id, seq)` so a room's page is a range scan. "A room's members" and "a
 user's rooms" are both index reads on the one membership table, and the page with
-names is a join. It is correct and it is the usual answer. What goes wrong is
+names is a join. It is correct and it is the usual answer. What goes wrong is the
 scale of one table: every room's messages share one index, so the hottest room
 and the quietest room compete for the same pages.
 
@@ -75,10 +75,12 @@ and an equality filter on `Room` or on `User`. It is the right tool for a read t
 runs on an admin screen. It is not what the room page uses, because the room page
 has `Members` on the room.
 
-**Why names come from keyed gets.** The page shows the members' names, which live
-on `User`. The application reads the member ids from the room and then does one
-keyed `get` per member id. A one-call form that returns a page with the names
-already joined is not available yet.
+**Why the member names come from one expanded read.** The page shows the members'
+names, which live on `User`. `db.Room["r11"].Members.list({expand: "User"})` reads
+the room's members and then each member's document by key, in one call: one read
+per distinct id, never a scan. A field declared `Members hashStore of User` needs
+no argument, just `expand: true`. The Go client calls it
+`StoreListExpanded`.
 
 ## What changes in the application
 
@@ -90,8 +92,7 @@ already joined is not available yet.
   a second membership.
 - A room's members and a user's rooms are each one read of one entity, with no
   join and no index to choose.
-- Names are one `get` per member id. For a room of a few dozen people that is
-  a few dozen small reads, and the application can cache them.
+- Names are one expanded read per page, not one `get` per member.
 - Admin listings use the `Member` bucket. Nothing on the message path touches it.
 
 ## Cost and limits
@@ -109,12 +110,11 @@ the number of rooms.
 - "The most active rooms", or any ranking across the kind by the size of a store.
 - Membership kept equal by the engine. The two sides and the `Member` document are
   separate writes; a crash between them leaves the application to repair it.
-- A members' page with names in one call. That is not available yet.
 - A very large room. A room's members are a hash on one document, which is
   right for rooms of thousands and wrong for a room that is a whole audience.
 
-If one of those is on your hot path, this is not the layout for it, and the
-[Limitations](limitations.md) page is the honest next read.
+If one of those is on your hot path, this is not the layout for it; the
+[Limitations](limitations.md) page lists what the layout does around it.
 
 ## Try it
 
@@ -173,7 +173,7 @@ r94  {"room": "r94", "since": 1700566160}
 
 The page lists a FIFO from the front, so it reads the oldest messages first; the
 `more:` line is the statement that reads the next page. The members' names are
-one keyed `get` per id from the room's member list.
+one expanded read per page, or one keyed `get` per id if you read them by hand.
 
 ```
 [h]oardDB [scenarios_chat]> db.User["u10"].get()
@@ -250,8 +250,8 @@ more: db.Member.list({filter: {User: "u36"}, limit: 5, cursor: "<cursor>"})
 ```
 
 The filter runs on the nodes that hold the bucket's slots and reads every document
-there, because there are no indexes yet, so it is for admin screens and not for
-the message path.
+there, because a bucket's fields carry no index, so it is for admin screens and
+not for the message path.
 
 Last, a message from `u1`, who had just joined room `r5` with the same three writes.
 

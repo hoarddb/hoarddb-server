@@ -15,7 +15,7 @@ import (
 // database is denied; a db-manager of this one drops it, and a second drop is NOT_FOUND.
 func TestU42DropBucketIsRuledAsTheLegacyDrop(t *testing.T) {
 	qs, _, root := ringComposeServer(t)
-	drop := wire.RingAdminRequest{Cmd: wire.AdminDropBucket, Database: ringComposeDB, Bucket: "User"}
+	drop := wire.RingAdminRequest{Cmd: wire.AdminDropBucket, Database: ringComposeDB, Bucket: "User", Confirm: "User"}
 
 	nobody := ringAdminUser(t, qs, "nobody42")
 	denied := ringAdminRefusal(t, ringAdminFrame(t, nobody, drop), cluster.CodePermissionDenied)

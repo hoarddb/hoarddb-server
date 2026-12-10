@@ -240,6 +240,9 @@ func TestAStartThatFailsAfterTheRingNodeOpenedClosesIt(t *testing.T) {
 		cfg.TCP.Listen = "127.0.0.1:0"
 		cfg.TCP.InternodeListen = taken.Addr().String()
 	}, nil)
+	// The failure this test needs is the internode bind, after the ring node opened: the config's
+	// taken address must be the one Start dials, not the reservation the builder handed over.
+	qs.internodeListener = nil
 	if err := qs.Start(); err == nil {
 		t.Fatal("Start bound an internode address that was taken")
 	}
@@ -258,20 +261,13 @@ func TestAStartThatFailsAfterTheRingNodeOpenedClosesIt(t *testing.T) {
 // TestRingOpcodesAreDeniedToAUserWithNoGrants: the composed handler asks the server's own
 // authorizer, so a user who holds no grant gets PERMISSION_DENIED, not an answer.
 func TestRingOpcodesAreDeniedToAUserWithNoGrants(t *testing.T) {
-	qs, bucket, _ := ringComposeServer(t)
-	credential, err := NewCredential("pw-for-nobody", DefaultArgon2Params())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := qs.core.auth.CreateUser("nobody", credential, nil, true); err != nil {
-		t.Fatal(err)
-	}
+	qs, bucket, root := ringComposeServer(t)
+	// A cluster member's users are made over the ring; the plain auth-manager path refuses them.
+	u1Do(t, root, u1Create(t, "nobody", "pw-for-nobody", u1DropSeq(t, root)))
+	awaitRingUser(t, qs, "nobody", func(UserInfo) bool { return true })
 	addr := qs.tcpListener.Addr().String()
 	c := dialTCPServer(t, addr)
-	var auth AuthResponse
-	if frame := c.call(transport.OpAuth, &LoginRequest{Username: "nobody", Password: "pw-for-nobody"}, &auth); frame.Opcode != transport.OpAuthOK {
-		t.Fatalf("login answered %s", frame.Opcode)
-	}
+	c.loginResponse("nobody", "pw-for-nobody")
 	read := wire.RingRead{Class: wire.RingClassGet, BucketID: bucket.BucketID, DeclVersion: bucket.DeclVersion,
 		SchemaVersionSeen: bucket.SchemaVersionSeen, EncID: ringHeader(bucket, cluster.OpInsert, "ada").EncID}
 	payload, err := wire.EncodeRingKeyed(wire.RingKeyedRequest{Read: &read})

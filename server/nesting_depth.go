@@ -98,19 +98,16 @@ const (
 	recordStored depthRecordKind = iota
 	// recordDumped is the record a dump writes for a bucket's document.
 	recordDumped
-	// recordClaimed is a claimed delivery record's entry: the stored entry itself.
-	recordClaimed
 	// recordDead is a dead entry's record.
 	recordDead
 )
 
 // recordDepthLimit is the one table of how deep a record that wraps a client's
 // document may nest: the document (maxDocumentDepth) plus the levels its record
-// wraps it in. The pull of a migration (storedDocumentOf) and the restore of a
-// dump (restoreRecordDepthLimit) both read it, so the two cannot drift; a row
-// changed here turns the tests of both sides red.
+// wraps it in. The restore of a dump (restoreRecordDepthLimit) reads it, so the
+// two cannot drift; a row changed here turns its tests red.
 //
-//   - recordStored, recordClaimed: the document itself, 0 levels.
+//   - recordStored: the document itself, 0 levels.
 //   - recordDumped: a heap's dump record is {_id_, priority, value} and a
 //     blob's holds the caller's metadata under one key, 1 level; the others are
 //     the document itself.
@@ -129,62 +126,6 @@ func recordDepthLimit(kind depthRecordKind, storeType BucketType) int {
 		return maxDocumentDepth + 1
 	}
 	return maxDocumentDepth
-}
-
-// peerAnswerDepthLimit is the depth an answer from another member may reach.
-// Its documents nest maxDocumentDepth levels, and the deepest an answer
-// carries one is three levels down, in a list of entries each holding its
-// document (a range's entries, a dead list's items, a field list's elements),
-// so a document a client may store crosses between members.
-const peerAnswerDepthLimit = maxDocumentDepth + 3
-
-// decodePeerAnswer decodes into answer the bytes a member sent this node, once
-// they are validated as a Document at peerAnswerDepthLimit; bytes Validate
-// refuses are not read. Each answer is validated once, here.
-func decodePeerAnswer(payload []byte, answer any) error {
-	document, err := validateAt(payload, peerAnswerDepthLimit)
-	if err != nil {
-		return fmt.Errorf("the member's answer was not read: %w", err)
-	}
-	return document.Decode(answer)
-}
-
-// refuseDeepPeerAnswer validates every answer a member relays inside a
-// replication push's answer: the lone forward's and a sub-batch's.
-func refuseDeepPeerAnswer(resp *ReplPushResponse) error {
-	if err := refuseDeepRelayedAnswers(resp.Responses); err != nil {
-		return err
-	}
-	// A sub-batch's answers are relayed answers too, each validated as a lone
-	// forward's is (batch-request spec §5.3).
-	for _, answer := range resp.BatchAnswers {
-		if err := refuseDeepRelayedAnswers(answer.Responses); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// refuseDeepRelayedAnswers validates the answers a member relays inside a
-// replication push's answer, each carried as a binary value the validation of
-// the push's answer does not descend into. The answers travel on as the
-// response's payloads, so only the refusal is kept. GET_FAST's answer has a layout of its
-// own: a status byte, then the stored document it found, or nothing for a
-// miss, which is held to the bound of a stored document.
-func refuseDeepRelayedAnswers(relayed []ReplResponse) error {
-	for _, answer := range relayed {
-		document, limit := answer.Payload, peerAnswerDepthLimit
-		if transport.Opcode(answer.Opcode) == transport.OpGetFastResponse && len(document) > 0 {
-			document, limit = document[1:], maxDocumentDepth
-		}
-		if len(document) == 0 {
-			continue
-		}
-		if _, err := validateAt(document, limit); err != nil {
-			return fmt.Errorf("the member's %s answer was not read: %w", transport.Opcode(answer.Opcode), err)
-		}
-	}
-	return nil
 }
 
 // validateAt makes raw, bytes from outside this node's own store, a

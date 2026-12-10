@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // recordedFrame is one frame a stub transport was asked to send.
@@ -45,26 +44,22 @@ func (s *stubBatchTransport) close() error { return nil }
 
 func appliedAnswers(count int) []ringDocAnswer { return make([]ringDocAnswer, count) }
 
-// scriptedSender builds a sender over a stub transport; redials hands out the same script.
-func scriptedSender(decide func(attempt int, frame recordedFrame) ([]ringDocAnswer, error)) (*ringBatchSender, *[]recordedFrame, *int) {
+// scriptedSender builds a sender over a stub transport.
+func scriptedSender(decide func(attempt int, frame recordedFrame) ([]ringDocAnswer, error)) (*ringBatchSender, *[]recordedFrame) {
 	frames := []recordedFrame{}
-	attempts, redials := 0, 0
+	attempts := 0
 	transport := &stubBatchTransport{frames: &frames, decide: decide, attempt: &attempts}
 	sender := &ringBatchSender{
 		database: "app", bucket: "users", transport: transport, maxDocuments: 100, maxBytes: 2 << 20,
-		redial: func(context.Context) (ringBatchTransport, error) {
-			redials++
-			return transport, nil
-		},
 		pause: func(context.Context, int) error { return nil },
 	}
-	return sender, &frames, &redials
+	return sender, &frames
 }
 
 func numberedDocs(count int) []ringIngestDoc {
 	docs := make([]ringIngestDoc, count)
 	for i := range docs {
-		docs[i] = ringIngestDoc{Ordinal: int64(i + 1), ID: fmt.Sprintf("id%d", i), Fields: ringclient.Doc{"n": int32(i)}, Bytes: 64}
+		docs[i] = ringIngestDoc{Ordinal: int64(i + 1), ID: fmt.Sprintf("id%d", i), Fields: ring.Doc{"n": int32(i)}, Bytes: 64}
 	}
 	return docs
 }
@@ -73,9 +68,11 @@ func numberedDocs(count int) []ringIngestDoc {
 // documents in the same order under the same request id, because the owner refuses a request
 // id that comes back with different content.
 func TestResendRebuildsAnIdenticalBatch(t *testing.T) {
-	sender, frames, redials := scriptedSender(func(attempt int, frame recordedFrame) ([]ringDocAnswer, error) {
+	sentinel := errors.New("ring: the connection to the ring ended")
+	stubFrameUnknown(t, func(err error) bool { return errors.Is(err, sentinel) })
+	sender, frames := scriptedSender(func(attempt int, frame recordedFrame) ([]ringDocAnswer, error) {
 		if attempt == 1 {
-			return nil, fmt.Errorf("ringclient: the connection to the ring ended: %w", io.EOF)
+			return nil, sentinel
 		}
 		return appliedAnswers(len(frame.docs)), nil
 	})
@@ -84,8 +81,8 @@ func TestResendRebuildsAnIdenticalBatch(t *testing.T) {
 	if err != nil || len(failures) != 0 {
 		t.Fatalf("sendFrame: failures %v, error %v; want none", failures, err)
 	}
-	if len(*frames) != 2 || *redials != 1 {
-		t.Fatalf("%d frames and %d redials, want 2 and 1", len(*frames), *redials)
+	if len(*frames) != 2 {
+		t.Fatalf("%d frames, want 2", len(*frames))
 	}
 	first, second := (*frames)[0], (*frames)[1]
 	if first.id != second.id {
@@ -99,8 +96,10 @@ func TestResendRebuildsAnIdenticalBatch(t *testing.T) {
 // TestResendGivesUpAfterThreeResendsAsOutcomeUnknown: four failed attempts in all, then the
 // run is told the outcome is unknown, which is exit 8.
 func TestResendGivesUpAfterThreeResendsAsOutcomeUnknown(t *testing.T) {
-	sender, frames, _ := scriptedSender(func(int, recordedFrame) ([]ringDocAnswer, error) {
-		return nil, fmt.Errorf("ringclient: the connection to the ring ended: %w", io.ErrUnexpectedEOF)
+	sentinel := errors.New("ring: the connection to the ring ended")
+	stubFrameUnknown(t, func(err error) bool { return errors.Is(err, sentinel) })
+	sender, frames := scriptedSender(func(int, recordedFrame) ([]ringDocAnswer, error) {
+		return nil, sentinel
 	})
 	_, err := sender.sendFrame(context.Background(), numberedDocs(3))
 	var unknown *ringOutcomeUnknownError
@@ -118,9 +117,9 @@ func TestResendGivesUpAfterThreeResendsAsOutcomeUnknown(t *testing.T) {
 // TestAPartialBatchReportsEachRefusedDocument: a refusal of one operation is that document's
 // failure, the others are applied, and the failure names the document by its position.
 func TestAPartialBatchReportsEachRefusedDocument(t *testing.T) {
-	sender, _, _ := scriptedSender(func(_ int, frame recordedFrame) ([]ringDocAnswer, error) {
+	sender, _ := scriptedSender(func(_ int, frame recordedFrame) ([]ringDocAnswer, error) {
 		answers := appliedAnswers(len(frame.docs))
-		answers[1].Err = &ringclient.Error{Code: cluster.CodeFieldType, Message: `field "age" is a string and the bucket declares int`}
+		answers[1].Err = &ring.Error{Code: ringwire.CodeFieldType, Message: `field "age" is a string and the bucket declares int`}
 		return answers, nil
 	})
 	failures, err := sender.sendFrame(context.Background(), numberedDocs(4))
@@ -142,10 +141,10 @@ func TestAPartialBatchReportsEachRefusedDocument(t *testing.T) {
 // waiting (a slot that moved) is not a refusal of the document: the frame is sent again under
 // the same id and the operations that were applied answer Deduped.
 func TestTransientAnswerIsResentUnderTheSameID(t *testing.T) {
-	sender, frames, redials := scriptedSender(func(attempt int, frame recordedFrame) ([]ringDocAnswer, error) {
+	sender, frames := scriptedSender(func(attempt int, frame recordedFrame) ([]ringDocAnswer, error) {
 		answers := appliedAnswers(len(frame.docs))
 		if attempt == 1 {
-			answers[2].Err = &ringclient.Error{Code: cluster.CodeOwnerDown, Message: "the owner is down"}
+			answers[2].Err = &ring.Error{Code: ringwire.CodeOwnerDown, Message: "the owner is down"}
 		} else {
 			for i := range answers {
 				answers[i].Deduped = i != 2
@@ -157,8 +156,8 @@ func TestTransientAnswerIsResentUnderTheSameID(t *testing.T) {
 	if err != nil || len(failures) != 0 {
 		t.Fatalf("failures %v, error %v; want none", failures, err)
 	}
-	if len(*frames) != 2 || (*frames)[0].id != (*frames)[1].id || *redials != 0 {
-		t.Errorf("frames %d, same id %v, redials %d; want 2 frames under one id and no redial (the connection is fine)", len(*frames), len(*frames) == 2 && (*frames)[0].id == (*frames)[1].id, *redials)
+	if len(*frames) != 2 || (*frames)[0].id != (*frames)[1].id {
+		t.Errorf("frames %d, same id %v; want 2 frames under one id (the connection is fine)", len(*frames), len(*frames) == 2 && (*frames)[0].id == (*frames)[1].id)
 	}
 	if sender.stats.Applied != 1 || sender.stats.Deduped != 3 {
 		t.Errorf("applied %d and deduped %d, want 1 and 3", sender.stats.Applied, sender.stats.Deduped)
@@ -168,9 +167,9 @@ func TestTransientAnswerIsResentUnderTheSameID(t *testing.T) {
 // TestTooLargeBatchIsHalvedAndResent: a frame the server refuses for its size is split in two
 // and each half sent on its own, and the smaller size is kept for the frames that follow.
 func TestTooLargeBatchIsHalvedAndResent(t *testing.T) {
-	sender, frames, redials := scriptedSender(func(_ int, frame recordedFrame) ([]ringDocAnswer, error) {
+	sender, frames := scriptedSender(func(_ int, frame recordedFrame) ([]ringDocAnswer, error) {
 		if len(frame.docs) > 3 {
-			return nil, &ringclient.Error{Code: cluster.CodeInvalidArgument, Message: "this RING_BATCH request is 40000000 bytes, over the 32 MiB frame limit, so it was not processed. Split it into smaller requests"}
+			return nil, &ring.Error{Code: ringwire.CodeInvalidArgument, Message: "this RING_BATCH request is 40000000 bytes, over the 32 MiB frame limit, so it was not processed. Split it into smaller requests"}
 		}
 		return appliedAnswers(len(frame.docs)), nil
 	})
@@ -188,16 +187,13 @@ func TestTooLargeBatchIsHalvedAndResent(t *testing.T) {
 	if sender.stats.Halvings == 0 || sender.maxDocuments >= 8 {
 		t.Errorf("halvings %d and the frame limit is now %d; the limit must shrink and stay shrunk", sender.stats.Halvings, sender.maxDocuments)
 	}
-	if *redials != 0 {
-		t.Errorf("a refusal of size redialed %d times; the connection is fine", *redials)
-	}
 }
 
 // TestOneDocumentThatIsTooLargeAloneIsItsFailure: a frame of one document cannot be halved, so
 // the document is refused by position, not the run.
 func TestOneDocumentThatIsTooLargeAloneIsItsFailure(t *testing.T) {
-	sender, _, _ := scriptedSender(func(_ int, frame recordedFrame) ([]ringDocAnswer, error) {
-		return nil, &ringclient.Error{Code: cluster.CodeInvalidArgument, Message: "this RING_BATCH request is 40000000 bytes, over the 32 MiB frame limit, so it was not processed"}
+	sender, _ := scriptedSender(func(_ int, frame recordedFrame) ([]ringDocAnswer, error) {
+		return nil, &ring.Error{Code: ringwire.CodeInvalidArgument, Message: "this RING_BATCH request is 40000000 bytes, over the 32 MiB frame limit, so it was not processed"}
 	})
 	failures, err := sender.sendFrame(context.Background(), numberedDocs(1))
 	if err != nil {
@@ -211,7 +207,7 @@ func TestOneDocumentThatIsTooLargeAloneIsItsFailure(t *testing.T) {
 // TestAddFlushesAtTheDocumentAndByteLimits: the sender cuts frames at --batch documents or at
 // the byte budget, whichever comes first.
 func TestAddFlushesAtTheDocumentAndByteLimits(t *testing.T) {
-	sender, frames, _ := scriptedSender(func(_ int, frame recordedFrame) ([]ringDocAnswer, error) {
+	sender, frames := scriptedSender(func(_ int, frame recordedFrame) ([]ringDocAnswer, error) {
 		return appliedAnswers(len(frame.docs)), nil
 	})
 	sender.maxDocuments, sender.maxBytes = 3, 200
@@ -237,26 +233,22 @@ func TestAddFlushesAtTheDocumentAndByteLimits(t *testing.T) {
 // client. The sender must dial again, send the same request id, receive Deduped answers, and
 // leave the count where one application put it.
 func TestResendAfterTheRealConnectionIsClosedRedialsAndDedupes(t *testing.T) {
-	serverAddr, direct := newRingTestHost(t)
+	serverAddr, direct := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	if _, err := direct.CreateDatabase(ctx, "app", 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := direct.CreateBucket(ctx, "app", "users", []ringclient.FieldDecl{{Name: "n", Type: "int"}, {Name: "b", Type: "string"}, {Name: "a", Type: "string"}, {Name: "c", Type: "bool"}}); err != nil {
+	if _, err := direct.CreateBucket(ctx, "app", "users", []ring.FieldDecl{{Name: "n", Type: "int"}, {Name: "b", Type: "string"}, {Name: "a", Type: "string"}, {Name: "c", Type: "bool"}}); err != nil {
 		t.Fatal(err)
 	}
 	relay := newDroppingRelay(t, serverAddr)
-	options := ringclient.Options{Addr: relay.Addr(), User: "root", Password: "live-test-password", Insecure: true}
-	viaRelay, err := ringclient.Dial(ctx, options)
+	options := ring.Options{Addr: relay.Addr(), Login: ring.NewLogin("root", "live-test-password"), Insecure: true}
+	viaRelay, err := ring.Dial(ctx, options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dials := 1
-	sender := newRingBatchSender(viaRelay, func(ctx context.Context) (*ringclient.Client, error) {
-		dials++
-		return redialRing(ctx, options)
-	}, "app", "users", 100)
+	sender := newRingBatchSender(viaRelay, "app", "users", 100)
 	defer sender.close()
 	// Learn the header before the reply is dropped: the first request on a connection is the
 	// describe, and the relay must lose the batch's reply, not that one.
@@ -267,7 +259,7 @@ func TestResendAfterTheRealConnectionIsClosedRedialsAndDedupes(t *testing.T) {
 
 	docs := numberedDocs(5)
 	for i := range docs {
-		docs[i].Fields = ringclient.Doc{"n": int32(i), "b": "bee", "a": "ay", "c": true}
+		docs[i].Fields = ring.Doc{"n": int32(i), "b": "bee", "a": "ay", "c": true}
 	}
 	failures, err := sender.sendFrame(ctx, docs)
 	if err != nil || len(failures) != 0 {
@@ -277,9 +269,6 @@ func TestResendAfterTheRealConnectionIsClosedRedialsAndDedupes(t *testing.T) {
 	case <-relay.Dropped():
 	default:
 		t.Fatal("the relay never dropped a reply, so the test did not exercise a lost reply")
-	}
-	if dials != 2 {
-		t.Errorf("dial count = %d, want 2: the first connection and one redial", dials)
 	}
 	if sender.stats.Deduped != 5 || sender.stats.Applied != 0 {
 		t.Errorf("applied %d and deduped %d; want the resend answered Deduped for all 5 (the server applied the first send)", sender.stats.Applied, sender.stats.Deduped)
@@ -295,22 +284,20 @@ func TestResendAfterTheRealConnectionIsClosedRedialsAndDedupes(t *testing.T) {
 // byte is sent), and the sender must treat that as "too large", halve, and load all three,
 // instead of stopping the run.
 func TestOversizeFrameOnALiveRingIsHalvedAndEveryDocumentLands(t *testing.T) {
-	_, client := newRingTestHost(t)
+	_, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if _, err := client.CreateDatabase(ctx, "app", 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.CreateBucket(ctx, "app", "big", []ringclient.FieldDecl{{Name: "s", Type: "string"}}); err != nil {
+	if _, err := client.CreateBucket(ctx, "app", "big", []ring.FieldDecl{{Name: "s", Type: "string"}}); err != nil {
 		t.Fatal(err)
 	}
-	sender := newRingBatchSender(client, func(context.Context) (*ringclient.Client, error) {
-		return nil, errors.New("this test must not redial")
-	}, "app", "big", 100)
+	sender := newRingBatchSender(client, "app", "big", 100)
 	payload := strings.Repeat("x", 12<<20)
 	docs := make([]ringIngestDoc, 3)
 	for i := range docs {
-		docs[i] = ringIngestDoc{Ordinal: int64(i + 1), ID: fmt.Sprintf("d%d", i), Fields: ringclient.Doc{"s": payload}, Bytes: len(payload)}
+		docs[i] = ringIngestDoc{Ordinal: int64(i + 1), ID: fmt.Sprintf("d%d", i), Fields: ring.Doc{"s": payload}, Bytes: len(payload)}
 	}
 	failures, err := sender.sendFrame(ctx, docs)
 	if err != nil || len(failures) != 0 {

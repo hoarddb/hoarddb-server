@@ -81,66 +81,6 @@ func (s *Server) resolveCommittedBucket(database, bucket string) (*inMemoryBucke
 	return handle, nil
 }
 
-// lockServedRecord finds database/bucket and locks its record, for a caller
-// that reads or rewrites what the record and the state document hold without
-// an engine (spec §5.4 class PW). It returns nil, holding nothing, when the
-// name is not here, or names a bucket dropped since it was found, or one
-// whose create has not committed. Otherwise the caller holds the record's
-// mutex and unlocks it.
-func (s *Server) lockServedRecord(database, bucket string) *bucketRec {
-	db := s.serverDataAccessor().getDB(database)
-	if db == nil {
-		return nil
-	}
-	held, found := db.findBucket(bucket)
-	if !found {
-		return nil
-	}
-	held.rec.mu.Lock()
-	if !held.current() || held.rec.id.Load() == 0 {
-		held.rec.mu.Unlock()
-		return nil
-	}
-	return held.rec
-}
-
-// tryFillLineage fills the lineage cache of database/bucket when no one holds
-// the record's lock, so a read never waits on the bucket's mutex (S-2). The
-// fill reads the state document itself, under the lock it just took: every
-// lineage writer commits and updates the cache under that lock, so a document
-// read there is the latest committed one, and a document a reader carried
-// from before it could be older than a writer's commit and must not reach the
-// cache. It fills only a cache still unknown under the lock; a writer that
-// got there first has left it right. It returns the document it filled from
-// and true, or false when it did nothing — the lock was held, the name is
-// gone or names another bucket now, or the cache was already known — and the
-// read that called it then answers from the document it already has.
-func (s *Server) tryFillLineage(database, bucket string, id uint64) (store.BucketState, bool, error) {
-	db := s.serverDataAccessor().getDB(database)
-	if db == nil {
-		return store.BucketState{}, false, nil
-	}
-	held, found := db.findBucket(bucket)
-	if !found {
-		return store.BucketState{}, false, nil
-	}
-	if !held.rec.mu.TryLock() {
-		return store.BucketState{}, false, nil
-	}
-	defer held.rec.mu.Unlock()
-	if !held.current() || held.rec.id.Load() != id || held.rec.lineageFlags.Load()&lineageKnown != 0 {
-		return store.BucketState{}, false, nil
-	}
-	snapshot := s.kv.NewSnapshot()
-	defer snapshot.Discard()
-	st, err := store.LoadBucketState(snapshot, held.rec.slot, storage.LegacyDatabaseID(database), id)
-	if err != nil {
-		return store.BucketState{}, false, fmt.Errorf("reading the lineage of bucket %d to fill its cache: %w", id, err)
-	}
-	held.rec.setLineageStateLocked(st)
-	return st, true, nil
-}
-
 // closeRecordLocked is phase two of a drop, for a record the caller unlinked
 // and holds locked: the bucket is closed, so a holder that locks the record
 // after finds it gone, and its declarations leave their tables. It reports
@@ -222,13 +162,6 @@ func (rec *bucketRec) setLineageStateLocked(st store.BucketState) {
 	}
 	rec.term.Store(st.Term)
 	rec.lineageFlags.Store(flags)
-}
-
-// setLineageLocked records a copy's term and opened flag for a caller with no
-// state document (tests). Production callers use setLineageStateLocked, which
-// also records whether the position is zero.
-func (rec *bucketRec) setLineageLocked(term uint64, opened bool) {
-	rec.setLineageStateLocked(store.BucketState{Term: term, Opened: opened})
 }
 
 // noteAppliedLocked records that an apply committed, as the state document

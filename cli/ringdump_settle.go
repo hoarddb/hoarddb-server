@@ -2,11 +2,10 @@ package cli
 
 import (
 	"crypto/rand"
-	"errors"
 	"fmt"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // settleAckCap is the most acks one field gets. With consumers stopped and the longest lease
@@ -23,7 +22,7 @@ const settleRefusalFormat = "--settle-queues needs the writer role on database %
 // first runs the return step, which returns due leases only while a 2.4 MiB budget lasts, so
 // the loop acks until the count stops rising. The count is the field's own (StoreCount), read
 // after each ack: a document body's marker or a list page would read another snapshot.
-func (r *ringDumpRun) settleField(entity dumpEntityRecord, field ringclient.FieldInfo) error {
+func (r *ringDumpRun) settleField(entity dumpEntityRecord, field ring.FieldInfo) error {
 	place := fmt.Sprintf("%s.%s[%q].%s", entity.database, entity.bucket, entity.id, field.Name)
 	before, err := r.source.StoreCount(entity.ctx, entity.database, entity.bucket, entity.id, field.Name)
 	if documentIsGone(err) {
@@ -41,8 +40,7 @@ func (r *ringDumpRun) settleField(entity dumpEntityRecord, field ringclient.Fiel
 		if documentIsGone(err) {
 			return nil
 		}
-		var refusal *ringclient.Error
-		if errors.As(err, &refusal) && refusal.Code == cluster.CodePermissionDenied {
+		if code, isRefusal := ringRefusalCodeOf(err); isRefusal && code == ringwire.CodePermissionDenied {
 			return &RingError{Exit: ExitRefused, Err: err, Message: fmt.Sprintf(settleRefusalFormat, terminalSafeText(entity.database), terminalSafeText(r.user))}
 		}
 		if err != nil {

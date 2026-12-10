@@ -132,8 +132,10 @@ func (r *ringRestoreRun) stateReport(applier *restoreApplier) string {
 			if applier.groupCreated[name] {
 				continue // restoring one database of the group alone would mislink the others
 			}
-			commands = append(commands, fmt.Sprintf("hoarddb restore %s --db %s --as %s", r.flags.file, terminalSafeText(name), terminalSafeText(retryName(name, name))))
+			commands = append(commands, fmt.Sprintf("hoarddb restore %s --db %s --as %s%s", r.flags.file, terminalSafeText(name), terminalSafeText(retryName(name, name)), r.retryFlag()))
 		}
+	} else if progress.finishedDatabases > 0 && r.buffered {
+		fmt.Fprintf(&text, "%s databases were written, not yet confirmed on disk (the file's checksum is checked at its end).\n", formatCount(progress.finishedDatabases))
 	} else if progress.finishedDatabases > 0 {
 		fmt.Fprintf(&text, "%s databases were written in full (the file's checksum is checked at its end).\n", formatCount(progress.finishedDatabases))
 	}
@@ -163,7 +165,7 @@ func (r *ringRestoreRun) stateReport(applier *restoreApplier) string {
 		// restores it alone under a new name would leave the others linked to the buckets left
 		// behind here, so the group has its own advice below.
 		if !applier.groupCreated[progress.dumpDatabase] {
-			commands = append(commands, fmt.Sprintf("hoarddb restore %s --db %s --as %s", r.flags.file, terminalSafeText(progress.dumpDatabase), terminalSafeText(retryName(progress.dumpDatabase, progress.targetDatabase))))
+			commands = append(commands, fmt.Sprintf("hoarddb restore %s --db %s --as %s%s", r.flags.file, terminalSafeText(progress.dumpDatabase), terminalSafeText(retryName(progress.dumpDatabase, progress.targetDatabase)), r.retryFlag()))
 		}
 	}
 	notStarted := r.notStartedCommands(applier, ifNotCreated(progress))
@@ -188,7 +190,36 @@ func (r *ringRestoreRun) stateReport(applier *restoreApplier) string {
 		fmt.Fprintf(&text, "Or drop the buckets of %q, wait until 'show buckets in %s' lists nothing, and run the same restore again.",
 			terminalSafeText(progress.targetDatabase), terminalSafeText(progress.targetDatabase))
 	}
+	r.writeBufferedState(&text)
 	return strings.TrimRight(text.String(), "\n ")
+}
+
+// retryFlag is what a printed retry command keeps of this run's flags: --buffered, because a retry
+// that left it out would load a durable database the run did not ask for.
+func (r *ringRestoreRun) retryFlag() string {
+	if r.buffered {
+		return " --buffered"
+	}
+	return ""
+}
+
+// writeBufferedState names, for a run that stopped, each buffered database it wrote into and
+// never confirmed: its writes were answered before they reached disk and nothing has made them
+// durable. The names are also kept for the JSON state.
+func (r *ringRestoreRun) writeBufferedState(text *strings.Builder) {
+	if len(r.bufferedTargets) == 0 {
+		return
+	}
+	r.unconfirmed = r.bufferedTargets
+	text.WriteString("\n")
+	for index, name := range r.bufferedTargets {
+		if index == restoreListedNames {
+			fmt.Fprintf(text, "%s more databases are buffered the same way: run the alter statement for each.\n", formatCount(int64(len(r.bufferedTargets)-restoreListedNames)))
+			break
+		}
+		fmt.Fprintf(text, "Database %s is still buffered: writes answered to it are not confirmed on disk. Run 'alter database %s { durability: durable }'\n",
+			terminalSafeText(name), terminalSafeText(name))
+	}
 }
 
 // ifNotCreated returns the dump name of a database whose create failed, which is not
@@ -215,7 +246,7 @@ func retryName(dumpName, heldName string) string {
 func (r *ringRestoreRun) notStartedCommands(applier *restoreApplier, failedName string) []string {
 	var commands []string
 	if failedName != "" && !applier.groupCreated[failedName] {
-		commands = append(commands, fmt.Sprintf("hoarddb restore %s --db %s", r.flags.file, terminalSafeText(failedName)))
+		commands = append(commands, fmt.Sprintf("hoarddb restore %s --db %s%s", r.flags.file, terminalSafeText(failedName), r.retryFlag()))
 	}
 	if applier.reader == nil {
 		return commands
@@ -233,7 +264,7 @@ func (r *ringRestoreRun) notStartedCommands(applier *restoreApplier, failedName 
 		}
 		// The database in progress, or the one whose create failed, has its own line.
 		if database, ok := record.(*dumpDB); ok && r.flags.selects(database.Name) && database.Name != applier.progress.dumpDatabase && !applier.groupCreated[database.Name] {
-			commands = append(commands, fmt.Sprintf("hoarddb restore %s --db %s", r.flags.file, terminalSafeText(database.Name)))
+			commands = append(commands, fmt.Sprintf("hoarddb restore %s --db %s%s", r.flags.file, terminalSafeText(database.Name), r.retryFlag()))
 		}
 	}
 }

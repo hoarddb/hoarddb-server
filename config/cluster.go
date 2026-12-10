@@ -42,8 +42,9 @@ const (
 // derived from its key path by EnvName. The failure-detection and lease timings are not
 // keys: the cluster runs on its committed values (RemovedClusterKeys, BUG-0838).
 type ClusterConfig struct {
-	// Enabled starts the node as an entry-ring cluster member, with a peer
-	// listener. Off, the node is the one-voter ring node it has always been.
+	// Enabled is retired: every node is a cluster member. It is read only so that true in an
+	// older configuration is accepted with one notice and false is refused (see
+	// cluster_enabled_retired.go).
 	Enabled bool `yaml:"enabled" env:"HOARDDB_CLUSTER_ENABLED"`
 	// Listen is the peer listener address. Empty means server.listen.
 	Listen string `yaml:"listen" env:"HOARDDB_CLUSTER_LISTEN"`
@@ -100,24 +101,27 @@ type ReplicationConfig struct {
 	RetentionCheckSeconds int `yaml:"retention_check_seconds" env:"HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS"`
 	// LogMaxBytes is int64 because its default, 4 GiB, does not fit the int of
 	// a 32-bit build, which must still compile (the low-power targets).
-	LogMaxBytes           int64 `yaml:"log_max_bytes" env:"HOARDDB_REPLICATION_LOG_MAX_BYTES"`
-	ReplWindow            int   `yaml:"repl_window" env:"HOARDDB_REPLICATION_REPL_WINDOW"`
-	DedupeWindow          int   `yaml:"dedupe_window" env:"HOARDDB_REPLICATION_DEDUPE_WINDOW"`
-	DedupeBytes           int   `yaml:"dedupe_bytes" env:"HOARDDB_REPLICATION_DEDUPE_BYTES"`
-	HandoffDrainMS        int   `yaml:"handoff_drain_ms" env:"HOARDDB_REPLICATION_HANDOFF_DRAIN_MS"`
-	HandoffRetryMS        int   `yaml:"handoff_retry_ms" env:"HOARDDB_REPLICATION_HANDOFF_RETRY_MS"`
-	WCTimeoutMS           int   `yaml:"wc_timeout_ms" env:"HOARDDB_REPLICATION_WC_TIMEOUT_MS"`
-	SeedSlotsInFlight     int   `yaml:"seed_slots_in_flight" env:"HOARDDB_REPLICATION_SEED_SLOTS_IN_FLIGHT"`
-	SeedBytesPerSecond    int   `yaml:"seed_bytes_per_second" env:"HOARDDB_REPLICATION_SEED_BYTES_PER_SECOND"`
-	SeedWindowBytes       int   `yaml:"seed_window_bytes" env:"HOARDDB_REPLICATION_SEED_WINDOW_BYTES"`
-	SeedChunkBytes        int   `yaml:"seed_chunk_bytes" env:"HOARDDB_REPLICATION_SEED_CHUNK_BYTES"`
-	SeedChunkEntries      int   `yaml:"seed_chunk_entries" env:"HOARDDB_REPLICATION_SEED_CHUNK_ENTRIES"`
-	SeedBufferBytes       int   `yaml:"seed_buffer_bytes" env:"HOARDDB_REPLICATION_SEED_BUFFER_BYTES"`
-	SeedSyncBytes         int   `yaml:"seed_sync_bytes" env:"HOARDDB_REPLICATION_SEED_SYNC_BYTES"`
-	SeedResumeHoldSeconds int   `yaml:"seed_resume_hold_seconds" env:"HOARDDB_REPLICATION_SEED_RESUME_HOLD_SECONDS"`
-	SeedIdleSeconds       int   `yaml:"seed_idle_seconds" env:"HOARDDB_REPLICATION_SEED_IDLE_SECONDS"`
-	SeedDiskHighWaterPct  int   `yaml:"seed_disk_high_water_pct" env:"HOARDDB_REPLICATION_SEED_DISK_HIGH_WATER_PCT"`
-	IncomingSeedsMax      int   `yaml:"incoming_seeds_max" env:"HOARDDB_REPLICATION_INCOMING_SEEDS_MAX"`
+	LogMaxBytes    int64 `yaml:"log_max_bytes" env:"HOARDDB_REPLICATION_LOG_MAX_BYTES"`
+	ReplWindow     int   `yaml:"repl_window" env:"HOARDDB_REPLICATION_REPL_WINDOW"`
+	DedupeWindow   int   `yaml:"dedupe_window" env:"HOARDDB_REPLICATION_DEDUPE_WINDOW"`
+	DedupeBytes    int   `yaml:"dedupe_bytes" env:"HOARDDB_REPLICATION_DEDUPE_BYTES"`
+	HandoffDrainMS int   `yaml:"handoff_drain_ms" env:"HOARDDB_REPLICATION_HANDOFF_DRAIN_MS"`
+	HandoffRetryMS int   `yaml:"handoff_retry_ms" env:"HOARDDB_REPLICATION_HANDOFF_RETRY_MS"`
+	WCTimeoutMS    int   `yaml:"wc_timeout_ms" env:"HOARDDB_REPLICATION_WC_TIMEOUT_MS"`
+	// StopDrainMS is how long a node being stopped cleanly waits, from the start of its stop, for
+	// its copies to receive what it acknowledged; 0 to 120000, and 0 means do not wait.
+	StopDrainMS           int `yaml:"stop_drain_ms" env:"HOARDDB_REPLICATION_STOP_DRAIN_MS"`
+	SeedSlotsInFlight     int `yaml:"seed_slots_in_flight" env:"HOARDDB_REPLICATION_SEED_SLOTS_IN_FLIGHT"`
+	SeedBytesPerSecond    int `yaml:"seed_bytes_per_second" env:"HOARDDB_REPLICATION_SEED_BYTES_PER_SECOND"`
+	SeedWindowBytes       int `yaml:"seed_window_bytes" env:"HOARDDB_REPLICATION_SEED_WINDOW_BYTES"`
+	SeedChunkBytes        int `yaml:"seed_chunk_bytes" env:"HOARDDB_REPLICATION_SEED_CHUNK_BYTES"`
+	SeedChunkEntries      int `yaml:"seed_chunk_entries" env:"HOARDDB_REPLICATION_SEED_CHUNK_ENTRIES"`
+	SeedBufferBytes       int `yaml:"seed_buffer_bytes" env:"HOARDDB_REPLICATION_SEED_BUFFER_BYTES"`
+	SeedSyncBytes         int `yaml:"seed_sync_bytes" env:"HOARDDB_REPLICATION_SEED_SYNC_BYTES"`
+	SeedResumeHoldSeconds int `yaml:"seed_resume_hold_seconds" env:"HOARDDB_REPLICATION_SEED_RESUME_HOLD_SECONDS"`
+	SeedIdleSeconds       int `yaml:"seed_idle_seconds" env:"HOARDDB_REPLICATION_SEED_IDLE_SECONDS"`
+	SeedDiskHighWaterPct  int `yaml:"seed_disk_high_water_pct" env:"HOARDDB_REPLICATION_SEED_DISK_HIGH_WATER_PCT"`
+	IncomingSeedsMax      int `yaml:"incoming_seeds_max" env:"HOARDDB_REPLICATION_INCOMING_SEEDS_MAX"`
 }
 
 // DefaultClusterConfig returns the cluster group at the values conventions §16
@@ -125,9 +129,10 @@ type ReplicationConfig struct {
 // settings is unaffected.
 func DefaultClusterConfig() ClusterConfig {
 	return ClusterConfig{
-		RaftHeartbeatMS:       1000,
-		RaftElectionMS:        1000,
-		RaftLeaderLeaseMS:     500,
+		Enabled:               true,
+		RaftHeartbeatMS:       200,
+		RaftElectionMS:        200,
+		RaftLeaderLeaseMS:     100,
 		RaftSnapshotThreshold: 128,
 		RaftTrailingLogs:      64,
 		Voters:                3,
@@ -156,6 +161,7 @@ func DefaultReplicationConfig() ReplicationConfig {
 		HandoffDrainMS:        2000,
 		HandoffRetryMS:        200,
 		WCTimeoutMS:           5000,
+		StopDrainMS:           8000,
 		SeedSlotsInFlight:     2,
 		SeedBytesPerSecond:    67108864,
 		SeedWindowBytes:       8388608,
@@ -193,7 +199,65 @@ func (c *Config) ValidateTimings() error {
 				"(the default) or 'cluster.voters: 5' in the configuration file, or HOARDDB_CLUSTER_VOTERS=3, then restart this node.",
 			cluster.Voters)
 	}
+	if err := cluster.validateRaftTimings(); err != nil {
+		return err
+	}
 	return cluster.validatePeerLimits()
+}
+
+// raftTimerFloorMS is the shortest timer the Raft library accepts.
+const raftTimerFloorMS = 5
+
+// validateRaftTimings refuses the three Raft timers by key, with the value to set. The library
+// refuses the same combinations later, in its own words ("ElectionTimeout (100ms) must be equal or
+// greater than Heartbeat Timeout (200ms)"), which name neither hoardDB setting: an operator who
+// mistyped one would have to guess which. A zero takes the default, which is how a struct built
+// field by field stays valid.
+func (c ClusterConfig) validateRaftTimings() error {
+	def := DefaultClusterConfig()
+	for _, timer := range []struct {
+		key          string
+		value, deflt int
+	}{
+		{"cluster.raft_heartbeat_ms", c.RaftHeartbeatMS, def.RaftHeartbeatMS},
+		{"cluster.raft_election_ms", c.RaftElectionMS, def.RaftElectionMS},
+		{"cluster.raft_leader_lease_ms", c.RaftLeaderLeaseMS, def.RaftLeaderLeaseMS},
+	} {
+		value := timer.value
+		if value == 0 {
+			value = timer.deflt
+		}
+		if value < raftTimerFloorMS {
+			return fmt.Errorf( //nolint:staticcheck // ST1005: the text names the key and the fix, and ends in a full stop like the other start-up refusals
+				"%s is %d, and the Raft library refuses a timer under %d ms. Remove it from the configuration file to take the default (%d), or set %d or more, then restart this node.",
+				timer.key, timer.value, raftTimerFloorMS, timer.deflt, raftTimerFloorMS)
+		}
+	}
+	heartbeat := c.RaftHeartbeatMS
+	if heartbeat == 0 {
+		heartbeat = def.RaftHeartbeatMS
+	}
+	election := c.RaftElectionMS
+	if election == 0 {
+		election = def.RaftElectionMS
+	}
+	lease := c.RaftLeaderLeaseMS
+	if lease == 0 {
+		lease = def.RaftLeaderLeaseMS
+	}
+	if lease > heartbeat {
+		return fmt.Errorf( //nolint:staticcheck // ST1005: the text names the key and the fix, and ends in a full stop like the other start-up refusals
+			"cluster.raft_leader_lease_ms (%d) is longer than cluster.raft_heartbeat_ms (%d), and the Raft library holds a leader's lease for no longer than a heartbeat, so this node would not start. "+
+				"Set 'cluster.raft_leader_lease_ms: %d' or less, or raise cluster.raft_heartbeat_ms to at least %d, then restart this node.",
+			lease, heartbeat, heartbeat, lease)
+	}
+	if election < heartbeat {
+		return fmt.Errorf( //nolint:staticcheck // ST1005: the text names the key and the fix, and ends in a full stop like the other start-up refusals
+			"cluster.raft_election_ms (%d) is shorter than cluster.raft_heartbeat_ms (%d), and the Raft library needs an election timeout at least as long as a heartbeat, so this node would not start. "+
+				"Set 'cluster.raft_election_ms: %d' or more, or lower cluster.raft_heartbeat_ms to at most %d, then restart this node.",
+			election, heartbeat, heartbeat, election)
+	}
+	return nil
 }
 
 // CommittedTimings are the lease and failure-detection values a cluster commits, in
@@ -313,6 +377,27 @@ func (c *Config) ValidateRetentionCheck() error {
 		seconds, MaxRetentionCheckSeconds, EnvRetentionCheckSeconds)
 }
 
+// MaxStopDrainMS is the longest replication.stop_drain_ms the start accepts: two minutes is already
+// longer than any orchestrator's kill delay a stop could be raised to meet.
+const MaxStopDrainMS = 120000
+
+// EnvStopDrainMS is replication.stop_drain_ms' environment name, the one the refusal and the user
+// documentation quote.
+const EnvStopDrainMS = "HOARDDB_REPLICATION_STOP_DRAIN_MS"
+
+// ValidateStopDrain refuses a replication.stop_drain_ms outside 0 to 120000.
+func (c *Config) ValidateStopDrain() error {
+	milliseconds := c.Replication.StopDrainMS
+	if milliseconds >= 0 && milliseconds <= MaxStopDrainMS {
+		return nil
+	}
+	return fmt.Errorf( //nolint:staticcheck // ST1005: the text names the key and the fix, and ends in a full stop like the other start-up refusals
+		"replication.stop_drain_ms is %d, and it must be 0 to %d milliseconds: it is how long a stopping node waits for its "+
+			"copies to receive what it acknowledged before it stops (0 means do not wait). Set 'replication.stop_drain_ms: 8000' "+
+			"(the default) in the configuration file, or %s=8000, then restart this node.",
+		milliseconds, MaxStopDrainMS, EnvStopDrainMS)
+}
+
 // MaxReplWindow is the largest replication.repl_window the start accepts. The window is the
 // frames a copy may hold unacknowledged for each pair, and a copy queues up to twice that many,
 // so a typo such as 1000000 would let one pair hold that much memory.
@@ -364,17 +449,12 @@ func (c *Config) validateClusterMode() error {
 				"(for example 192.0.2.1:4443) in the configuration file, or %s=<this node's address>:<port>, then restart this node.",
 			c.Cluster.Advertise, zone, envClusterAdvertise)
 	}
-	if !c.Cluster.Enabled {
-		if c.Cluster.AllowMembership != nil && *c.Cluster.AllowMembership {
-			return fmt.Errorf( //nolint:staticcheck // ST1005: the text names the key and the fix, and ends in a full stop like the other start-up refusals
-				"cluster.allow_membership is true but cluster.enabled is false: there is no cluster to change the membership of. "+
-					"Set 'cluster.enabled: true' (%s=1) as well, or remove cluster.allow_membership.", envClusterEnabled)
-		}
-		return nil
-	}
-	if c.Server.NodeIDDefaulted {
+	// A node with no remote seed founds a cluster of one and dials nobody, so a hostname id and a
+	// wildcard listener are safe for it; either becomes a problem only once it joins others.
+	seedless := !c.HasRemoteSeed()
+	if c.Server.NodeIDDefaulted && !seedless {
 		return fmt.Errorf( //nolint:staticcheck // ST1005: the text names the key and the fix, and ends in a full stop like the other start-up refusals
-			"cluster.enabled is true but server.node_id is not set, so this node would take its ring identity from the hostname %q. "+
+			"this node lists other nodes in HOARDDB_SEED_NODES but server.node_id is not set, so it would take its ring identity from the hostname %q. "+
 				"Hosts cloned from one image share a hostname, and two nodes with one identity cannot join the same cluster. "+
 				"Set 'server.node_id: <unique name>' in the configuration file, or HOARDDB_NODE_ID=<unique name>, then restart this node.",
 			c.Server.NodeID)
@@ -404,14 +484,53 @@ func (c *Config) validateClusterMode() error {
 	if err := c.refuseSharedClusterPort(listen); err != nil {
 		return err
 	}
-	if ListensOnWildcard(listen) && c.Cluster.Advertise == "" {
+	if ListensOnWildcard(listen) && c.Cluster.Advertise == "" && !seedless {
 		return fmt.Errorf( //nolint:staticcheck // ST1005: the text names the key and the fix, and ends in a full stop like the other start-up refusals
 			"cluster.advertise is not set, and the peer listener binds %q, a wildcard address: peers would be told to dial the wildcard, "+
 				"which no other machine can reach. Set 'cluster.advertise: <this node's address>:<port>' (for example 192.0.2.1:4443) "+
 				"in the configuration file, or %s=<this node's address>:<port>, then restart this node.",
 			listen, envClusterAdvertise)
 	}
-	return nil
+	return c.refuseAdvertiseBeyondListener(listen)
+}
+
+// HasRemoteSeed reports whether hash_ring.seed_nodes names a node other than this one. A seed at
+// this node's own listen or advertise address does not count: it is the test
+// server.planRingPeers makes when it decides between founding a cluster and joining one.
+func (c *Config) HasRemoteSeed() bool {
+	listen := c.Cluster.Listen
+	if listen == "" {
+		listen = c.Server.Listen
+	}
+	advertise := c.Cluster.Advertise
+	if advertise == "" {
+		advertise = listen
+	}
+	for _, spec := range c.HashRing.SeedNodes {
+		address := seedAddress(spec)
+		if address != "" && address != listen && address != advertise {
+			return true
+		}
+	}
+	return false
+}
+
+// refuseAdvertiseBeyondListener refuses a cluster.advertise that names a machine address while the
+// peer listener binds loopback: peers would be told to dial a socket only this machine can reach.
+func (c *Config) refuseAdvertiseBeyondListener(listen string) error {
+	if c.Cluster.Advertise == "" || ListensOnLoopbackOnly(c.Cluster.Advertise) || !ListensOnLoopbackOnly(listen) {
+		return nil
+	}
+	advertiseHost, _, _ := net.SplitHostPort(c.Cluster.Advertise)
+	_, listenPort, _ := net.SplitHostPort(listen)
+	setting := "HOARDDB_LISTEN"
+	if c.Cluster.Listen != "" {
+		setting = envClusterListen
+	}
+	return fmt.Errorf( //nolint:staticcheck // ST1005: the text names the key and the fix, and ends in a full stop like the other start-up refusals
+		"cluster.advertise is %s but the peer listener binds %s, which only this machine can reach: "+
+			"peers would be told an address nobody can connect to. Set %s=%s (or 0.0.0.0:%s), then restart.",
+		c.Cluster.Advertise, listen, setting, net.JoinHostPort(advertiseHost, listenPort), listenPort)
 }
 
 // validateClusterAddress refuses a cluster.listen or cluster.advertise value
@@ -542,40 +661,17 @@ func sameListenPort(first, second string) bool {
 	return firstHost == secondHost || ListensOnWildcard(first) || ListensOnWildcard(second)
 }
 
-// RefuseOldReplicatedMode is the refusal of the earlier replicated mode: a replication factor
-// above one, or seed nodes, without cluster.enabled. The mode is no longer supported (before the
-// first public release nothing older is kept), so the start stops here, before any port is
-// opened or data directory touched, and names the setting that selected it and the ring setting
-// that replaces it. The mode's code is deleted in a later step.
-func (c *Config) RefuseOldReplicatedMode() error {
-	if c.Cluster.Enabled {
-		if c.Server.ReplicationFactor > 1 {
-			return fmt.Errorf( //nolint:staticcheck // ST1005: names the setting and the fix, ends in a full stop like the other start-up refusals
-				"HOARDDB_REPLICATION_FACTOR=%d (server.replication_factor) is not read by the ring, which sets replication per database, so this node would have kept one copy. "+
-					"To keep copies, create the database with 'create database <name> { replication_factor: %d }'. "+
-					"To start this node, unset HOARDDB_REPLICATION_FACTOR (and server.replication_factor in the config file).",
-				c.Server.ReplicationFactor, c.Server.ReplicationFactor)
-		}
-		return nil
+// refuseOldReplicatedMode is the refusal of the earlier replicated mode's replication factor
+// setting. The ring sets replication per database, so Validate — the check Load, cmd/server and
+// the server constructor all run — stops the start here, before any port is opened or data
+// directory touched, and names the setting and the command that replaces it.
+func (c *Config) refuseOldReplicatedMode() error {
+	if c.Server.ReplicationFactor > 1 {
+		return fmt.Errorf( //nolint:staticcheck // ST1005: names the setting and the fix, ends in a full stop like the other start-up refusals
+			"HOARDDB_REPLICATION_FACTOR=%d (server.replication_factor) is not read by the ring, which sets replication per database, so this node would have kept one copy. "+
+				"To keep copies, create the database with 'create database <name> { replication_factor: %d }'. "+
+				"To start this node, unset HOARDDB_REPLICATION_FACTOR (and server.replication_factor in the config file).",
+			c.Server.ReplicationFactor, c.Server.ReplicationFactor)
 	}
-	var cause string
-	switch {
-	case c.Server.ReplicationFactor > 1:
-		cause = fmt.Sprintf("HOARDDB_REPLICATION_FACTOR=%d (server.replication_factor)", c.Server.ReplicationFactor)
-	case len(c.HashRing.SeedNodes) > 0:
-		cause = "HOARDDB_SEED_NODES (hash_ring.seed_nodes)"
-	default:
-		return nil
-	}
-	return fmt.Errorf( //nolint:staticcheck // ST1005: the text names the setting and the fix, and ends in a full stop like the other start-up refusals
-		"%s selects the old replicated mode, which is no longer supported. "+
-			"To run a cluster, start the ring instead: set %s=true; the first node lists nobody (or only itself) in HOARDDB_SEED_NODES, "+
-			"and each later node lists the nodes already in the cluster as <node-id>@<host:port>; "+
-			"then run 'join <node-id>@<host:port> --key-id <key id>' on a member for each later node, with the key id that node prints at its start "+
-			"(see the Cluster mode section of the configuration page of the user docs). "+
-			"In the ring a database gets its copies from 'create database <name> { replication_factor: N }', not from HOARDDB_REPLICATION_FACTOR. "+
-			"The ring does not read the data the old mode wrote: it opens <data dir>/ring and leaves the old files alone, "+
-			"and no command of this build moves that data into the ring: keep the old data directory untouched and start the ring in a fresh one. "+
-			"To run one node on fresh data, remove HOARDDB_REPLICATION_FACTOR and HOARDDB_SEED_NODES.",
-		cause, envClusterEnabled)
+	return nil
 }

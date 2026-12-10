@@ -13,7 +13,6 @@ const (
 	leftOutQueueMessages = "queue-messages"
 	leftOutQueueChanged  = "queue-changed"
 	leftOutDeadLink      = "dead-link"
-	leftOutEarlierStore  = "earlier-store"
 	leftOutUsers         = "users"
 	leftOutDroppedBucket = "dropped-bucket"
 )
@@ -32,8 +31,6 @@ const leftOutPrintedPlaces = 5
 // The sentences of the entries this build writes. The queue sentences are the line 1.1
 // printed (dumpfile.go), so a script that matched it still does.
 const (
-	leftOutEarlierStoreWhy  = "Data in the earlier single-node store of the nodes named here is not in this file: a ring dump reads only the ring."
-	leftOutEarlierStoreFix  = "No command in this release copies that data into the ring; keep each named node's data directory until you have moved it yourself."
 	leftOutUsersWhy         = "User accounts are not in this file: this version of hoarddb does not dump them."
 	leftOutUsersFix         = "Create the accounts again on the target cluster after the restore."
 	leftOutDroppedBucketWhy = "Buckets that were being dropped, or were dropped while the dump read them, are not in this file or are only partly in it (the warnings above say which part)."

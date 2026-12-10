@@ -66,7 +66,7 @@ func TestC3NodesWithoutMembersNamesTheFix(t *testing.T) {
 	session, fake := u52Session()
 	fake.view = &ring.Topology{Epoch: 1, StateSeq: 1}
 	_, err := session.Execute(context.Background(), "nodes")
-	if err == nil || !strings.Contains(err.Error(), "this node is not in a cluster, so there are no members to show. Set 'cluster.enabled: true' (or HOARDDB_CLUSTER_ENABLED=1), set 'cluster.listen' to this node's address, then restart it; 'status' shows this node's own view") {
+	if err == nil || !strings.Contains(err.Error(), "this node has no cluster state yet, so there are no members to show. It may still be starting: run 'nodes' again in a moment; 'status' shows this node's own view") {
 		t.Errorf("empty view: %v", err)
 	}
 }
@@ -316,7 +316,7 @@ func TestStatusShowsTheKeyIDAndTheClusterIdentity(t *testing.T) {
 }
 
 // TestStatusOnANodeWithNoClusterStateKeepsTheSetupNote: [GUARD only a node with no cluster state (no members,
-// epoch 0, no leader) is told to set cluster.enabled; a bootstrapped cluster of one is not.]
+// epoch 0, no leader) is told it is still starting; a bootstrapped cluster of one is not.]
 func TestStatusOnANodeWithNoClusterStateKeepsTheSetupNote(t *testing.T) {
 	session, fake := u52Session()
 	fake.node = ring.NodeDescription{NodeID: "node-a", Serving: "no_quorum"}

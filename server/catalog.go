@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
@@ -715,35 +714,4 @@ func (s *Server) reportUnreadableIndexes(bucket *inMemoryBucket, entry catalogEn
 			spec.Name, entry.bucket, entry.database, spec.Version, store.IndexSpecVersion, consequence),
 			"database", entry.database, "bucket", entry.bucket, "index", spec.Name, "version", spec.Version)
 	}
-}
-
-// factorRegisteredHook, when set, runs at every registration of a bucket's
-// factor, on the registering goroutine. A test reads its stack to assert the
-// registry is filled synchronously, inside the load, because a fill that merely
-// usually wins the race against Cluster.Start passes any test that waits.
-// Nil in production.
-var factorRegisteredHook atomic.Pointer[func()]
-
-// registerBucketFactor tells the cluster the factor a bucket this node now
-// serves declared, so placement follows it. It is called after the bucket is
-// attached, on every path that attaches one, and is a no-op on a node with no
-// cluster. Order is deliberate: a factor registered for a bucket whose attach
-// then failed would place a bucket this node cannot serve.
-func (s *Server) registerBucketFactor(database, bucket string, factor int32) {
-	if hook := factorRegisteredHook.Load(); hook != nil {
-		(*hook)()
-	}
-	if s.cluster == nil {
-		return
-	}
-	s.cluster.recordBucketFactor(placementOf(database, bucket), factor)
-}
-
-// unregisterBucketFactor is registerBucketFactor's reverse, for a dropped
-// bucket.
-func (s *Server) unregisterBucketFactor(database, bucket string) {
-	if s.cluster == nil {
-		return
-	}
-	s.cluster.forgetBucketFactor(placementOf(database, bucket))
 }

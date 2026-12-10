@@ -117,6 +117,12 @@ func ringTopicForms(topic string) (forms []ringForm, also []string) {
 	if len(forms) == 0 {
 		return nil, nil
 	}
+	// The statement the topic names exactly titles the page and comes first on it: 'help
+	// status' is about 'status', not about the longer 'status seeding' the table lists
+	// before it, and the title is taken from the first form.
+	if exact := slices.IndexFunc(forms, func(form ringForm) bool { return form.Verb == topic }); exact > 0 {
+		forms[0], forms[exact] = forms[exact], forms[0]
+	}
 	if strings.Contains(topic, " ") {
 		return forms, nil
 	}
@@ -158,7 +164,10 @@ func helpForms(topic string, forms []ringForm, also []string) string {
 		}
 		lines = append(lines, "  "+form.Syntax(), "")
 		if form.Unavailable {
-			lines = append(lines, ringIndented("Not available yet.", 2, ringParagraphWidth+2)...)
+			// The same sentence the card carries as a statement's reason
+			// (helpcard.go:helpUnavailableReason), so a page and the document
+			// cannot word one fact two ways.
+			lines = append(lines, ringIndented(helpUnavailableReason, 2, ringParagraphWidth+2)...)
 		} else {
 			lines = append(lines, ringExampleLines(form.Examples)...)
 			lines = append(lines, "")

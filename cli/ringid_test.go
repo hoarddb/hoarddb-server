@@ -11,7 +11,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
 )
 
 // idDocument builds a one-member document {_id: value} the way a dump file holds it.
@@ -253,23 +253,23 @@ func TestIngestIDOfTheEmptyStringRoundTrips(t *testing.T) {
 	if got := mustIngestID(t, ""); got != "" {
 		t.Fatalf("the empty string renders %q, want the empty string", got)
 	}
-	_, client := newRingTestHost(t)
+	_, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if _, err := client.CreateDatabase(ctx, "app", 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.CreateBucket(ctx, "app", "users", []ringclient.FieldDecl{{Name: "name", Type: "string"}}); err != nil {
+	if _, err := client.CreateBucket(ctx, "app", "users", []ring.FieldDecl{{Name: "name", Type: "string"}}); err != nil {
 		t.Fatal(err)
 	}
 	bucket := client.Bucket("app", "users")
-	if _, err := bucket.Upsert(ctx, "", ringclient.Doc{"name": "nobody"}); err != nil {
+	if _, err := bucket.Upsert(ctx, "", ring.Doc{"name": "nobody"}); err != nil {
 		t.Fatalf("upsert under the empty id: %v", err)
 	}
 	if _, err := bucket.Get(ctx, ""); err != nil {
 		t.Fatalf("get under the empty id: %v", err)
 	}
-	page, err := bucket.List(ctx, nil, ringclient.PageRequest{})
+	page, err := bucket.List(ctx, nil, ring.PageRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +278,7 @@ func TestIngestIDOfTheEmptyStringRoundTrips(t *testing.T) {
 	}
 }
 
-func firstEntryID(page ringclient.EntryPage) string {
+func firstEntryID(page ring.EntryPage) string {
 	if len(page.Entries) == 0 {
 		return "<none>"
 	}
@@ -289,21 +289,21 @@ func firstEntryID(page ringclient.EntryPage) string {
 // shows that one byte more is refused by the ring itself, so the copied limit cannot drift
 // from cluster/wire/delete_reclaim.go:MaxEncodedID without this test failing.
 func TestIngestIDLimitMatchesTheRing(t *testing.T) {
-	_, client := newRingTestHost(t)
+	_, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if _, err := client.CreateDatabase(ctx, "app", 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.CreateBucket(ctx, "app", "users", []ringclient.FieldDecl{{Name: "name", Type: "string"}}); err != nil {
+	if _, err := client.CreateBucket(ctx, "app", "users", []ring.FieldDecl{{Name: "name", Type: "string"}}); err != nil {
 		t.Fatal(err)
 	}
 	bucket := client.Bucket("app", "users")
 	longest := strings.Repeat("a", ringMaxEncodedID-3)
-	if _, err := bucket.Upsert(ctx, longest, ringclient.Doc{"name": "x"}); err != nil {
+	if _, err := bucket.Upsert(ctx, longest, ring.Doc{"name": "x"}); err != nil {
 		t.Fatalf("the longest id ingestID accepts (%d bytes encoded) was refused by the ring: %v", ringMaxEncodedID, err)
 	}
-	if _, err := bucket.Upsert(ctx, longest+"a", ringclient.Doc{"name": "x"}); err == nil {
+	if _, err := bucket.Upsert(ctx, longest+"a", ring.Doc{"name": "x"}); err == nil {
 		t.Errorf("an id one byte over ringMaxEncodedID was accepted by the ring, so the copied limit is too low")
 	}
 }

@@ -14,9 +14,12 @@ import (
 // different pairs must overlap so that their log appends share one group commit, the way the
 // pipelined single-request fan-out they replace did; a serial loop would pay one fsync per
 // pair. The bound keeps one frame from taking every core and every fsync slot, 255 operations
-// at most. It is a constant and not a setting because no workload needs another value: past
-// the first few the group commit is already one flush.
-const ringBatchInFlight = 16
+// at most. Measured on three 4-vCPU nodes, 32 halves the flushes a 255-operation frame across
+// many pairs needs against 16 and loses nothing at 16 concurrent clients; 64 doubles the
+// goroutines there and loses about 9 % of the frames a second. It is a constant and not a
+// setting because no workload needs another value: past the first few the group commit is
+// already one flush.
+const ringBatchInFlight = 32
 
 // maxRingBatchBudget caps the answers a batch reply keeps whole at 16 MiB, as the legacy BATCH
 // does: with a 32 MiB frame that leaves room for the error answers, which are always kept.
@@ -27,12 +30,12 @@ const maxRingBatchBudget = 16 << 20
 func (s *ringServer) batch(ctx context.Context, frame *transport.Frame) (*transport.Frame, error) {
 	req, err := DecodeRingBatch(frame.Payload)
 	if err != nil {
-		return ringFailure(frame, err)
+		return s.failure(frame, err)
 	}
 	reply := s.serveBatch(ctx, frame.RequestID, req)
 	payload, err := EncodeRingReply(reply)
 	if err != nil {
-		return ringFailure(frame, err)
+		return s.failure(frame, err)
 	}
 	return transport.NewFrameWithID(transport.OpRingReply, frame.RequestID, payload), nil
 }
@@ -50,6 +53,9 @@ type batchOp struct {
 // one pair then run in request order, each starting once the one before it is appended to the
 // log (runGroup), so they share flushes; distinct pairs run concurrently, ringBatchInFlight at a
 // time. A refused operation does not stop the others, and there is no atomicity across them.
+// Every operation answers for itself, with its own write_outcome on a refusal, so the frame is a
+// RING_REPLY once the decode passed: a frame-level refusal after an operation started would hide
+// which operations the node had already applied.
 func (s *ringServer) serveBatch(ctx context.Context, requestID [16]byte, req RingBatchRequest) RingReply {
 	started := time.Now()
 	answers := make([]RingAnswer, len(req.Ops))
@@ -59,13 +65,14 @@ func (s *ringServer) serveBatch(ctx context.Context, requestID [16]byte, req Rin
 	for index, op := range req.Ops {
 		if ringBatchSpent(req.Prologue.DeadlineMs, started) {
 			// Admission can take a remote lookup per operation, so the deadline stops it too.
-			answers[index] = ringErrorAnswer(ringNotAttempted(index, req.Prologue.DeadlineMs))
+			answers[index] = s.writeErrorAnswer(ringNotAttempted(index, req.Prologue.DeadlineMs))
 			continue
 		}
 		keyed := RingKeyedRequest{Prologue: req.Prologue, Op: op}
 		ref, err := s.admitIn(ctx, keyed, memo)
 		if err != nil {
-			answers[index] = ringErrorAnswer(err)
+			// A batch carries writes only, and admission ends before any position is taken.
+			answers[index] = s.writeErrorAnswer(notApplied(err))
 			continue
 		}
 		key := pairKey{slot: ref.slot(op.EncID), db: ref.dbID}
@@ -134,16 +141,16 @@ func (s *ringServer) runBatchOp(ctx context.Context, frame ringBatchFrame, op ba
 	if irreversible {
 		switch frame.gate.enter(ctx, frame.deadline()) {
 		case ringGateNoRoom:
-			return ringErrorAnswer(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+			return s.writeErrorAnswer(notApplied(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
 				"operation %d of the batch was not attempted: it %s and the frame's reply has no room left to return it. It was not applied; nothing was changed. Send it alone or in a smaller frame",
-				op.index, ringIrreversibleWhat(op.keyed.Op))})
+				op.index, ringIrreversibleWhat(op.keyed.Op))}))
 		case ringGateEnded:
 			if ctx.Err() != nil {
-				return ringErrorAnswer(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+				return s.writeErrorAnswer(notApplied(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
 					"operation %d of the batch was not attempted: the request ended while it waited for room in the reply. It was not applied; nothing was changed. Resend the whole frame with the same request id",
-					op.index)})
+					op.index)}))
 			}
-			return ringErrorAnswer(ringNotAttempted(op.index, frame.deadlineMs))
+			return s.writeErrorAnswer(ringNotAttempted(op.index, frame.deadlineMs))
 		}
 	}
 	if frame.deadlineMs > 0 {
@@ -152,7 +159,7 @@ func (s *ringServer) runBatchOp(ctx context.Context, frame ringBatchFrame, op ba
 			if irreversible {
 				frame.gate.leave(0)
 			}
-			return ringErrorAnswer(ringNotAttempted(op.index, frame.deadlineMs))
+			return s.writeErrorAnswer(ringNotAttempted(op.index, frame.deadlineMs))
 		}
 		op.keyed.Prologue.DeadlineMs = uint32(min(int64(frame.deadlineMs), max(1, (left+time.Millisecond-1).Milliseconds())))
 	}
@@ -167,7 +174,7 @@ func (s *ringServer) runBatchOp(ctx context.Context, frame ringBatchFrame, op ba
 		frame.gate.leave(used)
 	}
 	if err != nil {
-		return ringErrorAnswer(err)
+		return s.writeErrorAnswer(err)
 	}
 	return RingAnswer{Reply: &reply}
 }
@@ -179,18 +186,30 @@ func ringBatchSpent(deadlineMs uint32, started time.Time) bool {
 
 // ringNotAttempted is the answer of an operation the frame's deadline reached before it ran.
 func ringNotAttempted(index int, deadlineMs uint32) error {
-	return &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+	return notApplied(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
 		"operation %d of the batch was not attempted: the frame's %d ms deadline was spent before its turn. It was not applied; nothing was written. Resend the whole frame with the same request id: the operations that were applied answer deduped and this one runs",
-		index, deadlineMs)}
+		index, deadlineMs)})
 }
 
-// ringErrorAnswer is the answer of an operation that was refused: the error it would have had
-// as a lone request, or the short form when the full text does not fit the wire.
-func ringErrorAnswer(err error) RingAnswer {
-	refusal := ringRefusalOf(err)
+// errorAnswer is the answer of an operation that was refused: the error it would have had
+// as a lone request, or the short form when the full text does not fit the wire. A refusal it
+// answers is counted by its code, once, here: a batch's frame stays RING_REPLY whatever its
+// operations answered, so the frame is the wrong place to count them.
+func (s *ringServer) errorAnswer(err error) RingAnswer {
+	return s.refusalAnswer(ringRefusalOf(err))
+}
+
+// writeErrorAnswer is errorAnswer for a write operation of a batch: an UNAVAILABLE carries write_outcome.
+// A batch carries writes only; get-many shares errorAnswer and answers no outcome.
+func (s *ringServer) writeErrorAnswer(err error) RingAnswer {
+	return s.refusalAnswer(ringWriteRefusalOf(err))
+}
+
+func (s *ringServer) refusalAnswer(refusal RingError) RingAnswer {
 	if _, encodeErr := EncodeRingError(refusal); encodeErr != nil {
-		refusal = ringShortRefusal(refusal.Code)
+		refusal = ringShortRefusal(refusal)
 	}
+	s.node.observeRingRefusal(refusal.Code)
 	return RingAnswer{Error: &refusal}
 }
 
@@ -321,7 +340,7 @@ func (s *ringServer) chargeBatchAnswers(ops []cluster.Op, answers []RingAnswer) 
 		case answer.Error != nil:
 			raw, err := EncodeRingError(*answer.Error)
 			if err != nil {
-				short := ringShortRefusal(answer.Error.Code)
+				short := ringShortRefusal(*answer.Error)
 				answers[index].Error, raw = &short, nil
 			}
 			charged += int64(len(raw))

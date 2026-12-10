@@ -124,8 +124,6 @@ func TestARefusedRingFormatCreatesNoKeyFile(t *testing.T) {
 	qs := newCapacityService(t, func(cfg *config.Config) {
 		seal(cfg)
 		cfg.Storage.DataDir = dataDir
-		cfg.TCP.Listen = "127.0.0.1:0"
-		cfg.Server.Listen = "127.0.0.1:0"
 	}, nil)
 	stopService(t, qs)
 	if err := qs.Start(); err == nil {
@@ -142,8 +140,6 @@ func startSealedRingService(t *testing.T, dataDir string, seal func(*config.Conf
 	qs := newCapacityService(t, func(cfg *config.Config) {
 		seal(cfg)
 		cfg.Storage.DataDir = dataDir
-		cfg.TCP.Listen = "127.0.0.1:0"
-		cfg.Server.Listen = "127.0.0.1:0"
 	}, nil)
 	if err := qs.Start(); err != nil {
 		t.Fatalf("Start: %v", err)
@@ -187,9 +183,9 @@ func TestTheRingStoreKeyIsSealedUnderARingIdentity(t *testing.T) {
 // ring node; red while validateClusterMode refuses encryption with cluster mode]. Spec §9.1
 // step 2.
 func TestAClusterNodeWithEncryptionOnStarts(t *testing.T) {
-	listen := ringClusterPorts(t)
+	peer := ringClusterPeerPort(t)
 	seal := sealEdit(t, "on")
-	qs := ringClusterService(t, listen, nil, seal)
+	qs := ringClusterService(t, peer, nil, seal)
 	ringClusterStart(t, qs)
 	if qs.ringNode == nil {
 		t.Fatal("the cluster node opened no ring node")

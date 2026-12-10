@@ -37,8 +37,8 @@ func vectorClusterID() [16]byte {
 
 // TestTheConstructionMatchesTheSpecVector pins spec 5.1 to numbers computed outside Go (Python's
 // hmac and hashlib): key = HKDF-SHA256(pepper, "hoarddb-cluster-pepper-v1", "cluster-pepper-v1:" +
-// hex(cluster id)), kid = first 8 hex of SHA-256(HKDF(pepper, same salt, "cluster-pepper-kid-v1")),
-// stored hash = HMAC-SHA256(key, client hash).
+// hex(cluster id)), kid = first 8 hex of SHA-256(HKDF(pepper, same salt, "cluster-pepper-kid-v1")).
+// The mask over the key is authscram's (TestKeyMaskIsAuthscramMaskUnderTheKey).
 func TestTheConstructionMatchesTheSpecVector(t *testing.T) {
 	p := vectorPepper(t)
 	if got := p.KID(); got != "647fb06d" {
@@ -48,27 +48,17 @@ func TestTheConstructionMatchesTheSpecVector(t *testing.T) {
 	if got := hex.EncodeToString(key.bytes()); got != "626622c563b09f945d721ff91a56201fb58f0d016cb2088ca8afe6bed2601691" {
 		t.Fatalf("key = %s", got)
 	}
-	if got := hex.EncodeToString(key.Hash(bytes.Repeat([]byte{0x55}, 32))); got != "dc5668d2e6f8cc4ce6de354561ef8a7ed5cfb621530e2412f72e047a41e2dc2f" {
-		t.Fatalf("stored hash = %s", got)
-	}
 }
 
 // TestThePepperKeyIsBoundToTheClusterID (spec 5.1): one pepper under two cluster ids gives two
-// keys, so a hash peppered in one cluster verifies nothing in another. Break: leave the cluster id
-// out of the HKDF info; red.
+// keys, so a credential masked in one cluster unmasks nothing in another. Break: leave the cluster
+// id out of the HKDF info; red.
 func TestThePepperKeyIsBoundToTheClusterID(t *testing.T) {
 	p := vectorPepper(t)
 	a, b := vectorClusterID(), vectorClusterID()
 	b[15] ^= 1
-	clientHash := bytes.Repeat([]byte{0x33}, 32)
-	if bytes.Equal(p.Key(a).Hash(clientHash), p.Key(b).Hash(clientHash)) {
-		t.Fatal("one pepper peppers a hash the same way in two clusters")
-	}
-	if !p.Key(a).Verify(clientHash, p.Key(a).Hash(clientHash)) {
-		t.Fatal("a hash does not verify under the key that made it")
-	}
-	if p.Key(b).Verify(clientHash, p.Key(a).Hash(clientHash)) {
-		t.Fatal("a hash made in one cluster verifies in another")
+	if bytes.Equal(p.Key(a).bytes(), p.Key(b).bytes()) {
+		t.Fatal("one pepper gives one key in two clusters")
 	}
 }
 

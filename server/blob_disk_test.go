@@ -3,7 +3,6 @@ package server
 import (
 	"fmt"
 	"io/fs"
-	"strings"
 	"testing"
 )
 
@@ -51,30 +50,6 @@ func TestBlobOnOwnFilesystem(t *testing.T) {
 		if err != nil || got != tt.want {
 			t.Errorf("blobOnOwnFilesystem(/data, %s) = %v, %v; want %v", tt.blobDir, got, err, tt.want)
 		}
-	}
-}
-
-func TestJoinGuardReadsTheBlobFilesystem(t *testing.T) {
-	s := newTestServer(t)
-	s.config.Server.DiskHighWaterPct = 50
-	splitDisks(t, s, 10, 92)
-	guard := &Cluster{s: s}
-
-	if !guard.diskHeadroomOK() {
-		t.Fatal("precondition: with the blob directory on the data filesystem, a 10% data disk is headroom")
-	}
-	s.blobDiskSeparate = true
-	if guard.diskHeadroomOK() {
-		t.Fatal("the join guard accepted a join with the blob directory's own filesystem at 92% and the mark at 50%")
-	}
-	msg := guard.diskFullJoinError().Error()
-	if !strings.Contains(msg, s.blobRoot()) || !strings.Contains(msg, "92%") || !strings.Contains(msg, "HOARDDB_DISK_HIGH_WATER") {
-		t.Fatalf("the refusal must name the blob directory %s, the 92%% it read and the setting to change, got: %s", s.blobRoot(), msg)
-	}
-
-	splitDisks(t, s, 92, 10)
-	if msg := guard.diskFullJoinError().Error(); strings.Contains(msg, s.blobRoot()) {
-		t.Fatalf("with the data filesystem full, the refusal names the blob directory instead: %s", msg)
 	}
 }
 

@@ -76,9 +76,9 @@ is one write.
 
 **Why `Inbox` is filled by fan-out.** When a user publishes, the application
 pushes a reference into each follower's `Inbox`. Those pushes are the
-application's writes, one per follower. In this layout that is at most a handful
-of followers per post. A very large fan-out, one post to millions of inboxes, is
-the case this layout does not serve.
+application's writes, one per follower. A very large fan-out, one post to the
+inbox of every follower of a high-follower account, is the case this layout does
+not serve.
 
 **Why likes and follows are two-store pairs.** A like is `Post.Likes` and
 `User.Likes`; a follow is `User.Following` and `User.Followers`. Each is a hash
@@ -87,7 +87,7 @@ liked" are each one keyed read. The price is that the application writes both
 sides.
 
 **Why `Follow` is a bucket as well.** "Who follows v" is answered by the
-followers hash on v for the hot path. `Follow` is the Membership-style bucket for
+followers hash on v for the hot path. `Follow` is the relationship bucket for
 the read that crosses the kind: every follow whose `To` is v, as documents, with
 when it happened, served by `list` with an equality filter.
 
@@ -175,8 +175,8 @@ number of users.
 - A feed read with the posts joined in one call. `GetMany` reads the posts of a page
   in one call, but the feed page is a separate read first, and the order is the feed's.
 
-If one of those is on your hot path, this is not the layout for it, and the
-[Limitations](limitations.md) page is the honest next read.
+If one of those is on your hot path, this is not the layout for it; the
+[Limitations](limitations.md) page lists what the layout does around it.
 
 ## Try it
 

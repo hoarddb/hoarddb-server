@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -172,131 +171,6 @@ func TestARingNodeStartedWithTheWrongKeyIsRefusedNamingBothKids(t *testing.T) {
 	requireRingUnchanged(t, ringDir, before)
 }
 
-// TestASealedRingStartedWithEncryptionOffGetsTheRingText: R-3 [GUARD a sealed ring started with
-// encryption off is refused with the ring's text; red when loadRingAtRest runs after
-// refuseSealedStoreWithEncryptionOff, whose legacy text then fires]. Spec §5.4, §5.5, §9.1 step 3.
-func TestASealedRingStartedWithEncryptionOffGetsTheRingText(t *testing.T) {
-	dataDir := t.TempDir()
-	ringRunOnce(t, dataDir, ringKEKEdit(t, ringFirstKEK, "on"))
-	ringDir := filepath.Join(dataDir, ringDirName)
-	before := ringTreeSums(t, ringDir)
-	_, err := ringStartAt(t, dataDir, ringKEKEdit(t, ringFirstKEK, "off"))
-	requireRefusalSays(t, err,
-		"the ring store at "+ringDir+" is encrypted (found: ring/keys/store.wrapped",
-		`but encryption.mode is "off". A node's encryption is fixed when its ring store is created and is not switched in place.`,
-		"Start this node with encryption.mode on (HOARDDB_ENCRYPTION_MODE=on) and the keystore that sealed it.",
-		"To run this node in plaintext instead, stop it and move "+ringDir+" aside (keep it: it is the only copy of this node's data), and also the node store this build keeps beside it, "+
-			filepath.Join(dataDir, nodeStoreDirName)+" and "+filepath.Join(dataDir, "keys", nodeStoreKeyFileName)+", keep encryption.keystore set, and start it with encryption.mode off.",
-		"A cluster member comes back empty and is not reseeded while its cluster holds a database, and every node of a cluster must use the same setting")
-	requireRingUnchanged(t, ringDir, before)
-}
-
-// r4Text is R-4's text after the evidence, for a node started in mode.
-func r4Text(dataDir, mode string) []string {
-	ringDir := filepath.Join(dataDir, ringDirName)
-	return []string{
-		`but encryption.mode is "` + mode + `". A node's encryption is fixed when its ring store is created and is not switched in place.`,
-		"Start this node with encryption.mode off (HOARDDB_ENCRYPTION_MODE=off).",
-		"To run this node encrypted instead, stop it and move " + ringDir + " aside (keep it: it is the only copy of this node's data), and also the node store this build keeps beside it, " +
-			filepath.Join(dataDir, nodeStoreDirName) + ", then start it with encryption.mode on and a keystore.",
-		"A cluster member comes back empty and is not reseeded while its cluster holds a database, and every node of a cluster must use the same setting",
-	}
-}
-
-// TestAPlaintextRingStartedWithEncryptionOnIsRefused: R-4, store half [GUARD a plaintext ring
-// store started with encryption on is refused with the ring's text; red when R-4's store half is
-// deleted: Badger then fails with its raw error]. The fixture's log segments are removed so the
-// store is the only evidence. Spec §5.4, §9.1 step 3.
-func TestAPlaintextRingStartedWithEncryptionOnIsRefused(t *testing.T) {
-	dataDir := t.TempDir()
-	ringRunOnce(t, dataDir, nil)
-	removeRingSegments(t, dataDir)
-	ringDir := filepath.Join(dataDir, ringDirName)
-	before := ringTreeSums(t, ringDir)
-	_, err := ringStartAt(t, dataDir, ringKEKEdit(t, ringFirstKEK, "on"))
-	requireRefusalSays(t, err, append([]string{"the ring store at " + ringDir + " is not encrypted (found: ring/badger holds a store created without a key)"}, r4Text(dataDir, "on")...)...)
-	requireRingUnchanged(t, ringDir, before)
-}
-
-// TestAPlaintextRingSegmentStartedWithEncryptionOnIsRefused: R-4, log half [GUARD a plaintext
-// segment in the ring log of a sealed node is refused even with wal.wrapped present; red when
-// R-4's log half is deleted: the keyed open then starts a sealed segment beside it, a mixed log].
-// Spec §5.4, §9.1 step 3.
-func TestAPlaintextRingSegmentStartedWithEncryptionOnIsRefused(t *testing.T) {
-	dataDir := t.TempDir()
-	ringRunOnce(t, dataDir, ringKEKEdit(t, ringFirstKEK, "on"))
-	removeRingSegments(t, dataDir)
-	plainLog, err := storage.OpenWALWithOptions(filepath.Join(dataDir, ringDirName, "wal"), nil, storage.WALOptions{})
-	if err != nil {
-		t.Fatalf("writing the plaintext segment: %v", err)
-	}
-	if err := plainLog.Close(); err != nil {
-		t.Fatal(err)
-	}
-	ringDir := filepath.Join(dataDir, ringDirName)
-	if _, err := os.Stat(filepath.Join(ringDir, ringKeysDirName, ringWALKeyFileName)); err != nil {
-		t.Fatalf("the fixture has no ring/keys/wal.wrapped: %v", err)
-	}
-	before := ringTreeSums(t, ringDir)
-	_, err = ringStartAt(t, dataDir, ringKEKEdit(t, ringFirstKEK, "on"))
-	requireRefusalSays(t, err, append([]string{"the ring store at " + ringDir + " is not encrypted (found: ring/wal/wal_00001.log is not sealed)"}, r4Text(dataDir, "on")...)...)
-	requireRingUnchanged(t, ringDir, before)
-}
-
-// TestAKeyFileBesidePlaintextStoreIsRefusedWithTheRingText: R-9 [GUARD a ring key file that
-// unwraps, beside a store created without a key, is refused with R-4's text naming the key file;
-// red when R-9 is deleted: Badger then refuses with its raw key-mismatch error]. Spec §5.4, §9.1
-// step 3.
-func TestAKeyFileBesidePlaintextStoreIsRefusedWithTheRingText(t *testing.T) {
-	dataDir := t.TempDir()
-	// Mode off with a keystore: the node has a node master, and its ring is plaintext.
-	ringRunOnce(t, dataDir, ringKEKEdit(t, ringFirstKEK, "off"))
-	removeRingSegments(t, dataDir)
-	keysCfg := config.DefaultConfig()
-	keysCfg.Storage.DataDir = dataDir
-	ringKEKEdit(t, ringFirstKEK, "on")(keysCfg)
-	keys, err := OpenNodeKeys(keysCfg)
-	if err != nil {
-		t.Fatalf("opening the node master: %v", err)
-	}
-	wrapped, err := sealed.Seal(sealed.PurposeStoreKey, keys.nodeMaster.Bytes(), ringStoreKeyIdentity, 1, bytes.Repeat([]byte{0x5C}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ringDir := filepath.Join(dataDir, ringDirName)
-	if err := os.MkdirAll(filepath.Join(ringDir, ringKeysDirName), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(ringDir, ringKeysDirName, ringStoreKeyFileName), wrapped, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	before := ringTreeSums(t, ringDir)
-	_, err = ringStartAt(t, dataDir, ringKEKEdit(t, ringFirstKEK, "on"))
-	requireRefusalSays(t, err, append([]string{"the ring store at " + ringDir + " is not encrypted (found: a ring key file beside a store that was created without it)"}, r4Text(dataDir, "on")...)...)
-	requireRingUnchanged(t, ringDir, before)
-}
-
-// TestLostRingKeysAreReportedInOneText: R-5 [GUARD a sealed ring whose ring/keys/ is gone is
-// refused naming both missing files in one text; red when R-5 checks one file]. Spec §5.4, §9.1
-// step 3.
-func TestLostRingKeysAreReportedInOneText(t *testing.T) {
-	dataDir := t.TempDir()
-	ringRunOnce(t, dataDir, ringKEKEdit(t, ringFirstKEK, "on"))
-	ringDir := filepath.Join(dataDir, ringDirName)
-	if err := os.RemoveAll(filepath.Join(ringDir, ringKeysDirName)); err != nil {
-		t.Fatal(err)
-	}
-	before := ringTreeSums(t, ringDir)
-	_, err := ringStartAt(t, dataDir, ringKEKEdit(t, ringFirstKEK, "on"))
-	keysDir := filepath.Join(ringDir, ringKeysDirName)
-	requireRefusalSays(t, err,
-		"the ring data at "+ringDir+" is sealed, but "+filepath.Join(keysDir, ringStoreKeyFileName)+" and "+filepath.Join(keysDir, ringWALKeyFileName)+" are missing.",
-		"encryption.mode off cannot open sealed data, and a new key cannot either, so none was created and nothing was written.",
-		"Restore ring/keys/ from a backup of this data directory: these keys exist nowhere else, and the node-master escrow does not cover them.",
-		"Without a backup this node's ring data cannot be read: stop it, move "+ringDir+" aside (keep it) and start it with an empty ring; a cluster member is not reseeded while its cluster holds a database")
-	requireRingUnchanged(t, ringDir, before)
-}
-
 // TestADamagedRingKeyFileIsRefusedBeforeAnythingIsWritten: R-8 [GUARD a ring key file the node
 // master does not open is refused in the load, with the ring directory unchanged; red when the
 // unwrap moves into Node.open: incarnation changes]. Spec §5.4, §9.1 step 3.
@@ -348,22 +222,6 @@ func TestTheModeSwitchWithTheEarlierStoreMovedAsideStarts(t *testing.T) {
 	}
 	if err := qs.Stop(); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// TestTheEarlierStoresMismatchTextGivesTheRingAdvice: [GUARD with only ring/ moved aside the
-// earlier store's refusal fires, and its advice is the ring-mode move, not a dump; red when
-// storeModeMismatch keeps the dump advice]. Spec §5.5, §9.1 step 3.
-func TestTheEarlierStoresMismatchTextGivesTheRingAdvice(t *testing.T) {
-	dataDir := t.TempDir()
-	ringRunOnce(t, dataDir, ringKEKEdit(t, ringFirstKEK, "on"))
-	moveAside(t, dataDir, ringDirName)
-	_, err := ringStartAt(t, dataDir, ringKEKEdit(t, ringFirstKEK, "off"))
-	requireRefusalSays(t, err,
-		"the node store at "+filepath.Join(dataDir, nodeStoreDirName)+" is encrypted",
-		"move "+filepath.Join(dataDir, nodeStoreDirName)+" and "+filepath.Join(dataDir, "keys", nodeStoreKeyFileName)+" aside together with "+filepath.Join(dataDir, ringDirName)+", then start again")
-	if err != nil && strings.Contains(err.Error(), "hoarddb dump") {
-		t.Errorf("the refusal still gives the dump advice, which does not fit ring mode:\n%v", err)
 	}
 }
 
@@ -510,36 +368,99 @@ func TestAClusterMemberIsNotToldToMoveItsRingAside(t *testing.T) {
 	})
 }
 
-// TestAPlaintextRingStoreWithoutItsManifestIsRefusedBeforeAKeyIsCreated: R-4 [GUARD a plaintext
-// ring store whose MANIFEST is gone but whose table files remain counts as a plaintext store, so a
-// start with encryption on is refused in the load, before Node.open asks for a store key; red when
-// readRingEvidence reads only MANIFEST: the load then sees no store, ringAtRest.StoreKey writes
-// ring/keys/store.wrapped, and only then does the store's guard refuse the missing MANIFEST, leaving
-// a key file beside a plaintext store] (integration review F-1). Spec §5.3, §5.4.
-func TestAPlaintextRingStoreWithoutItsManifestIsRefusedBeforeAKeyIsCreated(t *testing.T) {
+// TestALoneNodeRefusalNamesItsRestorePath: a node whose seed list names nobody
+// else may be a cluster of one, whose ring directory is the only copy of its data, so the member
+// advice (which ends in replace-node, run on another member) gets the sentence that says so and
+// names the way back. A node that lists another node does not get it.
+func TestALoneNodeRefusalNamesItsRestorePath(t *testing.T) {
+	const loneSentence = "If this node is a cluster of one, no other member holds this data and replace-node has nothing to run on"
+	refusals := map[string]func(t *testing.T, edit func(*config.Config)) error{
+		"R-3 sealed ring, mode off": func(t *testing.T, edit func(*config.Config)) error {
+			dataDir := t.TempDir()
+			ringRunOnce(t, dataDir, ringKEKEdit(t, ringFirstKEK, "on"))
+			_, err := ringStartAt(t, dataDir, asClusterMember(func(cfg *config.Config) { ringKEKEdit(t, ringFirstKEK, "off")(cfg); edit(cfg) }))
+			return err
+		},
+		"R-5 lost ring keys": func(t *testing.T, edit func(*config.Config)) error {
+			dataDir := t.TempDir()
+			ringRunOnce(t, dataDir, ringKEKEdit(t, ringFirstKEK, "on"))
+			if err := os.RemoveAll(filepath.Join(dataDir, ringDirName, ringKeysDirName)); err != nil {
+				t.Fatal(err)
+			}
+			_, err := ringStartAt(t, dataDir, asClusterMember(func(cfg *config.Config) { ringKEKEdit(t, ringFirstKEK, "on")(cfg); edit(cfg) }))
+			return err
+		},
+	}
+	for name, refuse := range refusals {
+		t.Run(name+", no seeds", func(t *testing.T) {
+			err := refuse(t, func(*config.Config) {})
+			requireRefusalSays(t, err, loneSentence, "hoarddb restore <dump file>", "a copy of this node's data directory taken while it was stopped")
+		})
+		t.Run(name+", a remote seed", func(t *testing.T) {
+			err := refuse(t, func(cfg *config.Config) { cfg.HashRing.SeedNodes = []string{"node-b@192.0.2.9:4433"} })
+			if err != nil && strings.Contains(err.Error(), loneSentence) {
+				t.Errorf("a node that lists another node was told it may be a cluster of one:\n%v", err)
+			}
+		})
+	}
+}
+
+// TestAPlaintextRingSegmentStartedWithEncryptionOnIsRefused: a plaintext segment in the ring log
+// of a sealed node is refused even with wal.wrapped present, with the cluster member's advice, and
+// nothing under ring/ changes. Break: delete the log half of the plaintext-store check in
+// server/ring_keys.go; the keyed open then starts a sealed segment beside it, a mixed log.
+func TestAPlaintextRingSegmentStartedWithEncryptionOnIsRefused(t *testing.T) {
 	dataDir := t.TempDir()
-	ringRunOnce(t, dataDir, nil)
+	ringRunOnce(t, dataDir, ringKEKEdit(t, ringFirstKEK, "on"))
 	removeRingSegments(t, dataDir)
+	plainLog, err := storage.OpenWALWithOptions(filepath.Join(dataDir, ringDirName, "wal"), nil, storage.WALOptions{})
+	if err != nil {
+		t.Fatalf("writing the plaintext segment: %v", err)
+	}
+	if err := plainLog.Close(); err != nil {
+		t.Fatal(err)
+	}
 	ringDir := filepath.Join(dataDir, ringDirName)
-	storeDir := filepath.Join(ringDir, ringStoreDirName)
-	// A start this small leaves its writes in the memtable log; a table file stands for one a flush
-	// wrote. The store's guard refuses the missing MANIFEST before it reads the table.
-	if err := os.WriteFile(filepath.Join(storeDir, "000001.sst"), bytes.Repeat([]byte{0x5C}, 64), 0o600); err != nil {
+	if _, err := os.Stat(filepath.Join(ringDir, ringKeysDirName, ringWALKeyFileName)); err != nil {
+		t.Fatalf("the fixture has no ring/keys/wal.wrapped: %v", err)
+	}
+	before := ringTreeSums(t, ringDir)
+	_, err = ringStartAt(t, dataDir, asClusterMember(ringKEKEdit(t, ringFirstKEK, "on")))
+	requireRefusalSays(t, err, "the ring store at "+ringDir+" is not encrypted (found: ring/wal/wal_00001.log is not sealed)")
+	requireMemberAdvice(t, err, dataDir)
+	requireRingUnchanged(t, ringDir, before)
+}
+
+// TestAKeyFileBesidePlaintextStoreIsRefusedWithTheRingText: a ring key file that unwraps, beside a
+// store created without a key, is refused naming the key file, with the cluster member's advice.
+// Break: delete the key-file-beside-plaintext-store check in server/ring_keys.go; Badger then
+// refuses with its raw key-mismatch error.
+func TestAKeyFileBesidePlaintextStoreIsRefusedWithTheRingText(t *testing.T) {
+	dataDir := t.TempDir()
+	// Mode off with a keystore: the node has a node master, and its ring is plaintext.
+	ringRunOnce(t, dataDir, ringKEKEdit(t, ringFirstKEK, "off"))
+	removeRingSegments(t, dataDir)
+	keysCfg := config.DefaultConfig()
+	keysCfg.Storage.DataDir = dataDir
+	ringKEKEdit(t, ringFirstKEK, "on")(keysCfg)
+	keys, err := OpenNodeKeys(keysCfg)
+	if err != nil {
+		t.Fatalf("opening the node master: %v", err)
+	}
+	wrapped, err := sealed.Seal(sealed.PurposeStoreKey, keys.nodeMaster.Bytes(), ringStoreKeyIdentity, 1, bytes.Repeat([]byte{0x5C}, 32))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(storeDir, "MANIFEST")); err != nil {
+	ringDir := filepath.Join(dataDir, ringDirName)
+	if err := os.MkdirAll(filepath.Join(ringDir, ringKeysDirName), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// The earlier engine's plaintext store would answer first (storeModeMismatch); moved aside, the
-	// ring's own evidence is all that stands between the start and Node.open.
-	if err := os.Rename(filepath.Join(dataDir, nodeStoreDirName), filepath.Join(t.TempDir(), nodeStoreDirName)); err != nil {
+	if err := os.WriteFile(filepath.Join(ringDir, ringKeysDirName, ringStoreKeyFileName), wrapped, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	before := ringTreeSums(t, ringDir)
-	_, err := ringStartAt(t, dataDir, ringKEKEdit(t, ringFirstKEK, "on"))
-	requireRefusalSays(t, err, append([]string{"the ring store at " + ringDir + " is not encrypted (found: ring/badger holds a store created without a key)"}, r4Text(dataDir, "on")...)...)
+	_, err = ringStartAt(t, dataDir, asClusterMember(ringKEKEdit(t, ringFirstKEK, "on")))
+	requireRefusalSays(t, err, "the ring store at "+ringDir+" is not encrypted (found: a ring key file beside a store that was created without it)")
+	requireMemberAdvice(t, err, dataDir)
 	requireRingUnchanged(t, ringDir, before)
-	if _, statErr := os.Stat(filepath.Join(ringDir, ringKeysDirName, ringStoreKeyFileName)); !errors.Is(statErr, fs.ErrNotExist) {
-		t.Fatalf("the refused start left ring/keys/%s beside a plaintext store (stat: %v)", ringStoreKeyFileName, statErr)
-	}
 }

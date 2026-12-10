@@ -47,21 +47,6 @@ func (f bucketFacts) indexes() []store.IndexSpec {
 	return f.decl.indexSpecs.load()
 }
 
-// fieldTypes is the bucket's typed-field declaration, nil when it declares none.
-func (f bucketFacts) fieldTypes() *bucketFieldTypes {
-	return f.typedFields
-}
-
-// storeFields is the bucket's declared store fields, none for a plain bucket.
-func (f bucketFacts) storeFields() *storeFieldSet {
-	if f.decl != nil {
-		if set := f.decl.fieldStores.Load(); set != nil {
-			return set
-		}
-	}
-	return noStoreFields
-}
-
 // peekBucket copies the facts of database/name under one db.mu read hold
 // (class P). It takes no bucket lock, so it does not wait out a create in
 // flight: such a bucket is reported held, with an id of 0. The second result

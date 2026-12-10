@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hoarddb/hoarddb-server/cluster/wire"
 	"github.com/hoarddb/hoarddb-server/config"
 )
 
@@ -77,12 +76,9 @@ func checkStoreSeal(storeDir, mode string) storeSealCheck {
 // errRequireRingStoreNotSealed is the refusal of a require node whose ring
 // store the structural check, run before the store opens, finds not sealed. A
 // cluster member is not told to move its ring aside (wire.ClusterMemberRingAdvice).
-func errRequireRingStoreNotSealed(storeDir, problem string, member bool) error {
+func errRequireRingStoreNotSealed(storeDir, problem string, advise func(ringDir string) string) error {
 	ringDir := filepath.Dir(storeDir)
-	recovery := fmt.Sprintf("Move %s aside (keep it) and restore the ring directory from a backup", ringDir)
-	if member {
-		recovery = wire.ClusterMemberRingAdvice(ringDir)
-	}
+	recovery := advise(ringDir)
 	return fmt.Errorf("encryption.mode is require but the ring store at %s is not sealed: %s. Nothing was opened or "+
 		"written. %s; or, to start anyway while you investigate, set encryption.mode to on (HOARDDB_ENCRYPTION_MODE=on), "+
 		"which reports the finding in /health and warns instead of refusing", storeDir, problem, recovery)

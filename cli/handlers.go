@@ -133,8 +133,7 @@ func (h *CommandHandler) SetScriptLines(next func() (string, error)) {
 }
 
 // AuthError is an OpAuthFail with the server's reason code. It exists so the
-// CLI can tell a token that needs a password fallback from a credential
-// failure that must not be retried.
+// CLI can classify a refused login (exit 7) and word each reason's advice.
 type AuthError struct {
 	Reason  transport.AuthFailReason
 	Message string
@@ -142,12 +141,6 @@ type AuthError struct {
 
 func (e *AuthError) Error() string {
 	switch e.Reason {
-	case transport.AuthFailTokenExpired:
-		return "authentication failed (TOKEN_EXPIRED): the AUTH token expired; re-run with -password or -auth-token"
-	case transport.AuthFailTokenInvalid:
-		return "authentication failed (TOKEN_INVALID): the AUTH token was rejected; authenticate again with -user/-password"
-	case transport.AuthFailTokenUnsupported:
-		return "authentication failed (TOKEN_UNSUPPORTED): this server cannot resume by token; use -user/-password"
 	case transport.AuthFailProtocolMismatch:
 		return "authentication failed (PROTOCOL_MISMATCH): the client and server protocol majors disagree; upgrade the older side"
 	case transport.AuthFailRateLimited:
@@ -1468,7 +1461,7 @@ Examples:
   HOARDDB_LISTEN              Internode listen address (default: 127.0.0.1:4433)
   HOARDDB_DATA_DIR            Data directory (default: ./data; /data in the Docker image)
   HOARDDB_NODE_ID             Node identifier
-  HOARDDB_CLUSTER_ENABLED     true starts a ring node; copies are set per database: create database <name> { replication_factor: N }
+  (copies)                    Copies are set per database: create database <name> { replication_factor: N }
   HOARDDB_SEED_NODES          Ring only: the nodes already in the cluster, <node-id>@<host:port>, comma-separated; the first node lists none
   HOARDDB_SEED_FINGERPRINTS   Ring only: one <node-id>=SHA256:<64 hex> per listed node
   HOARDDB_ROOT_USER           Root username (first start)

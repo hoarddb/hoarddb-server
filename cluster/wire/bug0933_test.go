@@ -53,11 +53,16 @@ func TestTheActivationGateRefusesAJoinerWhileADatabaseKeepsOneCopy(t *testing.T)
 			if errors.Is(err, ErrStillSeeding) {
 				t.Fatalf("the RF 1 refusal is ErrStillSeeding, which the join and the harness wait out: %v", err)
 			}
-			words := append([]string{"cannot activate " + bug0933Joiner, "Nothing was changed", bug0933Joiner + " stays joining", strings.TrimSpace(alterDatabaseNotYet)}, tc.words...)
+			words := append([]string{"cannot activate " + bug0933Joiner, "Nothing was changed", bug0933Joiner + " stays joining"}, tc.words...)
 			for _, word := range words {
 				if !strings.Contains(refusal.Message, word) {
 					t.Errorf("the refusal lacks %q:\n%s", word, refusal.Message)
 				}
+			}
+			// BUG-1035: the fix the refusal names is built in this build, so the refusal must not
+			// say it is not: a developer told the way out does not exist takes another one.
+			if strings.Contains(refusal.Message, "is not available in this build yet") {
+				t.Errorf("the refusal says the 'alter database' it names is not available in this build:\n%s", refusal.Message)
 			}
 		})
 	}

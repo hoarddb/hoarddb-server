@@ -101,7 +101,8 @@ func (b bucketRef) updateOps(req UpdateRequest) ([]cluster.FieldOp, error) {
 				return nil, err
 			}
 		}
-		_, ops, err := b.documentOp(part.doc)
+		wholeValue := part.code == cluster.UpdateSet || part.code == cluster.UpdateMin || part.code == cluster.UpdateMax
+		_, ops, err := b.documentFieldOps(part.doc, wholeValue)
 		if err != nil {
 			return nil, err
 		}

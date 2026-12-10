@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
@@ -13,64 +12,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 )
 
-// Review fixes of M2a (2026-11-20): F1, a token of a dropped account must not resume on an account
-// re-created under the same name; F2, the binding's fences and grantor and the login's kid check
-// each held by a test.
-
-// TestATokenOfADroppedAccountDoesNotResumeOnItsRecreation (review F1, spec 9 F17, B17): a token
-// minted for ada at created_seq 4 is refused once ada was dropped and created again (created_seq
-// 6, epoch 0 again), so a token-resumed session never names the new account to the cluster.
-// Break: compare only subject and epoch; red.
-func TestATokenOfADroppedAccountDoesNotResumeOnItsRecreation(t *testing.T) {
-	am, table, follower, key, kid, _ := followedManager(t)
-	table.set(cluster.UserView{Users: []cluster.UserRow{tableRow("ada", "ada-password-1", key, kid, 4, 4)}, PepperKID: kid, StateSeq: 4})
-	awaitInstalled(t, follower, 4)
-	claims, err := am.ClaimsFor("ada")
-	if err != nil {
-		t.Fatal(err)
-	}
-	token, err := am.GenerateToken(claims)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if presented, err := am.ValidateToken(token); err != nil || am.VerifyClaims(presented) != nil {
-		t.Fatalf("the token does not resume on its own account: %v", err)
-	}
-	table.set(cluster.UserView{Users: []cluster.UserRow{tableRow("ada", "ada-password-1", key, kid, 6, 6)}, PepperKID: kid, DropSeq: 5, StateSeq: 6})
-	awaitInstalled(t, follower, 6)
-	presented, err := am.ValidateToken(token)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = am.VerifyClaims(presented)
-	if !errors.Is(err, ErrTokenInvalid) || !strings.Contains(err.Error(), "dropped and created again") {
-		t.Fatalf("the old account's token on the re-created account answered %v, want refused naming the re-creation", err)
-	}
-}
-
-// TestAZeroConfigTokenCarriesNoIncarnation (review F1): a node without a cluster mints the claims
-// it minted before (no incarnation member), and its tokens resume as before.
-func TestAZeroConfigTokenCarriesNoIncarnation(t *testing.T) {
-	am := pepperManager(t, nil, "")
-	if err := am.SeedRootUser("root", "root-password-1"); err != nil {
-		t.Fatal(err)
-	}
-	claims, err := am.ClaimsFor("root")
-	if err != nil {
-		t.Fatal(err)
-	}
-	token, err := am.GenerateToken(claims)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(mustB64URL(t, strings.Split(token, ".")[0])), `"inc"`) {
-		t.Fatalf("a zero-config token carries an incarnation: %s", token)
-	}
-	presented, err := am.ValidateToken(token)
-	if err != nil || am.VerifyClaims(presented) != nil {
-		t.Fatalf("a zero-config token does not resume: %v", err)
-	}
-}
+// Review fixes of M2a (2026-11-20): F2, the binding's fences and grantor and the login's kid check
+// each held by a test. (F1, a dropped account's session must not resume on its re-creation, is now
+// TestDroppedAndRecreatedAccountRefusesOldKeys.)
 
 // recordingNode is a scripted node whose proposals are kept, answered applied.
 func recordingBinding(t *testing.T) (*ringUsersReplicated, *fakeUserNode, context.Context, *[][]byte) {
@@ -174,7 +118,7 @@ func TestAStaleClientRevisionIsRefusedForEveryRowChange(t *testing.T) {
 // node's key. Break: drop the kid comparison; red (the login succeeds).
 func TestARowPepperedUnderAnotherKeyIsRefusedNotVerified(t *testing.T) {
 	am := clusterMemberManager(t)
-	pepper, key := testClusterPepper(t)
+	pepper, key := clusterPepperForTest(t)
 	am.SetClusterPasswordKey(fakeClusterKey{key: key, kid: pepper.KID()})
 	am.mu.Lock()
 	am.users["ada"] = clusterRecord("ada", "ada-password-1", key, "0bad0bad", 3)
@@ -183,13 +127,4 @@ func TestARowPepperedUnderAnotherKeyIsRefusedNotVerified(t *testing.T) {
 	if ok || !errors.Is(err, ErrPepperKeyMissing) {
 		t.Fatalf("a row peppered under another kid answered %v, %v; want refused", ok, err)
 	}
-}
-
-func mustB64URL(t *testing.T, text string) []byte {
-	t.Helper()
-	raw, err := base64.RawURLEncoding.DecodeString(text)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return raw
 }

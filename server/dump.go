@@ -232,31 +232,6 @@ func requireRootIdentity(ctx context.Context, s *Server) error {
 	return nil
 }
 
-// isDumpOrRestoreOpcode reports whether op is one of the six dump/restore
-// opcodes handled together for routing and root-gating purposes.
-func isDumpOrRestoreOpcode(op transport.Opcode) bool {
-	switch op {
-	case transport.OpDumpStart, transport.OpDumpChunk, transport.OpDumpDone,
-		transport.OpRestoreStart, transport.OpRestoreChunk, transport.OpRestoreDone:
-		return true
-	default:
-		return false
-	}
-}
-
-// isRestoreOpcode reports whether op is one of the three restore opcodes.
-// RESTORE_START creates the bucket it writes into, so a restore is routed like
-// a read only to keep it from travelling as one replicated entry, and "this
-// node holds no copy yet" is its ordinary starting state.
-func isRestoreOpcode(op transport.Opcode) bool {
-	switch op {
-	case transport.OpRestoreStart, transport.OpRestoreChunk, transport.OpRestoreDone:
-		return true
-	default:
-		return false
-	}
-}
-
 // DumpStartRequest asks the server to begin a dump session for one bucket.
 // Scope beyond a single bucket (a whole database, or the whole
 // installation) is a CLI-side concern: the CLI enumerates buckets

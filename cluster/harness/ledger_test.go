@@ -1,6 +1,7 @@
 package harness_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -22,7 +23,13 @@ const ledgerBucket = proofBucket
 // that declares the name and seq fields the ledger writes.
 func ledgerSetup(t *testing.T, rf int, opts harness.Options) *harness.Cluster {
 	t.Helper()
-	c := harness.NewCluster(t, 3, opts)
+	return ledgerSetupN(t, 3, rf, opts)
+}
+
+// ledgerSetupN is ledgerSetup for a ring of n nodes (the wide schedule also runs a lone member).
+func ledgerSetupN(t *testing.T, nodes, rf int, opts harness.Options) *harness.Cluster {
+	t.Helper()
+	c := harness.NewCluster(t, nodes, opts)
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
 	if _, err := leader.CreateDatabaseRF(proofCtx(t), proofDB, rf); err != nil {
 		t.Fatalf("creating the RF=%d database: %v", rf, err)
@@ -31,9 +38,11 @@ func ledgerSetup(t *testing.T, rf int, opts harness.Options) *harness.Cluster {
 	// A DDL fills the Raft log, and on a disk where each append costs a sync the lease rounds
 	// that follow can run late, so the next write is refused NO_QUORUM or LEASE_LAPSED by a
 	// healthy cluster (BUG-0899). The bucket's declaration insert is such a write, and it can
-	// also come back UNAVAILABLE with an outcome the refusal itself calls safe to repeat. The
-	// tests that start here are not about either, so the bucket is created on a servable
-	// cluster and sent again on those answers, and the tests start on a servable cluster.
+	// also come back UNAVAILABLE with an outcome the refusal itself calls safe to repeat, or
+	// DECL_UNAVAILABLE while a member has not yet applied the latest membership change
+	// (BUG-1105). The tests that start here are not about any of those, so the bucket is
+	// created on a servable cluster and sent again on those answers, and the tests start on a
+	// servable cluster.
 	c.AwaitLeases(30 * time.Second)
 	if err := ledgerRetrySetup(c, func() error {
 		_, createErr := leader.CreateBucket(proofCtx(t), proofDB, ledgerBucket, wire.Field{Name: "name", Type: "string"}, wire.Field{Name: "seq", Type: "int"})
@@ -42,23 +51,49 @@ func ledgerSetup(t *testing.T, rf int, opts harness.Options) *harness.Cluster {
 		t.Fatalf("creating the bucket: %v", err)
 	}
 	c.AwaitLeases(30 * time.Second)
+	// The first test step may kill a node: let each node's pass over the new database and bucket end
+	// first, or the node comes back to thousands of pairs it must pull one at a time (BUG-1011).
+	c.AwaitSeedPassesCurrent(30 * time.Second)
 	return c
 }
 
 // ledgerRetrySetup is proofRetryTransient for a setup step that is safe to repeat: it also
-// sends again on UNAVAILABLE, which a declaration insert answers when its outcome is unknown.
+// sends again on UNAVAILABLE, which a declaration insert answers when its outcome is unknown,
+// and on DECL_UNAVAILABLE, which a node answers with nothing done while it has not yet applied
+// the latest membership change (BUG-1105).
 func ledgerRetrySetup(c *harness.Cluster, send func() error) error {
 	var last error
 	for range 20 {
 		last = send()
 		var refusal *cluster.Error
-		unknown := errors.As(last, &refusal) && refusal.Code == cluster.CodeUnavailable
-		if last == nil || !unknown && !harness.IsTransientRefusal(last) {
+		safeToRepeat := errors.As(last, &refusal) && (refusal.Code == cluster.CodeUnavailable || refusal.Code == cluster.CodeDeclUnavailable)
+		if last == nil || !safeToRepeat && !harness.IsTransientRefusal(last) {
 			return last
 		}
 		c.AwaitLeases(30 * time.Second)
 	}
 	return last
+}
+
+// TestLedgerRetrySetupRepeatsADeclUnavailableRefusal: BUG-1105. A node that has not yet
+// applied the latest membership change refuses a create bucket DECL_UNAVAILABLE and says
+// nothing was done and to retry, so setup sends again rather than failing the test.
+func TestLedgerRetrySetupRepeatsADeclUnavailableRefusal(t *testing.T) {
+	c := harness.NewCluster(t, 1, harness.Options{})
+	sends := 0
+	err := ledgerRetrySetup(c, func() error {
+		sends++
+		if sends == 1 {
+			return &cluster.Error{Code: cluster.CodeDeclUnavailable, Message: "declaration unavailable, retry"}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("setup returned %v after a DECL_UNAVAILABLE refusal that asked for a retry, want nil", err)
+	}
+	if sends != 2 {
+		t.Fatalf("setup sent %d times, want 2: the refusal once, then success", sends)
+	}
 }
 
 // recordingTB is a test whose failures and log lines are kept instead of failing the run,
@@ -655,6 +690,92 @@ func TestADocumentWithNoNameFieldIsReportedNotAPanic(t *testing.T) {
 	l.FeedAck(harness.Ack{Client: "ada", ID: "anon", Seq: 4, Outcome: machine.OutcomeApplied, Copies: 2, RF: 2})
 	if verdict := judge(t, l, c, harness.InvNoAckedWriteLost); verdict.OK || !strings.Contains(verdict.Detail, "no name field") {
 		t.Fatalf("an unnamed document was judged %+v, want a violation saying it has no name field", verdict)
+	}
+}
+
+// TestARefusalFromAStoppedInstanceIsNotARunningNodesRefusal is BUG-1044's acceptance test: a
+// write parked in a restart hold on one node instance and refused after that instance was killed
+// and replaced must not count as the running node's refusal. The ledger asked Running(), which
+// lists names, so the late refusal of the stopped instance started or extended the row of the
+// instance that replaced it. It runs without HOARDDB_HARNESS_FAULT.
+func TestARefusalFromAStoppedInstanceIsNotARunningNodesRefusal(t *testing.T) {
+	c := ledgerSetup(t, 2, harness.Options{NoDetection: true})
+	node, copyNode := "n3", "n2"
+	id := proofIDsOwnedBy(t, c, node, copyNode, "parked", 1)[0]
+	// A restarted member holds its pairs for its stop bound (step_down_ms + heartbeat_ms), so a
+	// higher bound keeps the pair held long enough for the write below to park in it.
+	if err := c.Node(c.AwaitLeader(10*time.Second)).SetSetting(proofCtx(t), "step_down_ms", 6000); err != nil {
+		t.Fatalf("raising step_down_ms: %v", err)
+	}
+	c.AwaitConverged(10 * time.Second)
+	c.AwaitLeases(30 * time.Second)
+	l := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket, ProbeID: id})
+
+	// The first restart opens the restart hold on every pair the member owns, at their first use.
+	c.Kill(node)
+	c.Restart(node)
+
+	// Wait until the pair's restart hold is the thing that refuses, not the boot replay in front
+	// of it. Each refusal below is a real one of the running instance, and starts the row the
+	// late refusal used to extend.
+	var readErr error
+	for deadline := time.Now().Add(4 * time.Second); ; {
+		readCtx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		_, readErr = l.Read(readCtx, c, node, "ada", id)
+		cancel()
+		// The overdue answer, not the immediate Held one: the pair is in the Handoff's restart
+		// barrier and the read parked in it, so a write through the same pair parks too.
+		if readErr != nil && strings.Contains(readErr.Error(), "had not finished when this request's deadline passed") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the pair is not in its restart hold through %s after 4 s of reads: last answer %v", node, readErr)
+		}
+		// sleep-lint:allow poll the restarted node's own gate while its boot replay and restart hold open; the server exposes no signal for 'the pair is now held'
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	answered := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		defer cancel()
+		_, err := l.Write(ctx, c, node, "ada", id)
+		answered <- err
+	}()
+	// sleep-lint:allow the node exposes no signal for 'the write is parked'; the 6.1 s hold and the call's own 10 s budget leave this as the gap between parking and the kill
+	time.Sleep(300 * time.Millisecond)
+	select {
+	case err := <-answered:
+		t.Fatalf("the write returned (%v) before the instance serving it was replaced, want it parked in the hold", err)
+	default:
+	}
+	// Kill and restart the instance the write is parked on: its answer comes from the old
+	// object, refused when the parked call's budget runs out after the name is running again.
+	c.Kill(node)
+	c.Restart(node)
+	select {
+	case err := <-answered:
+		if err == nil {
+			t.Fatalf("the parked write was acknowledged after the instance serving it was killed, want a refusal")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the parked write never returned")
+	}
+	var late *harness.Obs
+	for _, o := range l.Obs() {
+		if o.ID == id && o.Seq == -1 {
+			o := o
+			late = &o
+		}
+	}
+	if late == nil {
+		t.Fatalf("the parked write's refusal was not recorded: %+v", l.Obs())
+	}
+	if late.ViaRunning {
+		t.Errorf("the refusal handed back by the stopped instance is recorded as a running node's (via %s at %s): no client of a stopped process receives that answer", late.Via, late.At)
+	}
+	if verdict := verdictNamed(t, l.Check(proofCtx(t), c, harness.CheckOptions{Settle: 50 * time.Millisecond, MaxRefusedFor: 500 * time.Millisecond}), harness.InvRefusalsAreNamed); !verdict.OK {
+		t.Fatalf("the late refusal of a stopped instance was judged a running node's: %+v", verdict)
 	}
 }
 

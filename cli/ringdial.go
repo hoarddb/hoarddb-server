@@ -59,9 +59,20 @@ func ringFingerprints(pins []string) (first string, all []string) {
 	return pins[0], all
 }
 
-// withDriverRetryNotice sets the driver's OnRetry to print the waiting lines on stderr. The driver
-// waits out NO_QUORUM, LEASE_LAPSED and DECL_UNAVAILABLE by itself, and a command that printed
-// nothing meanwhile would look hung. A dump's members share one writer, hence the lock.
+// These are the words of the waiting notice: the driver waits out NO_QUORUM, LEASE_LAPSED,
+// DECL_UNAVAILABLE and UNAVAILABLE by itself, and a command that printed nothing meanwhile would
+// look hung.
+const (
+	retryFirstFormat = "Waiting for the cluster to serve (%s): retrying for up to %d s. %s\n"
+	retryLaterFormat = "Still waiting for the cluster to serve (%s): %d s of %d s used. %s\n"
+	retryStopText    = "Press Ctrl-C to stop; run 'nodes' to see which members are down."
+)
+
+// withDriverRetryNotice sets the Go driver's OnRetry to print the waiting lines on stderr. That
+// driver waits out NO_QUORUM, LEASE_LAPSED, DECL_UNAVAILABLE and UNAVAILABLE by itself, and a
+// command that printed nothing meanwhile would look hung. It is not the ring CLI's own client:
+// ringclient/retry.go:passesByItself waits out NO_QUORUM and LEASE_LAPSED only. A dump's members
+// share one writer, hence the lock.
 func withDriverRetryNotice(options ring.Options, stderr io.Writer) ring.Options {
 	var lock sync.Mutex
 	options.OnRetry = func(notice ring.RetryNotice) {
@@ -129,21 +140,15 @@ func pinMismatchText(mismatch *trust.MismatchError, addr string) string {
 // is parsed by TestOneGrammarForEveryQuotedFix.
 const unknownWriteReadBack = "Read the document back with 'db.<bucket>[\"<id>\"].get()' before running the write again"
 
-// driverUnknownOutcomeMarker is the phrase both of the driver's unknown-outcome texts share
-// (ring/lone.go unknownWriteError and ring/link.go, v0.1.3). The driver exports no predicate for an
-// unknown outcome and its error type is unexported, so the wording is the only marker every path
-// carries; the tests pin it.
-const driverUnknownOutcomeMarker = "may or may not have applied it"
-
 var (
 	driverRequestIDAdvice = regexp.MustCompile(`To retry (?:it|a write) safely, pass WithRequestID\([0-9a-fA-F]+\)`)
 	driverPinPlace        = regexp.MustCompile(`Options\.Fingerprints?(?:\[\d+\])?: `)
-	driverPrefix          = regexp.MustCompile(`(^|: )ring(?:client)?: `)
+	driverPrefix          = regexp.MustCompile(`(^|: )ring: `)
 )
 
-// driverAdviceText rewrites the driver's error text for a command line user: the "ring: " and
-// "ringclient: " prefixes are dropped wherever they start a wrapped message, and each piece of
-// advice that names a Go API is replaced by the flag, variable or statement that does the same.
+// driverAdviceText rewrites the driver's error text for a command line user: the "ring: " prefix
+// is dropped wherever it starts a wrapped message, and each piece of advice that names a Go API is
+// replaced by the flag, variable or statement that does the same.
 func driverAdviceText(text string) string {
 	for driverPrefix.MatchString(text) {
 		text = driverPrefix.ReplaceAllString(text, "$1")
@@ -161,7 +166,62 @@ func driverAdviceText(text string) string {
 	text = strings.Replace(text, "send fewer requests at once, or raise Options.PoolSize",
 		"check that the server is not overloaded and that the network between this host and it is healthy", 1)
 	text = strings.Replace(text, "with Fingerprint, that it matches", "with -fingerprint, that it matches", 1)
+	text = strings.Replace(text, "reconnect with the new password (create a new Client with it)",
+		"run the command again with the new password", 1)
 	return strings.Replace(text, "Check the user name and the password in Options", ringLoginFix, 1)
+}
+
+// dialDriverForMembers is dialDriverForVerbUser for a verb that reads every member of a cluster
+// (dump): each member has its own certificate, so -fingerprint may be given once per member, and
+// the dial options come back so the other members are dialled with the same user, Login, trust
+// and retry notice. Every member client is made from these options by ringDumpMemberOptions, so
+// the argon2id key is derived once for the whole run.
+func dialDriverForMembers(ctx context.Context, stderr io.Writer, fs *flag.FlagSet, connection *connectionFlags) (*ring.Client, string, ring.Options, int) {
+	spec := connection.spec(flagWasProvided(fs, "address"))
+	resolvedOptions, err := resolveConnection(spec)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, terminalSafeText(err.Error()))
+		return nil, "", ring.Options{}, classify(err).Exit
+	}
+	resolved := NewCLI(resolvedOptions...)
+	if resolved.username == "" || resolved.password == "" {
+		_, _ = fmt.Fprintln(stderr, terminalSafeText(errNoCredentials().Error()))
+		return nil, "", ring.Options{}, ExitUsage
+	}
+	first, rest := ringFingerprints(*connection.fingerprints)
+	dial := ring.Options{
+		Addr: resolved.addr, Login: ring.NewLogin(resolved.username, resolved.password),
+		Insecure: *connection.insecure, Fingerprint: first, Fingerprints: rest,
+		DialTimeout: ringDialTimeout,
+		// The entry dial is a member client of this run too: one link, so a dump holds at
+		// most 2 connections per member (the entry's own and the walk's client for it).
+		PoolSize: 1,
+	}
+	// The options a member is dialled with are the ones this run waited on, so a member's
+	// NO_QUORUM wait says so too.
+	dial = withDriverRetryNotice(dial, stderr)
+	if dial.Fingerprint == "" && len(dial.Fingerprints) == 0 && !dial.Insecure {
+		_, _ = fmt.Fprintln(stderr, ringTrustRefusal)
+		return nil, "", ring.Options{}, ExitConnect
+	}
+	// A verb's stdout is its report, so both dial streams are stderr.
+	client, exit := dialDriver(ctx, stderr, stderr, dial)
+	if client == nil {
+		return nil, "", ring.Options{}, exit
+	}
+	return client, resolved.username, dial, ExitOK
+}
+
+// ringDumpMemberOptions is the dial options one client of the dump uses: the entry's user,
+// Login, pins, timeouts and Insecure, the member's own address, and PoolSize 1 so a dump keeps
+// one connection per member address. The driver derives its argon2id key once per
+// Login (ring/login.go:NewLogin), so every member's options share the entry's *ring.Login rather
+// than a copy that would derive it once per member.
+func ringDumpMemberOptions(entry ring.Options, addr string) ring.Options {
+	member := entry
+	member.Addr = addr
+	member.PoolSize = 1
+	return member
 }
 
 // dialDriverSession is the driver dial of a session. It resolves the credentials from the

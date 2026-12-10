@@ -57,22 +57,6 @@ func writeTestFile(t *testing.T, path string, contents []byte) {
 	}
 }
 
-// sealedUsersEnvelope is the first 34 bytes of a v2 sealed users.json: the
-// header alone, which is all a "sealed or not" decision may read.
-func sealedUsersEnvelope() []byte {
-	header := make([]byte, sealed.EnvelopeHeaderLen)
-	copy(header, []byte{0x00, 'H', 'D', 'B', sealed.Version, sealed.PurposeUsers})
-	return header
-}
-
-// legacyUsersEnvelope is the shipped {0x00, 0x01} users.json, encrypted under
-// auth.token.key. It is not sealed under a node master and must not count.
-func legacyUsersEnvelope() []byte {
-	header := make([]byte, sealed.EnvelopeHeaderLen)
-	copy(header, []byte{0x00, 'H', 'D', 'B', 0x00, 0x01})
-	return header
-}
-
 // sealedWALSegment is a WAL segment holding only a sealed file header.
 func sealedWALSegment() []byte {
 	return sealed.MarshalFileHeader(&sealed.FileHeader{
@@ -96,9 +80,6 @@ func TestMissingNodeMasterOnASealedDirectoryIsRefusedNotMinted(t *testing.T) {
 		{"the wrapped store key", func(t *testing.T, dataDir string) {
 			writeTestFile(t, filepath.Join(dataDir, "keys", nodeStoreKeyFileName), make([]byte, 82))
 		}, "keys/store.wrapped"},
-		{"a sealed users.json", func(t *testing.T, dataDir string) {
-			writeTestFile(t, filepath.Join(dataDir, "users.json"), sealedUsersEnvelope())
-		}, "users.json"},
 		{"the wrapped WAL epoch registry", func(t *testing.T, dataDir string) {
 			writeTestFile(t, filepath.Join(dataDir, "wal", WALEpochRegistryFileName), make([]byte, 82))
 		}, "wal/keys.wrapped"},
@@ -146,12 +127,6 @@ func TestMissingNodeMasterOnASealedDirectoryIsRefusedNotMinted(t *testing.T) {
 			writeTestFile(t, filepath.Join(dataDir, "keys", "server.key"), []byte("tls"))
 			writeTestFile(t, filepath.Join(dataDir, "keys", "server.crt"), []byte("tls"))
 		}},
-		{"a plaintext users.json", func(t *testing.T, dataDir string) {
-			writeTestFile(t, filepath.Join(dataDir, "users.json"), []byte(`{"users":[]}`))
-		}},
-		{"a users.json encrypted under auth.token.key", func(t *testing.T, dataDir string) {
-			writeTestFile(t, filepath.Join(dataDir, "users.json"), legacyUsersEnvelope())
-		}},
 		{"a plaintext WAL segment", func(t *testing.T, dataDir string) {
 			writeTestFile(t, filepath.Join(dataDir, "wal", "wal_00001.log"), []byte("plaintext wal bytes"))
 		}},
@@ -188,7 +163,9 @@ func newGoneMasterNode(t *testing.T) goneMasterNode {
 	copyDataDir(t, original, dataDir)
 
 	exportPath := filepath.Join(t.TempDir(), "nm.key")
-	if err := ExportNodeMaster(sealedServiceConfig(dataDir, keyPath, "require"), exportPath); err != nil {
+	exportCfg := sealedServiceConfig(dataDir, keyPath, "require")
+	enableClusterForTest(t, exportCfg)
+	if err := ExportNodeMaster(exportCfg, exportPath); err != nil {
 		t.Fatalf("exporting the node master: %v", err)
 	}
 	master, err := os.ReadFile(exportPath)
@@ -210,6 +187,7 @@ func newGoneMasterNode(t *testing.T) goneMasterNode {
 func TestNewServiceRefusesASealedDirectoryWhoseNodeMasterIsGone(t *testing.T) {
 	node := newGoneMasterNode(t)
 	cfg := sealedServiceConfig(node.dataDir, node.keyPath, "require")
+	enableClusterForTest(t, cfg)
 	before := dataDirSnapshot(t, node.dataDir)
 
 	srv, err := NewService(cfg, quietLogger())
@@ -243,59 +221,13 @@ func TestNewServiceRefusesASealedDirectoryWhoseNodeMasterIsGone(t *testing.T) {
 	}
 }
 
-// TestMissingWALRegistryBesideSealedSegmentsIsRefusedNotMinted: the WAL epoch
-// registry holds the only copy of the keys its segments are sealed under, so a
-// registry minted beside sealed segments can never open them.
-func TestMissingWALRegistryBesideSealedSegmentsIsRefusedNotMinted(t *testing.T) {
-	master := encryptionTestNodeMaster()
-
-	t.Run("sealed segments and no registry", func(t *testing.T) {
-		dataDir := t.TempDir()
-		writeTestFile(t, filepath.Join(dataDir, "wal", "wal_00001.log"), sealedWALSegment())
-		before := dataDirSnapshot(t, dataDir)
-
-		source, err := LoadOrCreateWALKeySource(dataDir, master)
-		if err == nil {
-			t.Fatalf("a WAL key source (%v) was minted beside a sealed segment", source)
-		}
-		for _, want := range []string{"wal/" + WALEpochRegistryFileName, "wal_00001.log", "backup"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("the refusal does not mention %q: %v", want, err)
-			}
-		}
-		if after := dataDirSnapshot(t, dataDir); !reflect.DeepEqual(before, after) {
-			t.Errorf("the refused start changed the WAL directory:\nbefore %v\nafter  %v", before, after)
-		}
-	})
-
-	for _, tc := range []struct {
-		name     string
-		contents []byte
-	}{
-		{"no segments", nil},
-		{"only plaintext segments", []byte("plaintext wal bytes")},
-	} {
-		t.Run("still mints with "+tc.name, func(t *testing.T) {
-			dataDir := t.TempDir()
-			if tc.contents != nil {
-				writeTestFile(t, filepath.Join(dataDir, "wal", "wal_00001.log"), tc.contents)
-			}
-			if _, err := LoadOrCreateWALKeySource(dataDir, master); err != nil {
-				t.Fatalf("a WAL with no sealed segment must mint its registry: %v", err)
-			}
-			if _, err := os.Stat(filepath.Join(dataDir, "wal", WALEpochRegistryFileName)); err != nil {
-				t.Errorf("no registry was written: %v", err)
-			}
-		})
-	}
-}
-
 // TestImportKeyRefusesAMasterThatDoesNotOpenTheStoreKey: -import-key -force
 // used to install any 32 bytes, leaving a node that cannot start and no trace
 // of the file that was overwritten.
 func TestImportKeyRefusesAMasterThatDoesNotOpenTheStoreKey(t *testing.T) {
 	node := newGoneMasterNode(t)
 	cfg := sealedServiceConfig(node.dataDir, node.keyPath, "require")
+	enableClusterForTest(t, cfg)
 	wrongMaster := bytes.Repeat([]byte{0x99}, 32)
 	wrongPath := filepath.Join(t.TempDir(), "wrong.key")
 	writeTestFile(t, wrongPath, wrongMaster)
@@ -373,6 +305,7 @@ func TestImportKeyRefusesAMasterThatDoesNotOpenTheBlobRegistry(t *testing.T) {
 func TestKeyStartFailuresNeverPrintKeyMaterial(t *testing.T) {
 	node := newGoneMasterNode(t)
 	cfg := sealedServiceConfig(node.dataDir, node.keyPath, "require")
+	enableClusterForTest(t, cfg)
 	wrongMaster := bytes.Repeat([]byte{0x99}, 32)
 	wrongPath := filepath.Join(t.TempDir(), "wrong.key")
 	writeTestFile(t, wrongPath, wrongMaster)

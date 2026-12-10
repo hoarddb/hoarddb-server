@@ -677,9 +677,6 @@ func noLeaderRefusal(err error) bool {
 // a join of a new node, started together (the join waits while the replaced member still pulls), both
 // become active.
 func TestAJoinWhileAReplaceRunsFinishesBoth(t *testing.T) {
-	if os.Getenv("HOARDDB_HARNESS_BUG0945") == "" {
-		t.Skip("flaky because of BUG-0945 (replace-node leadership flap), not a J-2 defect: set HOARDDB_HARNESS_BUG0945=1 to run it; it proves a join beside a running replace-node finishes both")
-	}
 	c, ids := joinDataCluster(t, 2, func(o *harness.Options) { o.Late = 1 })
 	joiner := c.OpenJoiner()
 	replaced := followerOf(t, c)
@@ -709,9 +706,15 @@ func TestAJoinWhileAReplaceRunsFinishesBoth(t *testing.T) {
 	})
 	awaitStableLeader(t, c)
 	logQuorum(t, c, "after the replace statement, leader stable")
-	// The replaced member is a joining row that is still pulling, so the join may be refused with the
-	// one-at-a-time text naming it; the statement is repeated until it is accepted.
-	c.Await("the join of "+joiner+" to be accepted beside the replace", 120*time.Second, func() bool {
+	if os.Getenv("HOARDDB_HARNESS_BUG0945") == "" {
+		t.Skip("slow (about 5 to 7 minutes under -race: the join waits for the replaced member to re-seed every pair) and sensitive to a starved host: set HOARDDB_HARNESS_BUG0945=1 to run it; it proves a join beside a running replace-node finishes both")
+	}
+	// The replaced member is a joining row that is still pulling, so the join is refused with the
+	// one-at-a-time text naming it until the replaced member has every pair it owns: that takes about
+	// five minutes under -race on 4 vCPUs (5,420 pairs), so the wait is bounded by the seeding, not by
+	// one fixed time. A fixed 120 s failed on most runs (BUG-0945: the join was refused, correctly,
+	// for the whole of the replaced member's seeding).
+	c.AwaitWhileSeedingMoves("the join of "+joiner+" to be accepted beside the replace", 90*time.Second, 600*time.Second, func() bool {
 		_, err := c.Membership(entry).Join(askCtx(t), joiner, c.Addr(joiner), c.KeyID(joiner), false)
 		if err != nil && !strings.Contains(err.Error(), replaced+" is still seeding") && !noLeaderRefusal(err) {
 			t.Fatalf("the join of %s beside the replace of %s: %v", joiner, replaced, err)

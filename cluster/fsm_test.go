@@ -137,7 +137,6 @@ func fsmKindCases(st ClusterState) map[byte][]byte {
 	cases := map[byte][]byte{
 		CommandSetMemberState: fsmSetMemberStateBody("n3", "down"),
 		CommandRegisterMember: fsmRegisterBody("n4", 1, "n4:1", false),
-		CommandRemoveMember:   fsmDoc(fsmStr("id", "n3")),
 		CommandCreateDatabase: fsmCreateDatabaseBody("shop", st.NextDatabaseID, 2),
 		CommandAlterDatabase:  fsmDoc(fsmI64("id", 1), fsmI32("rf", 2)),
 		CommandDropDatabase:   fsmDoc(fsmI64("id", 1), fsmI64("schema_version", 1)),
@@ -227,28 +226,17 @@ func TestBaseSeqMismatchIsRejectedEverywhere(t *testing.T) {
 	}
 }
 
-func TestLeaveIsTwoCommits(t *testing.T) {
+func TestLeavingMovesStateSeqOnly(t *testing.T) {
 	st := fsmCluster(t)
 	tableBefore := BuildTable(st).Encode()
 	epoch, seq := st.Epoch, st.StateSeq
 
 	res := fsmApply(t, &st, CommandSetMemberState, fsmSetMemberStateBody("n3", "leaving"))
 	if st.Epoch != epoch || res.EpochMoved || st.StateSeq != seq+1 {
-		t.Fatalf("the first leave commit moved epoch %d to %d (moved=%v), state_seq %d to %d: want state_seq only", epoch, st.Epoch, res.EpochMoved, seq, st.StateSeq)
+		t.Fatalf("the leave commit moved epoch %d to %d (moved=%v), state_seq %d to %d: want state_seq only", epoch, st.Epoch, res.EpochMoved, seq, st.StateSeq)
 	}
 	if !bytes.Equal(tableBefore, BuildTable(st).Encode()) {
-		t.Fatal("a leaver that stays ranked changed the slot table at the first commit")
-	}
-
-	res = fsmApply(t, &st, CommandRemoveMember, fsmDoc(fsmStr("id", "n3")))
-	if st.Epoch != epoch+1 || !res.EpochMoved || st.StateSeq != seq+2 {
-		t.Fatalf("the second leave commit left epoch %d (want %d), state_seq %d (want %d)", st.Epoch, epoch+1, st.StateSeq, seq+2)
-	}
-	if _, ok := fsmMember(st, "n3"); ok {
-		t.Fatal("n3 is still a member after REMOVE_MEMBER")
-	}
-	if res.Epoch != st.Epoch || res.StateSeq != st.StateSeq {
-		t.Fatalf("Result %+v disagrees with the state", res)
+		t.Fatal("a leaver that stays ranked changed the slot table at the commit")
 	}
 }
 
@@ -342,15 +330,15 @@ func TestSetVotersIsTheOnlyWriterOfVoters(t *testing.T) {
 			t.Fatalf("kind 0x%02x changed voters from %v to %v", kind, want, probe.Voters)
 		}
 	}
-	// Removing a voter's member row leaves the list to SET_VOTERS.
+	// A down member that votes stays in the list until SET_VOTERS takes it out.
 	gone := fsmCluster(t)
-	fsmApply(t, &gone, CommandRemoveMember, fsmDoc(fsmStr("id", "n2")))
+	fsmApply(t, &gone, CommandSetMemberState, fsmSetMemberStateBody("n2", "down"))
 	if !slices.Equal(gone.Voters, []string{"n1", "n2", "n3"}) {
-		t.Fatalf("REMOVE_MEMBER rewrote voters to %v", gone.Voters)
+		t.Fatalf("a member state change rewrote voters to %v", gone.Voters)
 	}
 	fsmApply(t, &gone, CommandSetVoters, fsmVotersBody("n2", false))
 	if !slices.Equal(gone.Voters, []string{"n1", "n3"}) {
-		t.Fatalf("SET_VOTERS{n2,false} left voters %v after the member was gone", gone.Voters)
+		t.Fatalf("SET_VOTERS{n2,false} left voters %v", gone.Voters)
 	}
 
 	epoch, seq := st.Epoch, st.StateSeq
@@ -416,7 +404,7 @@ func TestEpochMovesOnlyWhenTheRingMoves(t *testing.T) {
 		{CommandSetSetting, fsmDoc(fsmStr("key", "dead_ms"), fsmI64("value", 1000)), false},
 		{CommandRetire, fsmNodeBitsBody("n2", 1, fsmBitsAt(5)), false},
 		{CommandDropDatabase, fsmDoc(fsmI64("id", 2), fsmI64("schema_version", 2)), false},
-		{CommandRemoveMember, fsmDoc(fsmStr("id", "n4")), false}, // dead was already out of the ring
+		{CommandSetMemberState, fsmSetMemberStateBody("n4", "removed"), false}, // dead was already out of the ring
 	} {
 		epoch, seq := st.Epoch, st.StateSeq
 		res := fsmApply(t, &st, s.kind, s.body)

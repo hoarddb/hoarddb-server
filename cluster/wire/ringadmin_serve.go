@@ -25,7 +25,7 @@ import (
 func (s *ringServer) admin(ctx context.Context, frame *transport.Frame) (*transport.Frame, error) {
 	req, err := DecodeRingAdmin(frame.Payload)
 	if err != nil {
-		return ringFailure(frame, err)
+		return s.failure(frame, err)
 	}
 	var reply RingAdminReply
 	if isUserCmd(req.Cmd) {
@@ -34,13 +34,22 @@ func (s *ringServer) admin(ctx context.Context, frame *transport.Frame) (*transp
 		reply, err = s.serveAdmin(ctx, req)
 	}
 	if err != nil {
-		return ringFailure(frame, err)
+		return s.adminFailure(frame, req, err)
 	}
 	payload, err := EncodeRingAdminReply(reply)
 	if err != nil {
-		return ringFailure(frame, err)
+		return s.adminFailure(frame, req, err)
 	}
 	return transport.NewFrameWithID(transport.OpRingReply, frame.RequestID, payload), nil
+}
+
+// adminFailure answers a failed admin command. A state-changing verb carries write_outcome on its UNAVAILABLE
+// (adminWriteBoundary); a read verb never does.
+func (s *ringServer) adminFailure(frame *transport.Frame, req RingAdminRequest, err error) (*transport.Frame, error) {
+	if !isAdminWrite(req.Cmd) {
+		return s.failure(frame, err)
+	}
+	return s.writeFailure(frame, adminWriteBoundary(req, err))
 }
 
 // adminDenied is the PERMISSION_DENIED answer for an admin command the session may not run
@@ -131,7 +140,7 @@ func (s *ringServer) serveAdmin(ctx context.Context, req RingAdminRequest) (Ring
 		if _, err := s.node.CreateBucketDeclared(ctx, req.Database, req.Name, spec, fields, req.Aggregates); err != nil {
 			return RingAdminReply{}, err
 		}
-		return s.describe(ctx, req.Cmd, req.Database, req.Name)
+		return s.describeCommitted(ctx, req.Cmd, req.Database, req.Name)
 	case AdminAlterBucket:
 		if err := s.admitAdmin(ctx, RingClassAlterBucket, req.Database, req.Bucket); err != nil {
 			return RingAdminReply{}, err
@@ -147,7 +156,7 @@ func (s *ringServer) serveAdmin(ctx context.Context, req RingAdminRequest) (Ring
 		if _, err := s.node.AlterBucket(ctx, req.Database, req.Bucket, change); err != nil {
 			return RingAdminReply{}, err
 		}
-		return s.describe(ctx, req.Cmd, req.Database, req.Bucket)
+		return s.describeCommitted(ctx, req.Cmd, req.Database, req.Bucket)
 	case AdminDropBucket:
 		if err := s.admitAdmin(ctx, RingClassDropBucket, req.Database, req.Bucket); err != nil {
 			return RingAdminReply{}, err
@@ -174,8 +183,12 @@ func (s *ringServer) serveAdmin(ctx context.Context, req RingAdminRequest) (Ring
 		return s.serveMembership(ctx, req)
 	case AdminSeedingStatus, AdminSeedingRetry, AdminSeedingForget:
 		return s.serveSeeding(ctx, req)
+	case AdminUpgradeStatus, AdminFinalize:
+		return s.serveUpgrade(ctx, req)
 	case AdminAlterDatabase:
 		return s.alterDatabase(ctx, req)
+	case AdminSyncDatabase:
+		return s.syncDatabase(ctx, req)
 	case AdminDescribeDatabase:
 		if err := s.admitAdmin(ctx, RingClassDescribeDatabase, req.Database, ""); err != nil {
 			return RingAdminReply{}, err
@@ -256,6 +269,9 @@ func (s *ringServer) describeDatabase(ctx context.Context, req RingAdminRequest)
 	}
 	reply.Name, reply.DatabaseID, reply.RF = req.Database, int64(id), int32(info.RF)
 	reply.Storage = storageWordOf(info.Memory)
+	if info.Buffered {
+		reply.Durability = cluster.DurabilityWordBuffered
+	}
 	if s.node.cl != nil {
 		state := s.node.topology.Refresh()
 		var table *cluster.SlotTable // the topology's table for this state_seq: no re-ranking per call
@@ -277,7 +293,7 @@ func describeProgress(state cluster.ClusterState, id int64, table *cluster.SlotT
 	if table == nil {
 		table = cluster.BuildTable(state)
 	}
-	copiesReadyCount, copiesTotal := cluster.CopiesReadyOn(state, state.Databases[i], table)
+	copiesReadyCount, copiesTotal := cluster.CopiesShownReady(state, state.Databases[i], table)
 	return int32(copiesReadyCount), int32(copiesTotal)
 }
 
@@ -294,6 +310,9 @@ func alterDenied() error {
 // declaration changes under adminMu. The reply is read from the committed row after the commit,
 // as a create's is, so it states the factor in force and how many copies are ready.
 func (s *ringServer) alterDatabase(ctx context.Context, req RingAdminRequest) (RingAdminReply, error) {
+	if req.Durability != "" {
+		return s.alterDurability(ctx, req)
+	}
 	if err := s.authz.Authorize(ctx, RingAccess{Class: RingClassAlterDatabase}); err != nil {
 		return RingAdminReply{}, alterDenied()
 	}
@@ -312,6 +331,90 @@ func (s *ringServer) alterDatabase(ctx context.Context, req RingAdminRequest) (R
 	row := state.Databases[i]
 	ready, total := copiesReady(state, row)
 	return RingAdminReply{Cmd: req.Cmd, DatabaseID: row.ID, RF: row.RF, WasRF: int32(result.Was), CopiesReady: int32(ready), CopiesTotal: int32(total)}, nil
+}
+
+// syncDenied is the PERMISSION_DENIED answer for sync_database: the session may not write to the database it named, or it does not exist on this node.
+func syncDenied() error {
+	return &cluster.Error{Code: cluster.CodePermissionDenied, Message: "this session cannot make that database durable: the database does not exist on this node, " +
+		"or the user holds no role on it that allows writing. Nothing was done. Ask an administrator to run 'grant role writer@<database> to <user>' if the user should have access"}
+}
+
+// admitWrite asks whether the session may write to the database: the class sync_database is authorized as
+// (a keyed write, cluster.OpInsert), once for any database and once for this one.
+func (s *ringServer) admitWrite(ctx context.Context, database string) error {
+	if err := s.authz.Authorize(ctx, RingAccess{Class: cluster.OpInsert}); err != nil {
+		return syncDenied()
+	}
+	if err := s.authz.Authorize(ctx, RingAccess{Database: database, Class: cluster.OpInsert}); err != nil {
+		return syncDenied()
+	}
+	return nil
+}
+
+// durabilityAlterDenied is the PERMISSION_DENIED answer for an alter to durable.
+func durabilityAlterDenied() error {
+	return &cluster.Error{Code: cluster.CodePermissionDenied, Message: "this session cannot make that database durable: the database does not exist on this node, " +
+		"or the user does not hold the db-manager role on it. Nothing was done. Ask an administrator to run 'grant role db-manager@<database> to <user>' if the user should change it. " +
+		"A writer can still run 'sync database <database>' to confirm what it wrote"}
+}
+
+// admitDurabilityAlter asks for the database-manager level on the database: an alter to durable changes the
+// database's declaration, as alter_bucket does (RingClassAlterBucket is the db-admin class), once for any
+// database and once for this one. sync_database, which only confirms, stays a write (admitWrite).
+func (s *ringServer) admitDurabilityAlter(ctx context.Context, database string) error {
+	if err := s.authz.Authorize(ctx, RingAccess{Class: RingClassAlterBucket}); err != nil {
+		return durabilityAlterDenied()
+	}
+	if err := s.authz.Authorize(ctx, RingAccess{Database: database, Class: RingClassAlterBucket}); err != nil {
+		return durabilityAlterDenied()
+	}
+	return nil
+}
+
+// alterDurability is an alter_database that names durability: the one word accepted is durable. The alter of a
+// database that is already durable commits nothing and still confirms the log, so the repeat of one that was
+// refused UNAVAILABLE finishes it. A buffered word is the refusal R4b or R4, from the committed row.
+func (s *ringServer) alterDurability(ctx context.Context, req RingAdminRequest) (RingAdminReply, error) {
+	if err := s.admitDurabilityAlter(ctx, req.Database); err != nil {
+		return RingAdminReply{}, err
+	}
+	if req.Durability == cluster.DurabilityWordBuffered {
+		row, err := s.node.databaseRowForSync(req.Database)
+		if err != nil {
+			return RingAdminReply{}, err
+		}
+		if row.Durability == cluster.DurabilityBuffered {
+			return RingAdminReply{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: cluster.AlreadyBufferedRefusal(req.Database)}
+		}
+		return RingAdminReply{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: cluster.MakeBufferedRefusal(req.Database)}
+	}
+	result, err := s.node.alterDurable(ctx, req.Database, &s.adminMu)
+	if err != nil {
+		return RingAdminReply{}, err
+	}
+	state := s.node.topology.Refresh()
+	i := slices.IndexFunc(state.Databases, func(row cluster.Database) bool { return row.Name == req.Database })
+	if i < 0 {
+		return RingAdminReply{}, fmt.Errorf("database %q was altered but has no row in the committed state", req.Database)
+	}
+	row := state.Databases[i]
+	ready, total := copiesReady(state, row)
+	return RingAdminReply{Cmd: req.Cmd, DatabaseID: row.ID, RF: row.RF, WasRF: row.RF, CopiesReady: int32(ready), CopiesTotal: int32(total),
+		Durability: cluster.DurabilityWordDurable, SyncedNodes: int32(result.SyncedNodes)}, nil
+}
+
+// syncDatabase answers sync_database: every write acknowledged to the database before the request is durable on
+// every member when it returns. It is a write class on the database, not an admin one: a loader that may write
+// may confirm what it wrote.
+func (s *ringServer) syncDatabase(ctx context.Context, req RingAdminRequest) (RingAdminReply, error) {
+	if err := s.admitWrite(ctx, req.Database); err != nil {
+		return RingAdminReply{}, err
+	}
+	result, err := s.node.SyncDatabase(ctx, req.Database)
+	if err != nil {
+		return RingAdminReply{}, err
+	}
+	return RingAdminReply{Cmd: req.Cmd, DatabaseID: result.DatabaseID, SyncedNodes: int32(result.SyncedNodes)}, nil
 }
 
 // createDatabase creates a database with the replication factor the request names, 1 when it
@@ -336,7 +439,7 @@ func (s *ringServer) createDatabase(ctx context.Context, req RingAdminRequest) (
 	}
 	s.adminMu.Lock()
 	defer s.adminMu.Unlock()
-	id, err := s.node.CreateDatabaseWithStorage(ctx, req.Name, int(rf), req.Storage)
+	id, err := s.node.CreateDatabaseWithOptions(ctx, CreateDatabaseRequest{Name: req.Name, RF: int(rf), Storage: req.Storage, Durability: req.Durability})
 	if err != nil {
 		return RingAdminReply{}, s.databaseRefusal(err, int(rf))
 	}
@@ -354,18 +457,26 @@ func committedCreateReply(state cluster.ClusterState, req RingAdminRequest, id i
 	}
 	row := state.Databases[i]
 	wantStorage := storageWordOf(req.Storage == AdminStorageMemory)
-	if row.RF != rf || row.StorageWord() != wantStorage {
+	wantDurability := cluster.DurabilityWordDurable
+	if req.Durability == cluster.DurabilityWordBuffered {
+		wantDurability = cluster.DurabilityWordBuffered
+	}
+	if row.RF != rf || row.StorageWord() != wantStorage || row.DurabilityWord() != wantDurability {
 		if row.ID == id {
 			// The row is this create's own: it committed, and the options moved afterwards.
 			return RingAdminReply{}, &cluster.Error{Code: cluster.CodeConflict, Message: fmt.Sprintf(
-				"database %q was created as id %d, and its committed row now shows replication factor %d and storage %s, not the replication factor %d and storage %s you asked for: it was changed after the create committed. Run 'describe database %s' to see it as it is now",
-				req.Name, id, row.RF, row.StorageWord(), rf, wantStorage, req.Name)}
+				"database %q was created as id %d, and its committed row now shows replication factor %d, storage %s and durability %s, not the replication factor %d, storage %s and durability %s you asked for: it was changed after the create committed. Run 'describe database %s' to see it as it is now",
+				req.Name, id, row.RF, row.StorageWord(), row.DurabilityWord(), rf, wantStorage, wantDurability, req.Name)}
 		}
 		return RingAdminReply{}, &cluster.Error{Code: cluster.CodeConflict, Message: fmt.Sprintf(
-			"database %q already exists with replication factor %d and storage %s, not the replication factor %d and storage %s you asked for. Nothing was changed. Run 'show databases' to see what exists, then create yours under another name (drop database is not available yet, so an existing database cannot be removed)",
-			req.Name, row.RF, row.StorageWord(), rf, wantStorage)}
+			"database %q already exists with replication factor %d, storage %s and durability %s, not the replication factor %d, storage %s and durability %s you asked for. Nothing was changed. Run 'show databases' to see what exists, then create yours under another name (drop database is not available yet, so an existing database cannot be removed)",
+			req.Name, row.RF, row.StorageWord(), row.DurabilityWord(), rf, wantStorage, wantDurability)}
 	}
-	return RingAdminReply{Cmd: req.Cmd, DatabaseID: row.ID, RF: row.RF, Storage: row.StorageWord()}, nil
+	reply := RingAdminReply{Cmd: req.Cmd, DatabaseID: row.ID, RF: row.RF, Storage: row.StorageWord()}
+	if row.Durability == cluster.DurabilityBuffered {
+		reply.Durability = cluster.DurabilityWordBuffered
+	}
+	return reply, nil
 }
 
 // databaseRefusal adds the RF_UNSUPPORTED detail to the state machine's refusal. The machine's
@@ -382,6 +493,18 @@ func (s *ringServer) databaseRefusal(err error, rf int) error {
 
 // expiryDescribeLimit bounds the pending count describe prints: past it the CLI shows "10000+".
 const expiryDescribeLimit = 10_000
+
+// describeCommitted is describe for the answer of a create or an alter whose run has committed. The read
+// can fail on its own account, and Node.database tags that failure not_applied while the member has not
+// applied its own log (BUG-1112): true of the read, false of a command that already changed state. Every
+// failure here is therefore unknown.
+func (s *ringServer) describeCommitted(ctx context.Context, cmd, database, bucket string) (RingAdminReply, error) {
+	reply, err := s.describe(ctx, cmd, database, bucket)
+	if err != nil {
+		return RingAdminReply{}, unknownOutcome(err)
+	}
+	return reply, nil
+}
 
 // describe answers with the declaration in force: the values a RING_KEYED header carries and
 // the field table.
@@ -449,7 +572,8 @@ func (s *ringServer) referenceText(ctx context.Context, ref bucketRef, fieldID u
 }
 
 // showBuckets lists one page of the declared buckets by paging the _buckets system bucket
-// and skipping the reverse-index documents that share it (conventions 19). A page of
+// across every owner of its slots (list_fanout.go; BUG-0765: a declaration lives with the
+// owner of its slot, so one node's share is not the database's buckets) and skipping the reverse-index documents that share it (conventions 19). A page of
 // documents may hold few declarations, so it reads on until it has the limit or the bucket
 // ends, then resumes after the last declaration it returned.
 func (s *ringServer) showBuckets(ctx context.Context, req RingAdminRequest) (RingAdminReply, error) {
@@ -474,7 +598,7 @@ func (s *ringServer) showBuckets(ctx context.Context, req RingAdminRequest) (Rin
 	}
 	listed := make([]RingAdminListed, 0, want)
 	for {
-		page, err := s.node.listPage(ctx, pageRequest{ref: system, limit: want, cursor: cursor, ceiling: pageBytes})
+		page, err := s.node.listPageAcrossOwners(ctx, pageRequest{ref: system, limit: want, cursor: cursor, ceiling: pageBytes})
 		if err != nil {
 			return RingAdminReply{}, err
 		}

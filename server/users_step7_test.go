@@ -12,14 +12,17 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestAlterPasswordBumpsEpoch is the password-change half of step 7: the
+// TestAlterPasswordEndsOpenLogins is the password-change half of step 7: the
 // online change goes through the same derivation and clamp as creation, and
-// the existing epoch bump is what refuses an outstanding token at refresh
-// (spec 6.1, 8.8).
-func TestAlterPasswordBumpsEpoch(t *testing.T) {
-	am := newTokenManager(t, nil, nil)
+// the login generation it moves is what ends a session logged in under the old
+// password (spec 6.1, 8.8).
+func TestAlterPasswordEndsOpenLogins(t *testing.T) {
+	am := newKeyedAuthManager(t, nil)
 	seedUser(t, am, "alice")
-	token, _ := mintToken(t, am, "alice")
+	standing, err := am.verifyLogin("alice", "correct-horse-battery")
+	if err != nil {
+		t.Fatalf("login before the change: %v", err)
+	}
 
 	newCredential, err := NewCredential("a-new-longer-password", DefaultArgon2Params())
 	if err != nil {
@@ -36,26 +39,17 @@ func TestAlterPasswordBumpsEpoch(t *testing.T) {
 		t.Fatalf("the new password does not authenticate: %v, %v", ok, err)
 	}
 
-	claims, err := am.ValidateToken(token)
-	if err != nil {
-		t.Fatalf("the outstanding token signature should still parse: %v", err)
-	}
-	if err := am.VerifyClaims(claims); !errors.Is(err, ErrTokenInvalid) {
-		t.Fatalf("VerifyClaims after a password change = %v, want ErrTokenInvalid (epoch bumped)", err)
+	if !standing.Revoked() {
+		t.Fatal("a session logged in under the old password is still open after a password change")
 	}
 }
 
 // TestAlterPasswordRejectsOutOfClamp is the reuse check: the online password
 // change runs the create path's clamp, not a second one.
 func TestAlterPasswordRejectsOutOfClamp(t *testing.T) {
-	am := newTokenManager(t, nil, nil)
+	am := newKeyedAuthManager(t, nil)
 	seedUser(t, am, "alice")
-	bad := CredentialMaterial{
-		Algo:   "argon2id",
-		Salt:   testSalt("salt"),
-		Hash:   "aGFzaA==",
-		Params: Argon2Params{Memory: 8, Iterations: 1, Parallelism: 1, SaltLen: 16, HashLen: 32},
-	}
+	bad := testMaterial("salt", "alice", Argon2Params{Memory: 8, Iterations: 1, Parallelism: 1, SaltLen: 16, HashLen: 32})
 	if _, err := am.AlterUser(AlterSpec{Username: "alice", Grants: &[]Grant{{Role: "root", DB: "*"}}, Credential: &bad, Version: am.Version()}); err == nil {
 		t.Fatal("an out-of-clamp credential was accepted by the online password change")
 	}
@@ -65,9 +59,7 @@ func TestAlterPasswordRejectsOutOfClamp(t *testing.T) {
 // disable closes the user's sessions, a role change does not.
 func TestDisableClosesSessionsAndRoleChangeDoesNot(t *testing.T) {
 	s := userTestServer(t)
-	if err := s.auth.CreateUser("alice", CredentialMaterial{
-		Algo: "argon2id", Salt: testSalt("salt"), Hash: testHash("alice"), Params: defaultArgon2Params(),
-	}, []Grant{{Role: "reader", DB: "app"}}, true); err != nil {
+	if err := s.auth.CreateUser("alice", testMaterial("salt", "alice", defaultArgon2Params()), []Grant{{Role: "reader", DB: "app"}}, true); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 
@@ -105,9 +97,7 @@ func TestDisableClosesSessionsAndRoleChangeDoesNot(t *testing.T) {
 // TestDropClosesSessions is the other §8.8 call site.
 func TestDropClosesSessions(t *testing.T) {
 	s := userTestServer(t)
-	if err := s.auth.CreateUser("alice", CredentialMaterial{
-		Algo: "argon2id", Salt: testSalt("salt"), Hash: testHash("alice"), Params: defaultArgon2Params(),
-	}, []Grant{{Role: "reader", DB: "app"}}, true); err != nil {
+	if err := s.auth.CreateUser("alice", testMaterial("salt", "alice", defaultArgon2Params()), []Grant{{Role: "reader", DB: "app"}}, true); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 	var closedUser string
@@ -154,7 +144,7 @@ func TestRefusalNamesScopedRoles(t *testing.T) {
 // absent roles field means unchanged, so a password change must not strip the
 // user's grants.
 func TestAlterCredentialsOnlyKeepsRoles(t *testing.T) {
-	am := newTokenManager(t, nil, nil)
+	am := newKeyedAuthManager(t, nil)
 	seedUser(t, am, "alice")
 	before, _ := am.UserInfo("alice")
 
@@ -182,7 +172,7 @@ func TestAlterCredentialsOnlyKeepsRoles(t *testing.T) {
 // TestAlterEmptyRolesClears is the other half of presence: an explicitly empty
 // roles list replaces the set with nothing.
 func TestAlterEmptyRolesClears(t *testing.T) {
-	am := newTokenManager(t, nil, nil)
+	am := newKeyedAuthManager(t, nil)
 	seedUser(t, am, "admin")
 	credential, err := NewCredential("bob-password-123", DefaultArgon2Params())
 	if err != nil {
@@ -201,11 +191,10 @@ func TestAlterEmptyRolesClears(t *testing.T) {
 	}
 }
 
-// TestAlterRoleChangeDoesNotBumpEpoch is §12.4 item 4: a routine role change
-// reaches a live session at its next refresh; it must not revoke the token and
-// force a password re-entry.
-func TestAlterRoleChangeDoesNotBumpEpoch(t *testing.T) {
-	am := newTokenManager(t, nil, nil)
+// TestAlterRoleChangeLeavesLoginsOpen is §12.4 item 4: a routine role change
+// reaches a live session; it must not end the login and force a password re-entry.
+func TestAlterRoleChangeLeavesLoginsOpen(t *testing.T) {
+	am := newKeyedAuthManager(t, nil)
 	seedUser(t, am, "admin")
 	credential, err := NewCredential("bob-password-123", DefaultArgon2Params())
 	if err != nil {
@@ -214,25 +203,24 @@ func TestAlterRoleChangeDoesNotBumpEpoch(t *testing.T) {
 	if err := am.CreateUser("bob", credential, []Grant{{Role: "reader", DB: "app"}}, true); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
-	bobToken, _ := mintToken(t, am, "bob")
+	standing, err := am.verifyLogin("bob", "bob-password-123")
+	if err != nil {
+		t.Fatalf("login before the change: %v", err)
+	}
 
 	grants := []Grant{{Role: "writer", DB: "app"}}
 	if _, err := am.AlterUser(AlterSpec{Username: "bob", Grants: &grants, Version: am.Version()}); err != nil {
 		t.Fatalf("AlterUser: %v", err)
 	}
-	claims, err := am.ValidateToken(bobToken)
-	if err != nil {
-		t.Fatalf("ValidateToken: %v", err)
-	}
-	if err := am.VerifyClaims(claims); err != nil {
-		t.Fatalf("a role change revoked the token: %v; a role change must not bump the epoch", err)
+	if standing.Revoked() {
+		t.Fatal("a role change ended the login; it must not move the login generation")
 	}
 }
 
-// TestAlterDisableBumpsEpoch is the other side of item 4: disable is an
-// immediacy operation and does bump.
-func TestAlterDisableBumpsEpoch(t *testing.T) {
-	am := newTokenManager(t, nil, nil)
+// TestAlterDisableEndsOpenLogins is the other side of item 4: disable is an
+// immediacy operation and ends the login.
+func TestAlterDisableEndsOpenLogins(t *testing.T) {
+	am := newKeyedAuthManager(t, nil)
 	seedUser(t, am, "admin")
 	credential, err := NewCredential("bob-password-123", DefaultArgon2Params())
 	if err != nil {
@@ -241,18 +229,17 @@ func TestAlterDisableBumpsEpoch(t *testing.T) {
 	if err := am.CreateUser("bob", credential, []Grant{{Role: "reader", DB: "app"}}, true); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
-	bobToken, _ := mintToken(t, am, "bob")
+	standing, err := am.verifyLogin("bob", "bob-password-123")
+	if err != nil {
+		t.Fatalf("login before the disable: %v", err)
+	}
 
 	disabled := false
 	if _, err := am.AlterUser(AlterSpec{Username: "bob", Enabled: &disabled, Version: am.Version()}); err != nil {
 		t.Fatalf("AlterUser: %v", err)
 	}
-	claims, err := am.ValidateToken(bobToken)
-	if err != nil {
-		t.Fatalf("ValidateToken: %v", err)
-	}
-	if err := am.VerifyClaims(claims); !errors.Is(err, ErrTokenInvalid) {
-		t.Fatalf("VerifyClaims after a disable = %v, want ErrTokenInvalid (epoch bumped)", err)
+	if !standing.Revoked() {
+		t.Fatal("a disabled account's open login is still valid")
 	}
 }
 
@@ -260,7 +247,7 @@ func TestAlterDisableBumpsEpoch(t *testing.T) {
 // replacement, and the last-admin guard must refuse it when it would leave no
 // enabled administrator. It must not be mistaken for "unchanged".
 func TestAlterEmptyRolesRefusesLastAdmin(t *testing.T) {
-	am := newTokenManager(t, nil, nil)
+	am := newKeyedAuthManager(t, nil)
 	seedUser(t, am, "admin") // the only enabled administrator
 	empty := []Grant{}
 	if _, err := am.AlterUser(AlterSpec{Username: "admin", Grants: &empty, Version: am.Version()}); !errors.Is(err, ErrLastAdmin) {
@@ -278,9 +265,7 @@ func TestAlterEmptyRolesRefusesLastAdmin(t *testing.T) {
 // password-only alter names credentials and not roles.
 func TestAlterAuditAndEchoNameChangedFields(t *testing.T) {
 	s := userTestServer(t)
-	if err := s.auth.CreateUser("alice", CredentialMaterial{
-		Algo: "argon2id", Salt: testSalt("salt"), Hash: testHash("alice"), Params: defaultArgon2Params(),
-	}, []Grant{{Role: "reader", DB: "app"}}, true); err != nil {
+	if err := s.auth.CreateUser("alice", testMaterial("salt", "alice", defaultArgon2Params()), []Grant{{Role: "reader", DB: "app"}}, true); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 	path := t.TempDir() + "/audit.jsonl"
@@ -290,13 +275,13 @@ func TestAlterAuditAndEchoNameChangedFields(t *testing.T) {
 	}
 	s.audit = al
 
-	credential, err := NewCredential("a-new-longer-password", DefaultArgon2Params())
+	credential, err := legacyTestCredential("a-new-longer-password")
 	if err != nil {
 		t.Fatalf("NewCredential: %v", err)
 	}
 	req := &UserAlterRequest{
 		RequestID: "pw-only", Username: "alice", Version: s.auth.Version(),
-		Credentials: &UserCredential{Algo: credential.Algo, Salt: credential.Salt, Hash: credential.Hash, Params: credential.Params},
+		Credentials: &credential,
 	}
 	payload, _ := bson.Marshal(req)
 	resp, err := handleUserAlter(context.Background(), transport.NewFrame(transport.OpUserAlter, payload), s)
@@ -326,9 +311,7 @@ func TestAlterAuditAndEchoNameChangedFields(t *testing.T) {
 // TestAlterEchoNamesEveryRequestedField checks roles+enabled are both echoed.
 func TestAlterEchoNamesEveryRequestedField(t *testing.T) {
 	s := userTestServer(t)
-	if err := s.auth.CreateUser("admin", CredentialMaterial{
-		Algo: "argon2id", Salt: testSalt("salt"), Hash: testHash("admin"), Params: defaultArgon2Params(),
-	}, []Grant{{Role: "root", DB: "*"}}, true); err != nil {
+	if err := s.auth.CreateUser("admin", testMaterial("salt", "admin", defaultArgon2Params()), []Grant{{Role: "root", DB: "*"}}, true); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 	roles := []UserRole{{Role: "root", DB: "*"}}

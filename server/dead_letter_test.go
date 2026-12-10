@@ -432,19 +432,6 @@ func TestRestoreDeadRefusesWhatNoLivePathWrote(t *testing.T) {
 	}
 }
 
-// TestDeadVerbsHaveNoRowForTheRead: the member-feature table gates the three
-// writes and has no entry for the read.
-func TestDeadVerbsHaveNoRowForTheRead(t *testing.T) {
-	if _, present := writeOpcodeFeatures[transport.OpDeadList]; present {
-		t.Error("writeOpcodeFeatures has an entry for DEAD_LIST, which is a read")
-	}
-	for _, op := range []transport.Opcode{transport.OpDeadRequeue, transport.OpDeadDiscard, transport.OpDeadRestore} {
-		if writeOpcodeFeatures[op] != featureQueueClaim {
-			t.Errorf("%s is gated on %q, want %q", op, writeOpcodeFeatures[op], featureQueueClaim)
-		}
-	}
-}
-
 // TestDeadIDsRoundTripAsHex pins the dead_id form: lowercase hex of the dead
 // suffix, the same string a restore of the list would name.
 func TestDeadIDsRoundTripAsHex(t *testing.T) {

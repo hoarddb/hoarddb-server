@@ -36,13 +36,13 @@ const (
 //   - keys/blobs.wrapped exists (the blob epoch registry: the only copy of the
 //     keys sealed blob files are written under)
 //   - users.json starts with a v2 sealed envelope (magic 00 'H' 'D' 'B', version 02);
-//     the {0x00, 0x01} form is encrypted under auth.token.key, not the node master
+//     the {0x00, 0x01} form is encrypted under the old single-node password key, not the node master
 //   - a wal/wal_*.log segment's header says its entries are sealed: a v1
 //     sealed header, or a segment format 2 header with the sealed flag (a
 //     plain v2 segment has the same 24-byte layout and is not sealed;
 //     storage.IsSealedWALSegmentHeader)
 //   - store/KEYREGISTRY proves the Badger store was sealed (storeIsSealed)
-//   - auth.token.key, cluster.token or keys/server.key is a sealed envelope
+//   - a credential file (keys/server.key, auth.cluster.pepper, cluster.anchor.key) is a sealed envelope
 //     (credential_files.go)
 //   - the ring's four: ring/keys/store.wrapped or ring/keys/wal.wrapped exists,
 //     ring/badger's KEYREGISTRY is sealed, or a ring/wal segment is sealed
@@ -191,16 +191,6 @@ func missingNodeMasterError(dataDir string, found []string) error {
 		NodeMasterFileName, dataDir, strings.Join(found, ", "))
 }
 
-// missingWALRegistryError is the same refusal for the WAL epoch registry, which
-// holds the only copy of the keys its segments are sealed under.
-func missingWALRegistryError(dataDir string, sealedSegments []string) error {
-	return fmt.Errorf("refusing to start: %[1]s/%[2]s is missing from data directory %[3]q, but the write-ahead log holds sealed segments (%[4]s) "+
-		"that only the epoch keys in that file can open. A new registry would hold different keys, so none was created and nothing was written. "+
-		"Restore %[1]s/%[2]s from a backup of this data directory: the epoch keys exist nowhere else, and the node master escrow does not cover them. "+
-		"Only if you accept losing the whole log, move the %[1]s directory aside and start again",
-		walDirName, WALEpochRegistryFileName, dataDir, strings.Join(sealedSegments, ", "))
-}
-
 // verifyImportedMaster refuses a node master that does not open the sealed
 // keys already in dataDir. -import-key -force otherwise installs any 32 bytes
 // and leaves a node that cannot start, having overwritten the file that could
@@ -280,7 +270,7 @@ func verifyImportedMasterOpensRingKeys(dataDir string, master []byte) error {
 
 // verifyImportedMasterOpensUsers refuses an imported node master that does not
 // open users.json when that file is sealed under a node master. A legacy
-// signing-key envelope or plaintext file does not depend on the node master.
+// pepper-key envelope or plaintext file does not depend on the node master.
 func verifyImportedMasterOpensUsers(dataDir string, master []byte) error {
 	usersPath := UsersFilePath(dataDir)
 	contents, err := os.ReadFile(usersPath)

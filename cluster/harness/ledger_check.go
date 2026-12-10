@@ -53,6 +53,9 @@ var namedRefusals = []cluster.Code{
 	// stores the declaration is out (conventions section 20, "When the declaration owner is
 	// down"): a restarted node's cache is empty, so a restart beside a kill causes it (BUG-1002).
 	cluster.CodeDeclUnavailable,
+	// STOPPING is what a node that drains before a clean stop answers a write, at the stopping node and
+	// through another member's forward; the run bound below exempts it (see maxStoppingFor).
+	cluster.CodeStopping,
 }
 
 // Check judges everything recorded against the six invariants and returns one Verdict each,
@@ -75,7 +78,7 @@ func (l *Ledger) Check(ctx context.Context, c *Cluster, opts CheckOptions) []Ver
 		snap.checkMonotone(opts.Lost),
 		snap.checkOneTail(),
 		snap.checkVocabulary(),
-		snap.checkRefusals(opts.MaxRefusedFor),
+		snap.withStopDrain(opts.StopDrain).checkRefusals(opts.MaxRefusedFor),
 		l.checkQuiescence(ctx, c, opts.Settle),
 	}
 	for i := range verdicts {
@@ -91,7 +94,17 @@ type ledgerSnapshot struct {
 	obs    []obsRec
 	events []Event
 	ledger *Ledger
+	// stopDrain is the run's stop_drain_ms, which bounds a run of STOPPING (checkRefusals).
+	stopDrain time.Duration
 }
+
+func (s ledgerSnapshot) withStopDrain(stopDrain time.Duration) ledgerSnapshot {
+	s.stopDrain = stopDrain
+	return s
+}
+
+// stoppingSlack is the 0.9 s every refusal bound carries beyond the time its cause takes (defaultMaxRefusedFor).
+const stoppingSlack = 900 * time.Millisecond
 
 func (s ledgerSnapshot) eventBefore(n int) *Event { return eventBefore(s.events, n) }
 
@@ -146,13 +159,52 @@ func (l *Ledger) judgeLoss(ctx context.Context, c *Cluster, snap ledgerSnapshot,
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
+	// The verdict stays what the settle bound says, but a write that is only refused (a lapsed lease,
+	// a majority not seen) is not the same finding as one that is gone: keep asking for lateGrace
+	// longer and say whether the write turned up, so the report tells unavailable from lost.
+	late := l.readLate(ctx, c, ids, need, pending, lateGraceFactor*opts.Settle)
 	var problems []string
 	for _, id := range ids {
 		rec := need[id][len(need[id])-1]
-		problems = append(problems, fmt.Sprintf("acked write %s (client %q seq %d, %s/%d via %s, served by %s) is not readable after %s: %s",
-			id, rec.Client, rec.Seq, rec.Outcome, rec.Copies, rec.Via, rec.ServedBy, opts.Settle, pending[id]))
+		problems = append(problems, fmt.Sprintf("acked write %s (client %q seq %d, %s/%d via %s, served by %s) is not readable after %s: %s; %s",
+			id, rec.Client, rec.Seq, rec.Outcome, rec.Copies, rec.Via, rec.ServedBy, opts.Settle, pending[id], late[id]))
 	}
 	return verdictOf(InvNoAckedWriteLost, problems, snap.eventBefore(len(snap.events))), present
+}
+
+// lateGraceFactor sets how much longer a write that missed the settle bound is looked for, to tell a
+// cluster that was unavailable at the bound from one that lost the write.
+const lateGraceFactor = 3 // times the settle bound: 45 s at the default 15 s
+
+// readLate keeps reading the ids still pending after the settle bound for grace more and says
+// for each whether it turned up and when, or that it was still unreadable.
+func (l *Ledger) readLate(ctx context.Context, c *Cluster, ids []string, need map[string][]ackRec, pending map[string]string, grace time.Duration) map[string]string {
+	out := make(map[string]string, len(ids))
+	began := time.Now()
+	waiting := map[string]bool{}
+	for _, id := range ids {
+		waiting[id] = true
+	}
+	for len(waiting) > 0 && ctx.Err() == nil && time.Since(began) < grace {
+		for id := range waiting {
+			why, ok := l.readable(ctx, c, id, need[id])
+			if ok {
+				out[id] = fmt.Sprintf("it was readable %s after the bound: the cluster was unavailable at the bound, the write was not lost", time.Since(began).Round(time.Second))
+				delete(waiting, id)
+			} else {
+				pending[id] = why
+			}
+		}
+		// A poll interval inside the grace deadline, ended early by the context.
+		select {
+		case <-ctx.Done():
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	for id := range waiting {
+		out[id] = fmt.Sprintf("it was still unreadable %s after the bound", grace)
+	}
+	return out
 }
 
 // readable asks every running node for id once; it is satisfied by the first answer that is
@@ -161,19 +213,20 @@ func (l *Ledger) judgeLoss(ctx context.Context, c *Cluster, snap ledgerSnapshot,
 // record order; a document older than the latest ack is a lost write.
 func (l *Ledger) readable(ctx context.Context, c *Cluster, id string, acked []ackRec) (string, bool) {
 	latest := acked[len(acked)-1]
-	why := "no node is running"
+	var answers []string
+	why := func(msg string) { answers = append(answers, msg) }
 	for _, via := range c.Running() {
 		readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		doc, err := c.Node(via).Get(readCtx, l.opts.DB, l.opts.Bucket, id)
 		cancel()
 		if err != nil {
-			why = fmt.Sprintf("a read through %s answered: %v", via, err)
+			why(fmt.Sprintf("a read through %s answered: %v", via, err))
 			continue
 		}
 		body := bson.Raw(doc.Body)
 		seq, ok := body.Lookup("seq").AsInt64OK()
 		if !ok {
-			why = fmt.Sprintf("the document read through %s has no numeric seq", via)
+			why(fmt.Sprintf("the document read through %s has no numeric seq", via))
 			continue
 		}
 		// A document with no name field cannot say whose seq it carries, so it can neither
@@ -181,16 +234,19 @@ func (l *Ledger) readable(ctx context.Context, c *Cluster, id string, acked []ac
 		// not allowed to panic the judge.
 		writer, named := body.Lookup("name").StringValueOK()
 		if !named {
-			why = fmt.Sprintf("the document read through %s has no name field, so its writer cannot be judged", via)
+			why(fmt.Sprintf("the document read through %s has no name field, so its writer cannot be judged", via))
 			continue
 		}
 		if !reflectsOrFollows(acked, writer, seq) {
-			why = fmt.Sprintf("a read through %s holds seq %d of %q, older than the latest acknowledged write (client %q seq %d)", via, seq, writer, latest.Client, latest.Seq)
+			why(fmt.Sprintf("a read through %s holds seq %d of %q, older than the latest acknowledged write (client %q seq %d)", via, seq, writer, latest.Client, latest.Seq))
 			continue
 		}
 		return "", true
 	}
-	return why, false
+	if len(answers) == 0 {
+		return "no node is running", false
+	}
+	return strings.Join(answers, "; and "), false
 }
 
 // reflectsOrFollows says the document (writer, seq) is the latest acked write of its id or
@@ -445,6 +501,12 @@ func (s ledgerSnapshot) checkRefusals(maxRefusedFor time.Duration) Verdict {
 	diskFailed := map[string]bool{}
 	var problems []string
 	var after *Event
+	// lastFault is when the schedule last applied or lifted a fault: a row is timed from it when
+	// it is later than the row's first refusal. The bound is one fault's worth of refusing, and a
+	// clients' call that waits for seconds leaves a row of two refusals that are far apart with
+	// several faults between them, which is no evidence that the node refused for that long
+	// (BUG-1075).
+	var lastFault time.Time
 	flag := func(rec obsRec, format string, args ...any) {
 		if after == nil {
 			after = s.eventBefore(rec.events)
@@ -457,6 +519,9 @@ func (s ledgerSnapshot) checkRefusals(maxRefusedFor time.Duration) Verdict {
 	for _, rec := range s.obs {
 		for ; nextEvent < rec.events && nextEvent < len(s.events); nextEvent++ {
 			event := s.events[nextEvent]
+			if !event.Sampled {
+				lastFault = event.At
+			}
 			if event.Stops != "" {
 				delete(rows, event.Stops)
 			}
@@ -487,7 +552,7 @@ func (s ledgerSnapshot) checkRefusals(maxRefusedFor time.Duration) Verdict {
 		case rec.Code == 0:
 			flag(rec, "running node %s answered %q for %s with no code: a bare deadline or transport error", rec.Via, rec.Text, rec.ID)
 		case !slices.Contains(namedRefusals, rec.Code):
-			flag(rec, "running node %s answered %s for %s, which is not a refusal a fault may cause", rec.Via, rec.Code, rec.ID)
+			flag(rec, "running node %s answered %s for %s, which is not a refusal a fault may cause%s", rec.Via, rec.Code, rec.ID, quotedDetail(rec.Detail))
 		}
 		if diskFailed[rec.Via] {
 			// The schedule failed this node's disk: refusing is what it must do until the disk is
@@ -500,12 +565,25 @@ func (s ledgerSnapshot) checkRefusals(maxRefusedFor time.Duration) Verdict {
 			rows[rec.Via] = current
 		}
 		current.count++
-		if lasted := rec.At.Sub(current.since); lasted > maxRefusedFor && !current.flagged {
+		bound := maxRefusedFor
+		if rec.Code == cluster.CodeStopping {
+			// A draining node refuses new writes until its copies are current, up to the whole drain.
+			bound = max(bound, s.stopDrain+stoppingSlack)
+		}
+		if lasted := rec.At.Sub(laterOf(current.since, lastFault)); lasted > bound && !current.flagged {
 			current.flagged = true
-			flag(rec, "running node %s refused every request for %s (%d in a row), longer than %s", rec.Via, lasted.Round(time.Millisecond), current.count, maxRefusedFor)
+			flag(rec, "running node %s refused every request for %s (%d in a row), longer than %s", rec.Via, lasted.Round(time.Millisecond), current.count, bound)
 		}
 	}
 	return verdictOf(InvRefusalsAreNamed, problems, after)
+}
+
+// laterOf is the later of two times.
+func laterOf(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // checkQuiescence waits for the nodes that hold the probe pair to agree on its position.
@@ -616,4 +694,13 @@ func (l *Ledger) logRun(snap ledgerSnapshot, verdicts []Verdict, excused, presen
 		out.WriteString("\nledger declared ids that are present anyway:\n  " + strings.Join(present, "\n  "))
 	}
 	l.tb.Logf("%s", out.String())
+}
+
+// quotedDetail is the words of a refusal as the tail of a violation line, empty when the
+// refusal carried none.
+func quotedDetail(detail string) string {
+	if detail == "" {
+		return ""
+	}
+	return ": " + detail
 }

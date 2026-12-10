@@ -105,8 +105,8 @@ func newManySlots(frame, owners int) *manySlots {
 }
 
 // share is the most reads one owner may have in flight now. Without a frame bound it is the
-// per-owner bound; with one it is the frame split over the owners still launching, so 16 reads
-// parked on one owner cannot hold every slot of the frame while another owner waits.
+// per-owner bound; with one it is the frame split over the owners still launching, so reads parked
+// on one owner cannot hold every slot of the frame while another owner waits.
 func (s *manySlots) share() int {
 	if s.frame == 0 {
 		return ringBatchInFlight

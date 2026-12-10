@@ -18,7 +18,7 @@ func u40Pair(t *testing.T) (a, b *ringclient.Client, ctx context.Context) {
 	addr := startLiveServer(t)
 	ctx = liveContext(t)
 	dial := func() *ringclient.Client {
-		client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, User: "root", Password: "live-test-password", Insecure: true})
+		client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, Login: ringclient.NewLogin("root", "live-test-password"), Insecure: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -79,8 +79,9 @@ func TestLiveAlterBucketAddsAndDropsFields(t *testing.T) {
 		t.Fatalf("the same alter twice: %+v %v, want the same declaration", again, err)
 	}
 
+	// The repeat above committed a bump of its own (BUG-1051), so the drop's table takes effect at 4.
 	dropped, err := alterer.AlterBucket(ctx, "app", "User", ringclient.AlterChange{Drop: []string{"Age"}})
-	if err != nil || dropped.DeclVersion != 3 || strings.Contains(fmt.Sprint(u40Fields(dropped)), "Age") {
+	if err != nil || dropped.DeclVersion != 4 || strings.Contains(fmt.Sprint(u40Fields(dropped)), "Age") {
 		t.Fatalf("drop: %+v %v", dropped, err)
 	}
 	// The other client still names Age: the owner refuses it, or the client learns first and refuses itself.
@@ -108,7 +109,7 @@ func TestLiveWritersRaceAnAlter(t *testing.T) {
 	addr := startLiveServer(t)
 	ctx := liveContext(t)
 	dial := func() *ringclient.Client {
-		client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, User: "root", Password: "live-test-password", Insecure: true})
+		client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, Login: ringclient.NewLogin("root", "live-test-password"), Insecure: true})
 		if err != nil {
 			t.Fatal(err)
 		}

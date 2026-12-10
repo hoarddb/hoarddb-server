@@ -1,4 +1,4 @@
 > show users
 USERS (master:  at <ADDR>, config version 1)
 ---
-admin: enabled, roles [root@*], epoch 0
+admin: enabled, roles [root@*], login_generation 0

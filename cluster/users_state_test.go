@@ -21,10 +21,14 @@ const userTestKID = "0a1b2c3d"
 func userTestRow(name string, seq int64, grants ...authrules.Grant) UserRow {
 	salt := bytes.Repeat([]byte{byte(seq)}, authrules.MinSaltLen)
 	copy(salt, name)
-	hash := bytes.Repeat([]byte{0xA5}, authrules.Argon2HashLen)
-	copy(hash, name)
+	stored := bytes.Repeat([]byte{0xA5}, authrules.CredentialKeyLen)
+	copy(stored, name)
+	server := bytes.Repeat([]byte{0xA6}, authrules.CredentialKeyLen)
+	copy(server, name)
+	nonce := bytes.Repeat([]byte{byte(seq)}, authrules.MaskNonceLen)
+	copy(nonce, name)
 	return UserRow{
-		Name: name, Roles: authrules.NormalizeGrants(grants), Algo: UserAlgo, Salt: salt, Hash: hash, PepperKID: userTestKID,
+		Name: name, Roles: authrules.NormalizeGrants(grants), Algo: UserAlgo, Salt: salt, MaskNonce: nonce, StoredKey: stored, ServerKey: server, PepperKID: userTestKID,
 		Memory: authrules.MinArgon2MemoryKiB, Iterations: authrules.MinArgon2Iterations, Parallelism: 4, Enabled: true,
 		CreatedMs: 1_700_000_000_000, PasswordChangedMs: 1_700_000_000_000, CreatedSeq: seq, ChangedSeq: seq,
 	}
@@ -178,11 +182,13 @@ func TestTheUserTableDecodesStrictlyAndCanonically(t *testing.T) {
 		"empty database":          func(st *ClusterState) { st.Users[1].Roles[0].DB = "" },
 		"short salt":              func(st *ClusterState) { st.Users[0].Salt = st.Users[0].Salt[:authrules.MinSaltLen-1] },
 		"long salt":               func(st *ClusterState) { st.Users[0].Salt = make([]byte, authrules.MaxSaltLen+1) },
-		"short hash":              func(st *ClusterState) { st.Users[0].Hash = st.Users[0].Hash[:31] },
+		"short stored key":        func(st *ClusterState) { st.Users[0].StoredKey = st.Users[0].StoredKey[:31] },
+		"short server key":        func(st *ClusterState) { st.Users[0].ServerKey = st.Users[0].ServerKey[:31] },
+		"short mask nonce":        func(st *ClusterState) { st.Users[0].MaskNonce = st.Users[0].MaskNonce[:15] },
 		"row kid not hex":         func(st *ClusterState) { st.Users[0].PepperKID = "ZZZZZZZZ" },
 		"state kid":               func(st *ClusterState) { st.PepperKID = "abc" },
 		"other algo":              func(st *ClusterState) { st.Users[0].Algo = "scrypt" },
-		"epoch over uint32":       func(st *ClusterState) { st.Users[0].Epoch = 1 << 32 },
+		"generation over uint32":  func(st *ClusterState) { st.Users[0].LoginGeneration = 1 << 32 },
 		"no created_seq":          func(st *ClusterState) { st.Users[0].CreatedSeq, st.Users[0].ChangedSeq = 0, 0 },
 		"requests unsorted":       func(st *ClusterState) { r := st.UserRequests; r[0], r[1] = r[1], r[0] },
 		"row kid not the state's": func(st *ClusterState) { st.Users[0].PepperKID = "ffffffff" },

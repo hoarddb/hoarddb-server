@@ -49,6 +49,9 @@ type Obs struct {
 	At       time.Time
 	// Text is the error's words, kept when the error had no cluster.Code.
 	Text string
+	// Detail is the words of a refusal that had a cluster.Code, kept so a violation can quote
+	// them: the code alone does not say which check refused.
+	Detail string
 	// ViaRunning says the entry node was up when the call started and when it ended; a dead
 	// node's deadline is the spec's client_timeout, a live node's is an I5 violation.
 	ViaRunning bool
@@ -101,6 +104,10 @@ type CheckOptions struct {
 	// MaxRefusedFor is I5's bound on how long a live node may refuse every request in a row
 	// (default 3 s, defaultMaxRefusedFor).
 	MaxRefusedFor time.Duration
+	// StopDrain is the run's stop_drain_ms. A node that drains refuses new writes with STOPPING for up to
+	// that long, so I5 bounds a run of STOPPING by StopDrain plus the 0.9 s every bound carries, and a run
+	// of any other refusal by MaxRefusedFor as before. Zero is no drain.
+	StopDrain time.Duration
 }
 
 // ackRec and obsRec remember how many events had been recorded when they were, so an
@@ -234,7 +241,10 @@ func (l *Ledger) write(ctx context.Context, c *Cluster, via, client, id string, 
 		err = fmt.Errorf("node %s was killed before it answered the write of %s (it returned %v with %d copies, which no client of a dead process receives)", via, id, got.Outcome, got.CopiesConfirmed)
 	}
 	if err != nil {
-		l.recordRefusal(client, id, via, err, upBefore && slices.Contains(c.Running(), via))
+		// The instance, not the name: a refusal from an instance that was stopped, or stopped and
+		// restarted, while the call was out is a dead node's answer (BUG-1044, as BUG-1000 fixed the
+		// acknowledged side). A name-based check counts the late answer as the running node's.
+		l.recordRefusal(client, id, via, err, upBefore && c.answeredAlive(via, node))
 		return wire.Inserted{}, err
 	}
 	l.FeedAck(Ack{
@@ -262,7 +272,7 @@ func (l *Ledger) Read(ctx context.Context, c *Cluster, via, client, id string) (
 		err = fmt.Errorf("node %s was killed before it answered the read of %s", via, id)
 	}
 	if err != nil {
-		l.recordRefusal(client, id, via, err, upBefore && slices.Contains(c.Running(), via))
+		l.recordRefusal(client, id, via, err, upBefore && c.answeredAlive(via, node))
 		return -1, err
 	}
 	// A document with no name field is recorded with an empty Writer: it is nobody's counter,
@@ -285,7 +295,7 @@ func (l *Ledger) recordRefusal(client, id, via string, err error, viaRunning boo
 	o := Obs{Client: client, ID: id, Seq: -1, Via: via, At: time.Now(), ViaRunning: viaRunning}
 	var coded *cluster.Error
 	if errors.As(err, &coded) {
-		o.Code = coded.Code
+		o.Code, o.Detail = coded.Code, coded.Message
 	} else {
 		o.Text = err.Error()
 	}

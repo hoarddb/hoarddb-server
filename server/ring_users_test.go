@@ -108,10 +108,12 @@ func TestRingUserCommandsChangeTheAuthManager(t *testing.T) {
 	}
 	u1Do(t, root, wire.RingAdminRequest{Cmd: wire.AdminRevokeRole, User: &wire.RingUserRequest{Name: "ada", Grant: wire.RingUserGrant{Role: roleWriter, DB: ringComposeDB}}})
 	// A revoke of a grant not held succeeds and changes nothing (ring-user-store.md 4.2, B12).
-	before := qs.core.auth.Version()
+	// A member's revision is the account's own, so a no-op is judged on it, not on the store's.
+	before := u1Do(t, root, wire.RingAdminRequest{Cmd: wire.AdminDescribeUser, User: &wire.RingUserRequest{Name: "ada"}}).Users.User.Revision
 	u1Do(t, root, wire.RingAdminRequest{Cmd: wire.AdminRevokeRole, User: &wire.RingUserRequest{Name: "ada", Grant: wire.RingUserGrant{Role: roleWriter, DB: ringComposeDB}}})
-	if qs.core.auth.Version() != before {
-		t.Errorf("a revoke of a grant not held moved the store from %d to %d", before, qs.core.auth.Version())
+	after := u1Do(t, root, wire.RingAdminRequest{Cmd: wire.AdminDescribeUser, User: &wire.RingUserRequest{Name: "ada"}}).Users.User.Revision
+	if after != before {
+		t.Errorf("a revoke of a grant not held moved the account's revision from %d to %d", before, after)
 	}
 	newPassword, err := NewRingCredential("ada-password-2")
 	if err != nil {
@@ -132,7 +134,7 @@ func TestRingUserCommandsChangeTheAuthManager(t *testing.T) {
 		t.Errorf("describe of a dropped user: %q", refusal.Message)
 	}
 	refusal = ringAdminRefusal(t, u1Frame(t, root, wire.RingAdminRequest{Cmd: wire.AdminDropUser, User: &wire.RingUserRequest{Name: "adaa"}}), cluster.CodeNotFound)
-	if refusal.Message != `drop user "adaa" was not applied: there is no user "adaa". Run 'show users' to list the users.` {
+	if refusal.Message != `drop user "adaa" was not applied: there is no user "adaa". Run 'show users' to list the users` {
 		t.Errorf("drop of an absent name: %q", refusal.Message)
 	}
 }
@@ -232,7 +234,7 @@ func TestRingCreateIsFencedByTheLastDrop(t *testing.T) {
 	u1Do(t, root, u1Create(t, "carol", "carol-password-1", stale))
 	u1Do(t, root, wire.RingAdminRequest{Cmd: wire.AdminDropUser, User: &wire.RingUserRequest{Name: "carol"}})
 	refusal := ringAdminRefusal(t, u1Frame(t, root, u1Create(t, "bob", "bob-password-1", stale)), cluster.CodeConflict)
-	if !strings.Contains(refusal.Message, "a user was dropped since the users were read") || !strings.Contains(refusal.Message, "'user describe bob'") {
+	if !strings.Contains(refusal.Message, "a user was dropped since this node read the users") || !strings.Contains(refusal.Message, "'user describe bob'") {
 		t.Errorf("stale fence: %q", refusal.Message)
 	}
 	fresh := u1DropSeq(t, root)
@@ -261,7 +263,7 @@ func TestRingChangeWithAStaleRevisionIsRefused(t *testing.T) {
 		{Cmd: wire.AdminDropUser, User: &wire.RingUserRequest{Name: "ada", ExpectSeq: &stale}},
 	} {
 		refusal := ringAdminRefusal(t, u1Frame(t, root, req), cluster.CodeConflict)
-		if !strings.Contains(refusal.Message, "the user store changed since this user was read") || !strings.Contains(refusal.Message, "'user describe ada'") {
+		if !strings.Contains(refusal.Message, "the user changed since this node read it") || !strings.Contains(refusal.Message, "'user describe ada'") {
 			t.Errorf("%s: %q", req.Cmd, refusal.Message)
 		}
 	}
@@ -279,12 +281,12 @@ func TestRingShowUsersNeverReturnsAHash(t *testing.T) {
 	if !ok {
 		t.Fatal("ada was not created")
 	}
-	stored, err := base64.StdEncoding.DecodeString(record.Credentials.Hash)
+	stored, err := base64.StdEncoding.DecodeString(record.Credentials.StoredKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	secrets := [][]byte{req.User.Credential.Salt, req.User.Credential.Hash, stored, []byte(record.Credentials.Hash), []byte(record.Credentials.Salt),
-		[]byte("salt"), []byte("hash"), []byte("pepper")}
+	secrets := [][]byte{req.User.Credential.Salt, req.User.Credential.StoredKey, req.User.Credential.ServerKey, stored, []byte(record.Credentials.StoredKey), []byte(record.Credentials.ServerKey),
+		[]byte(record.Credentials.MaskNonce), []byte(record.Credentials.Salt), []byte("salt"), []byte("hash"), []byte("stored_key"), []byte("pepper")}
 	for _, read := range []wire.RingAdminRequest{{Cmd: wire.AdminShowUsers}, {Cmd: wire.AdminDescribeUser, User: &wire.RingUserRequest{Name: "ada"}}} {
 		frame := u1Frame(t, root, read)
 		for _, secret := range secrets {
@@ -500,18 +502,7 @@ func TestEveryRingUserRefusalExitsAsItsRetryRuleSays(t *testing.T) {
 	}
 }
 
-// TestTheZeroConfigStaleRevisionTextIsTrueWhenAnotherUserChanged: on a node without a cluster the
-// revision is the store's, so a change to another user makes a read stale; the text must not
-// claim this user changed.
-func TestTheZeroConfigStaleRevisionTextIsTrueWhenAnotherUserChanged(t *testing.T) {
-	_, _, root := ringComposeServer(t)
-	u1Do(t, root, u1Create(t, "race2", "race2-password-1", u1DropSeq(t, root)))
-	read := u1Do(t, root, wire.RingAdminRequest{Cmd: wire.AdminDescribeUser, User: &wire.RingUserRequest{Name: "race2"}}).Users.User.Revision
-	u1Do(t, root, u1Create(t, "race3", "race3-password-1", u1DropSeq(t, root)))
-	off := false
-	refusal := ringAdminRefusal(t, u1Frame(t, root, wire.RingAdminRequest{Cmd: wire.AdminAlterUser,
-		User: &wire.RingUserRequest{Name: "race2", ExpectSeq: &read, Enabled: &off}}), cluster.CodeConflict)
-	if strings.Contains(refusal.Message, "the user changed") || !strings.Contains(refusal.Message, "the user store changed since this user was read") {
-		t.Fatalf("stale revision after a change to another user: %q", refusal.Message)
-	}
-}
+// TestTheZeroConfigStaleRevisionTextIsTrueWhenAnotherUserChanged was deleted with its subject: it
+// pinned the cluster-off revision (the store's, shared by every user), which A4 deletes with
+// server/ring_users.go:ringUsers. A cluster member's revision is the account's own, and
+// ring_users_replicated_test.go pins that text.

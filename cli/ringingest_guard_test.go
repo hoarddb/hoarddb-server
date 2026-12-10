@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -14,8 +15,8 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson/bsontype"
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 
-	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/ringclient"
+	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
 // These tests keep, at run level on the ring verb, the guards the legacy ingest tests held and
@@ -26,7 +27,7 @@ import (
 // TestIngestStoredValuesKeepTheirTypes: dates stay dates and every value comes back as it
 // went in, field for field, and the declaration the run made names those types.
 func TestIngestStoredValuesKeepTheirTypes(t *testing.T) {
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	when := time.Date(2024, 5, 17, 10, 30, 0, 0, time.UTC)
 	ref := primitive.NewObjectID()
 	document := bson.D{
@@ -134,7 +135,7 @@ func runTripped(t *testing.T, addr string, trip int64, args ...string) (code int
 // 4, says nothing was written and creates no bucket.
 func TestIngestInterruptedInPassOneWritesNothing(t *testing.T) {
 	const documents = 1000
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	path := manyDocumentsFile(t, documents)
 	code, stderr, _ := runTripped(t, addr, 200, path, "--into", "app.many")
 	if code != ExitInterrupted {
@@ -156,12 +157,12 @@ func TestIngestInterruptedInPassOneWritesNothing(t *testing.T) {
 func TestIngestInterruptedInPassTwoStopsAndRunningAgainFinishes(t *testing.T) {
 	const documents = 1000
 	path := manyDocumentsFile(t, documents)
-	calibrationAddr, _ := newRingTestHost(t)
+	calibrationAddr, _ := newRingDriverHost(t)
 	code, stderr, total := runTripped(t, calibrationAddr, 0, path, "--into", "app.many")
 	if code != ExitOK {
 		t.Fatalf("the calibration run exited %d:\n%s", code, stderr)
 	}
-	addr, client := newRingTestHost(t)
+	addr, client := newRingDriverHost(t)
 	code, stderr, _ = runTripped(t, addr, total-documents/2, path, "--into", "app.many")
 	if code != ExitInterrupted {
 		t.Fatalf("exit %d, want %d:\n%s", code, ExitInterrupted, stderr)
@@ -199,8 +200,10 @@ func TestIngestUnknownOutcomeExitsEightAndSaysRunAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sender, _, _ := scriptedSender(func(int, recordedFrame) ([]ringDocAnswer, error) {
-		return nil, fmt.Errorf("ringclient: the connection to the ring ended: %w", io.ErrUnexpectedEOF)
+	sentinel := errors.New("ring: the connection to the ring ended")
+	stubFrameUnknown(t, func(err error) bool { return errors.Is(err, sentinel) })
+	sender, _ := scriptedSender(func(int, recordedFrame) ([]ringDocAnswer, error) {
+		return nil, sentinel
 	})
 	outcome := run.write(ctx, scan, sender)
 	code := run.finish(scan, preparedTarget{}, outcome)
@@ -222,7 +225,7 @@ type failingCreateTarget struct {
 
 func (f failingCreateTarget) CreateDatabase(context.Context, string) error { return f.createError }
 
-func (f failingCreateTarget) CreateBucket(context.Context, string, string, []ringclient.FieldDecl) error {
+func (f failingCreateTarget) CreateBucket(context.Context, string, string, []ring.FieldDecl) error {
 	return f.createError
 }
 
@@ -240,14 +243,14 @@ func TestIngestShowsTheServersReasonWhenACreateIsRefused(t *testing.T) {
 		wantExit  int
 		wantWords []string
 	}{
-		{"create bucket during a join", true, &ringclient.Error{Code: cluster.CodeUnavailable, Message: freezeText}, cluster.CodeUnavailable.Exit(), []string{freezeText}},
-		{"create database during a join", false, &ringclient.Error{Code: cluster.CodeUnavailable, Message: freezeText}, cluster.CodeUnavailable.Exit(), []string{freezeText}},
-		{"create bucket without the role", true, &ringclient.Error{Code: cluster.CodePermissionDenied, Message: denied}, cluster.CodePermissionDenied.Exit(), []string{denied}},
+		{"create bucket during a join", true, &ring.Error{Code: ringwire.CodeUnavailable, Message: freezeText}, ringwire.CodeUnavailable.Exit(), []string{freezeText}},
+		{"create database during a join", false, &ring.Error{Code: ringwire.CodeUnavailable, Message: freezeText}, ringwire.CodeUnavailable.Exit(), []string{freezeText}},
+		{"create bucket without the role", true, &ring.Error{Code: ringwire.CodePermissionDenied, Message: denied}, ringwire.CodePermissionDenied.Exit(), []string{denied}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stub := newStubRingTarget()
 			if tc.existing {
-				stub.databases["app"] = map[string][]ringclient.FieldDecl{}
+				stub.databases["app"] = map[string][]ring.FieldDecl{}
 			}
 			target := failingCreateTarget{stubRingTarget: stub, createError: tc.err}
 			_, err := prepareTarget(context.Background(), target, usersParams(), scanOf(t, bson.D{{Key: "_id", Value: "a"}, {Key: "n", Value: int32(1)}}))

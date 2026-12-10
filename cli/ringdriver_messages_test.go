@@ -23,7 +23,25 @@ const (
 		"To retry a write safely, pass WithRequestID(0a0b): context deadline exceeded"
 	driverStallText = "ring: a:1 took no bytes for 10s, so the connection was ended (a TLS connection cannot continue after a write that timed out). " +
 		"The server is overloaded or the network is stalled: send fewer requests at once, or raise Options.PoolSize"
+
+	// driverChangedPasswordText is the changed-password sentence of the pinned driver, copied from
+	// hoarddb-go v0.2.1 (internal/auth/login.go:changedPassword): the driver exports no way to build it.
+	driverChangedPasswordText = `ring: the password for user "root" changed; reconnect with the new password (create a new Client with it)`
 )
+
+// TestChangedPasswordAdviceIsACommandTheUserCanRun: the driver tells a Go program to create a new
+// Client; a user at a command line is told to run the command again (BUG-1054).
+func TestChangedPasswordAdviceIsACommandTheUserCanRun(t *testing.T) {
+	message := driverAdviceText(driverChangedPasswordText)
+	for _, named := range []string{"Client", "ring: ", "ringclient"} {
+		if strings.Contains(message, named) {
+			t.Errorf("the changed-password text names %q: %q", named, message)
+		}
+	}
+	if want := "run the command again with the new password"; !strings.Contains(message, want) {
+		t.Errorf("the changed-password text does not say %q: %q", want, message)
+	}
+}
 
 // TestSessionFailureNamesTheFingerprintFlagOnAPinMismatch: a routed call that dials another member
 // and meets a key it does not pin says what -fingerprint to pass, not the driver's Options text.
@@ -51,13 +69,14 @@ func TestSessionFailureSpeaksCLIForDriverAdvice(t *testing.T) {
 		"write stall":   driverStallText,
 		"connection cap": "ring: a:1 refused this connection (too many connections): 3 open. " + driverCapFixPrefix +
 			" (a Client opens up to 8 connections to each member by default), share one Client, " + driverCapFixTail + " (tcp.max_conns_per_ip) on the server",
-		"bad pin":    "ring: Options.Fingerprints[1]: not a fingerprint",
-		"login":      `ring: a:1 rejected the login of user "root": wrong user or password` + driverLoginFixMarker + " or use Options.User",
-		"ringclient": "ringclient: ringclient: something failed",
+		"bad pin":          "ring: Options.Fingerprints[1]: not a fingerprint",
+		"login":            `ring: a:1: the server refused the scram-argon2id login for "root" (CREDENTIALS): wrong user or password` + driverLoginFixMarker + " or use Options.User",
+		"nested prefix":    "ring: ring: something failed",
+		"password changed": driverChangedPasswordText,
 	}
 	for name, text := range cases {
 		message := ringFailure(errors.New(text)).Message
-		for _, banned := range []string{"Options", "WithRequestID", "PoolSize", "ring: ", "ringclient: "} {
+		for _, banned := range []string{"Options", "WithRequestID", "PoolSize", "ring: "} {
 			if strings.Contains(message, banned) {
 				t.Errorf("%s: the message names %q: %q", name, banned, message)
 			}
@@ -76,13 +95,15 @@ func TestUnknownWriteTextSaysToReadTheDocumentBack(t *testing.T) {
 	}
 }
 
-// TestUnknownOutcomeWriteExitsUnavailable: a write ended by a retired link (a member left) is not
-// a context error or a net.Error, and must still exit 8, not 2, which would tell a script to resend.
+// TestUnknownOutcomeWriteExitsUnavailable: a write the driver declares unknown is not a context
+// error or a net.Error, and must still exit 8, not 2, which would tell a script to resend. The
+// question is the driver's predicate, not a phrase in the text: an error that only says the write
+// may have been applied stays an ordinary refusal.
 func TestUnknownOutcomeWriteExitsUnavailable(t *testing.T) {
-	for _, text := range []string{driverUnknownWriteText, driverNoAnswerText} {
-		if exit := ringFailure(errors.New(text)).Exit; exit != ExitUnavailable {
-			t.Errorf("exit %d for %q, want ExitUnavailable (%d)", exit, text, ExitUnavailable)
-		}
+	sentinel := errors.New("ring: the connection to 127.0.0.1:7433 ended after the write")
+	stubFrameUnknown(t, func(err error) bool { return errors.Is(err, sentinel) })
+	if exit := ringFailure(sentinel).Exit; exit != ExitUnavailable {
+		t.Errorf("exit %d for an error the driver declares unknown, want ExitUnavailable (%d)", exit, ExitUnavailable)
 	}
 	if exit := ringFailure(errors.New("ring: Database \"x\" not found")).Exit; exit != ExitRefused {
 		t.Errorf("an ordinary refusal exits %d, want ExitRefused", exit)

@@ -20,6 +20,7 @@ func newBlobDirService(t *testing.T, dataDir, blobDir string) *Server {
 	qs := newCapacityService(t, func(cfg *config.Config) {
 		cfg.Storage.DataDir = dataDir
 		cfg.Storage.BlobDir = blobDir
+		enableClusterForTest(t, cfg)
 	}, nil)
 	t.Cleanup(func() {
 		if err := qs.Stop(); err != nil {
@@ -30,7 +31,7 @@ func newBlobDirService(t *testing.T, dataDir, blobDir string) *Server {
 }
 
 func TestBlobRootDefaultsUnderDataDir(t *testing.T) {
-	s := newTestServer(t)
+	s := newTestServerWith(t, func(cfg *config.Config) { enableClusterForTest(t, cfg) })
 	if want := filepath.Join(s.config.Storage.DataDir, "blobs"); s.blobRoot() != want {
 		t.Fatalf("blobRoot() = %q with blob_dir unset, want %q (zero-config keeps the old path)", s.blobRoot(), want)
 	}
@@ -89,7 +90,7 @@ func TestBlobDirReservesItsOwnName(t *testing.T) {
 }
 
 func TestDefaultBlobRootNameStaysReserved(t *testing.T) {
-	s := newTestServer(t)
+	s := newTestServerWith(t, func(cfg *config.Config) { enableClusterForTest(t, cfg) })
 	created, err := s.CreateDatabase("blobs")
 	if err != nil {
 		t.Fatalf("CreateDatabase: %v", err)
@@ -109,6 +110,7 @@ func TestBlobDirInsideTheNodesOwnDirectoryIsRefused(t *testing.T) {
 			cfg.Storage.DataDir = t.TempDir()
 			cfg.Storage.BlobDir = filepath.Join(cfg.Storage.DataDir, inside)
 			cfg.Metrics.Enabled, cfg.Audit.Enabled = false, false
+			enableClusterForTest(t, cfg)
 			qs, err := NewService(cfg, discardLogger())
 			if err == nil {
 				_ = qs.Stop()
@@ -127,12 +129,16 @@ func TestBlobDirInsideTheNodesOwnDirectoryIsRefused(t *testing.T) {
 // the first runs, and allowed once it has stopped.
 func TestBlobDirSharedByTwoNodesIsRefused(t *testing.T) {
 	blobDir := t.TempDir()
-	first := newCapacityService(t, func(cfg *config.Config) { cfg.Storage.BlobDir = blobDir }, nil)
+	first := newCapacityService(t, func(cfg *config.Config) {
+		cfg.Storage.BlobDir = blobDir
+		enableClusterForTest(t, cfg)
+	}, nil)
 
 	cfg := config.DefaultConfig()
 	cfg.Storage.DataDir = t.TempDir()
 	cfg.Storage.BlobDir = blobDir
 	cfg.Metrics.Enabled, cfg.Audit.Enabled = false, false
+	enableClusterForTest(t, cfg)
 	if qs, err := NewService(cfg, discardLogger()); err == nil {
 		_ = qs.Stop()
 		_ = first.Stop()
@@ -150,26 +156,5 @@ func TestBlobDirSharedByTwoNodesIsRefused(t *testing.T) {
 	}
 	if err := second.Stop(); err != nil {
 		t.Fatalf("stopping the second node: %v", err)
-	}
-}
-
-// TestMigrationBetweenDifferentBlobDirs is §4(c): the stream carries blob ids
-// and bytes, never a path, so a target with its own blob_dir writes every
-// payload under its own root and serves it.
-func TestMigrationBetweenDifferentBlobDirs(t *testing.T) {
-	sourceBlobs, targetBlobs := filepath.Join(t.TempDir(), "src-blobs"), filepath.Join(t.TempDir(), "dst-blobs")
-	source := newBlobDirService(t, t.TempDir(), sourceBlobs)
-	target := newBlobDirService(t, t.TempDir(), targetBlobs)
-
-	migrated := newMigrationSource(t, source, "photos")
-	if err := target.materializeRange(migratedBucket{database: "app", name: "photos", storeType: BucketTypeBlob}, migrated.stream, 0); err != nil {
-		t.Fatalf("materializing on the target: %v", err)
-	}
-	if files := payloadFilesOf(t, targetBlobs, lookupBucket(target, "app", "photos").id.Load()); len(files) != 1 {
-		t.Fatalf("the target holds %d payload files under its own blob_dir %s, want 1", len(files), targetBlobs)
-	}
-	read, err := target.BlobRead(BlobReadRequest{Database: "app", Bucket: "photos", Key: "big"})
-	if err != nil || !read.Found || !bytes.Equal(read.Data, migrated.content) {
-		t.Fatalf("reading the migrated blob on the target: found=%v, %d bytes, err %v", read.Found, len(read.Data), err)
 	}
 }

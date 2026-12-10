@@ -15,7 +15,7 @@ import (
 func ExampleBucket_GetMany() {
 	ctx := context.Background()
 	client, err := ringclient.Dial(ctx, ringclient.Options{
-		Addr: "localhost:7433", User: "root", Password: "the root password", Insecure: true, // local development only
+		Addr: "localhost:7433", Login: ringclient.NewLogin("root", "the root password"), Insecure: true, // local development only
 	})
 	if err != nil {
 		log.Fatal(err)

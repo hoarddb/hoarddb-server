@@ -12,9 +12,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestBucketOpsTotal asserts that bucketOpsTotal increments after real traffic.
-// Break test: comment out bucketOpsTotal.WithLabelValues(op).Inc() in InstrumentHandler.
-func TestBucketOpsTotal(t *testing.T) {
+// TestTheBucketOperationsSeriesIsGone: hoarddb_bucket_operations_total counted exactly what
+// hoarddb_requests_total counts, one for one, in the same wrapper and with the same label, so
+// the ring verb counter replaced it. The frame counter still moves for a frame through
+// InstrumentHandler, and the duplicate family no longer exists.
+// Break test: register bucketOpsTotal again in metrics.go, or stop counting requestsTotal.
+func TestTheBucketOperationsSeriesIsGone(t *testing.T) {
 	handler := func(ctx context.Context, frame *transport.Frame) (*transport.Frame, error) {
 		return &transport.Frame{Opcode: transport.OpPut}, nil
 	}
@@ -22,25 +25,18 @@ func TestBucketOpsTotal(t *testing.T) {
 	wrapped := InstrumentHandler(handler)
 	ctx := context.Background()
 
-	// Read metric value before
-	before := readMetric("hoarddb_bucket_operations_total")
-
-	// Generate traffic
+	before := readMetric("hoarddb_requests_total")
 	for i := 0; i < 5; i++ {
 		if _, err := wrapped(ctx, &transport.Frame{Opcode: transport.OpPut}); err != nil {
 			t.Fatalf("wrapped(ctx, frame): %v", err)
 		}
 	}
 
-	// Read metric value after
-	after := readMetric("hoarddb_bucket_operations_total")
-
-	// Assert counter increased
-	if after <= before {
-		t.Errorf("bucketOpsTotal did not increment: before=%v, after=%v", before, after)
+	if moved := readMetric("hoarddb_requests_total") - before; moved < 5 {
+		t.Errorf("hoarddb_requests_total moved by %v for 5 frames through InstrumentHandler, want at least 5", moved)
 	}
-	if after-before < 5 {
-		t.Errorf("bucketOpsTotal should increment by 5, got %v", after-before)
+	if hasMetricFamily(t, "hoarddb_bucket_operations_total") {
+		t.Error("the default registry still exposes hoarddb_bucket_operations_total: it counted what hoarddb_requests_total counts, one for one")
 	}
 }
 
@@ -116,10 +112,26 @@ func TestReadyEndpointReturnsUnavailableWhenAuthNil(t *testing.T) {
 	}
 }
 
+// hasMetricFamily reports whether the default registry exposes a counter family of this name,
+// whether or not a series of it has been observed.
+func hasMetricFamily(t *testing.T, name string) bool {
+	t.Helper()
+	gathered, err := prometheus.DefaultGatherer.Gather()
+	if err != nil {
+		t.Fatalf("gathering the default registry: %v", err)
+	}
+	for _, family := range gathered {
+		if family.GetName() == name {
+			return true
+		}
+	}
+	return false
+}
+
 // readMetric scrapes the Prometheus registry and sums every label series of
 // the named counter family. A full-package test run leaves other op-labeled
-// series in bucketOpsTotal from earlier tests, so reading only the first
-// series Gather returns can pick a series this test never touches.
+// series in hoarddb_requests_total from earlier tests, so reading only the
+// first series Gather returns can pick a series this test never touches.
 func readMetric(name string) float64 {
 	gather, err := prometheus.DefaultGatherer.Gather()
 	if err != nil {

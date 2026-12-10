@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"math/rand"
 	"net"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -737,7 +738,7 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 
 		// Auth attempt limiting (spec 5.5): refuse or delay before any auth
 		// work is done.
-		if frame.Opcode == OpAuth && l.authLim != nil {
+		if isLoginFrame(frame.Opcode) && l.authLim != nil {
 			// The wait for logins in flight ends with the connection; the
 			// reader is the one waiting, so nothing else is read meanwhile.
 			admission, waitErr := l.authLim.beforeAuth(connCtx, host)
@@ -803,7 +804,7 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 				if recovered == nil {
 					return
 				}
-				if frame.Opcode == OpAuth && !settled {
+				if isLoginFrame(frame.Opcode) && !settled {
 					l.recordAuthOutcome(host, addr, authLedgerUntouched)
 				}
 				fatal(frame.RequestID, l.handlerFault(recovered, addr, frame.Opcode))
@@ -813,7 +814,7 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 			// writes serialize on the wire: serialize WriteFrame, never the
 			// dispatch itself.
 			var serveErr error
-			if frame.Opcode == OpAuth {
+			if isLoginFrame(frame.Opcode) {
 				// The ledger is updated inside serveAuthFrame, before the
 				// reply is written, so a client cannot see an outcome the
 				// limiter has not counted. The attempt was reserved when it
@@ -879,7 +880,7 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 
 			// A successful AUTH binds this connection to its username so a
 			// later drop or disable can close it (spec 8.8).
-			if frame.Opcode == OpAuth && sess.IsAuthenticated() && !l.cfg.PeerMode {
+			if isLoginFrame(frame.Opcode) && sess.IsAuthenticated() && !l.cfg.PeerMode {
 				if hook := l.afterAuthOK.Load(); hook != nil {
 					(*hook)()
 				}
@@ -906,7 +907,7 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 			// A member's connection no longer counts against its address's
 			// unauthenticated share, so a host running several members
 			// keeps every pooled socket it has authenticated.
-			if frame.Opcode == OpAuth && sess.IsAuthenticated() && l.cfg.PeerMode {
+			if isLoginFrame(frame.Opcode) && sess.IsAuthenticated() && l.cfg.PeerMode {
 				releaseUnauthenticated()
 			}
 		})
@@ -957,7 +958,7 @@ func (l *TCPListener) reserveReadSlot(tc *tls.Conn, br *bufio.Reader, win *windo
 }
 
 // recordAuthOutcome settles the attempt the limiter reserved when it admitted
-// this AUTH, exactly once: a password login clears the count, a failure turns
+// this AUTH, exactly once: a login leaves the count as it was, a failure turns
 // the reservation into a counted failure (spec 5.5), and a refusal that
 // checked no credential only releases it, because counting it would lock out
 // an IP that sent only correct passwords; serveAuthFrame classifies the frame.
@@ -967,9 +968,8 @@ func (l *TCPListener) recordAuthOutcome(host, addr string, effect authLedgerEffe
 	}
 	failures := l.authLim.settle(host, effect)
 	switch effect {
-	case authLedgerClear:
 	case authLedgerUntouched:
-		l.logger.Debug("auth frame neither logged in nor failed a credential check; not counted", "addr", addr, "ip", host)
+		l.logger.Debug("auth frame did not fail a credential check; not counted", "addr", addr, "ip", host)
 	default:
 		l.logger.Debug("auth failed over TCP", "addr", addr, "ip", host, "failures", failures)
 	}
@@ -1282,23 +1282,40 @@ func (l *TCPListener) Close() error {
 // failures an IP's next attempt is delayed (exponentially up to
 // authDelayCap); after authMaxFails (from config) it is refused outright for
 // authRefuseWindow. Counters decay after authDecayInterval without a
-// failure, and a success clears the IP entirely.
+// failure; nothing else clears them, a successful login included.
 const (
 	authDelayStart    = 5
 	authDelayBase     = time.Second
 	authDelayCap      = 30 * time.Second
 	authRefuseWindow  = 60 * time.Second
 	authDecayInterval = 15 * time.Minute
-	// authInFlightWait bounds how long a login that finds every place under
-	// the limit taken by logins still being checked waits for one to settle.
-	// It matches the server's Argon2 derivation timeout (NewAuthManager), the
-	// longest an admitted password login waits for its own derivation.
+	// authInFlightWait bounds how long a login frame that finds every place
+	// under the limit taken by login frames still in flight waits for one to
+	// settle. It covers the longest an admitted frame takes: a client-first
+	// that waits for its node to catch up with the cluster's users (the
+	// server's 3 s login catch-up bound), with room for a proof's check.
 	authInFlightWait = 5 * time.Second
 	// authWaitingPerPlace is how many logins per place under the limit may
 	// wait at once; past it a login is refused at once, so an address cannot
 	// queue without bound.
 	authWaitingPerPlace = 4
 )
+
+// ledgerKey is the ledger's unit for a client address: an IPv4 address as it
+// is, an IPv6 address as its /64, because one host commonly holds a whole /64
+// and could otherwise take a fresh count from each address in it. A string
+// that is not an IP address is its own key.
+func ledgerKey(host string) string {
+	address, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	address = address.WithZone("").Unmap()
+	if address.Is4() {
+		return address.String()
+	}
+	return netip.PrefixFrom(address, 64).Masked().String()
+}
 
 // authAttemptLimiter tracks per-IP consecutive AUTH failures. One instance
 // is shared by every connection of the TCP listener, so the counter is per
@@ -1312,9 +1329,6 @@ type authAttemptLimiter struct {
 	// reply is held back with it, so a client cannot observe an outcome the
 	// ledger has not counted. Zero costs one atomic load.
 	recordDelay atomic.Int64
-	// clearDelay is the same for a password success: nanoseconds settle waits
-	// before it clears. Zero costs one atomic load.
-	clearDelay atomic.Int64
 	// holdDelay is nanoseconds settle waits before it settles an outcome of any
 	// kind, so a test can keep every admitted attempt in flight while the rest
 	// of a burst is judged. Zero costs one atomic load.
@@ -1330,8 +1344,8 @@ type authAttemptLimiter struct {
 }
 
 type ipFailureRecord struct {
-	// count is the number of consecutive failures (reset by success, decayed
-	// by time).
+	// count is the number of failures since the last decay; only time
+	// lowers it, never a login.
 	count int
 	// inflight is the number of attempts beforeAuth admitted that settle has
 	// not yet settled. They count against the limit so a burst of frames read
@@ -1385,7 +1399,8 @@ type authAdmission struct {
 // the wait runs out or too many already wait. An admitted attempt is reserved,
 // and the caller must settle it exactly once. The error is ctx's, when the
 // connection ends during the wait; nothing is reserved then.
-func (a *authAttemptLimiter) beforeAuth(ctx context.Context, ip string) (authAdmission, error) {
+func (a *authAttemptLimiter) beforeAuth(ctx context.Context, host string) (authAdmission, error) {
+	ip := ledgerKey(host)
 	waitUntil := time.Now().Add(time.Duration(a.inFlightWait.Load()))
 	for {
 		a.mu.Lock()
@@ -1479,38 +1494,38 @@ func awaitSettle(ctx context.Context, settled <-chan struct{}, bound time.Durati
 	return ctx.Err()
 }
 
-// inFlightRefusalMessage is the RATE_LIMITED text for an AUTH refused because
-// logins from its address still being checked held every place under the
-// limit for as long as it could wait. Nothing failed, so it says so.
+// inFlightRefusalMessage is the RATE_LIMITED text for a login frame refused
+// because login frames from its address still in flight held every place under
+// the limit for as long as it could wait. Nothing failed, so it says so.
 func inFlightRefusalMessage(admission authAdmission, maxFails int) string {
 	return fmt.Sprintf("too many logins from this address are being checked at once (%d being checked, %d waiting); "+
-		"this login's password was not checked and it counts toward no limit. HOARDDB_TCP_AUTH_MAX_FAILS (%d) is how many "+
+		"this login was not checked and it counts toward no limit. HOARDDB_TCP_AUTH_MAX_FAILS (%d) is how many "+
 		"logins from one address are checked at once, and up to %d more wait %ds for them. The server is closing this "+
 		"connection; reconnect and retry in a moment, or raise HOARDDB_TCP_AUTH_MAX_FAILS",
 		admission.checking, admission.waiting, maxFails, maxFails*authWaitingPerPlace, int(authInFlightWait.Seconds()))
 }
 
-// ledgerRefusalMessage is the RATE_LIMITED text for an AUTH the per-IP ledger
-// refuses. It names what was counted and what was not, so a client whose
+// ledgerRefusalMessage is the RATE_LIMITED text for a login frame the per-IP
+// ledger refuses. It names what was counted and what was not, so a client whose
 // passwords are right does not go hunting for a wrong one.
 func ledgerRefusalMessage(failures int) string {
-	return fmt.Sprintf("too many failed logins from this address (%d with no password login between them); every login from it "+
-		"is refused for up to %ds, before any password is checked. The server is closing this connection; "+
-		"wait out the window, then reconnect and retry with the correct password. "+
-		"Wrong passwords, unknown users and rejected tokens count toward this limit; a busy server's "+
-		"\"password was not checked\" refusal does not", failures, int(authRefuseWindow.Seconds()))
+	return fmt.Sprintf("too many failed logins from this address (%d counted; an IPv6 address counts together with the "+
+		"others in its /64); every login from it is refused for up to %ds, before any password is checked. "+
+		"A successful login does not reset the count, and failures are forgotten %d minutes after the most recent one. "+
+		"The server is closing this connection; wait out the window, then reconnect and retry with the correct password. "+
+		"Every refused login counts toward this limit, a wrong password and an unknown user alike; "+
+		"asking for a login challenge, which checks no password, does not",
+		failures, int(authRefuseWindow.Seconds()), int(authDecayInterval.Minutes()))
 }
 
 // settle ends the reservation beforeAuth made for one admitted attempt from
 // ip, and returns the failures counted for ip afterwards. A failure turns the
-// reservation into a counted failure, a password login clears the count, and
-// anything else only releases the reservation.
-func (a *authAttemptLimiter) settle(ip string, effect authLedgerEffect) int {
+// reservation into a counted failure; anything else, a login included, only
+// releases it. Nothing clears a count but time (BUG-1020).
+func (a *authAttemptLimiter) settle(host string, effect authLedgerEffect) int {
+	ip := ledgerKey(host)
 	time.Sleep(time.Duration(a.holdDelay.Load()))
-	switch effect {
-	case authLedgerClear:
-		time.Sleep(time.Duration(a.clearDelay.Load()))
-	case authLedgerCount:
+	if effect == authLedgerCount {
 		time.Sleep(time.Duration(a.recordDelay.Load()))
 	}
 	now := time.Now()
@@ -1522,11 +1537,7 @@ func (a *authAttemptLimiter) settle(ip string, effect authLedgerEffect) int {
 		close(rec.settled)
 		rec.settled = nil
 	}
-	switch effect {
-	case authLedgerClear:
-		rec.count = 0
-		rec.refusingUntil = time.Time{}
-	case authLedgerCount:
+	if effect == authLedgerCount {
 		// Sweep expired entries on write: a map this small is cheaper to sweep
 		// than to background-goroutine. The record being counted is skipped: a
 		// first failure has no lastFailure yet and would look expired.

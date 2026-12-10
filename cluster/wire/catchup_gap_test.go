@@ -51,10 +51,10 @@ func newGapRig(t *testing.T, sourceCfg func(*ReplicatorConfig)) *gapRig {
 		// The reconcile pass is not part of these tests: only the gap path offers.
 		Offer: func(pairKey) catchUpVerdict { return catchUpDrop },
 		Check: func(pairKey) catchUpVerdict { return catchUpRun },
-		Run: func(ctx context.Context, key pairKey) error {
+		Run: func(ctx context.Context, key pairKey) (string, error) {
 			ctx, cancel := catchUpRunContext(ctx)
 			defer cancel()
-			return rep.CatchUpAsCopy(ctx, key.slot, key.db)
+			return rep.CatchUpAsCopyFrom(ctx, key.slot, key.db)
 		},
 		Current: func(key pairKey) bool { return rep.IsCurrent(key.slot, key.db) },
 	})

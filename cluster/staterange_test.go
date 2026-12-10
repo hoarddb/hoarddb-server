@@ -222,7 +222,9 @@ func TestTheRangeRefusalOfANewerPeerDoesNotTellItToUpgrade(t *testing.T) {
 	if strings.Contains(text, "Upgrade n2") {
 		t.Fatalf("a newer peer was told to upgrade: %s", text)
 	}
-	for _, want := range []string{"it is newer than this cluster", "A newer build cannot join an older cluster until the cluster is upgraded", "start n2 on 1.2.0"} {
+	// The branch is worded by RU-2 (spec 7.6, note D11): one release at a time, the peer never told
+	// to upgrade or to start on a build the cluster cannot reach in one step.
+	for _, want := range []string{"it is more than one release newer", "a cluster moves one release at a time", "or start n2 on a build whose state_range includes 1"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("%q missing from %s", want, text)
 		}
@@ -318,7 +320,9 @@ func TestTheRangeRefusalDropsTheFirstReleaseSentenceAfterIt(t *testing.T) {
 // version, so the node starts on a build whose state_range includes it, or its data is moved with
 // dump and restore (a v1.2 build opens no v1.1 directory).
 func TestAV11NodeIsRefusedWithTheFixInTheText(t *testing.T) {
-	own := BuildStateRange()
+	// A build that declares two levels drops the single-version sentence, so the test names the
+	// node that runs one level only.
+	own := StateRange{Min: StateLevel, Max: StateLevel, Writes: StateLevel}
 	v11 := StateRange{Min: 1, Max: 1, Writes: 1}
 	if own.Overlaps(v11) {
 		t.Fatalf("%+v overlaps a v1.1 node %+v", own, v11)

@@ -107,7 +107,7 @@ func (c ErrorCode) String() string {
 // AuthFailReason is the reason code carried by an OpAuthFail payload. A nil
 // payload means AuthFailCredentials (today's behaviour and still valid); the
 // code exists so a driver can tell "retry with the password, once"
-// (TOKEN_EXPIRED/INVALID/UNSUPPORTED) from "back off" (RATE_LIMITED) from
+// (reasons 2 to 4, which named login tokens and are retired) from "back off" (RATE_LIMITED) from
 // "stop, do not retry" (CREDENTIALS/PROTOCOL_MISMATCH). Without it every
 // failure becomes a password retry, which is the credential-stuffing pattern
 // the rate limiter exists to stop (spec 3.3c).
@@ -120,13 +120,8 @@ const (
 	// AuthFailCredentials is bad username/password (also the nil-payload
 	// meaning).
 	AuthFailCredentials AuthFailReason = 1
-	// AuthFailTokenExpired is a signature-valid token past exp or abs.
-	AuthFailTokenExpired AuthFailReason = 2
-	// AuthFailTokenInvalid is a bad signature, malformed parse, unknown key,
-	// wrong epoch, or a username that disagrees with the token subject.
-	AuthFailTokenInvalid AuthFailReason = 3
-	// AuthFailTokenUnsupported is a server without the auth_token capability.
-	AuthFailTokenUnsupported AuthFailReason = 4
+	// Reasons 2 to 4 named the login tokens the exchange removed. They are never
+	// emitted again and are never reused; a client prints them as unknown.
 	// AuthFailProtocolMismatch is a protocol-version assertion failure.
 	AuthFailProtocolMismatch AuthFailReason = 5
 	// AuthFailRateLimited means back off; it is not a credential failure. It
@@ -138,6 +133,11 @@ const (
 	AuthFailAlreadyAuthed AuthFailReason = 7
 	// AuthFailInternal is a server-side/decode failure.
 	AuthFailInternal AuthFailReason = 8
+	// AuthFailExchange is a login exchange that broke its grammar or order, or
+	// an AUTH that carried a password or token where the exchange takes
+	// neither. It ends the login: retrying the same frames
+	// cannot succeed.
+	AuthFailExchange AuthFailReason = 9
 )
 
 // String returns a human-readable name for the auth failure reason.
@@ -145,12 +145,6 @@ func (r AuthFailReason) String() string {
 	switch r {
 	case AuthFailCredentials:
 		return "CREDENTIALS"
-	case AuthFailTokenExpired:
-		return "TOKEN_EXPIRED"
-	case AuthFailTokenInvalid:
-		return "TOKEN_INVALID"
-	case AuthFailTokenUnsupported:
-		return "TOKEN_UNSUPPORTED"
 	case AuthFailProtocolMismatch:
 		return "PROTOCOL_MISMATCH"
 	case AuthFailRateLimited:
@@ -159,6 +153,8 @@ func (r AuthFailReason) String() string {
 		return "ALREADY_AUTHED"
 	case AuthFailInternal:
 		return "INTERNAL"
+	case AuthFailExchange:
+		return "EXCHANGE"
 	default:
 		return fmt.Sprintf("UNKNOWN(%d)", uint8(r))
 	}

@@ -111,3 +111,23 @@ func TestExtraReplyMemberRowIsMarkedForStrictDecoders(t *testing.T) {
 		t.Fatalf("%d rows carry the tag, want 1", tagged)
 	}
 }
+
+// TestDescribeNodeCatchUpRow: a member that is catching up answers catch_up with all four members,
+// and no earlier describe_node row carries it, so the member reaches a driver as a row of its own and
+// the answers frozen before it keep their bytes.
+func TestDescribeNodeCatchUpRow(t *testing.T) {
+	const name = "ring admin: describe a member that is catching up"
+	node := ringRowReply(t, name).Node
+	if node == nil || node.CatchUp == nil {
+		t.Fatalf("vector %q answers %+v: it needs catch_up, the counts a node reports while it is behind", name, node)
+	}
+	if got := *node.CatchUp; got.PairsBehind < 1 || got.Held < 1 || got.Seeding < 1 || !got.Checked {
+		t.Fatalf("vector %q carries catch_up %+v: a member catching up is behind, holding and seeding, and has checked", name, got)
+	}
+	for _, frozen := range []string{"ring admin: describe the node that answers", "ring admin: describe a cluster member",
+		"ring admin: describe a cluster member of v1.1.1"} {
+		if earlier := ringRowReply(t, frozen).Node; earlier.CatchUp != nil {
+			t.Errorf("vector %q now carries catch_up %+v: only %q answers it", frozen, earlier.CatchUp, name)
+		}
+	}
+}

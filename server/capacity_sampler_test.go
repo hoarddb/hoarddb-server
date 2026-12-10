@@ -197,66 +197,19 @@ func defaultRegistryValue(t *testing.T, name string) float64 {
 	return 0
 }
 
-// TestDiskRatioAgreesWithTheJoinGuard (spec T-6) proves the disk ratio, both
-// byte gauges and the join guard come from one probe member at one instant.
-// The build doc orders the readings 90% then 80%; they run 80% then 90% here,
-// because from red the hysteresis (step 4) holds a node at 0.80 red until it
-// falls below threshold − 0.05, and that is not what this test is about.
-func TestDiskRatioAgreesWithTheJoinGuard(t *testing.T) {
-	tc := newTestCluster(t, 1, 1)
-	defer tc.stop()
-	node := tc.nodes[0].server.core
-	waitFirstSample(t, node.capacity)
-
-	for _, tt := range []struct {
-		bavail       uint64
-		wantRatio    float64
-		wantState    capacityState
-		wantHeadroom bool
-	}{
-		{bavail: 200, wantRatio: 0.80, wantState: stateApproaching, wantHeadroom: true},
-		{bavail: 100, wantRatio: 0.90, wantState: stateRed, wantHeadroom: false},
-	} {
-		st := diskStat{Blocks: 1000, Bavail: tt.bavail, Frsize: 4096}
-		setCapacityProbes(t, node, func(p *capacityProbes) {
-			greenProbes(p)
-			p.diskStatfs = fixedDisk(st)
-		})
-		node.capacity.sampleNow()
-		gathered := gatherCapacity(t, node)
-		ratio, _ := seriesValue(gathered, familyRatio, "resource", resourceDisk)
-		used, _ := seriesValue(gathered, familyDiskUsed, "", "")
-		size, _ := seriesValue(gathered, familyDiskSize, "", "")
-		threshold, _ := seriesValue(gathered, familyThreshold, "resource", resourceDisk)
-		if ratio != tt.wantRatio || used != float64((1000-tt.bavail)*4096) || size != 1000*4096 {
-			t.Fatalf("Bavail %d: ratio %v used %v size %v, want %v, %d, %d", tt.bavail, ratio, used, size, tt.wantRatio, (1000-tt.bavail)*4096, 1000*4096)
-		}
-		if ratio != used/size {
-			t.Fatalf("Bavail %d: ratio %v is not used/size %v: two statfs calls", tt.bavail, ratio, used/size)
-		}
-		if threshold != 0.85 {
-			t.Fatalf("disk threshold = %v, want the default mark 0.85", threshold)
-		}
-		if got := rowFor(t, node.capacity, resourceDisk).state; got != tt.wantState {
-			t.Fatalf("Bavail %d: disk state %v, want %v", tt.bavail, got, tt.wantState)
-		}
-		if got := node.cluster.diskHeadroomOK(); got != tt.wantHeadroom {
-			t.Fatalf("Bavail %d: diskHeadroomOK = %v, want %v", tt.bavail, got, tt.wantHeadroom)
-		}
-	}
-}
-
 // TestDiskMarkIsOneComparison (build doc BT-2) proves the gauge's red line and
 // the guard agree at the float boundary T-6's round numbers cannot reach: 43
 // blocks free of 100 is 56.99999999999999% used, under a mark of 57, while
-// the ratio 0.57 is not under the threshold 0.57.
+// the ratio 0.57 is not under the threshold 0.57. The guard is diskBelowMark,
+// the one comparison the sampler's disk state is made with.
 func TestDiskMarkIsOneComparison(t *testing.T) {
 	qs := newCapacityService(t, func(cfg *config.Config) { cfg.Server.DiskHighWaterPct = 57 }, nil)
 	t.Cleanup(func() { _ = qs.Stop() })
 	s := qs.core
+	boundary := diskStat{Blocks: 100, Bavail: 43, Frsize: 4096}
 	setCapacityProbes(t, s, func(p *capacityProbes) {
 		greenProbes(p)
-		p.diskStatfs = fixedDisk(diskStat{Blocks: 100, Bavail: 43, Frsize: 4096})
+		p.diskStatfs = fixedDisk(boundary)
 	})
 	cs := newIdleSampler(t, s)
 	cs.sampleNow()
@@ -265,7 +218,7 @@ func TestDiskMarkIsOneComparison(t *testing.T) {
 	if row.ratio < row.threshold {
 		t.Fatalf("fixture no longer sits on the boundary: ratio %v < threshold %v", row.ratio, row.threshold)
 	}
-	if !(&Cluster{s: s}).diskHeadroomOK() {
+	if !diskBelowMark(boundary, s.config.Server.DiskHighWaterPct) {
 		t.Fatal("the guard refused at 56.99999999999999% against a mark of 57")
 	}
 	if row.state == stateRed {
@@ -542,7 +495,7 @@ func TestDiskGuardOffUsesThePolicyThreshold(t *testing.T) {
 				if got := rowFor(t, cs, resourceDisk).state; got != tt.usage[pct] {
 					t.Fatalf("usage %d%%: state %v, want %v", pct, got, tt.usage[pct])
 				}
-				if !(&Cluster{s: s}).diskHeadroomOK() {
+				if !diskBelowMark(diskFixture(pct), s.config.Server.DiskHighWaterPct) {
 					t.Fatalf("usage %d%%: the guard refused with DiskHighWaterPct %d", pct, tt.guardPct)
 				}
 			}
@@ -599,5 +552,42 @@ func TestTwoServersKeepSeparateCapacitySeries(t *testing.T) {
 	}
 	if got, _ := seriesValue(healthySeries, familySampleErrors, "resource", resourceMappings); got != 0 {
 		t.Fatalf("healthy server's mappings errors = %v, want 0", got)
+	}
+}
+
+// TestTwoRingNodesKeepSeparateCapacitySeries is the ring-mode port of
+// TestTwoServersKeepSeparateCapacitySeries (legacy inventory §3.4, item 1): the sampler is shared
+// production code and every cluster member runs one, so a probe that fails on one member must
+// neither drop nor error another member's series. Break: let the two members share one probe set
+// (or one sampler); the healthy assertions go red.
+func TestTwoRingNodesKeepSeparateCapacitySeries(t *testing.T) {
+	failing, _ := ringMemberWithRoot(t, t.TempDir(), ringClusterPeerPort(t), true)
+	t.Cleanup(func() { _ = failing.Stop() })
+	healthy, _ := ringMemberWithRoot(t, t.TempDir(), ringClusterPeerPort(t), true)
+	t.Cleanup(func() { _ = healthy.Stop() })
+	failingCore, healthyCore := failing.core, healthy.core
+	for _, s := range []*Server{failingCore, healthyCore} {
+		waitFirstSample(t, s.capacity)
+		setCapacityProbes(t, s, greenProbes)
+	}
+	setCapacityProbes(t, failingCore, func(p *capacityProbes) {
+		greenProbes(p)
+		p.mappings = func() (int64, int64, error) { return 0, 0, errors.New("injected mappings failure") }
+	})
+	failingCore.capacity.sampleNow()
+	healthyCore.capacity.sampleNow()
+
+	failingSeries, healthySeries := gatherCapacity(t, failingCore), gatherCapacity(t, healthyCore)
+	if _, ok := seriesValue(failingSeries, familyRatio, "resource", resourceMappings); ok {
+		t.Fatal("the failing ring node still publishes a mappings ratio")
+	}
+	if _, ok := seriesValue(healthySeries, familyRatio, "resource", resourceMappings); !ok {
+		t.Fatal("the healthy ring node lost its mappings ratio to the other node's failure")
+	}
+	if got, _ := seriesValue(failingSeries, familySampleErrors, "resource", resourceMappings); got != 1 {
+		t.Fatalf("the failing ring node's mappings errors = %v, want 1", got)
+	}
+	if got, _ := seriesValue(healthySeries, familySampleErrors, "resource", resourceMappings); got != 0 {
+		t.Fatalf("the healthy ring node's mappings errors = %v, want 0", got)
 	}
 }

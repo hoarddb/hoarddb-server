@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hoarddb/hoarddb-server/cluster/wire"
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
@@ -176,43 +177,33 @@ func TestBadgerKeyLimitIsWhatTheNameLimitAssumes(t *testing.T) {
 	}
 }
 
-// TestClusteredCreateDatabaseUnsafeNameIsNotLogged is BUG-0379: the pre-log
-// check asks only the name length, so a reserved, path-bearing or NUL-bearing
-// database name is appended and shipped to be refused at apply on every
-// member. The full databaseNameRefusal runs before the append.
-func TestClusteredCreateDatabaseUnsafeNameIsNotLogged(t *testing.T) {
-	tc := newTestCluster(t, 3, 3)
-	defer tc.stop()
-
-	for _, tt := range []struct{ label, name string }{
-		{"reserved", "_system"},
-		{"slash", "a/b"},
-		{"dotdot", ".."},
-		{"nul", "nul\x00byte"},
-		{"backslash", `x\y`},
-	} {
-		t.Run(tt.label, func(t *testing.T) {
-			loggedBefore := tc.nodes[0].server.core.wal.LastSequence()
-			refusal := createRefusalOf(t, tc.frame(0, transport.OpCreateDB, CreateDatabaseRequest{Name: tt.name}))
-			if refusal == "" {
-				t.Fatalf("a create database named %q was accepted", tt.name)
-			}
-			if logged := tc.nodes[0].server.core.wal.LastSequence(); logged != loggedBefore {
-				t.Errorf("the node's log moved from %d to %d for a refused create database named %q", loggedBefore, logged, tt.name)
-			}
-		})
+// TestRingAdminCreateDatabaseUnsafeNameIsNotLogged is the ring-mode port of
+// TestClusteredCreateDatabaseUnsafeNameIsNotLogged (legacy inventory §3.4, item 2, BUG-0379). The
+// refusal itself is already asserted over RING_ADMIN by
+// cluster/wire.TestU76TheWireRefusesWhatTheLegacyDoorRefuses; what this port adds is the half that
+// mattered in BUG-0379: an unsafe name stops the create before anything reaches the Raft log, so no
+// member logs or applies a command that is refused on arrival. The valid create at the end is the
+// control: it proves the index the test reads does move for a create that is proposed.
+//
+// Break: move the name check after the propose (or delete it); the refused names answer RING_REPLY
+// or the index grows, and the test goes red.
+func TestRingAdminCreateDatabaseUnsafeNameIsNotLogged(t *testing.T) {
+	qs, client := ringMemberWithRoot(t, t.TempDir(), ringClusterPeerPort(t), true)
+	t.Cleanup(func() { _ = qs.Stop() })
+	// The NUL case is absent here: wire.EncodeRingAdmin refuses a control character on the client,
+	// so the server never sees that name and there is no proposal to measure.
+	for _, name := range []string{"_system", "a/b", "..", `x\y`} {
+		before := qs.ringNode.RaftLastIndex()
+		if frame := ringAdminFrame(t, client, wire.RingAdminRequest{Cmd: wire.AdminCreateDatabase, Name: name}); frame.Opcode != transport.OpError {
+			t.Fatalf("create_database named %q was answered %s, want an error", name, frame.Opcode)
+		}
+		if logged := qs.ringNode.RaftLastIndex(); logged != before {
+			t.Errorf("the Raft log moved from %d to %d for a refused create_database named %q", before, logged, name)
+		}
 	}
-}
-
-// TestPulledBucketIsNotRefusedByTheNameLimit is the guard for build doc §6
-// item 4: a bucket the owner holds is never refused by a replica pulling it,
-// whatever its name length (an older owner could have created one). Break it
-// by adding the check to claimPulledBucket.
-func TestPulledBucketIsNotRefusedByTheNameLimit(t *testing.T) {
-	s := newTestServer(t)
-	name := nameOfBytes("old-", 64500)
-	_, live, err := s.serverDataAccessor().claimPulledBucket("app", name, BucketTypeHash, 1, func() bool { return false })
-	if err != nil || !live {
-		t.Fatalf("a pulled bucket with a %d-byte name was refused: live %v, %v", len(name), live, err)
+	before := qs.ringNode.RaftLastIndex()
+	ringAdmin(t, client, wire.RingAdminRequest{Cmd: wire.AdminCreateDatabase, Name: "shop"})
+	if logged := qs.ringNode.RaftLastIndex(); logged <= before {
+		t.Fatalf("a valid create_database left the Raft log at %d (it was %d): the reads above prove nothing", logged, before)
 	}
 }
