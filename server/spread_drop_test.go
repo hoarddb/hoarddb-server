@@ -197,11 +197,6 @@ func TestDropSpreadResumesAndNeverResurrects(t *testing.T) {
 	} {
 		requireRefusedWith(t, label+" of a collection being dropped", reply, droppingText)
 	}
-	dump, err := n.handler(rootGrantedContext(), transport.NewFrame(transport.OpDumpStart, spreadMarshal(t, DumpStartRequest{Database: "app", Bucket: "User", AcceptStores: true, AcceptDead: true})))
-	if err != nil {
-		t.Fatal(err)
-	}
-	requireRefusedWith(t, "dump of a collection being dropped", dump, droppingText)
 	armed.Store(false)
 	requireDropped(t, n.dropReply())
 	if got := partsHeld(n.s); got != 0 || n.s.bucketStoreOpen("app", "User") {

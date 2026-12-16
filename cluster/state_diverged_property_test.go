@@ -161,7 +161,6 @@ func TestAConsistentClusterNeverFiresATrigger(t *testing.T) {
 // what keep a healthy cluster from recording a divergence. Break: remove the dry run from
 // ProposeContext (a stale-stamped refusal then commits and every node records it).
 func TestLeaderChangesNeverFireATrigger(t *testing.T) {
-	t.Skip("BUG-0887: Raft.Close can hang in hashicorp/raft v1.8.0 when a pipelined replication stream stops decoding under leadership changes; skipped during the feature freeze (owner 2026-11-21), to be fixed after release")
 	first := openOrFail(t, quickRaft(t, t.TempDir(), "n1"))
 	second := c5Join(t, first, "n2")
 	third := c5Join(t, first, "n3")

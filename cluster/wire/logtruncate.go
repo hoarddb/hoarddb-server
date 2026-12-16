@@ -10,9 +10,10 @@ import (
 // The guarded seam to the log's truncation (seeding-completion plan §1.7). storage.WAL.Truncate
 // honours no pin, so an exported method that called it directly would let a caller cut the log
 // out from under a catch-up or a seed that is reading it. TruncateLogBelow refuses instead, and
-// names the pin. Nothing in cluster/wire truncates by itself yet: the retention pass that will
-// (storage-format F11) goes through this method, and the legacy server.Cluster loop truncates
-// the legacy stack's own log and does not use it.
+// names the pin. It is a seam for the cluster harness. The node's own removal of log segments is
+// the armed log cut (logcut.go), which does not go through it: the cut removes the oldest segment
+// with storage.WAL.RemoveOldestSynced, reads the floors of this registry again before every
+// removal, and keeps everything at or above the lowest one.
 //
 // Cost: one slice of functions per node; a truncation asks each for its floors.
 
@@ -67,6 +68,12 @@ func (f *floorRegistry) lowest() (PinnedFloor, bool) {
 // automatic retention pass must floor at the lowest cursor of the pairs PairOwnership.Defer holds
 // (replayDeferrals.stopped gives it); today no automatic truncation runs, and a hand-run one
 // below that cursor would drop an acknowledged record the replay still owes.
+//
+// Unlike the armed cut, this seam does not check after its store sync that the store's sync marker
+// carries a log floor at or above seq (a sync that returns nil has not always written the marker; see
+// attemptLogCut). That is deliberate: the harness uses it to put a node into states the cut refuses to
+// make, a log that begins above what a copy or a marker still needs, and it honours the pins only. A
+// node truncated through it and then killed may refuse to open. Production code must not call it.
 func (n *Node) TruncateLogBelow(seq uint64) error {
 	if floor, pinned := n.floors.lowest(); pinned && seq >= floor.Floor {
 		return fmt.Errorf("the log cannot be truncated below %d: a %s of slot %d of database %d pins %d. Wait for it to finish, or run 'status seeding'", seq, floor.Kind, floor.Slot, floor.DB, floor.Floor)

@@ -88,6 +88,10 @@ func (n *Node) serveData(ctx context.Context, from transport.Handshake, req tran
 		return n.servePosition(env, req.Body)
 	case kindPositionBatchQuery:
 		return n.servePositions(env, req.Body)
+	case transport.KindForwardRewrite:
+		return n.serveForwardRewrite(ctx, env, req.Body)
+	case transport.KindDumpPin:
+		return n.serveDumpPin(env, req.Body)
 	case transport.KindForwardWrite:
 		return n.serveForwardWrite(ctx, env, req.Body)
 	case transport.KindForwardRead:
@@ -164,26 +168,35 @@ func (n *Node) serveCatchUp(ctx context.Context, from transport.Handshake, env t
 	return n.reply(0x04, env, raw), nil
 }
 
-// catchUpReadBound is how long this node reads its log for req. The owner serving one of its
-// copies reads for catchUpServeTimeout, which the copy waits for (BUG-0993). Every other request
-// keeps linkCallTimeout: the handoff's, which the old owner serves to the new one inside a 250 ms
-// budget, and a seed's closing round, so neither leaves a long read behind for nobody.
+// catchUpReadBound is how long this node reads its log for req: no longer than the caller waits
+// (BUG-0980), and for a copy-queue caller as long as it waits (BUG-0993, BUG-1027). The request's
+// kind names the caller, so the bound does not depend on who this node is. The handoff's 250 ms
+// budget is a caller deadline; the 2 s of a seed's closing round is not: that call waits up to
+// catchUpCallTimeout (peerLinks.callOn, LaneCatchUp), and its 2 s is the pin rule plus a decision
+// that a seed's read stays short. A pinned seed round is cut at 2 s either way; an unpinned seed
+// drain served by the owner now reads 2 s where it read 10 s, which costs liveness only (a lapsed pin
+// restarts the attempt).
 //
-// A copy serving another copy's catch-up (the source is the copy with the highest position, not
-// always the owner) keeps linkCallTimeout too, by decision (BUG-1008). CATCHUP_REQ carries nothing
-// that tells such a request from the handoff's catch-up of a new owner that is already a committed
-// copy, which this node serves before the commit under the 250 ms budget; a 10 s read for that
-// requester would run for nobody, and telling them apart needs a field on the wire. A slow
-// copy-to-copy serve fails with an error frame, which the queue counts as the source answering
-// (it is not gated), and the pair retries at its own backoff; the owner serves the long read.
+//  1. A live seed pin held by the requester: linkCallTimeout, whatever the kind (the pinned round).
+//  2. Kind copy: catchUpServeTimeout, from the owner or from a copy the source chooser picked.
+//  3. Kind short (the handoff's 250 ms budget, a seed's closing round): linkCallTimeout, even on a node
+//     that still believes it owns the pair.
+//  4. No kind (a sender below cluster version 8): the old rule, catchUpServeTimeout on the owner and
+//     linkCallTimeout elsewhere.
 func (n *Node) catchUpReadBound(req CatchUpRequest) time.Duration {
-	if owner, ok := n.ownerOf(req.Slot, req.DB); !ok || owner != n.cfg.NodeID {
-		return linkCallTimeout
-	}
 	if n.cl.seed != nil && n.cl.seed.Holds(req.Slot, req.DB, req.Node) {
 		return linkCallTimeout
 	}
-	return catchUpServeTimeout
+	switch req.Kind {
+	case CatchUpKindCopy:
+		return catchUpServeTimeout
+	case CatchUpKindShort:
+		return linkCallTimeout
+	}
+	if owner, ok := n.ownerOf(req.Slot, req.DB); ok && owner == n.cfg.NodeID {
+		return catchUpServeTimeout
+	}
+	return linkCallTimeout
 }
 
 // answerCatchUp serves the requester of a live seed pin as the pin's closing round and every
@@ -352,18 +365,7 @@ func (n *Node) serveForwardWrite(ctx context.Context, env transport.Envelope, bo
 	}
 	req.Slot, req.DBID, req.FromNode, req.FrameEpoch = env.Slot, env.DBID, true, env.Epoch
 	answer, err := nodeSender{node: n}.Write(ctx, req)
-	if err == nil && (answer.Held || answer.Forward) {
-		err = &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf("the forwarded write to slot %d was not ordered on %s because %s. Nothing was written. Retry it in a few seconds: a retry with the same request id is safe", env.Slot, n.cfg.NodeID, answer.notOrderedBecause())}
-	}
-	if err == nil && answer.ApplyFailure != nil {
-		// The reply codec has no field for the failure, and the ordered result is nil after one: sent as
-		// an answer, the forwarding node would report applied, with an empty document for a Return. The
-		// refusal form carries the code and words, and a retry with the same request id is deduped.
-		database, _ := n.topology.DatabaseName(env.DBID)
-		err = &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
-			"the forwarded write to slot %d of database %q is durable at %s on %s but applying it failed, so it has no result. Retry it with the same request id to read its answer once the pair has recovered",
-			env.Slot, database, answer.Pos, n.cfg.NodeID)}
-	}
+	err = n.forwardedWriteError(env, answer, err)
 	var refusal *cluster.Error
 	if errors.As(err, &refusal) {
 		return n.reply(transport.KindForwardWriteReply, env, EncodeForwardRefusal(refusal)), nil
@@ -372,6 +374,155 @@ func (n *Node) serveForwardWrite(ctx context.Context, env transport.Envelope, bo
 		return nil, err
 	}
 	return n.reply(transport.KindForwardWriteReply, env, EncodeForwardWriteAnswer(answer)), nil
+}
+
+// forwardedWriteError is the error of a forwarded write as its reply carries it: err itself, or
+// the refusal that stands for an answer the reply cannot carry (a write that was held or would
+// be forwarded again, and one whose apply failed after its append).
+func (n *Node) forwardedWriteError(env transport.Envelope, answer WriteAnswer, err error) error {
+	if err != nil {
+		return err
+	}
+	if answer.Held || answer.Forward {
+		return notApplied(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf("the forwarded write to slot %d was not ordered on %s because %s. Nothing was written. Retry it in a few seconds: a retry with the same request id is safe", env.Slot, n.cfg.NodeID, answer.notOrderedBecause())})
+	}
+	if answer.ApplyFailure != nil {
+		// The reply codec has no field for the failure, and the ordered result is nil after one: sent as
+		// an answer, the forwarding node would report applied, with an empty document for a Return. The
+		// refusal form carries the code and words, and a retry with the same request id is deduped.
+		database, _ := n.topology.DatabaseName(env.DBID)
+		return outcomeAfterApplyFailure(answer, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+			"the forwarded write to slot %d of database %q is durable at %s on %s but applying it failed, so it has no result. Retry it with the same request id to read its answer once the pair has recovered",
+			env.Slot, database, answer.Pos, n.cfg.NodeID)})
+	}
+	return nil
+}
+
+// serveDumpPin answers DUMP_PIN (online dump spec 4.3). A member sends the kind only once cluster
+// version 8 is committed, and this node re-checks its own committed version before anything else,
+// refusing in the forward refusal form below it. Then it opens, touches or closes its pin of the
+// session.
+func (n *Node) serveDumpPin(env transport.Envelope, body []byte) (*transport.Message, error) {
+	answer, err := n.answerDumpPin(body)
+	reply, err := dumpPinReplyOf(answer, err)
+	if err != nil {
+		return nil, err
+	}
+	return n.reply(transport.KindDumpPinReply, env, EncodeDumpPinReply(reply)), nil
+}
+
+// answerDumpPin checks the committed version before it reads the body, so a node below version 8
+// answers every DUMP_PIN with the version refusal, then runs the op. A body that does not decode
+// stays the call's error (errPeerBody), as for every other kind.
+func (n *Node) answerDumpPin(body []byte) (dumpPinAnswer, error) {
+	if err := cluster.RequireFeature(n.raft.ClusterVersion(), cluster.FeatureDumpSnapshot); err != nil {
+		return dumpPinAnswer{}, err
+	}
+	req, err := DecodeDumpPin(body)
+	if err != nil {
+		return dumpPinAnswer{}, err
+	}
+	switch req.Op {
+	case DumpPinOpen:
+		return n.cl.dumps.open(req.ID, req.User, req.Epoch, req.DBs)
+	case DumpPinTouch:
+		return n.cl.dumps.touch(req.ID)
+	}
+	return n.cl.dumps.close(req.ID), nil
+}
+
+// serveForwardRewrite runs, as the owner of the key, one step of a drop bucket or an alter bucket
+// that another member was asked for (FORWARD_REWRITE). The frame is checked against its spec before
+// anything runs; the step's guard is then built from the spec by the same constructor the local
+// path uses and handed to the write path, which runs it under the pair's lock. The write is a
+// forwarded one in every other respect: its hop is counted, so it is never sent on, and its frame
+// epoch is checked.
+//
+// The guard's context is this handler's, which ends when the node stops and not when the caller
+// gives up (as serveCatchUp's). The one peer call a guard makes, the declaration read of the two
+// reverse-index steps, is bounded by the declaration lane's own timeout.
+//
+// The reply says what a local run would have read: the answer and the version an alter built on,
+// the guard's verdict (moved, gone), or the refusal with what this owner knows about the write,
+// which is the word a client that dialled this member would be given.
+func (n *Node) serveForwardRewrite(ctx context.Context, env transport.Envelope, body []byte) (*transport.Message, error) {
+	req, err := DecodeForwardRewriteBody(body)
+	if err != nil {
+		return nil, err
+	}
+	refused := func(refusal *cluster.Error, cause error) (*transport.Message, error) {
+		word, _ := outcomeOf(atWriteBoundary(cause))
+		return n.reply(transport.KindForwardRewriteReply, env, EncodeForwardRewriteRefusal(refusal, word)), nil
+	}
+	if refusal := n.refusedUntilApplied(ctx, env, "write"); refusal != nil {
+		return refused(refusal, notApplied(refusal))
+	}
+	dbName, known := n.topology.DatabaseName(env.DBID)
+	if !known {
+		refusal := &cluster.Error{Code: cluster.CodeNotFound, Message: fmt.Sprintf(
+			"database id %d is not in the committed state of %s, so the forwarded step of bucket %q was not run. Nothing was written. Run 'show databases' to list what exists", env.DBID, n.cfg.NodeID, req.RewriteSpec.Name)}
+		return refused(refusal, notApplied(refusal))
+	}
+	if err := checkRewriteFrame(dbName, env.Slot, req); err != nil {
+		return nil, err
+	}
+	var builtOn uint64
+	spec := *req.RewriteSpec
+	spec.OnBuilt = func(version uint64) { builtOn = version }
+	rewrite, err := n.rewriteFor(ctx, env.DBID, spec, req.Op.Fields)
+	if err != nil {
+		// A refusal of the factory (this node has not applied the cluster's state, or no majority
+		// confirmed it) is a reply the asking member can read, not a broken forward.
+		var refusal *cluster.Error
+		if errors.As(err, &refusal) {
+			return refused(refusal, notApplied(refusal))
+		}
+		return nil, err
+	}
+	// guardErr is what the guard last returned. The write path wraps it, so it is kept apart to tell
+	// a guard's verdict from a refusal of the path itself.
+	var guardErr error
+	req.Rewrite = func() ([]cluster.FieldOp, error) {
+		fields, err := rewrite()
+		guardErr = err
+		return fields, err
+	}
+	req.Slot, req.DBID, req.FromNode, req.FrameEpoch, req.Hop = env.Slot, env.DBID, true, env.Epoch, 1
+	answer, err := nodeSender{node: n}.Write(ctx, req)
+	err = n.forwardedWriteError(env, answer, err)
+	if err == nil {
+		return n.reply(transport.KindForwardRewriteReply, env, EncodeForwardRewriteAnswer(answer, builtOn)), nil
+	}
+	if guardErr != nil && errors.Is(err, guardErr) {
+		switch {
+		case errors.Is(guardErr, errDropGone):
+			return n.reply(transport.KindForwardRewriteReply, env, EncodeForwardRewriteVerdict(rewriteVerdictGone)), nil
+		case errors.Is(guardErr, errDropMoved), errors.Is(guardErr, errAlterMoved):
+			return n.reply(transport.KindForwardRewriteReply, env, EncodeForwardRewriteVerdict(rewriteVerdictMoved)), nil
+		}
+		var coded *cluster.Error
+		if !errors.As(guardErr, &coded) {
+			// A guard that could not read what it checks (the declaration's owner is down) ran before
+			// any position was taken: the step is refused with its words and nothing was written.
+			refusal := &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+				"%s, which owns slot %d, could not check the step of bucket %q it was sent: %v. Nothing was written. Run the statement again in a moment: it is safe to repeat", n.cfg.NodeID, env.Slot, spec.Name, guardErr)}
+			return refused(refusal, notApplied(refusal))
+		}
+	}
+	var refusal *cluster.Error
+	if errors.As(err, &refusal) {
+		return refused(refusal, err)
+	}
+	return nil, err
+}
+
+// rewriteFor builds the read-modify-write of spec from this node's own collaborators: a drop's
+// steps from the node's DropBucket, the alter's from its AlterBucket.
+func (n *Node) rewriteFor(ctx context.Context, dbID uint64, spec RewriteSpec, sent []cluster.FieldOp) (func() ([]cluster.FieldOp, error), error) {
+	if spec.Kind == RewriteAlterPending {
+		return n.alterer.rewriteFor(ctx, dbID, spec)
+	}
+	return n.dropper.rewriteFor(ctx, dbID, spec, sent)
 }
 
 func (n *Node) serveForwardRead(ctx context.Context, env transport.Envelope, body []byte) (*transport.Message, error) {
@@ -470,18 +621,63 @@ func (n *Node) missRefusal(slot uint16, db uint64) *cluster.Error {
 		n.cfg.NodeID, slot, database, cause)}
 }
 
+// errMissHoldNotLocal says a hold ended by releasing the pair to another node: this node's own miss
+// proves nothing, so the refusal stands and there is no hold error to surface.
+var errMissHoldNotLocal = errors.New("the hold was released to another node")
+
 // awaitMissHold parks a DDL statement's declaration read on the hold of its own pair, bounded by
-// the budget a parked write has (the caller's deadline, or defaultHeldWriteBudget), and reports
-// whether the hold ended before then. A read that was not released, or whose hold the Handoff does
-// not own, gets false and keeps the UNAVAILABLE of missRefusal (BUG-1062).
-func (n *Node) awaitMissHold(ctx context.Context, slot uint16, db uint64) bool {
+// the budget a parked write has (the caller's deadline, or defaultHeldWriteBudget). It returns nil
+// when the hold ended here, errMissHoldNotLocal when it was released to another node, and the
+// Handoff's error (budget or context ended, hold not owned) otherwise (BUG-1062).
+func (n *Node) awaitMissHold(ctx context.Context, slot uint16, db uint64) error {
 	if n.handoff == nil {
-		return false
+		return errMissHoldNotLocal
+	}
+	// The undecided window after a restart (BUG-0813) opens no barrier, so there is no hold to
+	// park on and a miss was refused for the whole of it (BUG-1063). It ends by itself: wait for
+	// it within the budget a parked write has, then park on whatever hold it left (none: the hold settles at once).
+	if !n.waitOutUndecided(ctx, defaultHeldWriteBudget) {
+		return fmt.Errorf("waiting out the restart's undecided window: %w", context.Cause(ctx))
 	}
 	release, err := n.handoff.Hold(ctx, HeldRequest{Slot: slot, DB: db, Read: true, Deadline: defaultHeldWriteBudget})
+	if err != nil {
+		return fmt.Errorf("waiting on the hold of slot %d: %w", slot, err)
+	}
 	// A release to another node means this node stopped owning the slot: its own store's miss
 	// proves nothing about a bucket the new owner may hold, so the refusal stands.
-	return err == nil && release.Local
+	if !release.Local {
+		return errMissHoldNotLocal
+	}
+	return nil
+}
+
+// waitOutUndecided waits, for at most budget, until the restart's undecided window is over, and reports
+// whether it is. A DDL read and a write that met the window share it (BUG-1063).
+func (n *Node) waitOutUndecided(ctx context.Context, budget time.Duration) bool {
+	timer := time.NewTimer(budget)
+	defer timer.Stop()
+	for n.undecided() != "" {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			return false
+		case <-time.After(undecidedPoll):
+		}
+	}
+	return true
+}
+
+// undecidedPoll is how often a waiting DDL read looks at the undecided window; the window has no
+// signal of its own to park on.
+const undecidedPoll = 5 * time.Millisecond
+
+// undecided is undecidedCause, or the test probe that stands in for it.
+func (n *Node) undecided() string {
+	if n.undecidedProbe != nil {
+		return n.undecidedProbe()
+	}
+	return n.undecidedCause()
 }
 
 // mayCatchUp is the CATCHUP_REQ role check: id must be a copy of the pair at the committed

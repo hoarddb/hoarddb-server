@@ -569,7 +569,7 @@ func (v *walSegmentView) readEntry(offset int64) (WALEntry, int64, error) {
 		return WALEntry{}, 0, fmt.Errorf("reading the entry at offset %d of WAL segment %s: %w", offset, v.name, err)
 	}
 	if frame.checksummed && v.format.checksum(nil, body) != frame.checksum {
-		return WALEntry{}, 0, fmt.Errorf("WAL segment %s: the entry at offset %d failed its checksum", v.name, offset)
+		return WALEntry{}, 0, v.checksumFailure(offset)
 	}
 	entry, err := parseWALEntry(body[8:], frame.seq)
 	if err != nil {
@@ -578,13 +578,22 @@ func (v *walSegmentView) readEntry(offset int64) (WALEntry, int64, error) {
 	return entry, frame.size, nil
 }
 
+// checksumFailure is the refusal for an entry that fails its checksum. It names
+// the file and offset and the ways out: no setting skips a damaged entry, since
+// the entries after it cannot be trusted to be a complete history.
+func (v *walSegmentView) checksumFailure(offset int64) error {
+	return fmt.Errorf(
+		"WAL segment %s: the entry at offset %d failed its checksum (file %s). The log is damaged there and the entries after the damage cannot be trusted. Stop the node, then restore the log from a replica or a backup; to rebuild it from the other nodes instead, move this segment and any later ones out of the directory and restart",
+		v.name, offset, v.file.Name())
+}
+
 func (v *walSegmentView) readSealedEntry(offset int64, frame walFrame) (WALEntry, int64, error) {
 	onDisk := make([]byte, frame.bodyLen)
 	if _, err := v.file.ReadAt(onDisk, offset+8+walSeqFieldLen); err != nil {
 		return WALEntry{}, 0, fmt.Errorf("reading the entry at offset %d of WAL segment %s: %w", offset, v.name, err)
 	}
 	if v.format.checksum(binary.BigEndian.AppendUint64(nil, frame.seq), onDisk) != frame.checksum {
-		return WALEntry{}, 0, fmt.Errorf("WAL segment %s: the entry at offset %d failed its checksum", v.name, offset)
+		return WALEntry{}, 0, v.checksumFailure(offset)
 	}
 	body, err := v.aead.Open(nil, onDisk[:walNonceLen], onDisk[walNonceLen:], walEntryAAD(v.format.header, frame.seq, offset))
 	if err != nil {

@@ -239,6 +239,15 @@ type admitMemo struct {
 	// nil when refusals are not remembered. A refusal is per class: the lookup asks about the
 	// operation's class, so a bucket refused for get_fields may still be read by get.
 	refused map[admitRefusalKey]error
+	// caughtUp marks a database this frame has caught the node up for (BUG-1186): one catch-up per
+	// frame and database, so a frame of N operations under a header version no declaration has costs
+	// one read-index round and not N. Every found entry of that database was resolved after it.
+	caughtUp map[uint64]bool
+	// behind holds the failure of this frame's catch-up, by database: one catch-up per frame and
+	// database whether it succeeds or fails (spec 6.2), so a frame over many buckets of a database the
+	// node cannot catch up for waits the bound once, not once per bucket. The failure names no bucket;
+	// each operation words it with its own (Node.wordCatchUp).
+	behind map[uint64]error
 }
 
 // admitRefusalKey names a remembered refusal: the bucket id the lookup did not resolve for one
@@ -250,7 +259,7 @@ type admitRefusalKey struct {
 
 // newAdmitMemo returns an empty memo; refusals says whether it remembers refused ids too.
 func newAdmitMemo(refusals bool) *admitMemo {
-	memo := &admitMemo{found: map[uint64]bucketRef{}}
+	memo := &admitMemo{found: map[uint64]bucketRef{}, caughtUp: map[uint64]bool{}, behind: map[uint64]error{}}
 	if refusals {
 		memo.refused = map[admitRefusalKey]error{}
 	}
@@ -274,6 +283,25 @@ func (s *ringServer) admitIn(ctx context.Context, req RingKeyedRequest, memo *ad
 	if err := s.authz.Authorize(ctx, RingAccess{Class: class}); err != nil {
 		return bucketRef{}, ringDenied()
 	}
+	resolve := func() (bucketRef, error) {
+		lookup := s.node.bucketByID
+		if s.bucketLookup != nil {
+			lookup = s.bucketLookup
+		}
+		ref, err := lookup(ctx, bucketID, func(database, bucket string) error {
+			return s.authz.Authorize(ctx, RingAccess{Database: database, Bucket: bucket, Class: class})
+		})
+		if err != nil {
+			if memo != nil && memo.refused != nil {
+				memo.refused[admitRefusalKey{bucketID, class}] = err
+			}
+			return bucketRef{}, err
+		}
+		if memo != nil {
+			memo.found[bucketID] = ref
+		}
+		return ref, nil
+	}
 	var ref bucketRef
 	known := false
 	if memo != nil {
@@ -287,28 +315,100 @@ func (s *ringServer) admitIn(ctx context.Context, req RingKeyedRequest, memo *ad
 			return bucketRef{}, ringDenied()
 		}
 	} else {
-		lookup := s.node.bucketByID
-		if s.bucketLookup != nil {
-			lookup = s.bucketLookup
-		}
 		var err error
-		ref, err = lookup(ctx, bucketID, func(database, bucket string) error {
-			return s.authz.Authorize(ctx, RingAccess{Database: database, Bucket: bucket, Class: class})
-		})
-		if err != nil {
-			if memo != nil && memo.refused != nil {
-				memo.refused[admitRefusalKey{bucketID, class}] = err
-			}
+		if ref, err = resolve(); err != nil {
 			return bucketRef{}, err
-		}
-		if memo != nil {
-			memo.found[bucketID] = ref
 		}
 	}
 	if err := s.node.checkClientEpoch(req.Prologue.Epoch, ref, encID); err != nil {
 		return bucketRef{}, err
 	}
+	if req.declVersion() > ref.version {
+		return s.admitAhead(ctx, req, ref, memo, resolve)
+	}
 	return ref, nil
+}
+
+// declVersion is the declaration version the request's header carries: the version of the table its
+// client built the field ids from.
+func (req RingKeyedRequest) declVersion() int64 {
+	if req.Read != nil {
+		return req.Read.DeclVersion
+	}
+	return req.Op.DeclVersion
+}
+
+// admitAhead admits a request whose header carries a declaration version above this node's table for
+// the bucket: the client has seen a declaration this node has not published, which is evidence the node
+// is behind (BUG-1186). The node catches up with the cluster's committed schema, once per frame and
+// database, resolves the bucket again and answers with the new bucket, so every later step of the
+// request (the client's half of the schema fence, the field ids, the op's own header) is judged by the
+// table the catch-up brought and never by the one before it. The epoch is checked again because the
+// catch-up applies membership changes too.
+//
+// It admits nothing by itself: a write still passes checkDeclaredVersion against the bucket returned
+// here, which requires the header to equal that table's version. A header still above the node's after
+// the catch-up names a version no committed declaration has (a describe hands out published versions
+// only, and the catch-up covers every change committed before the frame arrived), so the request is
+// refused, with no further round for the rest of the frame.
+func (s *ringServer) admitAhead(ctx context.Context, req RingKeyedRequest, ref bucketRef, memo *admitMemo, resolve func() (bucketRef, error)) (bucketRef, error) {
+	ran, err := s.catchUpFrame(ctx, ref, req.Read == nil, memo)
+	if err != nil {
+		return bucketRef{}, err
+	}
+	if ran {
+		if ref, err = resolve(); err != nil {
+			return bucketRef{}, err
+		}
+		encID := req.Op.EncID
+		if req.Read != nil {
+			encID = req.Read.EncID
+		}
+		if err := s.node.checkClientEpoch(req.Prologue.Epoch, ref, encID); err != nil {
+			return bucketRef{}, err
+		}
+	}
+	if sent := req.declVersion(); sent > ref.version {
+		return bucketRef{}, &cluster.Error{Code: cluster.CodeSchemaNotCurrent, Message: cluster.CodeSchemaNotCurrent.Text(cluster.CondClientDeclarationAhead, map[string]string{
+			"db": ref.db, "bucket": ref.name, "d": strconv.FormatInt(sent, 10), "s": strconv.FormatInt(ref.version, 10),
+		})}
+	}
+	return ref, nil
+}
+
+// catchUpFrame catches the node up with the cluster's committed schema for ref's database, once per frame
+// and database: ran is false when this frame already did (the memo says so) and true when this call did,
+// in which case the frame's earlier entries of the database are dropped, because they are the table the
+// node was behind with. A failed catch-up is remembered for the frame too, so a frame over many buckets
+// of a database the node cannot catch up for waits the bound once; each operation words the failure with
+// its own bucket.
+func (s *ringServer) catchUpFrame(ctx context.Context, ref bucketRef, forWrite bool, memo *admitMemo) (ran bool, err error) {
+	if memo != nil && memo.caughtUp[ref.dbID] {
+		return false, nil
+	}
+	target := catchUpTarget{db: ref.db, bucket: ref.name, forWrite: forWrite}
+	var failure error
+	failed := false
+	if memo != nil {
+		failure, failed = memo.behind[ref.dbID]
+	}
+	if !failed {
+		if failure = s.node.catchUp(ctx, s.node.pacedRound, ref.dbID, ref.db); failure != nil && memo != nil {
+			memo.behind[ref.dbID] = failure
+		}
+	}
+	if failure != nil {
+		return false, s.node.wordCatchUp(failure, target)
+	}
+	if memo != nil {
+		memo.caughtUp[ref.dbID] = true
+		for id, found := range memo.found {
+			if found.dbID == ref.dbID {
+				delete(memo.found, id)
+			}
+		}
+	}
+	return true, nil
 }
 
 // execute runs an admitted request against its bucket and stamps the reply with the node's view.
@@ -422,11 +522,13 @@ const bucketMissProofBound = time.Second
 // bucket id it cannot find may be held by a database row committed elsewhere and not applied
 // here. The cheap checks come first: no Raft means no cluster position to be behind; a node that
 // has not applied every command at or below its commit index is behind at once. A node with no
-// cluster parts, and the leader of the term, know the cluster's commit position themselves. A
-// follower's own commit index can be one heartbeat behind the leader's, so it asks for the
-// cluster's read index (one shared internal round trip, the login's own mechanism) and is behind
-// unless that position is one it has applied. Any doubt answers behind: the answer it produces is
-// transient, and the retry is what the caller would have had to do anyway.
+// cluster parts knows the cluster's commit position itself. Every other node, the leader
+// included, asks for the cluster's read index (one shared internal round trip, the login's own
+// mechanism) and is behind unless that position is one it has applied: a follower's commit index
+// can be a heartbeat behind, and a leader's Raft state is local and outlives a lost quorum by up to
+// its lease, so only the leader's own quorum round proves it still leads (BUG-1136). Any doubt
+// answers behind: the answer it produces is transient, and the retry is what the caller would have
+// had to do anyway.
 func (n *Node) mayBeBehind(ctx context.Context) bool {
 	if n.raft == nil {
 		return false
@@ -434,7 +536,7 @@ func (n *Node) mayBeBehind(ctx context.Context) bool {
 	if !n.raft.AppliedCommitted() {
 		return true
 	}
-	if n.cl == nil || n.raft.IsLeader() {
+	if n.cl == nil {
 		return false
 	}
 	ask, cancel := context.WithTimeout(ctx, bucketMissProofBound)
@@ -508,13 +610,17 @@ func (s *ringServer) read(ctx context.Context, ref bucketRef, read RingRead) (Ri
 	switch read.Class {
 	case RingClassGet, RingClassGetFields:
 		var project []uint16
-		if read.Class == RingClassGetFields {
-			var err error
-			if project, err = ref.projection(read.Fields); err != nil {
-				return RingReply{}, err
+		ref, err := s.currentByName(ctx, ref, nil, func(current bucketRef) error {
+			project = nil
+			if read.Class == RingClassGetFields {
+				var err error
+				if project, err = current.projection(read.Fields); err != nil {
+					return err
+				}
 			}
-		}
-		if err := checkExpandNearFields(ref, read.Fields, read.Options.Expand); err != nil {
+			return checkExpandNearFields(current, read.Fields, read.Options.Expand)
+		})
+		if err != nil {
 			return RingReply{}, err
 		}
 		doc, err := s.node.readDocumentFrom(ctx, ref, read.EncID, project, read.Options.Local)
@@ -533,7 +639,7 @@ func (s *ringServer) read(ctx context.Context, ref bucketRef, read RingRead) (Ri
 		if err := checkPeekCount(int(read.Limit), ref.db, ref.name, fmt.Sprintf("field %d", read.FieldID)); err != nil {
 			return RingReply{}, err
 		}
-		call, err := s.fieldOf(ref, read.EncID, read.FieldID, "peek")
+		call, err := s.fieldOf(ref, read.EncID, read.FieldID, "peek", true)
 		if err != nil {
 			return RingReply{}, err
 		}
@@ -547,7 +653,7 @@ func (s *ringServer) read(ctx context.Context, ref bucketRef, read RingRead) (Ri
 		if err := refuseLocalWithoutExpand(read.Options, "a store list"); err != nil {
 			return RingReply{}, err
 		}
-		call, err := s.fieldOf(ref, read.EncID, read.FieldID, "list")
+		call, err := s.fieldOf(ref, read.EncID, read.FieldID, "list", true)
 		if err != nil {
 			return RingReply{}, err
 		}
@@ -564,7 +670,7 @@ func (s *ringServer) read(ctx context.Context, ref bucketRef, read RingRead) (Ri
 		found := len(page.Elements) > 0
 		return RingReply{Found: &found, Elements: page.Elements, Keys: page.Keys, Priorities: page.Priorities, More: page.More, Cursor: page.Cursor}, nil
 	case RingClassNearest:
-		call, err := s.fieldOf(ref, read.EncID, read.FieldID, "nearest")
+		call, err := s.fieldOf(ref, read.EncID, read.FieldID, "nearest", true)
 		if err != nil {
 			return RingReply{}, err
 		}
@@ -575,7 +681,7 @@ func (s *ringServer) read(ctx context.Context, ref bucketRef, read RingRead) (Ri
 		found, scanned, skipped := len(result.Elements) > 0, int32(result.Scanned), int32(result.Skipped)
 		return RingReply{Found: &found, Elements: result.Elements, Keys: result.Keys, Scores: result.Scores, Scanned: &scanned, Skipped: &skipped}, nil
 	case RingClassAggregate:
-		call, err := s.fieldOf(ref, read.EncID, read.FieldID, "aggregate")
+		call, err := s.fieldOf(ref, read.EncID, read.FieldID, "aggregate", true)
 		if err != nil {
 			return RingReply{}, err
 		}
@@ -586,7 +692,7 @@ func (s *ringServer) read(ctx context.Context, ref bucketRef, read RingRead) (Ri
 		found := true
 		return RingReply{Found: &found, Aggregate: answer.Document, More: answer.More, Cursor: answer.Cursor}, nil
 	case RingClassStoreGet:
-		call, err := s.fieldOf(ref, read.EncID, read.FieldID, "get")
+		call, err := s.fieldOf(ref, read.EncID, read.FieldID, "get", true)
 		if err != nil {
 			return RingReply{}, err
 		}
@@ -599,7 +705,7 @@ func (s *ringServer) read(ctx context.Context, ref bucketRef, read RingRead) (Ri
 		}
 		return RingReply{Found: ringTrue(), Elements: [][]byte{got.Element}}, nil
 	case RingClassLeaseGet:
-		call, err := s.fieldOf(ref, read.EncID, read.FieldID, "lease_get")
+		call, err := s.fieldOf(ref, read.EncID, read.FieldID, "lease_get", true)
 		if err != nil {
 			return RingReply{}, err
 		}
@@ -612,7 +718,7 @@ func (s *ringServer) read(ctx context.Context, ref bucketRef, read RingRead) (Ri
 		}
 		return RingReply{Found: ringTrue(), Elements: held.Elements, Lease: read.Lease[:]}, nil
 	case RingClassStoreCount:
-		call, err := s.fieldOf(ref, read.EncID, read.FieldID, "count")
+		call, err := s.fieldOf(ref, read.EncID, read.FieldID, "count", true)
 		if err != nil {
 			return RingReply{}, err
 		}
@@ -625,13 +731,12 @@ func (s *ringServer) read(ctx context.Context, ref bucketRef, read RingRead) (Ri
 	return RingReply{}, ringClassRefusal(read.Class)
 }
 
-// fieldOf resolves a store field by id and checks that its store type takes verb.
-func (s *ringServer) fieldOf(ref bucketRef, encID []byte, fieldID uint16, verb string) (fieldCall, error) {
+// fieldOf resolves a store field by id and checks that its store type takes verb. read
+// picks the refusal wording for an undeclared id.
+func (s *ringServer) fieldOf(ref bucketRef, encID []byte, fieldID uint16, verb string, read bool) (fieldCall, error) {
 	entry, ok := entryByID(ref.table, fieldID)
 	if !ok || !isStoreType(entry.Type) {
-		return fieldCall{}, &cluster.Error{Code: cluster.CodeFieldType, Message: cluster.CodeFieldType.Text(cluster.CondFieldNotDeclared, map[string]string{
-			"field": fmt.Sprintf("#%d", fieldID), "db": ref.db, "bucket": ref.name, "declared": declaredScalars(ref.table),
-		})}
+		return fieldCall{}, fieldIDNotDeclared(ref.db, ref.name, ref.table, fieldID, nil, read)
 	}
 	return storeCall{ref: ref, encID: encID, fieldID: fieldID}.takes(verb)
 }
@@ -680,7 +785,7 @@ func (s *ringServer) writeClass(ctx context.Context, ref bucketRef, requestID [1
 	case cluster.OpClaim:
 		return s.writeClaim(ctx, ref, req.Op, opts)
 	case cluster.OpAck:
-		call, err := s.fieldOf(ref, op.EncID, req.Op.Fields[0].FieldID, "ack")
+		call, err := s.fieldOf(ref, op.EncID, req.Op.Fields[0].FieldID, "ack", false)
 		if err != nil {
 			return RingReply{}, err
 		}
@@ -702,6 +807,10 @@ func (s *ringServer) writeClass(ctx context.Context, ref bucketRef, requestID [1
 // client learns the header again and sends it once more (ringclient keyed). The owner's own
 // fence, which sees only the node's header, cannot tell, because this handler stamps that
 // header itself.
+//
+// A header above the node's never reaches this check as "ahead": admitAhead has caught the node
+// up and resolved ref again, or refused the request (BUG-1186). What is refused here is a client
+// below the node, which is what the text says.
 func checkDeclaredVersion(ref bucketRef, sent cluster.Op) error {
 	if sent.DeclVersion == ref.version {
 		return nil
@@ -796,9 +905,7 @@ func ringCheckDocument(ref bucketRef, op cluster.Op, targets referenceNamer) err
 	for _, field := range op.Fields {
 		entry, ok := entryByID(ref.table, field.FieldID)
 		if !ok || isStoreType(entry.Type) {
-			return &cluster.Error{Code: cluster.CodeFieldType, Message: cluster.CodeFieldType.Text(cluster.CondFieldNotDeclared, map[string]string{
-				"field": fmt.Sprintf("#%d", field.FieldID), "db": ref.db, "bucket": ref.name, "declared": declaredScalars(ref.table),
-			})}
+			return fieldIDNotDeclared(ref.db, ref.name, ref.table, field.FieldID, field.Value, false)
 		}
 		if err := ringCheckTypedValue(field.Value); err != nil {
 			return &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
@@ -848,7 +955,7 @@ func ringCheckTypedValue(typed []byte) error {
 
 func (s *ringServer) writeVerb(ctx context.Context, ref bucketRef, sent cluster.Op, opts writeOptions) (RingReply, error) {
 	field := sent.Fields[0]
-	call, err := s.fieldOf(ref, sent.EncID, field.FieldID, ringVerbNames[field.Verb])
+	call, err := s.fieldOf(ref, sent.EncID, field.FieldID, ringVerbNames[field.Verb], false)
 	if err != nil {
 		return RingReply{}, err
 	}
@@ -884,7 +991,7 @@ func (s *ringServer) writeClaim(ctx context.Context, ref bucketRef, sent cluster
 	if err := checkClaimCount(int(sent.Count), ref.db, ref.name, fmt.Sprintf("field %d", field.FieldID)); err != nil {
 		return RingReply{}, err
 	}
-	call, err := s.fieldOf(ref, sent.EncID, field.FieldID, "claim")
+	call, err := s.fieldOf(ref, sent.EncID, field.FieldID, "claim", false)
 	if err != nil {
 		return RingReply{}, err
 	}
@@ -905,7 +1012,7 @@ func (s *ringServer) writeClaim(ctx context.Context, ref bucketRef, sent cluster
 // is an expired or unknown lease, which is an answer and not an error.
 func (s *ringServer) writeLeaseChange(ctx context.Context, ref bucketRef, op cluster.Op, sent cluster.Op, opts writeOptions) (RingReply, error) {
 	verb := leaseClassName(sent.Class)
-	call, err := s.fieldOf(ref, op.EncID, sent.Fields[0].FieldID, verb)
+	call, err := s.fieldOf(ref, op.EncID, sent.Fields[0].FieldID, verb, false)
 	if err != nil {
 		return RingReply{}, err
 	}
@@ -927,13 +1034,11 @@ func (s *ringServer) writeUpdate(ctx context.Context, ref bucketRef, op cluster.
 	for _, field := range sent.Fields {
 		entry, ok := entryByID(ref.table, field.FieldID)
 		if !ok || isStoreType(entry.Type) {
-			name := fmt.Sprintf("#%d", field.FieldID)
-			if ok {
-				name = entry.Name
+			value := field.Value
+			if field.OpCode == cluster.UpdateUnset || field.OpCode == cluster.UpdateRenameTo {
+				value = nil
 			}
-			return RingReply{}, &cluster.Error{Code: cluster.CodeFieldType, Message: cluster.CodeFieldType.Text(cluster.CondFieldNotDeclared, map[string]string{
-				"field": name, "db": ref.db, "bucket": ref.name, "declared": declaredScalars(ref.table),
-			})}
+			return RingReply{}, fieldIDNotDeclared(ref.db, ref.name, ref.table, field.FieldID, value, false)
 		}
 	}
 	if reason := updateOpsRefusal(sent.Fields, ref.fieldWord); reason != "" {
@@ -964,13 +1069,9 @@ func ringCheckGuard(ref bucketRef, sent cluster.Op) error {
 	for _, term := range sent.Guard {
 		entry, ok := entryByID(ref.table, term.FieldID)
 		if !ok || isStoreType(entry.Type) {
-			name := fmt.Sprintf("#%d", term.FieldID)
-			if ok {
-				name = entry.Name
-			}
-			return &cluster.Error{Code: cluster.CodeFieldType, Message: cluster.CodeFieldType.Text(cluster.CondFieldNotDeclared, map[string]string{
-				"field": name, "db": ref.db, "bucket": ref.name, "declared": declaredScalars(ref.table),
-			}) + " A guard compares scalar fields; to act on a store, claim or ack its elements"}
+			err := fieldIDNotDeclared(ref.db, ref.name, ref.table, term.FieldID, term.Value, false)
+			err.Message += " A guard compares scalar fields; to act on a store, claim or ack its elements"
+			return err
 		}
 		if err := ringCheckTypedValue(term.Value); err != nil {
 			return &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(

@@ -130,6 +130,25 @@ func TestUseChecksTheDatabaseAndFillsIn(t *testing.T) {
 	}
 }
 
+// TestUseSelectsADatabaseWhileABucketsOwnerIsDown is BUG-1174: use only needs the database to
+// exist, and the buckets listing it borrows refuses with OWNER_DOWN while an owner of the
+// catalog is down. The server looks the database up first, so OWNER_DOWN proves it exists.
+func TestUseSelectsADatabaseWhileABucketsOwnerIsDown(t *testing.T) {
+	session, fake := u52Session()
+	if _, err := u52Run(session, "create database app"); err != nil {
+		t.Fatal(err)
+	}
+	fake.failures["ShowBuckets"] = &ring.Error{Code: ringwire.CodeOwnerDown, Message: "list app._buckets: node-3 did not answer"}
+	if _, err := u52Run(session, "use app"); err != nil || session.Selected() != "app" {
+		t.Fatalf("use of an existing database with an owner down: %v selected=%q", err, session.Selected())
+	}
+	_, err := u52Run(session, "use nowhere")
+	var failed *RingError
+	if !errors.As(err, &failed) || failed.Code != "NOT_FOUND" || session.Selected() != "app" {
+		t.Fatalf("use of a missing database with an owner down: %v selected=%q", err, session.Selected())
+	}
+}
+
 func TestDocumentStatements(t *testing.T) {
 	session, _ := u52Session()
 	if _, err := u52Run(session, "create database app", "use app", "create bucket User { Name string, Age int }"); err != nil {

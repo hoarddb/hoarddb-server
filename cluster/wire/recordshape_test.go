@@ -337,7 +337,7 @@ func TestRecoverPairStartsAtTheSeedRecordsCursor(t *testing.T) {
 	if !found || record.Applied != last.Pos || record.WALCursor <= 1 {
 		t.Fatalf("after the restart the pair's record is %+v (found %v), want a seed record at %s with a cursor past 1", record, found, last.Pos)
 	}
-	from, err := reopened.recoverFrom(slot, dbID)
+	from, _, err := reopened.recoverFrom(slot, dbID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -41,6 +41,7 @@ type refModel struct {
 	clockKnown         bool
 	current            bool
 	applied, target    cluster.Position
+	openedAt           cluster.Position
 	parked             []refOp
 	rank1              bool
 }
@@ -52,6 +53,7 @@ func (m *refModel) forget() {
 	m.clockKnown = false
 	m.current = false
 	m.applied, m.target = cluster.Position{}, cluster.Position{}
+	m.openedAt = cluster.Position{}
 }
 
 func (m *refModel) releaseParked() []uint16 {
@@ -73,6 +75,7 @@ func (m *refModel) maybeReady(out *barrierRefOut) {
 		return
 	}
 	m.sent = true
+	m.openedAt = m.applied
 	m.phase = "idle"
 	out.ready, out.clear = true, true
 	out.forward = m.releaseParked()
@@ -198,7 +201,7 @@ func (m *refModel) readyArrived(e HandoffReadyArrived, out *barrierRefOut) {
 	if m.phase != "send" || e.ToEpoch != m.toEpoch || e.From != m.peer {
 		return
 	}
-	if m.drainTo != 0 && e.AppliedPos.Less(cluster.Position{Epoch: m.oldEpoch, Seq: m.drainTo}) {
+	if !e.Opened && m.drainTo != 0 && e.AppliedPos.Less(cluster.Position{Epoch: m.oldEpoch, Seq: m.drainTo}) {
 		return
 	}
 	m.phase, m.got, m.applied = "idle", true, e.AppliedPos
@@ -276,7 +279,7 @@ func (h *harness) compare(act BarrierAction, out barrierRefOut) {
 	p, r := &h.pair, &h.ref
 	same := phaseOf(p.Hold) == r.phase && p.ToEpoch == r.toEpoch && p.Peer == r.peer && p.Epoch == r.lastEpoch &&
 		p.StopProved == r.proved && p.ReadySent == r.sent && p.ReadyRecv == r.got &&
-		p.Current == r.current && p.AppliedPos == r.applied && p.Target == r.target &&
+		p.Current == r.current && p.AppliedPos == r.applied && p.Target == r.target && p.OpenedAt == r.openedAt &&
 		p.DrainTo == r.drainTo && p.Rank1 == r.rank1 && reflect.DeepEqual(idsOf(p.Held), refIDs(r.parked))
 	if same {
 		return
@@ -338,8 +341,13 @@ func (h *harness) newEvent(rng *rand.Rand) BarrierEvent {
 	case n < 33:
 		return HandoffStoppedArrived{From: h.pickNode(rng, h.pair.Peer), To: h.pickNode(rng, ""), ToEpoch: h.pickEpoch(rng), Valid: rng.Intn(10) < 9}
 	case n < 41:
-		return HandoffReadyArrived{From: h.pickNode(rng, h.pair.Peer), To: h.pickNode(rng, ""), ToEpoch: h.pickEpoch(rng),
-			AppliedPos: barrierPos(h.epoch-uint64(rng.Intn(2)), uint64(rng.Intn(13)))}
+		ready := HandoffReadyArrived{From: h.pickNode(rng, h.pair.Peer), To: h.pickNode(rng, ""), ToEpoch: h.pickEpoch(rng),
+			AppliedPos: barrierPos(h.epoch-uint64(rng.Intn(2)), uint64(rng.Intn(13))), Opened: rng.Intn(4) == 0}
+		if ready.Opened {
+			// An opened READY is the one that ends the hold below DrainTo, so it is sent from low.
+			ready.AppliedPos = barrierPos(h.epoch-1, uint64(rng.Intn(4)))
+		}
+		return ready
 	case n < 53:
 		ep := h.epoch - uint64(rng.Intn(2))
 		return CatchUpDone{At: h.now, AppliedPos: barrierPos(ep, uint64(rng.Intn(13))), Target: barrierPos(ep, uint64(rng.Intn(13))), Current: rng.Intn(10) < 7}

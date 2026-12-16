@@ -123,12 +123,11 @@ func TestARetireAStalePassLeftIsDoneByTheNextPass(t *testing.T) {
 	}
 }
 
-// TestAStaleResettingPassStillRetiresARecordFromDisk pins the leg of the guard that a
-// resetting pass (a joiner's first) keeps. Such a pass leaves alone only a pair that changed
-// since it began: the pass after it resets nothing, so a record loaded from disk that it
-// skipped while out of the set would stay ready, with what it held before the join, if the
-// next commit put the pair back in the set.
-func TestAStaleResettingPassStillRetiresARecordFromDisk(t *testing.T) {
+// TestAStaleResettingPassLeavesARecordFromDiskForTheNextPass: a resetting pass (a joiner's
+// first) over a state that was moved past leaves a disk-loaded record that is out of the set
+// alone (BUG-1175; BUG-1175's test covers the pair that comes back into the set). The retire is
+// deferred, not lost: the pass on the newer state retires it.
+func TestAStaleResettingPassLeavesARecordFromDiskForTheNextPass(t *testing.T) {
 	joining := joiningNodes(t)
 	live := threeNodesAndASecondDatabase(t, joining)
 	slots := findSlots(t, joining)
@@ -142,8 +141,14 @@ func TestAStaleResettingPassStillRetiresARecordFromDisk(t *testing.T) {
 	if err := g.rec.OnJoiningCommit(joining); err != nil {
 		t.Fatalf("the joining pass over the older state: %v", err)
 	}
+	if rec, ok := diskRecord(t, kv, slots.outside); !ok || rec.State != machine.SeedReady {
+		t.Fatalf("after the stale joining pass the record is %+v (found %v), want ready", rec, ok)
+	}
+	if err := g.rec.OnJoiningCommit(live); err != nil {
+		t.Fatalf("the joining pass over the live state: %v", err)
+	}
 	if rec, ok := diskRecord(t, kv, slots.outside); !ok || rec.State != machine.SeedRetired {
-		t.Fatalf("after the stale joining pass the record is %+v (found %v), want retired", rec, ok)
+		t.Fatalf("after the live joining pass the record is %+v (found %v), want retired", rec, ok)
 	}
 }
 

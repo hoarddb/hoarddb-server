@@ -112,7 +112,7 @@ func (n *Node) listPage(ctx context.Context, req pageRequest) (ListPage, error) 
 	var project []uint16
 	if req.fields != nil {
 		if project, err = ref.projection(req.fields); err != nil {
-			return ListPage{}, err
+			return ListPage{}, bareRefusal(err)
 		}
 	}
 	var resume cluster.ListCursor

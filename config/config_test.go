@@ -93,7 +93,6 @@ func TestANonIntegerEnvironmentValueIsRefused(t *testing.T) {
 		{"HOARDDB_MEMTABLE_MB", "64.5", "whole number"},
 		{"HOARDDB_MEMTABLE_MB", "64MB", "whole number"},
 		{"HOARDDB_REPLICATION_FACTOR", "3 ", "whole number"},
-		{"HOARDDB_RESTORE_DISK_HEADROOM_MULTIPLIER", "lots", "number"},
 		{"HOARDDB_AUTO_REBALANCE", "maybe", "true or false"},
 		{"HOARDDB_METRICS_ENABLED", "enabled", "true or false"},
 	}

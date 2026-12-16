@@ -77,3 +77,31 @@ func TestANewLeadersReadIndexCoversWhatItsPredecessorCommitted(t *testing.T) {
 		t.Fatalf("the new leader answered read index %d, below the create its predecessor committed at %d", seq, created.StateSeq)
 	}
 }
+
+// TestCloseDoesNotWaitOnATermBarrierTheLibraryNeverAnswers (BUG-1172): a captured hang showed the
+// library shut down while a term barrier's future stayed unanswered, and Close waited on that
+// barrier's goroutine forever. Here the Barrier call is substituted by one nobody ever answers.
+// Break: make runTermBarrier wait on the call alone again; red (Close does not return).
+func TestCloseDoesNotWaitOnATermBarrierTheLibraryNeverAnswers(t *testing.T) {
+	node := openOrFail(t, quickRaft(t, t.TempDir(), "n1"))
+	unanswered := make(chan struct{})
+	t.Cleanup(func() { close(unanswered) })
+	started := make(chan struct{})
+	node.barrierCall = func(time.Duration) error {
+		close(started)
+		<-unanswered
+		return nil
+	}
+	if _, done := node.termBarrier(); done == nil {
+		t.Fatal("the term's barrier was already applied; the test needs one in flight")
+	}
+	<-started
+
+	closed := make(chan error, 1)
+	go func() { closed <- node.Close() }()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not return within 10s while a term barrier's future was never answered")
+	}
+}

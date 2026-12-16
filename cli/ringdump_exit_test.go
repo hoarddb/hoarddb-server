@@ -647,7 +647,7 @@ func TestDumpJSONObjectIsOneObject(t *testing.T) {
 		t.Fatalf("dumping with --json: exit %d, want %d\nstdout: %s\nstderr: %s", code, ExitOK, stdout, stderr)
 	}
 	object := decodeDumpJSON(t, stdout)
-	wantKeys := []string{"buckets", "consistency", "databases", "elements", "entities", "file", "left_out", "users"}
+	wantKeys := []string{"buckets", "consistency", "databases", "elements", "entities", "file", "format_version", "left_out", "users"}
 	if got := dumpJSONKeys(object); !reflect.DeepEqual(got, wantKeys) {
 		t.Errorf("the --json object has the members %v, want %v", got, wantKeys)
 	}

@@ -28,8 +28,8 @@ type termReads struct {
 	runningTerm uint64
 	// failed is why the last barrier of runningTerm failed.
 	failed error
-	// wg counts barrier goroutines, so Close waits for them once the library has shut down (its
-	// shutdown answers every future it holds).
+	// wg counts barrier goroutines, so Close waits for them once the library has shut down (each
+	// stops waiting for its future once Close starts).
 	wg sync.WaitGroup
 }
 
@@ -52,6 +52,17 @@ func (r *Raft) termBarrier() (term uint64, done chan struct{}) {
 		go r.runTermBarrier(term, done)
 	}
 	return term, done
+}
+
+// TermBarrierApplied reports, without waiting, whether this leader's FSM has applied every entry
+// committed before its current term; when it has not, it starts the term's barrier if none runs.
+// A leader grants a lease, and renews its own, only once it is true (G1), so a leader that grants
+// has applied every lowering of the stop bound committed before its term. Like ReadIndexIfApplied
+// it never waits: a renewal
+// stuck behind the barrier would let the lease it renews lapse (final review F4).
+func (r *Raft) TermBarrierApplied() bool {
+	_, done := r.termBarrier()
+	return done == nil
 }
 
 // awaitTermApplied returns once this leader's FSM has applied every entry committed before its
@@ -82,7 +93,7 @@ func (r *Raft) awaitTermApplied(ctx context.Context) (uint64, error) {
 func (r *Raft) runTermBarrier(term uint64, done chan struct{}) {
 	reads := &r.termReads
 	defer reads.wg.Done()
-	err := r.raft.Barrier(raftApplyTimeout).Error()
+	err := r.callBarrier()
 	reads.mu.Lock()
 	defer reads.mu.Unlock()
 	// The barrier proves the term only if no election came between: a barrier the library
@@ -97,6 +108,27 @@ func (r *Raft) runTermBarrier(term uint64, done chan struct{}) {
 		reads.running = nil
 	}
 	close(done)
+}
+
+// callBarrier commits a barrier through the library and waits for its future, or for Close. The
+// library's Barrier future has no shutdown channel, and a future it abandons at shutdown is never
+// answered (BUG-1172), so the wait ends when Close starts. The helper goroutine may stay parked on
+// such a future; it holds nothing but the future, and the buffered channel lets it exit if answered.
+func (r *Raft) callBarrier() error {
+	answered := make(chan error, 1)
+	go func() {
+		if r.barrierCall != nil {
+			answered <- r.barrierCall(raftApplyTimeout)
+			return
+		}
+		answered <- r.raft.Barrier(raftApplyTimeout).Error()
+	}()
+	select {
+	case err := <-answered:
+		return err
+	case <-r.closing:
+		return fmt.Errorf("%s is closing", r.cfg.NodeID)
+	}
 }
 
 // ReadIndex is the leader's read index in state_seq: once it returns, the state this node applied

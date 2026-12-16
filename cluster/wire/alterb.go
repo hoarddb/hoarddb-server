@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
@@ -40,6 +41,10 @@ type SchemaBumper interface {
 
 // AlterBucketConfig is the collaborators of an AlterBucket.
 type AlterBucketConfig struct {
+	// AwaitState returns once the node has applied the cluster's committed state, so the rewrite is built
+	// on every schema change already acknowledged. change names the bucket and the statement a refusal asks to run again. Nil
+	// means no wait.
+	AwaitState func(ctx context.Context, change stateChange) error
 	// Sender orders the declaration write at the owner of the declaration's slot.
 	Sender Sender
 	// Declarations reads a declaration by name from its owner.
@@ -120,6 +125,15 @@ func sleepTimer(ctx context.Context, d time.Duration) error {
 // table was written; so an alter that finds its change in force without having bumped commits
 // one more bump (alterRun.announce).
 //
+// A pending table is never replaced (BUG-1181; the invariant is that no acknowledged field is
+// ever lost, whatever overlaps). The owner writes nothing over a table it has not seen published
+// (alterRun.rewrite), and an alter that meets such a table publishes it with a bump that carries
+// no note and then builds on it (alterRun.publish). So a statement that failed after its table
+// write takes effect with the next alter of the bucket, as it always did with the next schema
+// change of any other bucket of the database, and alters of one bucket that overlap wait for
+// each other. Cost: one wait for the cluster's state and one Raft commit per such table an
+// alter meets; nothing per bucket.
+//
 // Cost, per alter and never per bucket or document: one declaration write of 1 key
 // (3 when it first folds a published pending table), one Raft commit and one pair-lock pass
 // on each node; one more commit and pass when another bucket's bump took the alter's version,
@@ -130,6 +144,8 @@ func sleepTimer(ctx context.Context, d time.Duration) error {
 // between alters.
 type AlterBucket struct {
 	cfg AlterBucketConfig
+	// seams is nil on a server (alter_testseam.go).
+	seams atomic.Pointer[AlterSeams]
 }
 
 // NewAlterBucket returns an AlterBucket over cfg.
@@ -218,16 +234,22 @@ func (a *AlterBucket) Run(ctx context.Context, dbID uint64, name string, change 
 	// their bump to another change, which wait the shortest jittered delay and try again.
 	rebuilds, lost := 0, 0
 	var wait time.Duration
+	// A refusal after a step of this statement committed describes the attempt that failed, and
+	// says "this attempt wrote nothing" or "nothing was changed" of it. The statement did change
+	// something, and under BUG-1181's rule what it wrote is never thrown away, so the text says so.
+	refusal := func(err error) error {
+		return steps.boundSaying(err, fmt.Sprintf("An earlier step of this statement already took effect, so its change may be in force now or come in force with the next schema change of this database, a set expire or drop expire included. It is safe to repeat; run 'describe bucket %s in %s' to see what is in force.", name, dbName))
+	}
 	for rebuilds < maxAlterAttempts && lost < maxSchemaBumpsLost {
 		if rebuilds+lost > 0 {
 			if err := sleep(ctx, wait); err != nil {
-				return machine.FieldTable{}, err
+				return machine.FieldTable{}, refusal(err)
 			}
 		}
 		run := &alterRun{AlterBucket: a, ctx: ctx, dbID: dbID, dbName: dbName, name: name, change: change, pinned: &pinned, refused: &refused, steps: steps}
 		table, done, err := run.attempt()
 		if err != nil {
-			return machine.FieldTable{}, steps.bound(err)
+			return machine.FieldTable{}, refusal(err)
 		}
 		if done {
 			return table, nil
@@ -285,6 +307,22 @@ func (r *alterRun) attempt() (table machine.FieldTable, done bool, err error) {
 		return machine.FieldTable{}, false, err
 	}
 	committed := r.cfg.Committed(r.dbID)
+	if unpublished(decl, committed) {
+		// The owner will not build over this table (alterRun.rewrite). Either this node is behind
+		// the bump that published it, and the wait shows that, or nobody published it: its author
+		// died before its bump, or is about to propose it.
+		if r.cfg.AwaitState != nil {
+			if err := r.cfg.AwaitState(r.ctx, alterStateChange(r.name, r.dbName)); err != nil {
+				return machine.FieldTable{}, false, err
+			}
+		}
+		if decl, err = r.read(); err != nil {
+			return machine.FieldTable{}, false, err
+		}
+		if committed = r.cfg.Committed(r.dbID); unpublished(decl, committed) {
+			return machine.FieldTable{}, false, r.publish(committed)
+		}
+	}
 	base, _ := machine.EffectiveTable(decl, committed)
 	epoch := r.cfg.Topology.Committed()
 	plan := planInput{db: r.dbName, bucket: r.name, base: base, change: r.change, epoch: epoch}
@@ -310,9 +348,13 @@ func (r *alterRun) attempt() (table machine.FieldTable, done bool, err error) {
 	}
 	err = r.writePending()
 	if errors.Is(err, errAlterMoved) {
+		r.onMoved()
 		return machine.FieldTable{}, false, nil
 	}
 	if err != nil {
+		return machine.FieldTable{}, false, err
+	}
+	if err := r.beforeBump(r.ctx); err != nil {
 		return machine.FieldTable{}, false, err
 	}
 	// The note names the bucket and the ids this alter retired, so every node sweeps them
@@ -321,21 +363,65 @@ func (r *alterRun) attempt() (table machine.FieldTable, done bool, err error) {
 	// ids a sweep target (SPEC-GAP U40-2).
 	note := r.noteWithOwed(decl.BucketID, retiredBy(base, planned), epoch)
 	err = r.Bump(r.ctx, r.dbID, r.wroteAt, r.wroteAt+1, note)
+	r.onBump(false, err)
 	if bumpTaken(err) {
-		// Another change took the version first. The pending table we wrote may have been
-		// overwritten by theirs; read again and see what is in force. If it is ours, their
-		// bump published it without this note, which the next bump of this alter carries:
-		// announce's, or this path's when the table has to be built again.
+		// Another change took the version first, or the cluster state moved. The pending table
+		// we wrote stands (the owner never replaces it); read again and see whether it is in
+		// force. If their bump published it, it did so without this note, which the next bump
+		// of this alter carries: announce's.
 		*r.refused, r.lostBump = note, true
 		return machine.FieldTable{}, false, nil
 	}
 	if err != nil {
-		return machine.FieldTable{}, false, err
+		return machine.FieldTable{}, false, fmt.Errorf("the new field table of bucket %q in database %q is written, but the bump that puts it in force was not committed, so the change is not in force yet; it may still come in force with the next schema change of this database. Run 'alter bucket %s in %s { … }' again with the same changes to finish it: it is safe to repeat: %w",
+			r.name, r.dbName, r.name, r.dbName, err)
 	}
 	// No committedStep here: writePending counted the declaration write that this bump follows, so a
 	// count of the bump could not change what the guard says.
 	*r.refused = cluster.BumpNote{}
 	return r.confirm()
+}
+
+// alterStateChange names an alter to the wait for the cluster's state. The owner's wait and the
+// coordinator's wait before it publishes a table refuse in the same words, so both build it here.
+func alterStateChange(bucket, database string) stateChange {
+	return stateChange{Bucket: bucket, Database: database, Statement: fmt.Sprintf("alter bucket %s in %s { ... }", bucket, database)}
+}
+
+// unpublished reports whether decl holds a pending table that the schema version committed
+// does not put in force.
+func unpublished(decl machine.Declaration, committed int64) bool {
+	return decl.Pending != nil && decl.Pending.Version > committed
+}
+
+// publish proposes the bump that puts in force a pending table this alter did not write in this
+// attempt: without it a table whose author died before its bump would block every later alter of
+// the bucket, because the owner never replaces it. The bump writes nothing to the declaration and
+// is the same compare-and-set as every bump, so a coordinator that is behind is refused and reads
+// again.
+//
+// The note is empty, by decision: a statement the user saw fail never deletes data through
+// someone else's alter. The values of a field that table dropped stay until its statement
+// is repeated or a pair becomes ready (RetireSweep.RerunOnReady). For the same reason r.refused is
+// not touched: this bump announced nothing, so what the run owes rides its next bump of its own.
+//
+// Committed or beaten by another change, the database made progress, so the attempt ends as a lost
+// bump and uses none of the rebuilds. A committed one counts as a step: it can put in force the
+// very change this statement asks for.
+func (r *alterRun) publish(committed int64) error {
+	err := r.Bump(r.ctx, r.dbID, committed, committed+1, cluster.BumpNote{})
+	r.onBump(true, err)
+	if bumpTaken(err) {
+		r.lostBump = true
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("an earlier alter of bucket %q in database %q left a table that no schema change has put in force, and the bump that would do so was not committed, so this alter could not build on it. Run 'alter bucket %s in %s { … }' again: it is safe to repeat: %w",
+			r.name, r.dbName, r.name, r.dbName, err)
+	}
+	r.steps.committedStep()
+	r.lostBump = true
+	return nil
 }
 
 // noteWithOwed is the note of a bump that retires ids at epoch, joined with the ids an earlier
@@ -385,6 +471,7 @@ func bumpTaken(err error) bool {
 // alter that takes this path; nothing per bucket.
 func (r *alterRun) announce(decl machine.Declaration, inForce machine.FieldTable, committed int64) (machine.FieldTable, bool, error) {
 	err := r.Bump(r.ctx, r.dbID, committed, committed+1, r.owedNote(decl, inForce, committed))
+	r.onBump(false, err)
 	if bumpTaken(err) {
 		r.lostBump = true
 		return machine.FieldTable{}, false, nil
@@ -505,29 +592,26 @@ func (r *alterRun) usable(decl machine.Declaration, found bool) error {
 // writePending is conv 20 step 2: one write at the declaration's owner, at the concern the
 // declaration writes use, whose fields the owner builds itself from the declaration it holds.
 func (r *alterRun) writePending() error {
-	encID, err := store.EncodeComponent(r.name)
-	if err != nil {
-		return fmt.Errorf("encoding bucket name %q: %w", r.name, err)
-	}
 	var requestID [16]byte
 	if _, err := entropy.Read(requestID[:]); err != nil {
 		return fmt.Errorf("drawing the request id of the alter of bucket %q: %w", r.name, err)
 	}
-	slot := storage.SlotOf(storage.PlacementKey(r.dbName, systemBucketName, encID))
-	placeholder := make([]cluster.FieldOp, 0, 3)
-	for _, id := range []uint16{declFieldVersion, declFieldFields, declFieldPending} {
-		placeholder = append(placeholder, cluster.FieldOp{FieldID: id, OpCode: cluster.UpdateSet})
+	// The version the table was built on comes back through OnBuilt whether the owner is this member
+	// (the closure calls it) or another (the forward's answer carries it).
+	spec := RewriteSpec{Kind: RewriteAlterPending, BucketID: *r.pinned, Name: r.name, Change: r.change,
+		OnBuilt: func(version uint64) { r.wroteAt = int64(version) }}
+	op, err := rewriteOp(spec, r.cfg.Published(r.dbID))
+	if err != nil {
+		return fmt.Errorf("the declaration write of the alter of bucket %q in database %q: %w", r.name, r.dbName, err)
 	}
-	// Field 12 is pruned only when a fold drops a store field's set; the owner decides in rewrite,
-	// and the placeholder names it so the write's class admits it either way.
-	placeholder = append(placeholder, cluster.FieldOp{FieldID: declFieldAggregates, OpCode: cluster.UpdateSet})
+	slot := storage.SlotOf(storage.PlacementKey(r.dbName, systemBucketName, op.EncID))
+	rewrite, err := r.rewriteFor(r.ctx, r.dbID, spec)
+	if err != nil {
+		return fmt.Errorf("the declaration write of the alter of bucket %q in database %q: %w", r.name, r.dbName, err)
+	}
 	answer, err := r.cfg.Sender.Write(r.ctx, WriteRequest{
-		Slot: slot, DBID: r.dbID, Concern: machine.ConcernMajority, RequestID: requestID,
-		Op: cluster.Op{
-			Class: cluster.OpUpdate, BucketID: store.BucketsBucketID, SchemaVersionSeen: r.cfg.Published(r.dbID),
-			EncID: encID, Fields: placeholder,
-		},
-		Rewrite: r.rewrite,
+		Slot: slot, DBID: r.dbID, Concern: machine.ConcernMajority, RequestID: requestID, Op: op,
+		Rewrite: rewrite, RewriteSpec: &spec,
 	})
 	if err != nil {
 		if errors.Is(err, errAlterMoved) {
@@ -540,7 +624,7 @@ func (r *alterRun) writePending() error {
 		return notApplied(refuse(cluster.CodeUnavailable, "the declaration write of the alter of bucket %q in database %q was not ordered here because %s. Nothing was changed. Run 'alter bucket %s in %s { … }' again once that has ended: it is safe to repeat, and 'nodes' shows whether a copy the pair waits for is down",
 			r.name, r.dbName, answer.notOrderedBecause(), r.name, r.dbName))
 	case answer.ApplyFailure != nil:
-		return unknownOutcome(errors.Join(refuse(cluster.CodeUnavailable, "the declaration write of the alter of bucket %q in database %q is durable at %s but applying it failed on this node, so it was not confirmed. Run 'alter bucket %s in %s { … }' again once the pair has recovered: it is safe to repeat",
+		return unknownOutcome(errors.Join(refuse(cluster.CodeUnavailable, "the declaration write of the alter of bucket %q in database %q is durable at %s but applying it failed on this node, so it was not confirmed; it may still come in force with the next schema change of this database. Run 'alter bucket %s in %s { … }' again once the pair has recovered: it is safe to repeat",
 			r.name, r.dbName, answer.Pos, r.name, r.dbName), answer.ApplyFailure))
 	case answer.Outcome == machine.OutcomeApplied:
 		r.steps.committedStep()
@@ -555,8 +639,39 @@ func (r *alterRun) writePending() error {
 			"rf": strconv.Itoa(rf), "slot": strconv.Itoa(int(slot)),
 		})})
 	}
-	return unknownOutcome(refuse(cluster.CodeUnavailable, "the declaration write of the alter of bucket %q in database %q has an unknown outcome. Run 'alter bucket %s in %s { … }' again: it is safe to repeat",
+	return unknownOutcome(refuse(cluster.CodeUnavailable, "the declaration write of the alter of bucket %q in database %q has an unknown outcome: if it was written, it may still come in force with the next schema change of this database. Run 'alter bucket %s in %s { … }' again: it is safe to repeat",
 		r.name, r.dbName, r.name, r.dbName))
+}
+
+// rewriteFor returns the read-modify-write an alter makes for spec, to run at the declaration's
+// owner under the pair's lock. It is the only place an alter's closure is built: the run uses it
+// for the write it sends, and the owner of a forwarded step uses it on the spec the frame carried,
+// so the table is planned by the same code wherever the statement was dialled.
+func (a *AlterBucket) rewriteFor(ctx context.Context, dbID uint64, spec RewriteSpec) (func() ([]cluster.FieldOp, error), error) {
+	if spec.Kind != RewriteAlterPending {
+		return nil, fmt.Errorf("rewrite kind %d is not a step of alter bucket", spec.Kind)
+	}
+	dbName, ok := a.cfg.DatabaseName(dbID)
+	if !ok {
+		return nil, refuse(cluster.CodeNotFound, "altering bucket %q: database id %d is not in the committed state. Run 'show databases' to list what exists", spec.Name, dbID)
+	}
+	// Outside the pair's lock, and here and not in writePending: that builds the op with the version it
+	// has seen before it builds the closure, and the owner of a forwarded step builds only the closure.
+	if a.cfg.AwaitState != nil {
+		if err := a.cfg.AwaitState(ctx, alterStateChange(spec.Name, dbName)); err != nil {
+			return nil, err
+		}
+		a.afterStateWait()
+	}
+	pinned := spec.BucketID
+	run := &alterRun{AlterBucket: a, ctx: ctx, dbID: dbID, dbName: dbName, name: spec.Name, change: spec.Change, pinned: &pinned}
+	return func() ([]cluster.FieldOp, error) {
+		fields, err := run.rewrite()
+		if err == nil && spec.OnBuilt != nil {
+			spec.OnBuilt(uint64(run.wroteAt))
+		}
+		return fields, err
+	}, nil
 }
 
 // rewrite is the read-modify-write, run by the owner under the declaration pair's lock. It
@@ -564,6 +679,13 @@ func (r *alterRun) writePending() error {
 // returns the fields to set: field 8 alone, or fields 3, 5 and 8 when a published pending
 // table is folded first. Field 5 is not touched otherwise, which is what keeps the bucket on
 // its old table until the bump publishes the new one.
+//
+// It never replaces a pending table (BUG-1181: no acknowledged field is ever lost, whatever
+// overlaps). A pending table at or below this node's published version is in force everywhere,
+// because a node never publishes a version the cluster has not committed, and it is folded into
+// field 5 before anything is built. One above it may be in force already with this node behind,
+// or may not be: the owner cannot tell, so it writes nothing and the coordinator reads again
+// (alterRun.attempt publishes the table if nobody else does).
 func (r *alterRun) rewrite() ([]cluster.FieldOp, error) {
 	decl, _, found, err := r.cfg.Declarations.Read(r.ctx, r.dbID, r.name)
 	if err != nil {
@@ -579,6 +701,9 @@ func (r *alterRun) rewrite() ([]cluster.FieldOp, error) {
 	// pending table written now could become effective before it is built on the table that
 	// is. The caller reads again.
 	published := r.cfg.Published(r.dbID)
+	if decl.Pending != nil && decl.Pending.Version > published {
+		return nil, errAlterMoved
+	}
 	if r.cfg.Committed(r.dbID) != published {
 		return nil, errAlterMoved
 	}
@@ -595,11 +720,10 @@ func (r *alterRun) rewrite() ([]cluster.FieldOp, error) {
 	if !changed && !expireChanged {
 		return nil, errAlterMoved
 	}
-	// A published pending table is folded into field 5 first (field 3 := its version, field
-	// 5 := its table), so a quiet declaration is 5 keys again. An unpublished one is inert
-	// and is simply replaced: field 5 stays in force.
+	// A pending table is published here (the guard above) and is folded into field 5 first
+	// (field 3 := its version, field 5 := its table), so a quiet declaration is 5 keys again.
 	declared, ids := decl, []uint16{declFieldPending}
-	if decl.Pending != nil && decl.Pending.Version <= published {
+	if decl.Pending != nil {
 		declared, ids = machine.Fold(decl), []uint16{declFieldVersion, declFieldFields, declFieldPending}
 		if decl.Pending.Expire != nil {
 			// The fold moved the pending expiry into field 11, which is then written, or removed when it is empty.
@@ -609,9 +733,6 @@ func (r *alterRun) rewrite() ([]cluster.FieldOp, error) {
 			ids = append(ids, declFieldAggregates)
 		}
 	}
-	// An unpublished pending is replaced whole, its table and its expiry together: its expiry named field
-	// ids of its own table, which this alter does not build on, so nothing of it is carried. The alter that
-	// wrote it plans its expiry again when it is run again.
 	var pendingExpire *machine.ExpireTable
 	if expireChanged {
 		pendingExpire = &plannedExpire

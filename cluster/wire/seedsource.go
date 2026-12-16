@@ -243,6 +243,10 @@ type SeedSourceConfig struct {
 	// is whole: it left the copy set from ready in this process and its range delete has not
 	// started (machine.SlotRecord.RetiredIntact). It reads false after a restart.
 	RetiredIntact func(slot uint16, db uint64) bool
+	// Seeded reports whether node has the committed SEEDED bit for the pair: its copy is ready
+	// and reported, so its pin here has no closing round left to serve (BUG-1072). Nil means
+	// never.
+	Seeded func(slot uint16, db uint64, node string) bool
 }
 
 // SeedSource answers SEED_REGISTER and SEED_ACK for the pairs this node holds.
@@ -281,6 +285,10 @@ type seedPin struct {
 	// draining its buffer and has its closing round still to ask for. It mirrors finalSent for
 	// the table's readers and is read and written under SeedSource.mu.
 	draining bool
+	// seededAtReg is the receiver's committed SEEDED bit for the pair when the pin was made. A
+	// bit already set then is left from an earlier ready of the pair and says nothing about
+	// this attempt, so only a bit that turned on since lets the grace judge a draining pin.
+	seededAtReg bool
 }
 
 // NewSeedSource returns a source over cfg.
@@ -409,12 +417,17 @@ func (s *SeedSource) evictGrace() time.Duration {
 // (Node.mayCatchUp), so giving the place away there costs a re-copy of a pair that was one
 // catch-up from ready. Such a pin is due with the hold, as before BUG-0942. The other choice,
 // a call from the receiver at the end of its drain, cannot bound the drain itself.
+// A draining pin whose receiver gained its committed SEEDED bit for the pair since the pin was
+// made is judged by the grace again: the receiver is ready, so its closing round is over, and a pin it still
+// holds is one whose closing SEED_ACK was lost (a timed-out call, or a kill after the ready
+// record). Left to the hold, a few such pins kept a joiner SEED_BUSY for minutes (BUG-1072).
 // The pin is nil when every pin is draining. s.mu must be held.
-// Cost: one pass over at most incoming_seeds_max pins; nothing is per bucket.
+// Cost: one pass over at most incoming_seeds_max pins, and one SEEDED lookup per draining pin;
+// nothing is per bucket.
 func (s *SeedSource) longestIdleLocked() (idlest *seedPin, due time.Time) {
 	for _, pin := range s.pins {
 		pinDue := pin.touched.Add(s.opt.ResumeHold)
-		if !pin.draining {
+		if !pin.draining || s.seeded(pin) {
 			pinDue = pin.touched.Add(s.evictGrace())
 			if idlest == nil || pin.touched.Before(idlest.touched) {
 				idlest = pin
@@ -425,6 +438,12 @@ func (s *SeedSource) longestIdleLocked() (idlest *seedPin, due time.Time) {
 		}
 	}
 	return idlest, due
+}
+
+// seeded reports whether pin's receiver gained the committed SEEDED bit for the pin's pair
+// since the pin was made.
+func (s *SeedSource) seeded(pin *seedPin) bool {
+	return !pin.seededAtReg && s.cfg.Seeded != nil && s.cfg.Seeded(pin.slot, pin.db, pin.requester)
 }
 
 // busyRetryMs is a wait as the wire's uint32 milliseconds: at least 1 (0 would tell the pull
@@ -639,6 +658,7 @@ func slotStateName(state machine.SlotState) string {
 // and a new cut.
 func (s *SeedSource) pinFor(from string, env transport.Envelope, reg transport.SeedRegister, role pinRole) (*transport.Message, error) {
 	slot, db := env.Slot, env.DBID
+	seededAtReg := s.cfg.Seeded != nil && s.cfg.Seeded(slot, db, from)
 	s.sweep()
 	s.mu.Lock()
 	if s.closed {
@@ -725,7 +745,7 @@ func (s *SeedSource) pinFor(from string, env transport.Envelope, reg transport.S
 		delete(s.pins, evicted.id)
 		s.credit.Forget(evicted.id)
 	}
-	pin := &seedPin{id: reg.SeedID, slot: slot, db: db, requester: from, ownerAtReg: role.ownerSelf, retired: role.retired, touched: s.opt.Now()}
+	pin := &seedPin{id: reg.SeedID, slot: slot, db: db, requester: from, ownerAtReg: role.ownerSelf, retired: role.retired, touched: s.opt.Now(), seededAtReg: seededAtReg}
 	// The pin is in the map, and its slot counted, before the cut is taken; its own lock
 	// keeps a call for the same seed_id waiting until the cut exists.
 	// Lock order: SeedSource.mu, then a pin's mu, only here, where the pin is new and nobody

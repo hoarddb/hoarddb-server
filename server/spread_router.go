@@ -23,7 +23,7 @@ import (
 // route, Server.fencedDispatch.
 //
 // Step 2 routes keyed operations, and step 3 the reads that fan out over
-// every part (find, count, distinct, search, describe, info, dump). The drop
+// every part (find, count, distinct, search, describe, info). The drop
 // of a spread collection is step 4; until then it is refused here. Nothing is
 // ever answered from the template's store as the collection's: it holds the
 // born set and no client document.
@@ -189,10 +189,10 @@ const (
 	// spreadBulkWrite is split by part.
 	spreadBulkWrite
 	// spreadPassThrough is answered as for any bucket: a create of the name
-	// ("already exists") and a restore session, whose writes route here.
+	// ("already exists").
 	spreadPassThrough
 	// spreadFanOutRead is a read over every created part, merged at the
-	// router (spread_fanout.go, spread_dump.go).
+	// router (spread_fanout.go).
 	spreadFanOutRead
 	// spreadCollectionDrop is the router drop: step 4.
 	spreadCollectionDrop
@@ -214,11 +214,10 @@ func spreadClassOf(op transport.Opcode) spreadOpClass {
 		return spreadKeyedRead
 	case transport.OpBatchPut, transport.OpBatchUpsert:
 		return spreadBulkWrite
-	case transport.OpCreateBucket, transport.OpRestoreStart, transport.OpRestoreChunk, transport.OpRestoreDone:
+	case transport.OpCreateBucket:
 		return spreadPassThrough
 	case transport.OpScan, transport.OpCount, transport.OpDistinct, transport.OpSearch,
-		transport.OpBucketStats, transport.OpBucketInfo,
-		transport.OpDumpStart, transport.OpDumpChunk, transport.OpDumpDone:
+		transport.OpBucketStats, transport.OpBucketInfo:
 		return spreadFanOutRead
 	case transport.OpDeleteBucket:
 		return spreadCollectionDrop
@@ -260,8 +259,6 @@ func spreadOpVerb(op transport.Opcode) string {
 		return "search"
 	case transport.OpBucketStats, transport.OpBucketInfo:
 		return "describe"
-	case transport.OpDumpStart, transport.OpDumpChunk, transport.OpDumpDone:
-		return "dump"
 	case transport.OpDeleteBucket:
 		return "drop bucket"
 	case transport.OpAlterBucket:

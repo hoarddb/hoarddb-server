@@ -30,6 +30,16 @@ func ringMoreHint(statement string, limit int64, hasLimit bool, cursor []byte) s
 	return fmt.Sprintf("%s cursor %x", next, cursor)
 }
 
+// pageResult adds the paging members every listing result carries: more always, next_cursor (hex, the
+// digits the text hint prints after 'cursor') only when another page follows.
+func pageResult(result map[string]any, more bool, cursor []byte) map[string]any {
+	result["more"] = more
+	if more {
+		result["next_cursor"] = fmt.Sprintf("%x", cursor)
+	}
+	return result
+}
+
 // showDatabases lists the databases the session may see in the table of v1.0
 // ('DATABASES', a rule, NAME ...). v1.0's BUCKETS column is left out: the ring
 // reply carries no bucket count, and a count per database is O(buckets).
@@ -43,8 +53,14 @@ func (s *RingSession) showDatabases(ctx context.Context, st Statement) (RingOutp
 		return RingOutput{}, err
 	}
 	lines := []string{"DATABASES", "---"}
+	rows := make([]map[string]any, 0, len(listed.Databases))
+	for _, database := range listed.Databases {
+		// id is the 16-hex string the text table prints, so a script can compare the two.
+		rows = append(rows, map[string]any{"name": database.Name, "id": fmt.Sprintf("%016x", database.ID), "replication_factor": database.RF})
+	}
+	result := pageResult(map[string]any{"databases": rows}, listed.More, listed.Cursor)
 	if len(listed.Databases) == 0 && !listed.More && len(page.Cursor) == 0 {
-		return ringLines(append(lines, "(no databases yet — create one with 'create database <name>')")...), nil
+		return RingOutput{Lines: append(lines, "(no databases yet — create one with 'create database <name>')"), Result: result}, nil
 	}
 	width := len("NAME")
 	for _, database := range listed.Databases {
@@ -57,7 +73,7 @@ func (s *RingSession) showDatabases(ctx context.Context, st Statement) (RingOutp
 	if listed.More {
 		lines = append(lines, ringMoreHint("show databases", limit, hasLimit, listed.Cursor))
 	}
-	return RingOutput{Lines: lines}, nil
+	return RingOutput{Lines: lines, Result: result}, nil
 }
 
 // describeDatabase prints a database's id and replication factor and one page of

@@ -187,10 +187,8 @@ func ParseCommand(line string) (*Cmd, error) {
 		return nil, fmt.Errorf("define was renamed: use 'create bucket <name> { type: hash }'\n(run 'help' for the full command list)")
 	case "connect":
 		return parseConnect(words)
-	case "dump":
-		return &Cmd{Type: "dump", Args: words[1:]}, nil
-	case "restore":
-		return &Cmd{Type: "restore", Args: words[1:]}, nil
+	case "dump", "restore":
+		return nil, fmt.Errorf("%s is not a statement of this session: run 'hoarddb %s --help' from your shell, which works against the ring", keyword, keyword)
 	default:
 		// Try bucket method: db.<bucket>.<method>(args)
 		if strings.Contains(line, ".") {

@@ -91,7 +91,17 @@ func (s *ringServer) serveList(ctx context.Context, req RingListRequest) (RingRe
 	if err := refuseLocalWithoutExpand(req.Options, "a bucket list"); err != nil {
 		return RingReply{}, err
 	}
-	if err := checkExpandNearFields(ref, req.Fields, req.Options.Expand); err != nil {
+	ref, err = s.currentByName(ctx, ref, nil, func(current bucketRef) error {
+		if err := checkExpandNearFields(current, req.Fields, req.Options.Expand); err != nil {
+			return err
+		}
+		if req.Fields == nil {
+			return nil
+		}
+		_, err := current.projection(req.Fields)
+		return err
+	})
+	if err != nil {
 		return RingReply{}, err
 	}
 	limit := 0
@@ -117,6 +127,10 @@ func (s *ringServer) serveCount(ctx context.Context, req RingCountRequest) (Ring
 		return RingReply{}, err
 	}
 	ref, err := s.namedBucket(ctx, req.Database, req.Bucket)
+	if err != nil {
+		return RingReply{}, err
+	}
+	ref, err = s.currentByName(ctx, ref, nil, func(current bucketRef) error { return current.filterNames(req.Filter) })
 	if err != nil {
 		return RingReply{}, err
 	}

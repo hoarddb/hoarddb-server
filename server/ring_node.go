@@ -215,7 +215,7 @@ func (qs *Service) openRingNode() (transport.RequestHandler, error) {
 		mode = "join"
 	}
 	state := node.State()
-	if notice, fix := ringStartNotice(qs.ringJoin, len(state.Members), state.StateSeq, qs.config.Server.NodeID, node.Identity().DataAddr); notice != "" {
+	if notice, fix := ringStartNotice(qs.ringJoin, node.MintedAtOpen(), len(state.Members), qs.config.Server.NodeID, node.Identity().DataAddr); notice != "" {
 		fields := []any{"seeds", qs.config.HashRing.SeedNodes, "fix", fix}
 		if !qs.ringJoin {
 			fields = append(fields, ringStartDetails(qs.config)...)
@@ -230,18 +230,26 @@ func (qs *Service) openRingNode() (transport.RequestHandler, error) {
 	} else if qs.config.Server.NodeIDDefaulted {
 		qs.logger.Info("node id: " + qs.config.Server.NodeID + " (from this machine's hostname; set HOARDDB_NODE_ID to name it)")
 	}
-	qs.logger.Info("entry-ring node open", "id", qs.config.Server.NodeID, "key_id", qs.core.fingerprint, "cluster_identity", clusterIdentityText(state.AnchorKeyID()),
+	qs.logger.Info("entry-ring node open", "id", qs.config.Server.NodeID, "key_id", qs.core.fingerprint, "cluster_identity", clusterIdentityText(state.AnchorKeyID(), node.ClusterIdentityOnDisk(), qs.ringJoin),
 		"data_addr", node.Identity().DataAddr, "mode", mode, "dir", filepath.Join(qs.config.Storage.DataDir, ringDirName))
 	return handler, nil
 }
 
-// clusterIdentityText is the cluster_identity of the start-up line: the anchor's key id, or what a
-// node that holds no cluster yet is waiting for.
-func clusterIdentityText(anchorKeyID string) string {
-	if anchorKeyID == "" {
+// clusterIdentityText is the cluster_identity of the start-up line: the anchor's key id, the
+// identity the directory recorded when the live state has not loaded yet, or what a node that
+// holds no cluster yet is waiting for. A restarted founder is a member of the cluster it founded
+// and its state is empty only until a leader reaches it, so it is never told to be joined
+// (BUG-1122).
+func clusterIdentityText(anchorKeyID, onDiskKeyID string, joining bool) string {
+	switch {
+	case anchorKeyID != "":
+		return anchorKeyID
+	case onDiskKeyID != "":
+		return onDiskKeyID
+	case joining:
 		return "none yet (waiting to be joined: run 'join <node>@<host:port> --key-id <key id>' on a member, with this node's key_id)"
 	}
-	return anchorKeyID
+	return "unknown yet (its cluster state has not loaded: run 'status' once it serves)"
 }
 
 // startDocumentCache registers the document cache series and says at start that the cache is on,
@@ -274,14 +282,16 @@ func (s *Server) ringAtRestLine() string {
 
 // ringStartNotice is the warning a cluster start gives, and the fix it names, or two empty
 // strings when there is nothing to say. A node that waits to be joined says so only while it
-// holds no member row: a joined member restarts with its seeds still configured. A node that
-// has just minted a cluster says so once, at its first state, so an operator who meant to
-// join learns it before a second cluster exists.
-func ringStartNotice(joining bool, members int, stateSeq int64, node, addr string) (notice, fix string) {
+// holds no member row: a joined member restarts with its seeds still configured. A node that has
+// just minted a cluster says so once, and the warning comes from what the open did, not from the
+// state's sequence: 0 is both a fresh directory's state and a restart whose state has not loaded
+// yet, and warning that restart would tell an operator with data to empty the directory
+// (BUG-1122).
+func ringStartNotice(joining, minted bool, members int, node, addr string) (notice, fix string) {
 	switch {
 	case joining && members == 0:
 		return wire.AwaitingAdmissionNotice(node, addr)
-	case !joining && stateSeq <= 1:
+	case minted:
 		return "this node started a new cluster",
 			"if you meant to join an existing cluster, put the existing nodes in hash_ring.seed_nodes (HOARDDB_SEED_NODES) and restart with an empty data directory"
 	}

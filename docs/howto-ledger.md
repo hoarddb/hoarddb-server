@@ -83,7 +83,9 @@ is refused, so keep money in integer minor units, such as cents.
 
 **Why `Currency` is a plain field.** "The accounts in this currency" is the one
 read that crosses the kind. `list` with an equality filter on a declared scalar
-serves it, and it is the right tool for a read that runs on an admin screen.
+serves it, and it is the right tool for a read that runs on an admin screen. A bucket `list` answers only
+for the documents held by the node you are connected to, so on a cluster it shows
+part of the answer; `count` is exact on any node ([Limitations](limitations.md)).
 
 ## What changes in the application
 
@@ -183,6 +185,7 @@ CLI error: NOT_FOUND: Invoices of "a17" in scenarios_ledger.Account has no key "
 ```
 
 The one read that crosses the kind, by an equality filter on a declared field.
+The `list` answers for the documents the node you are connected to holds; `count` asks every node.
 
 ```
 [h]oardDB [scenarios_ledger]> db.Account.list({filter: {Currency: "EUR"}, limit: 2})

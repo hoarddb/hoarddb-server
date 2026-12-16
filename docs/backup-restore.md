@@ -208,7 +208,7 @@ request and the release the server runs.
 | `--db <name>` | Dump only this database. Repeat for more than one. |
 | `--bucket <name>` | Dump only this bucket. Needs exactly one `--db`. |
 | `--parallel <n>` | How many entities of a bucket are read at once, from 1 to 64. Default 8. `--parallel 1` reads one entity at a time; for a database nobody writes to, the file is the same whatever the number. One reader holds up to about 170 MiB with maximum-size elements, and the total is not linear in the number; see [Memory, speed and `--parallel`](#memory-speed-and---parallel). |
-| `--json` | Print one JSON object to standard output after the text report: the file, the four counts, the consistency word and statement, `users` (what became of the accounts), `left_out` (the list the file holds), and whether queue messages were left out. |
+| `--json` | Print one JSON object to standard output after the text report: `format_version` (the shape of this object, `1`), the file, the four counts, the consistency word and statement, `users` (what became of the accounts), `left_out` (the list the file holds), and whether queue messages were left out. |
 | `--member <node id>=<host:port>` | The client address of a cluster member that publishes none. Repeat for each such member. |
 | `--address`, `--user`, `--password`, `--fingerprint`, `--insecure` | The connection, as [Get started](getting-started.md#connect-the-cli) shows. On a cluster, repeat `--fingerprint` once for each member. |
 
@@ -299,6 +299,21 @@ A `--db` the session cannot see names the listing that shows what exists
 (`Database "x" not found. Run 'show databases'...`), and a `--bucket` that is absent names
 the bucket listing.
 
+## When the log refuses a damaged entry
+
+A node whose log holds an entry that fails its checksum, with more entries after it, will not
+start from that log. The message names the segment file, the offset and the path:
+
+```text
+WAL segment wal_00014.log: the entry at offset 66925270 failed its checksum (file <log directory>/wal_00014.log). The log is damaged there and the entries after the damage cannot be trusted. ...
+```
+
+The refusal writes nothing, so trying again changes nothing. Stop the node, then restore the
+log from a replica or from a backup. To rebuild it from the other nodes instead, move that
+segment and every later one out of the log directory and start the node again. Keep the
+moved files until the node is healthy. The message does not yet say which entry before the
+damage is the last good one.
+
 ## Checking a dump
 
 `hoarddb restore <file> --verify` reads the whole file once, checks the format, the counts
@@ -384,7 +399,7 @@ Restored app_fast.users: 3 entities, 0 elements
 Restored app.hoarddump: databases 1, buckets 1, entities 3, elements 0 in <time>.
 Left out of this file when it was dumped:
   users: User accounts are not in this file: this version of hoarddb does not dump them. Create the accounts again on the target cluster after the restore.
-durable: confirmed on 1 nodes; database app_fast is now durable
+durable: confirmed on 1 node; database app_fast is now durable
 ```
 
 A dump does not say how a database was kept, so a restore without the flag creates durable
@@ -475,7 +490,7 @@ new name.
 | `--as <new name>` | Restore the database `--db` selects under this name. It needs `--db`. |
 | `--buffered` | Create each database buffered and make it durable at the end ([Restore fast](#restore-fast-with---buffered)). |
 | `--verify` | Only check the file; contact no server. |
-| `--json` | Print one JSON object to standard output as well as the text lines. |
+| `--json` | Print one JSON object to standard output as well as the text lines. Its first member is `format_version`, `1`. |
 | `--member <node id>=<host:port>` | The client address of a cluster member that publishes none. Repeat for each such member. |
 | `--address`, `--user`, `--password`, `--fingerprint`, `--insecure` | The connection, as [Get started](getting-started.md#connect-the-cli) shows. On a cluster, repeat `--fingerprint` once for each member. |
 

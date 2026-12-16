@@ -302,10 +302,10 @@ func (b *ringBuilder) codeVectors(encID []byte) {
 	b.refused("ring keyed: a position that skips a sequence number", "SEQ_GAP (0x1A, exit 0) is node to node: a copy was offered a position it does not follow, names the one it holds and the range it is missing, and catches up.",
 		transport.OpRingKeyed, nil, get, wire.RingError{Code: hc.CodeSeqGap,
 			Message: hc.CodeSeqGap.Text(hc.CondSeqGap, map[string]string{"e": "4", "n": "7", "slot": "5737", "db": "app", "node": "node-b", "m": "5", "next": "6", "last": "7"})}, "missing")
-	b.refused("ring keyed: a log that no longer reaches the copy", "LOG_BELOW_HORIZON (0x1B, exit 8): the record a copy needs is older than the log keeps, so the copy stays behind until the slot is seeded again.",
+	b.refused("ring keyed: a log that no longer reaches the copy", "LOG_BELOW_HORIZON (0x1B, exit 8): the record a copy needs is older than the log keeps, so the slot has to be copied whole to the node that is behind.",
 		transport.OpRingKeyed, nil, get, wire.RingError{Code: hc.CodeLogBelowHorizon,
 			Message: hc.CodeLogBelowHorizon.Text(hc.CondLogBelowHorizon, map[string]string{"node": "node-b", "slot": "5737", "db": "app",
-				"need_pos": "4:900", "oldest_pos": "4:1000", "seconds": "600", "bytes": "268435456"})}, "re-seeded")
+				"need_pos": "4:900", "oldest_pos": "4:1000", "source": "node-a"})}, "copied whole")
 	b.refused("ring admin: a command built on a state the cluster has left", "STATE_MOVED (0x1C, exit 8): the command was built on a state sequence the cluster has moved past, nothing was changed, and the same command is built again from the new state.",
 		transport.OpRingAdmin, adminFields, createBucket, wire.RingError{Code: hc.CodeStateMoved,
 			Message: hc.CodeStateMoved.Text(hc.CondStateMoved, map[string]string{"n": "10", "m": "9"})}, "state_seq")

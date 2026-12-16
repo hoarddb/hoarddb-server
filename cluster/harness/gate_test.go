@@ -1,6 +1,7 @@
 package harness_test
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -106,42 +107,31 @@ func gateLeaderless(t *testing.T, c *harness.Cluster, leader, owner, copyNode st
 
 // TestReportsRunOnePassPerStateSeq: the seeding driver runs a reconcile pass when the
 // committed state_seq moves and not otherwise. A joiner is seeded, then left alone; the
-// passes it ran are at most the distinct state_seq values it saw, and none ran while the
-// state held still.
+// passes it ran are at most the distinct state_seq values its passes judged, and none ran
+// while the state held still.
 // [BREAK: in runSeedDriver call a pass on every wake and tick, skipping the unchanged check]
 func TestReportsRunOnePassPerStateSeq(t *testing.T) {
-	c, _ := t3Cluster(t, 2, 6, harness.Options{Seed: wire.SeedOptions{SlotsInFlight: 8}})
+	// Each node's driver tells the hook which state_seq a pass is about to judge, so the count is
+	// of the values the driver itself saw. A poller of the node's state_seq missed values under
+	// load: two commits between its looks, or the passes the joiner ran before AddNode returned
+	// it, and the test failed on a correct driver (BUG-1071).
+	var (
+		mu     sync.Mutex
+		judged = map[string]map[uint64]struct{}{}
+	)
+	c, _ := t3Cluster(t, 2, 6, harness.Options{
+		Seed: wire.SeedOptions{SlotsInFlight: 8},
+		BeforeSeedPass: func(_ context.Context, id string, stateSeq uint64) {
+			mu.Lock()
+			defer mu.Unlock()
+			if judged[id] == nil {
+				judged[id] = map[uint64]struct{}{}
+			}
+			judged[id][stateSeq] = struct{}{}
+		},
+	})
 	added := c.AddNode()
 	node := c.Node(added)
-
-	var (
-		mu       sync.Mutex
-		seen     = map[int64]struct{}{}
-		stop     = make(chan struct{})
-		finished sync.WaitGroup
-	)
-	finished.Add(1)
-	go func() {
-		defer finished.Done()
-		for {
-			mu.Lock()
-			seen[node.State().StateSeq] = struct{}{}
-			mu.Unlock()
-			select {
-			case <-stop:
-				return
-			case <-time.After(500 * time.Microsecond):
-			}
-		}
-	}()
-	defer func() {
-		select {
-		case <-stop:
-		default:
-			close(stop)
-		}
-		finished.Wait()
-	}()
 
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
 	// The stall bound is two minutes, not one: the report behind BUG-1014 gave up at 1m24s and
@@ -181,10 +171,8 @@ func TestReportsRunOnePassPerStateSeq(t *testing.T) {
 		}
 	}
 
-	close(stop)
-	finished.Wait()
 	mu.Lock()
-	distinct := int64(len(seen))
+	distinct := int64(len(judged[added]))
 	mu.Unlock()
 	passes := node.SeedPasses()
 	if passes == 0 {

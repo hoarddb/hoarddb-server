@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -533,12 +534,23 @@ func TestADeferredNodeAcceptsNoSeedRegistration(t *testing.T) {
 
 // TestNoHandoffReadyForADeferredPair is G5 (row 3): the awaiting side sends no HANDOFF_READY
 // naming a pair that is deferred on it, because the message carries the pair's applied
-// position and the old owner latches its drain there. The READY goes out, with the real
-// position, on the old owner's next request after the release.
+// position and the old owner latches its drain there. The READY goes out on the old owner's
+// next request after the release: in the old form with the replayed position, and at cluster
+// version 8 with the position the pair opened at (the catch-up's, from before the replay
+// finished), marked opened: a lower position vouches for less, never for more (BUG-1057 part 2b).
 // [BREAK: drop the check in Handoff.queue]
 func TestNoHandoffReadyForADeferredPair(t *testing.T) {
+	for _, version := range []uint8{0, 8} {
+		t.Run(fmt.Sprintf("version %d", version), func(t *testing.T) { noHandoffReadyForADeferredPair(t, version) })
+	}
+}
+
+func noHandoffReadyForADeferredPair(t *testing.T, version uint8) {
 	low := cluster.Position{Epoch: 1, Seq: 10}
 	node, slots := u33Awaiting(t, low)
+	if version != 0 {
+		node.h.cfg.ClusterVersion = func() uint8 { return version }
+	}
 	held, free := slots[0], slots[1]
 	var deferred atomic.Bool
 	deferred.Store(true)
@@ -551,6 +563,12 @@ func TestNoHandoffReadyForADeferredPair(t *testing.T) {
 				if named == slot {
 					count++
 					applied = ready.msg.AppliedPos
+					if ready.msg.Positions != nil {
+						applied = positionOf(t, ready.msg, slot)
+						if !ready.msg.Opened {
+							t.Errorf("the READY naming slot %d is not marked opened", slot)
+						}
+					}
 				}
 			}
 		}
@@ -585,8 +603,12 @@ func TestNoHandoffReadyForADeferredPair(t *testing.T) {
 	if err := node.h.OnHandoffReq("A", u33Env(kindHandoffReq, 2, u33DB), request); err != nil {
 		t.Fatal(err)
 	}
-	if count, applied := names(held); count != 1 || applied != replayed {
-		t.Fatalf("after the release the old owner's next request was answered with %d HANDOFF_READY messages naming the pair (position %s), want one at %s", count, applied, replayed)
+	want := replayed
+	if version != 0 {
+		want = low
+	}
+	if count, applied := names(held); count != 1 || applied != want {
+		t.Fatalf("after the release the old owner's next request was answered with %d HANDOFF_READY messages naming the pair (position %s), want one at %s", count, applied, want)
 	}
 }
 

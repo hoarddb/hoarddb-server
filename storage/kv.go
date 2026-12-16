@@ -117,6 +117,17 @@ type KV interface {
 	Close() error
 }
 
+// VersionReporter is implemented by a KV that can say how many batches it has committed. It is
+// optional, so the many test fakes of KV need no change: the dump snapshot's write budget (online
+// dump spec 7.4) reads it to end a snapshot once the node has committed too many batches while it
+// is held, because each such batch keeps memory until the node restarts. A KV without it gives a
+// snapshot no budget.
+type VersionReporter interface {
+	// CommitVersion is a number that grows by one per committed batch that wrote a key. It must be
+	// safe to read beside any commit.
+	CommitVersion() uint64
+}
+
 // KVBatch is an atomic set of writes: after Commit returns nil every write is
 // visible to later snapshots, and after it returns an error none is. The batch
 // keeps its own copy of every key and value it is handed.

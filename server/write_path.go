@@ -45,19 +45,7 @@ func replicationRequired(op transport.Opcode) bool {
 	switch op {
 	case transport.OpAuth, transport.OpAuthChallenge, transport.OpAuthProof, transport.OpAuthOK, transport.OpAuthFail,
 		transport.OpPong, transport.OpError,
-		transport.OpStreamOpen, transport.OpStreamData, transport.OpStreamEnd, transport.OpStreamAck,
-		// Dump opcodes are already read-only (IsReadOnly), so they take this
-		// path regardless; restore opcodes are writes but must NOT travel as
-		// a ReplEntry — a restore applies each document through the ordinary
-		// per-document write path (server.InsertCtx etc.), so replaying the
-		// whole restore frame as one WAL entry would double-apply it. Both
-		// sets are exempted here so every one of the six is routed like a
-		// bucket-scoped read (serveRead, forwarding to Cluster.Owner), which
-		// is what makes "every chunk of one bucket served by the same node"
-		// (dump-restore-spec.md §10.1) fall out of the existing routing
-		// instead of needing new code in handleClientFrame.
-		transport.OpDumpStart, transport.OpDumpChunk, transport.OpDumpDone,
-		transport.OpRestoreStart, transport.OpRestoreChunk, transport.OpRestoreDone:
+		transport.OpStreamOpen, transport.OpStreamData, transport.OpStreamEnd, transport.OpStreamAck:
 		return false
 	}
 	return !op.IsReadOnly()

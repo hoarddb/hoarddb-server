@@ -3,6 +3,7 @@ package wire
 import (
 	"bytes"
 	"context"
+	"errors"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -327,5 +328,173 @@ func TestACutBetweenTheResetAndTheFinalSyncKeepsNoKeyTheResetRemoved(t *testing.
 				}
 			}
 		})
+	}
+}
+
+// TestSeedingEmptyPairsShareSyncedCommits (BUG-1011): the ready records of pairs that finish close
+// together share one synced commit, so seeding N empty pairs makes well under N syncs in all. A
+// returning member places thousands of empty pairs; one sync each put its activation ask minutes
+// behind its restart.
+//
+// The source's requests per empty pair (BUG-1011 option 2, skipping the exchange for an empty
+// range) are not bounded here: only option 1 is built, so that assertion is not applicable yet.
+func TestSeedingEmptyPairsShareSyncedCommits(t *testing.T) {
+	const pairs = 64
+	badger := t3OpenKV(t, t.TempDir())
+	t.Cleanup(func() {
+		if err := badger.Close(); err != nil {
+			t.Errorf("closing the receiver store: %v", err)
+		}
+	})
+	rig := newT3Rig(t, t3Options{kv: badger})
+	owner := t3NewSource(t, "x", "x", uint64(rig.state.Epoch), SeedOptions{})
+	rig.owner, rig.sources = "x", map[string]*t3Source{"x": owner}
+	cut := t3Cut(t, rig)
+	slots := seedingSlots(t, rig, pairs)
+	for _, slot := range slots {
+		owner.pairs.With(slot, reconDB, func(pair *cluster.Pair) { pair.AppliedPos = cut })
+	}
+
+	allBefore, _, _ := badger.VouchedCounts()
+	pullAll(t, rig, slots)
+	allAfter, _, _ := badger.VouchedCounts()
+	got := allAfter - allBefore
+	t.Logf("%d empty pairs: %d syncs in all", pairs, got)
+	if limit := int64(pairs/8 + 1); int64(got) > limit {
+		t.Fatalf("seeding %d empty pairs made %d synced commits, want at most %d: each ready record still pays its own sync", pairs, got, limit)
+	}
+}
+
+// gatedSyncKV blocks the first KV.Sync after it is armed until release is closed, telling
+// entered when it starts: the flusher's group sync, held open so the test can act inside it.
+type gatedSyncKV struct {
+	storage.KV
+	armed   atomic.Bool
+	once    sync.Once
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (k *gatedSyncKV) Sync() error {
+	if k.armed.Load() {
+		k.once.Do(func() {
+			close(k.entered)
+			<-k.release
+		})
+	}
+	return k.KV.Sync()
+}
+
+// TestAHandoffHoldOpenedWhileAReadyRecordWaitsForItsSyncIsKept (verifier, BUG-1011): a pair whose
+// ready record is staged and waits for the flusher's sync is busy to the Reconciler, but the
+// Handoff writes the pair's hold flags under the pair lock alone (Handoff.apply ->
+// syncBarrierFlags). Install then copies the pair as it was at the stage over the live one
+// (installLocked, setShared), so a hold opened in the window is wiped: the write path stops
+// holding for the old owner's READY. Before BUG-1011's fix the stage and the install ran under one
+// pair lock, so there was no window.
+func TestAHandoffHoldOpenedWhileAReadyRecordWaitsForItsSyncIsKept(t *testing.T) {
+	badger := t3OpenKV(t, t.TempDir())
+	t.Cleanup(func() {
+		if err := badger.Close(); err != nil {
+			t.Errorf("closing the receiver store: %v", err)
+		}
+	})
+	gated := &gatedSyncKV{KV: badger, entered: make(chan struct{}), release: make(chan struct{})}
+	rig := newT3Rig(t, t3Options{kv: gated})
+	owner := t3NewSource(t, "x", "x", uint64(rig.state.Epoch), SeedOptions{})
+	rig.owner, rig.sources = "x", map[string]*t3Source{"x": owner}
+	cut := t3Cut(t, rig)
+	slot := seedingSlots(t, rig, 1)[0]
+	owner.pairs.With(slot, reconDB, func(pair *cluster.Pair) { pair.AppliedPos = cut })
+	gated.armed.Store(true)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		rig.puller.Run(ctx)
+	}()
+	defer func() { cancel(); <-finished }()
+	rig.puller.Queue(slot, reconDB)
+	select {
+	case <-gated.entered:
+	case <-time.After(30 * time.Second):
+		close(gated.release)
+		t.Fatal("SCENARIO NOT REACHED: the flusher never synced a staged ready record")
+	}
+	// The Handoff opens an awaiting hold on the pair while its ready record waits.
+	rig.pairs.With(slot, reconDB, func(pair *cluster.Pair) {
+		pair.Flags |= flagAwaiting
+		pair.Peer = "x"
+	})
+	close(gated.release)
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if record, found := rig.rec.Record(slot, reconDB); found && record.State == machine.SeedReady && rig.ready.Load() > 0 {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if rig.ready.Load() == 0 {
+		t.Fatal("the pair never became ready")
+	}
+	var flags uint8
+	var peer string
+	rig.pairs.With(slot, reconDB, func(pair *cluster.Pair) { flags, peer = pair.Flags, pair.Peer })
+	if flags&flagAwaiting == 0 || peer != "x" {
+		t.Fatalf("the awaiting hold opened while the ready record waited for its sync was wiped by the install: flags %08b peer %q, want flagAwaiting and peer \"x\"", flags, peer)
+	}
+}
+
+// failOnceSyncKV fails the first KV.Sync after it is armed.
+type failOnceSyncKV struct {
+	storage.KV
+	armed  atomic.Bool
+	failed atomic.Bool
+}
+
+func (k *failOnceSyncKV) Sync() error {
+	if k.armed.Load() && k.failed.CompareAndSwap(false, true) {
+		return errors.New("injected sync failure")
+	}
+	return k.KV.Sync()
+}
+
+// TestAFailedGroupSyncRetriesTheFinishFromTheDrainedRecord (verifier, BUG-1011 2d): a group sync
+// that fails aborts the staged ready records, and the retry finishes the pair from its drained
+// record without registering with the source again.
+func TestAFailedGroupSyncRetriesTheFinishFromTheDrainedRecord(t *testing.T) {
+	badger := t3OpenKV(t, t.TempDir())
+	t.Cleanup(func() {
+		if err := badger.Close(); err != nil {
+			t.Errorf("closing the receiver store: %v", err)
+		}
+	})
+	failing := &failOnceSyncKV{KV: badger}
+	rig := newT3Rig(t, t3Options{kv: failing})
+	owner := t3NewSource(t, "x", "x", uint64(rig.state.Epoch), SeedOptions{})
+	rig.owner, rig.sources = "x", map[string]*t3Source{"x": owner}
+	cut := t3Cut(t, rig)
+	slot := seedingSlots(t, rig, 1)[0]
+	owner.pairs.With(slot, reconDB, func(pair *cluster.Pair) { pair.AppliedPos = cut })
+	failing.armed.Store(true)
+	pullAll(t, rig, []uint16{slot})
+	if !failing.failed.Load() {
+		t.Fatal("SCENARIO NOT REACHED: no group sync failed")
+	}
+	registers := 0
+	rig.mu.Lock()
+	for _, msg := range rig.seen {
+		if msg.Env.Kind == transport.KindSeedRegister {
+			registers++
+		}
+	}
+	rig.mu.Unlock()
+	t.Logf("registrations: %d, ready callbacks: %d", registers, rig.ready.Load())
+	if registers != 1 {
+		t.Errorf("the pair registered %d times, want 1: the retry after a failed sync asked a source again", registers)
+	}
+	if rig.ready.Load() != 1 {
+		t.Errorf("OnReady ran %d times, want 1", rig.ready.Load())
 	}
 }

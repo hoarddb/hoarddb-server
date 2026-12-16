@@ -170,6 +170,14 @@ func (t *ClusterTopology) Database(db uint64) (DatabaseInfo, bool) {
 	return row.info, ok
 }
 
+// copySets is Database and Table read from one view, so a database's replication factor and the
+// ranking its copy sets are cut from belong to the same committed state.
+func (t *ClusterTopology) copySets(db uint64) (DatabaseInfo, *cluster.SlotTable, bool) {
+	view := t.current()
+	row, ok := view.byID[db]
+	return row.info, view.table, ok
+}
+
 // MemoryDatabase reports whether db is a memory database; an unknown db is false.
 func (t *ClusterTopology) MemoryDatabase(db uint64) bool {
 	row, ok := t.current().byID[db]

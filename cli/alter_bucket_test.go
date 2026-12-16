@@ -36,7 +36,7 @@ func TestAlterBucketAcceptsOnlyReplicationFactor(t *testing.T) {
 		{"type has its own refusal", `alter bucket Sessions { type: hash }`, 0,
 			[]string{`bucket "Sessions" keeps its store type`, "is not available yet", "create a bucket of the new type"}},
 		{"placement is fixed at create", `alter bucket Sessions { placement: whole }`, 0,
-			[]string{`bucket "Sessions" keeps its placement`, "fixed when the bucket is created", "dump --out ./dump-Sessions", "create bucket Sessions", "{ placement: whole }", "restore --dir ./dump-Sessions"}},
+			[]string{`bucket "Sessions" keeps its placement`, "fixed when the bucket is created", "hoarddb dump --db app --bucket Sessions --out Sessions.hoarddump", "create bucket Sessions", "{ placement: whole }", "hoarddb restore Sessions.hoarddump"}},
 		{"type in the two-word form too", `alter bucket Sessions { type hash }`, 0, []string{"keeps its store type"}},
 		{"any other key is errAlterBucket", `alter bucket Sessions { indices: ["Email"] }`, 0, []string{errAlterBucket("Sessions").Error()}},
 		{"a store field body is a declare", `alter bucket Sessions { Tags hashStore }`, transport.OpDeclareStoreFields, nil},

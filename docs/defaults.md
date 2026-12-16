@@ -85,8 +85,6 @@ Where data lives, and the limits on what one write may hold.
 | `HOARDDB_UNSAFE_ACK_BEFORE_SYNC` | `false` | When `true`, a write is answered before it is synced to disk. For benchmarks only: it can lose a write the server has acknowledged. (`storage.unsafe_ack_before_sync`) |
 | `HOARDDB_RECLAIM_KEYS_PER_SECOND` | (empty): `10000` | How fast the background cleaner deletes the data of dropped buckets, in keys per second for the whole node. (`storage.reclaim_keys_per_second`) |
 | `HOARDDB_DISK_HIGH_WATER` | `85` | Percent of disk used at which the node stops taking in new data it does not already hold. `0` turns it off. (`server.disk_high_water_pct`) |
-| `HOARDDB_DUMP_PIN_CEILING_SECONDS` | `300` | Seconds a dump may hold a queue before it gives up. (`server.dump_pin_ceiling_seconds`) |
-| `HOARDDB_RESTORE_DISK_HEADROOM_MULTIPLIER` | `2` | Free disk a restore needs, as a multiple of the dump's size. (`server.restore_disk_headroom_multiplier`) |
 | `HOARDDB_TTL_SWEEP_SECONDS` | `60` | Seconds between passes that delete expired documents. `0` turns it off. (`server.ttl_sweep_seconds`) |
 | `HOARDDB_TTL_SWEEP_BUDGET_SECONDS` | `5` | Seconds one expiry pass may run. (`server.ttl_sweep_budget_seconds`) |
 
@@ -150,9 +148,9 @@ Tuning. The Raft and connection limits below can be set. The lease and failure-d
 
 | Environment variable | Default | What it sets |
 |----------------------|---------|--------------|
-| `HOARDDB_CLUSTER_RAFT_HEARTBEAT_MS` | `200` | Milliseconds between the leader's heartbeats. (`cluster.raft_heartbeat_ms`) |
-| `HOARDDB_CLUSTER_RAFT_ELECTION_MS` | `200` | Milliseconds without a heartbeat before an election starts. (`cluster.raft_election_ms`) |
-| `HOARDDB_CLUSTER_RAFT_LEADER_LEASE_MS` | `100` | Milliseconds a leader holds its lease without contact from a majority. (`cluster.raft_leader_lease_ms`) |
+| `HOARDDB_CLUSTER_RAFT_HEARTBEAT_MS` | `400` | Milliseconds a voter waits without hearing from the leader before it calls an election. The leader sends a heartbeat every tenth of this. Keep it the same on every member. (`cluster.raft_heartbeat_ms`) |
+| `HOARDDB_CLUSTER_RAFT_ELECTION_MS` | `400` | Milliseconds a candidate waits for votes before it calls another election. At least the heartbeat value. (`cluster.raft_election_ms`) |
+| `HOARDDB_CLUSTER_RAFT_LEADER_LEASE_MS` | `300` | Milliseconds a leader keeps leading without an answer from a majority of voters. At most the heartbeat value. (`cluster.raft_leader_lease_ms`) |
 | `HOARDDB_CLUSTER_RAFT_SNAPSHOT_THRESHOLD` | `128` | Log entries between snapshots of the cluster state. (`cluster.raft_snapshot_threshold`) |
 | `HOARDDB_CLUSTER_RAFT_TRAILING_LOGS` | `64` | Log entries kept after a snapshot. (`cluster.raft_trailing_logs`) |
 | `HOARDDB_CLUSTER_RAFT_MAX_CONNS` | `64` | Inbound connections from other voters. (`cluster.raft_max_conns`) |
@@ -174,9 +172,9 @@ Settings for copying data between nodes.
 | `HOARDDB_REPLICATION_FACTOR` | `1` | Refused above `1` at start: a database gets its copies from `create database <name> { replication_factor: N }` and has one copy when it names none. (`server.replication_factor`) |
 | `HOARDDB_WRITE_CONCERN` | (empty): `majority` when the factor is above 1, otherwise `one` | How many copies a write waits for: `one`, `majority` or `all`. (`server.write_concern`) |
 | `HOARDDB_AUTO_REBALANCE` | `true` | No effect: nothing reads it. (`server.auto_rebalance`) |
-| `HOARDDB_WAL_RETENTION_INTERVAL` | `60` | No effect on a ring node: nothing removes its log segments, so the log grows with writes ([Replication](replication.md#the-log-only-grows)). (`server.wal_retention_seconds`) |
+| `HOARDDB_WAL_RETENTION_INTERVAL` | `60` | No effect on a ring node: its log grows with writes until you free it ([Replication](replication.md#the-log-grows-until-you-free-it)). (`server.wal_retention_seconds`) |
 | `HOARDDB_REPLICATION_RETAINED_LOG_SECONDS` | `1800` | Accepted and bounds nothing: the write-ahead log is not trimmed by age. (`replication.retained_log_seconds`) |
-| `HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS` | `60` | Seconds between the ring node's background reclaim ticks, from 1 to 3600: dedupe entries past `replication.dedupe_window`, retired fields, dropped buckets and expired records. A tick removes no log segment. (`replication.retention_check_seconds`) |
+| `HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS` | `60` | Seconds between the ring node's background reclaim ticks, from 1 to 3600: dedupe entries past `replication.dedupe_window`, retired fields, dropped buckets and expired records. A tick removes log segments only while a log cut is armed ([Replication](replication.md#the-log-grows-until-you-free-it)). (`replication.retention_check_seconds`) |
 | `HOARDDB_REPLICATION_LOG_MAX_BYTES` | `4294967296` (4 GiB) | Accepted and bounds nothing: the write-ahead log is not capped, and it grows until the disk does. (`replication.log_max_bytes`) |
 | `HOARDDB_REPLICATION_REPL_WINDOW` | `64` | Records in flight to a copy at once, from 1 to 4096. (`replication.repl_window`) |
 | `HOARDDB_REPLICATION_DEDUPE_WINDOW` | `8192` | Applied records remembered, so a repeated request is not applied twice. (`replication.dedupe_window`) |

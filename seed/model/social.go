@@ -36,8 +36,8 @@ func socialSchema() []BucketDecl {
 const postsPerUser = 40
 
 // buildSocial makes 40 users, 10 groups, a follow graph and 1,600 posts (40 per user) per scale step. The
-// Drafts heapStore is declared and left empty: the ring client has no push that takes a
-// priority, so a heap cannot be seeded (the layouts document drops that row too).
+// Drafts heapStore is declared and left empty by choice: the seed does not seed heaps (the
+// layouts document drops that row too).
 func buildSocial(g *Generator) ([]BucketDecl, []Unit) {
 	users, groups, posts := 40*g.scale, 10*g.scale, postsPerUser*40*g.scale
 	words := newVocabulary(g.seed)

@@ -204,6 +204,11 @@ const catchUpAttempts = 5
 // EPOCH_FENCED: it has not applied the epoch change that made this node a copy yet, which
 // is the retryable case the role check's uniform text exists for.
 func (r *Replicator) askCatchUp(ctx context.Context, source string, req CatchUpRequest) (CatchUpChunk, error) {
+	if r.cfg.ClusterVersion == nil || cluster.RequireFeature(r.cfg.ClusterVersion(), cluster.FeatureCatchUpKind) != nil {
+		// A member below the level, or one that cannot say, sends the 24-byte form a build before
+		// the kind decodes (rolling-upgrades contract R4).
+		req.Kind = CatchUpKindUnstated
+	}
 	wait := r.retryBackoff()
 	for attempt := 1; ; attempt++ {
 		chunk, err := r.cfg.Link.CatchUp(ctx, source, req)
@@ -353,10 +358,17 @@ func (r *Replicator) appendedPos(key pairKey) cluster.Position {
 	return appended
 }
 
-func (r *Replicator) belowHorizon(req CatchUpRequest, oldest cluster.Position) error {
+// belowHorizon is the LOG_BELOW_HORIZON answer to req. With retained set, oldest is the first record of the
+// pair this log still holds; without it the log holds no record of the pair (a cut passed its last one, a
+// quiet pair's) and oldest is the position the pair was appended to, which the text gives as what was cut.
+func (r *Replicator) belowHorizon(req CatchUpRequest, oldest cluster.Position, retained bool) error {
+	oldestRecord := oldest.String()
+	if !retained {
+		oldestRecord = "none (the log was cut past the slot's last record, " + oldest.String() + ")"
+	}
 	return &cluster.Error{Code: cluster.CodeLogBelowHorizon, Message: cluster.CodeLogBelowHorizon.Text(cluster.CondLogBelowHorizon, map[string]string{
 		"node": req.Node, "slot": strconv.Itoa(int(req.Slot)), "db": strconv.FormatUint(req.DB, 10),
-		"need_pos": req.From.String(), "oldest_pos": oldest.String(), "source": r.cfg.Self,
+		"need_pos": req.From.String(), "oldest_pos": oldestRecord, "source": r.cfg.Self,
 	})}
 }
 
@@ -442,7 +454,7 @@ func (r *Replicator) serveCatchUp(ctx context.Context, req CatchUpRequest, pinHo
 			return chunk, nil
 		}
 		// The requester is behind the source's tail and the log holds none of the records between.
-		return CatchUpChunk{}, r.belowHorizon(req, chunk.SourceAppended)
+		return CatchUpChunk{}, r.belowHorizon(req, chunk.SourceAppended, false)
 	}
 	chunk.Records = records
 	chunk.LastPosition = records[len(records)-1].Pos
@@ -549,7 +561,7 @@ func (r *Replicator) readBack(ctx context.Context, req CatchUpRequest, key pairK
 				// fsynced is the caller's to say (serveCatchUp, BUG-0982).
 				return nil, false, nil
 			}
-			return nil, false, r.belowHorizon(req, run[0].Pos)
+			return nil, false, r.belowHorizon(req, run[0].Pos, true)
 		}
 		through, size = from-1, size*4
 		if from > first+size {
@@ -732,7 +744,7 @@ func (r *Replicator) releaseCatchUp(key pairKey, flight *catchUpFlight) {
 // the handoff's: it runs before the pair opens and may reset it.
 func (r *Replicator) CatchUp(ctx context.Context, slot uint16, db uint64, _ cluster.Position, cursor uint64) error {
 	key := pairKey{slot, db}
-	return r.catchUp(ctx, key, catchUpStart{cursor: cursor, asCopy: !r.owns(key), source: new(string)})
+	return r.catchUp(ctx, key, catchUpStart{cursor: cursor, asCopy: !r.owns(key), source: new(string), kind: CatchUpKindShort})
 }
 
 // CatchUpKnowing implements HandoffCatchUp: CatchUp for the handoff's Tick, which already holds
@@ -740,7 +752,7 @@ func (r *Replicator) CatchUp(ctx context.Context, slot uint16, db uint64, _ clus
 // catch-up reads from its owner whatever a batch said.
 func (r *Replicator) CatchUpKnowing(ctx context.Context, slot uint16, db uint64, known PairPositions) error {
 	key := pairKey{slot, db}
-	run := catchUpStart{asCopy: !r.owns(key), source: new(string)}
+	run := catchUpStart{asCopy: !r.owns(key), source: new(string), kind: CatchUpKindShort}
 	if !run.asCopy {
 		run.known = known
 	}
@@ -757,6 +769,8 @@ type catchUpStart struct {
 	known PairPositions
 	// source is set to the member the run chose to read from once it has chosen one.
 	source *string
+	// kind is the CatchUpKind the run's requests name, before the cluster-version gate in askCatchUp.
+	kind CatchUpKind
 }
 
 // CatchUpAsCopy is the catch-up a copy asks for when a pushed record skipped a position
@@ -778,7 +792,7 @@ func (r *Replicator) CatchUpAsCopy(ctx context.Context, slot uint16, db uint64) 
 // the highest position, usually the owner and not always.
 func (r *Replicator) CatchUpAsCopyFrom(ctx context.Context, slot uint16, db uint64) (string, error) {
 	var source string
-	err := r.catchUp(ctx, pairKey{slot, db}, catchUpStart{asCopy: true, source: &source})
+	err := r.catchUp(ctx, pairKey{slot, db}, catchUpStart{asCopy: true, source: &source, kind: CatchUpKindCopy})
 	return source, err
 }
 
@@ -861,7 +875,7 @@ func (r *Replicator) runCatchUp(ctx context.Context, key pairKey, run catchUpSta
 		if asCopy && r.owns(key) {
 			return nil
 		}
-		req := CatchUpRequest{Slot: slot, DB: db, Node: r.cfg.Self, Epoch: r.cfg.Committed(), From: from, FromCursor: cursor}
+		req := CatchUpRequest{Slot: slot, DB: db, Node: r.cfg.Self, Epoch: r.cfg.Committed(), From: from, FromCursor: cursor, Kind: run.kind}
 		chunk, err := r.askCatchUp(ctx, source, req)
 		if asCopy && r.owns(key) {
 			// The node became the owner while the request was out: whatever came back answers
@@ -918,6 +932,7 @@ type CatchUpIntoRequest struct {
 	DB     uint64
 	From   cluster.Position // first position wanted; the caller owns it, unlike CatchUp
 	Source string           // the attempt's pinned source; never chosen here
+	Kind   CatchUpKind      // the kind the requests name, before the cluster-version gate
 	Sink   func(rec PairRecord) error
 }
 
@@ -930,7 +945,7 @@ func (r *Replicator) CatchUpInto(ctx context.Context, req CatchUpIntoRequest) (c
 	now := before(req.From)
 	stalls := 0
 	for {
-		catchUp := CatchUpRequest{Slot: req.Slot, DB: req.DB, Node: r.cfg.Self, Epoch: r.cfg.Committed(), From: from}
+		catchUp := CatchUpRequest{Slot: req.Slot, DB: req.DB, Node: r.cfg.Self, Epoch: r.cfg.Committed(), From: from, Kind: req.Kind}
 		chunk, err := r.askCatchUp(ctx, req.Source, catchUp)
 		if isBelowHorizon(err) {
 			return cluster.Position{}, ErrResetAndSeed

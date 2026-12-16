@@ -910,7 +910,7 @@ func alterPlacementRefusal(bucket, database string, asked interface{}) error {
 		database = "<database>"
 	}
 	return usagef("bucket %q keeps its placement: it is fixed when the bucket is created. "+
-		"To change it, recreate the bucket (a dump does not carry blob payloads or blob store contents; copy those out first):\n"+
-		"         dump --out ./dump-%s %s %s\n         drop bucket %s in %s\n         create bucket %s in %s { placement: %s }\n         restore --dir ./dump-%s",
-		bucket, bucket, database, bucket, bucket, database, bucket, database, word, bucket)
+		"To change it, recreate the bucket (a dump does not carry blob payloads or blob store contents; copy those out first; the hoarddb lines run from your shell):\n"+
+		"         hoarddb dump --db %s --bucket %s --out %s.hoarddump\n         drop bucket %s in %s\n         create bucket %s in %s { placement: %s }\n         hoarddb restore %s.hoarddump",
+		bucket, database, bucket, bucket, bucket, database, bucket, database, word, bucket)
 }

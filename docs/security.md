@@ -51,7 +51,7 @@ hoarddb -address db.example:7433 -fingerprint 'SHA256:d8aa96c0…'
 Without either, it refuses and names both:
 
 ```text
-The CLI trusts no server by default. Pass -fingerprint SHA256:<hex> (the server prints it when it starts), or -insecure for a node you started yourself on this machine
+The CLI trusts no server by default. Pass -fingerprint SHA256:<hex> (the server prints it when it starts), or run 'hoarddb fingerprint <data_dir>/keys/server.crt' on the server's host, or -insecure for a node you started yourself on this machine
 ```
 
 The connection then succeeds only if the server's certificate has that
@@ -61,6 +61,18 @@ otherwise. The CLI pins one server, so give `-fingerprint` once, for the node at
 `-address`. Compare the fingerprint with the one in the server's start-up log, and
 copy it over a channel you trust. For a script, keep the fingerprint with the
 rest of the script's settings.
+
+If you can read the server's certificate file but not its log, print the
+fingerprint from the file, offline. The command reads only the certificate, which is
+public, and never the key beside it:
+
+```bash
+hoarddb fingerprint /var/lib/hoarddb/keys/server.crt
+```
+
+A `-fingerprint` value is the bare `SHA256:<64 hex>` form; a `host=fingerprint` pair
+and `-fingerprint` together with `-insecure` are refused before any connection is
+tried.
 
 `-insecure` skips the check altogether. It prints a warning that says exactly
 what it gives up, and it is for a server you started yourself on the same

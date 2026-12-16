@@ -1046,11 +1046,22 @@ type t3RecordKV struct {
 	// lastCursor is the cursor of the last record committed: only a cursor that moved must
 	// travel with its key.
 	lastCursor string
+	// installedAtSync, when set, is asked at every Sync whether the pair is already installed as
+	// ready in memory; the answers are kept in readyAtSync (BUG-1167: install must follow the sync).
+	installedAtSync func() bool
+	readyAtSync     []bool
 }
 
 func (k *t3RecordKV) Sync() error {
+	var installed bool
+	if k.installedAtSync != nil {
+		installed = k.installedAtSync()
+	}
 	k.mu.Lock()
 	k.events = append(k.events, "sync")
+	if k.installedAtSync != nil {
+		k.readyAtSync = append(k.readyAtSync, installed)
+	}
 	k.mu.Unlock()
 	return k.KV.Sync()
 }
@@ -1108,8 +1119,9 @@ func (b *t3RecordBatch) Commit(sync bool) error {
 		if record.State == machine.SeedReady && b.kv.ready == nil {
 			copied := record
 			b.kv.ready = &copied
-			// The ready record's own commit is the attempt's last sync (seeding-speed-note.md):
-			// it is recorded as such, so an unsynced ready record reads differently.
+			// Since BUG-1011 the ready record commits unsynced and a group sync follows it, before
+			// the pair is installed as ready (Puller.flushGroup). A synced commit is still
+			// recorded as "synced-ready", so a regression that syncs the record alone reads differently.
 			if sync {
 				b.kv.events = append(b.kv.events, "synced-ready")
 			} else {
@@ -1139,9 +1151,15 @@ func TestTheReadyRecordCarriesTheOrdinalInTheSameBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	stray.Discard()
+	watching.installedAtSync = rig.isReady
 	rig.pullUntil("the pair to be ready", rig.isReady)
 	watching.mu.Lock()
 	defer watching.mu.Unlock()
+	for i, installed := range watching.readyAtSync {
+		if installed {
+			t.Errorf("sync %d ran with the pair already installed as ready: the install must follow the sync that covers the chunks (I-4)", i)
+		}
+	}
 	if watching.ready == nil {
 		t.Fatal("no batch wrote a ready record")
 	}
@@ -1149,12 +1167,12 @@ func TestTheReadyRecordCarriesTheOrdinalInTheSameBatch(t *testing.T) {
 		t.Errorf("the batch that made the pair ready carried ordinal %d, want 42", watching.ready.Ordinal)
 	}
 	// The order of the whole pull: the reset is committed, then synced; the chunks follow; the
-	// ready record is written by a commit that syncs the store, which makes the chunks durable
-	// with it before the record is installed.
+	// ready record is committed in the batch that carries the ordinal, and one group sync makes
+	// the chunks and the record durable before the pair is installed as ready (BUG-1011, I-4).
 	got := strings.Join(watching.events, " ")
 	compact := t3Compact(watching.events)
-	if compact != "reset sync chunk synced-ready" {
-		t.Errorf("the pull ran %q (compacted %q), want the reset, a sync, the chunks and then the ready record in a synced commit", got, compact)
+	if compact != "reset sync chunk ready sync" {
+		t.Errorf("the pull ran %q (compacted %q), want the reset, a sync, the chunks, the ready record and a group sync", got, compact)
 	}
 }
 

@@ -2,6 +2,7 @@ package harness_test
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
@@ -20,7 +21,15 @@ import (
 // [BREAK: h3Check with a nil loss set, the test's state before the fix]
 func TestThreeVotersALiveOwnerCommittedDownTakesOnlyItsShortAcks(t *testing.T) {
 	h3Gate(t)
-	c := h3Setup(t, harness.P1, harness.Options{JoinerActivation: true, WCTimeout: 300 * time.Millisecond})
+	// P1 commits a member dead 3 s after its down commit, and a dead member is refused for good.
+	// n3 is down from its kill through the partition until its restart answers, which takes
+	// 3 s and more on a loaded host: n2, elected at the partition, then commits n3 dead, n3 can
+	// neither vote nor report n1, so n1 is never committed down and n3 never active (BUG-1149,
+	// the BUG-0995 class). The row is about a down owner, never a dead one: dead_ms stays far
+	// above the outage.
+	profile := maps.Clone(harness.P1)
+	profile["dead_ms"] = 120000
+	c := h3Setup(t, profile, harness.Options{JoinerActivation: true, WCTimeout: 300 * time.Millisecond})
 	ids := h3Owned(t, c, "n3", 13, "b1001", "n2")
 	probe, ids := ids[0], ids[1:]
 	l := h3Ledger(t, probe)

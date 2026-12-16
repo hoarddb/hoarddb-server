@@ -72,7 +72,7 @@ func TestRingClusterBootstrapAndJoinLeaveDifferentState(t *testing.T) {
 	if members := bootstrapped.ringNode.State().Members; len(members) != 1 {
 		t.Fatalf("a node with no seeds committed members %+v, want itself", members)
 	}
-	if notice, _ := ringStartNotice(false, 1, bootstrapped.ringNode.State().StateSeq, "node-a", ringPlanSelf); notice == "" {
+	if notice, _ := ringStartNotice(false, bootstrapped.ringNode.MintedAtOpen(), len(bootstrapped.ringNode.State().Members), "node-a", ringPlanSelf); notice == "" {
 		t.Fatalf("a freshly minted cluster (state_seq %d) gets no notice", bootstrapped.ringNode.State().StateSeq)
 	}
 	joining := ringClusterService(t, ringClusterPeerPort(t), nil, func(cfg *config.Config) {

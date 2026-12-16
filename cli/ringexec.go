@@ -19,6 +19,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-go/hoarddbwire/trust"
 	"github.com/hoarddb/hoarddb-go/ring"
+	ringwire "github.com/hoarddb/hoarddb-wire"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
@@ -49,6 +50,11 @@ type RingSession struct {
 	clock         func() time.Time
 	// warnings is where the deprecation line of a statement goes (stderr in the CLI); nil prints none.
 	warnings io.Writer
+	// secrets collects each new password the moment it is read, so the run's stderr and slog
+	// redact it before any later output; nil outside a one-shot run.
+	secrets *secretSet
+	// jsonMode is set by a --json run: a get of an absent key answers {"found": false}, not an error.
+	jsonMode bool
 }
 
 // RingOption sets up a session at construction.
@@ -70,6 +76,11 @@ func WithRingTheme(theme *Theme) RingOption { return func(s *RingSession) { s.th
 // lists is used. The statement still runs, and the line never enters its result.
 func WithRingWarnings(warnings io.Writer) RingOption {
 	return func(s *RingSession) { s.warnings = warnings }
+}
+
+// WithRingSecrets gives the session the run's secret set; every new password it reads is added to it.
+func WithRingSecrets(secrets *secretSet) RingOption {
+	return func(s *RingSession) { s.secrets = secrets }
 }
 
 // WithRingInput names the terminal input the pager takes its keys from.
@@ -337,10 +348,19 @@ func (s *RingSession) createDatabase(ctx context.Context, st Statement) (RingOut
 	case !explicit:
 		created = fmt.Sprintf("OK  created database %s (replication factor %d, this node's default)", name, info.RF)
 	}
-	return ringLines(
+	return RingOutput{Lines: []string{
 		created,
-		"Next: use "+name,
-		"Then: create bucket <name> { Name string, Purchases fifoStore }   (declare every field)"), nil
+		"Next: use " + name,
+		"Then: create bucket <name> { Name string, Purchases fifoStore }   (declare every field)"}, Result: createdDatabaseResult(name, info)}, nil
+}
+
+// createdDatabaseResult is the --json result of create database: storage is left out when the server did not say.
+func createdDatabaseResult(name string, info ring.DatabaseInfo) map[string]any {
+	result := map[string]any{"database": name, "id": fmt.Sprintf("%016x", info.ID), "replication_factor": info.RF, "durability": databaseDurability(info.Durability)}
+	if info.Storage != "" {
+		result["storage"] = info.Storage
+	}
+	return result
 }
 
 // createBufferedDatabase creates a database that answers a write before its fsync and says what that
@@ -355,9 +375,9 @@ func (s *RingSession) createBufferedDatabase(ctx context.Context, name string, f
 	if info.Durability == cluster.DurabilityWordBuffered {
 		lines = append(lines, fmt.Sprintf("Writes are answered before they reach disk: a crash can lose up to about 1 s of them. When the load is done run 'alter database %s { durability: durable }'", name))
 	}
-	return ringLines(append(lines,
+	return RingOutput{Lines: append(lines,
 		"Next: use "+name,
-		"Then: create bucket <name> { Name string, Purchases fifoStore }   (declare every field)")...), nil
+		"Then: create bucket <name> { Name string, Purchases fifoStore }   (declare every field)"), Result: createdDatabaseResult(name, info)}, nil
 }
 
 // alterDatabaseDurable makes a buffered database durable. Making a durable database buffered is
@@ -376,8 +396,8 @@ func (s *RingSession) alterDatabaseDurable(ctx context.Context, database string,
 	if err != nil {
 		return RingOutput{}, err
 	}
-	return ringLines(fmt.Sprintf("OK  database %s is durable: writes answered while it was buffered are on disk on %d nodes, and every later write is on disk before it is answered",
-		database, synced.SyncedNodes)), nil
+	return RingOutput{Lines: []string{fmt.Sprintf("OK  database %s is durable: writes answered while it was buffered are on disk on %d nodes, and every later write is on disk before it is answered",
+		database, synced.SyncedNodes)}, Result: map[string]any{"database": database, "durability": "durable", "synced_nodes": synced.SyncedNodes}}, nil
 }
 
 // alterDatabase raises a database's replication factor and prints what the build doc words: the OK
@@ -403,8 +423,12 @@ func (s *RingSession) alterDatabase(ctx context.Context, st Statement) (RingOutp
 	if err != nil {
 		return RingOutput{}, err
 	}
+	result := map[string]any{"database": database, "replication_factor": altered.RF, "was_replication_factor": altered.WasRF, "changed": altered.RF != altered.WasRF}
+	if altered.CopiesTotal > 0 {
+		result["copies_ready"], result["copies_total"] = altered.CopiesReady, altered.CopiesTotal
+	}
 	if altered.RF == altered.WasRF {
-		return ringLines(fmt.Sprintf("OK  database %s already has replication_factor %d", database, altered.RF)), nil
+		return RingOutput{Lines: []string{fmt.Sprintf("OK  database %s already has replication_factor %d", database, altered.RF)}, Result: result}, nil
 	}
 	lines := []string{fmt.Sprintf("OK  altered database %s: replication_factor %d (was %d)", database, altered.RF, altered.WasRF)}
 	if altered.CopiesTotal > 0 {
@@ -413,7 +437,7 @@ func (s *RingSession) alterDatabase(ctx context.Context, st Statement) (RingOutp
 	} else {
 		lines = append(lines, fmt.Sprintf("Copying in the background. Run 'describe database %s' to follow it.", database))
 	}
-	return ringLines(lines...), nil
+	return RingOutput{Lines: lines, Result: result}, nil
 }
 
 // alterStorageRefusal names the fix for a storage member of alter database: a database keeps the store
@@ -466,7 +490,7 @@ func (s *RingSession) createBucket(ctx context.Context, st Statement) (RingOutpu
 		return RingOutput{}, err
 	}
 	text, count := ringFieldList(info.Fields)
-	return ringLines(fmt.Sprintf("OK  created bucket %s.%s (%d fields)", database, name, count), "Fields: "+text), nil
+	return RingOutput{Lines: []string{fmt.Sprintf("OK  created bucket %s.%s (%d fields)", database, name, count), "Fields: " + text}, Result: bucketResult(withBucketName(info, database, name))}, nil
 }
 
 // alterBucket adds and drops the fields the statement names and prints what changed. It reads
@@ -506,26 +530,32 @@ func (s *RingSession) alterBucket(ctx context.Context, st Statement) (RingOutput
 		return RingOutput{}, err
 	}
 	var added, dropped []string
+	addedNames, droppedNames := []any{}, []any{}
 	for _, field := range after.Fields {
 		if !slices.ContainsFunc(before.Fields, func(old ring.FieldInfo) bool { return old.ID == field.ID }) {
+			addedNames = append(addedNames, field.Name)
 			added = append(added, terminalSafe(field.Name)+" "+terminalSafe(field.Type))
 		}
 	}
 	for _, field := range before.Fields {
 		if !slices.ContainsFunc(after.Fields, func(now ring.FieldInfo) bool { return now.ID == field.ID }) {
+			droppedNames = append(droppedNames, field.Name)
 			dropped = append(dropped, terminalSafe(field.Name))
 		}
 	}
 	_, count := ringFieldList(after.Fields)
+	result := bucketResult(withBucketName(after, database, name))
+	result["added"], result["dropped"] = addedNames, droppedNames
 	expiryChanged := after.ExpireField != before.ExpireField
+	result["changed"] = len(added) > 0 || len(dropped) > 0 || expiryChanged
 	if len(added) == 0 && len(dropped) == 0 && !expiryChanged {
-		return ringLines(fmt.Sprintf("OK  bucket %s.%s already has these fields (%d fields), so nothing changed", database, name, count)), nil
+		return RingOutput{Lines: []string{fmt.Sprintf("OK  bucket %s.%s already has these fields (%d fields), so nothing changed", database, name, count)}, Result: result}, nil
 	}
 	if len(added) == 0 && len(dropped) == 0 {
 		if after.ExpireField == "" {
-			return ringLines(fmt.Sprintf("OK  altered bucket %s.%s: expiry removed", database, name)), nil
+			return RingOutput{Lines: []string{fmt.Sprintf("OK  altered bucket %s.%s: expiry removed", database, name)}, Result: result}, nil
 		}
-		return ringLines(fmt.Sprintf("OK  altered bucket %s.%s: expires at %s", database, name, terminalSafe(after.ExpireField))), nil
+		return RingOutput{Lines: []string{fmt.Sprintf("OK  altered bucket %s.%s: expires at %s", database, name, terminalSafe(after.ExpireField))}, Result: result}, nil
 	}
 	lines := []string{fmt.Sprintf("OK  altered bucket %s.%s (%d fields)", database, name, count)}
 	if len(added) > 0 {
@@ -534,7 +564,7 @@ func (s *RingSession) alterBucket(ctx context.Context, st Statement) (RingOutput
 	if len(dropped) > 0 {
 		lines = append(lines, "Dropped: "+strings.Join(dropped, ", ")+" (its values are deleted in the background)")
 	}
-	return RingOutput{Lines: lines}, nil
+	return RingOutput{Lines: lines, Result: result}, nil
 }
 
 // dropBucket starts the drop of a bucket and its documents and prints that it is dropping: the
@@ -548,7 +578,8 @@ func (s *RingSession) dropBucket(ctx context.Context, st Statement) (RingOutput,
 	if err := s.api.DropBucket(ctx, database, name, name); err != nil {
 		return RingOutput{}, err
 	}
-	return ringLines(fmt.Sprintf("OK  dropping bucket %s.%s; its documents are deleted in the background", terminalSafe(database), terminalSafe(name))), nil
+	return RingOutput{Lines: []string{fmt.Sprintf("OK  dropping bucket %s.%s; its documents are deleted in the background", terminalSafe(database), terminalSafe(name))},
+		Result: map[string]any{"database": database, "bucket": name, "state": "dropping"}}, nil
 }
 
 func (s *RingSession) describeBucket(ctx context.Context, st Statement) (RingOutput, error) {
@@ -583,7 +614,7 @@ func (s *RingSession) describeBucket(ctx context.Context, st Statement) (RingOut
 		lines = append(lines, line)
 	}
 	lines = append(lines, ringExpireLines(info, declared)...)
-	return RingOutput{Lines: lines}, nil
+	return RingOutput{Lines: lines, Result: bucketResult(withBucketName(info, database, name))}, nil
 }
 
 // ringExpireLines is the Expires block of describe bucket: the datetime field the bucket expires its
@@ -646,9 +677,14 @@ func (s *RingSession) showBuckets(ctx context.Context, st Statement) (RingOutput
 		return RingOutput{}, err
 	}
 	lines := []string{fmt.Sprintf("BUCKETS in %s", terminalSafe(database)), "---"}
+	rows := make([]map[string]any, 0, len(listed.Buckets))
+	for _, bucket := range listed.Buckets {
+		rows = append(rows, map[string]any{"name": bucket.Name, "id": fmt.Sprintf("%016x", bucket.ID), "state": bucket.State})
+	}
+	result := pageResult(map[string]any{"database": database, "buckets": rows}, listed.More, listed.Cursor)
 	if len(listed.Buckets) == 0 && !listed.More && len(page.Cursor) == 0 {
 		lines = append(lines, fmt.Sprintf("(no buckets yet — create one with 'create bucket <name> in %s { Name string }')", terminalSafe(database)))
-		return RingOutput{Lines: lines}, nil
+		return RingOutput{Lines: lines, Result: result}, nil
 	}
 	width := len("NAME")
 	for _, bucket := range listed.Buckets {
@@ -661,16 +697,26 @@ func (s *RingSession) showBuckets(ctx context.Context, st Statement) (RingOutput
 	if listed.More {
 		lines = append(lines, ringMoreHint("show buckets in "+database, limit, hasLimit, listed.Cursor))
 	}
-	return RingOutput{Lines: lines}, nil
+	return RingOutput{Lines: lines, Result: result}, nil
+}
+
+// ringOwnerDown reports whether err is the server's OWNER_DOWN refusal. For use it
+// is an answer, not a failure: the server resolves the database (existence and the
+// session's permission) before it reads any owner of the buckets catalog, so
+// OWNER_DOWN from that listing means the database exists and may be used. The
+// listing itself stays all-or-nothing for show buckets (BUG-0765).
+func ringOwnerDown(err error) bool {
+	var refused *ring.Error
+	return errors.As(err, &refused) && refused.Code == ringwire.CodeOwnerDown
 }
 
 func (s *RingSession) use(ctx context.Context, st Statement) (RingOutput, error) {
 	database := ringText(st, "database")
-	if _, err := s.api.ShowBuckets(ctx, database, ring.PageRequest{Limit: 1}); err != nil {
+	if _, err := s.api.ShowBuckets(ctx, database, ring.PageRequest{Limit: 1}); err != nil && !ringOwnerDown(err) {
 		return RingOutput{}, err
 	}
 	s.selected = database
-	return ringLines(fmt.Sprintf("Switched to database '%s'", database)), nil
+	return RingOutput{Lines: []string{fmt.Sprintf("Switched to database '%s'", database)}, Result: map[string]any{"database": database}}, nil
 }
 
 // ringBSON turns a literal into the value the driver marshals.

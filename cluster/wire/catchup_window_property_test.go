@@ -37,7 +37,7 @@ func fullReadAnswer(r *Replicator, req CatchUpRequest) (CatchUpChunk, error) {
 		return CatchUpChunk{}, fmt.Errorf("serving a catch-up of slot %d from %s: %w", req.Slot, req.From, err)
 	}
 	if len(read.records) == 0 {
-		return CatchUpChunk{}, r.belowHorizon(req, chunk.SourceAppended)
+		return CatchUpChunk{}, r.belowHorizon(req, chunk.SourceAppended, false)
 	}
 	verdict, err := r.firstRecordFollows(req, held, read.records[0])
 	if err != nil {
@@ -45,7 +45,7 @@ func fullReadAnswer(r *Replicator, req CatchUpRequest) (CatchUpChunk, error) {
 	}
 	switch verdict {
 	case frontUnproved:
-		return CatchUpChunk{}, r.belowHorizon(req, read.records[0].Pos)
+		return CatchUpChunk{}, r.belowHorizon(req, read.records[0].Pos, true)
 	case frontDivergent:
 		return CatchUpChunk{SourceAppended: chunk.SourceAppended, Divergent: true}, nil
 	}

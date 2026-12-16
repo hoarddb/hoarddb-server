@@ -319,17 +319,17 @@ func TestRingStartNoticeSaysOnlyWhatIsTrue(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		joining   bool
+		minted    bool
 		members   int
-		stateSeq  int64
 		wantTopic string
 	}{
-		{"waiting to be joined", true, 0, 0, "serves its peers only once a member admits it"},
-		{"joined member restarts", true, 3, 40, ""},
-		{"fresh bootstrap", false, 1, 1, "started a new cluster"},
-		{"bootstrap node restarts", false, 1, 25, ""},
+		{"waiting to be joined", true, false, 0, "serves its peers only once a member admits it"},
+		{"joined member restarts", true, false, 3, ""},
+		{"fresh bootstrap", false, true, 1, "started a new cluster"},
+		{"bootstrap node restarts", false, false, 1, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			notice, fix := ringStartNotice(tc.joining, tc.members, tc.stateSeq, "node-d", "192.0.2.4:4433")
+			notice, fix := ringStartNotice(tc.joining, tc.minted, tc.members, "node-d", "192.0.2.4:4433")
 			if tc.wantTopic == "" && (notice != "" || fix != "") {
 				t.Fatalf("notice %q, fix %q, want none", notice, fix)
 			}

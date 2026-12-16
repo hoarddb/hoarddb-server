@@ -16,7 +16,6 @@ import (
 	vendorbson "go.mongodb.org/mongo-driver/bson"
 
 	"github.com/hoarddb/hoarddb-server/internal/bsonoracle"
-	"github.com/hoarddb/hoarddb-server/store"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -179,8 +178,6 @@ func limitSites() []limitSite {
 		{"requestDepthLimit(OpBlobWrite)", requestDepthLimit(transport.OpBlobWrite)},
 		{"requestDepthLimit(OpBatchPut)", requestDepthLimit(transport.OpBatchPut)},
 		{"requestDepthLimit(OpDeclareStoreFields)", requestDepthLimit(transport.OpDeclareStoreFields)},
-		{"storeElementRecordDepthLimit(FieldHash)", storeElementRecordDepthLimit(store.FieldHash)},
-		{"storeElementRecordDepthLimit(FieldBlob)", storeElementRecordDepthLimit(store.FieldBlob)},
 	}
 	kinds := map[string]depthRecordKind{"stored": recordStored, "dumped": recordDumped, "dead": recordDead}
 	types := []BucketType{BucketTypeHash, BucketTypeBTree, BucketTypeFIFO, BucketTypeLIFO, BucketTypeHeap, BucketTypeBlob}

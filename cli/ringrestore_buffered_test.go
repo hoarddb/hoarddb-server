@@ -180,7 +180,7 @@ func TestRestoreBufferedOnALiveRing(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("restore --buffered: exit %d\n%s\n%s", code, stdout, stderr)
 	}
-	if want := "durable: confirmed on 1 nodes; database app_b is now durable"; !strings.Contains(stderr, want) {
+	if want := "durable: confirmed on 1 node; database app_b is now durable"; !strings.Contains(stderr, want) {
 		t.Errorf("stderr lacks %q:\n%s", want, stderr)
 	}
 	if described, err := client.DescribeDatabase(ctx, "app_b", ring.PageRequest{Limit: 1}); err != nil || described.Durability != "" {
@@ -193,7 +193,7 @@ func TestRestoreBufferedOnALiveRing(t *testing.T) {
 	if code, stdout, stderr = restoreOnHost(t, addr, path, "--db", "app", "--as", "app_c"); code != ExitOK {
 		t.Fatalf("restore into a buffered target: exit %d\n%s\n%s", code, stdout, stderr)
 	}
-	if !strings.Contains(stderr, "durable: confirmed on 1 nodes") || !strings.Contains(stderr, "stays buffered") {
+	if !strings.Contains(stderr, "durable: confirmed on 1 node") || !strings.Contains(stderr, "stays buffered") {
 		t.Errorf("a restore into a buffered target without the flag must sync and say it stays buffered:\n%s", stderr)
 	}
 	if described, err := client.DescribeDatabase(ctx, "app_c", ring.PageRequest{Limit: 1}); err != nil || described.Durability != "buffered" {

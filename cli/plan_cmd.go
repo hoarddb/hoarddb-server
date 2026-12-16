@@ -56,13 +56,17 @@ type planEnv struct {
 	stdinIsTerminal bool
 }
 
-// RunPlanCommand implements `hoarddb plan`. Like the ingest verb it uses the
-// process streams; runPlan is what tests drive.
-func RunPlanCommand(args []string) int {
+// RunPlanCommand runs `hoarddb plan` on the process's own streams. It exists for a
+// test harness that calls the verb in process; everything else reaches planVerb
+// through RunMain.
+func RunPlanCommand(args []string) int { return planVerb(ProcessInvocation(), args) }
+
+// planVerb implements `hoarddb plan`; runPlan is what tests drive.
+func planVerb(inv Invocation, args []string) int {
 	installClientLogger(false)
-	ctx, stop := verbStopContext()
+	ctx, stop := verbStopContext(inv)
 	defer stop()
-	return runPlan(args, planEnv{ctx: ctx, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, stdinIsTerminal: isTerminalFile(os.Stdin)})
+	return runPlan(args, planEnv{ctx: ctx, stdin: inv.Stdin, stdout: inv.Stdout, stderr: inv.Stderr, stdinIsTerminal: inv.StdinIsTerminal})
 }
 
 // planOptions are the parsed flags and positionals.

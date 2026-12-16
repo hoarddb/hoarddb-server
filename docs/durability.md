@@ -79,12 +79,12 @@ they wrote, so a load that finishes is on disk.
 $ hoarddb restore app.hoarddump --db app --as app_fast --buffered
 ...
 Restored app.hoarddump: databases 1, buckets 1, entities 3, elements 0 in <time>.
-durable: confirmed on 1 nodes; database app_fast is now durable
+durable: confirmed on 1 node; database app_fast is now durable
 
 $ hoarddb ingest events.bson --into import.events --buffered
 ingest: events.bson → import.events — 100000 read, 100000 written in <time>
   created database import
-durable: confirmed on 1 nodes (database import stays buffered: when the last file is loaded run 'alter database import { durability: durable }')
+durable: confirmed on 1 node (database import stays buffered: when the last file is loaded run 'alter database import { durability: durable }')
 ```
 
 A restore ends by making each database durable. An ingest loads one file, so it leaves the

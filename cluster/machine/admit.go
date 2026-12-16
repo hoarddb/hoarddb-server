@@ -169,11 +169,18 @@ func Fence(a Admission) FenceResult {
 		}
 	}
 	for _, id := range a.WrittenFieldIDs {
-		if !writable(table, id) && !systemOnlyField(a.Decl.BucketID, id) && !systemWritable(a.Decl.BucketID, id) {
+		if !FieldWritable(table, a.Decl.BucketID, id) {
 			return FenceResult{Code: cluster.CodeFieldType}
 		}
 	}
 	return FenceResult{}
+}
+
+// FieldWritable is the schema fence's per-field rule (check 4): id is declared and live in table,
+// or is a field the _buckets system bucket takes without the compiled table naming it. The
+// owner's FIELD_TYPE text asks the same question to pick the id it names.
+func FieldWritable(table FieldTable, bucketID uint64, id uint16) bool {
+	return writable(table, id) || systemOnlyField(bucketID, id) || systemWritable(bucketID, id)
 }
 
 // SystemExpireField is the id of the expiry table in a _buckets document (declaration field 11). The

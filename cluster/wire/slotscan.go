@@ -39,6 +39,10 @@ type SlotScannerConfig struct {
 	// CorruptKeyAdvice is added to a CORRUPT_KEY refusal: the advice for this node's kind
 	// (ringDirAdvice). Empty adds none.
 	CorruptKeyAdvice string
+	// CatchUp brings this node up to the cluster's committed schema before a filter name its
+	// declaration lacks is refused (BUG-1191): the owner may simply be behind an acknowledged alter.
+	// It is given the database's id and the names that word a failure. Nil never catches up.
+	CatchUp func(ctx context.Context, dbID uint64, db, bucket string) error
 }
 
 // SlotScanner answers SLOT_LIST and SLOT_COUNT from this node's own Badger (queries
@@ -107,16 +111,19 @@ func scanError(code cluster.Code, cond cluster.Condition, args map[string]string
 	return &cluster.Error{Code: code, Message: code.Text(cond, args)}
 }
 
+// staleScan is the STALE_EPOCH of a scan sent under an epoch other than this node's committed one.
+func (s *SlotScanner) staleScan(db, bucketID, seen uint64) *cluster.Error {
+	return scanError(cluster.CodeStaleEpoch, cluster.CondStaleEpoch, map[string]string{
+		"db": strconv.FormatUint(db, 10), "bucket": strconv.FormatUint(bucketID, 10), "e": strconv.FormatUint(s.cfg.Topology.Committed(), 10),
+		"e_seen": strconv.FormatUint(seen, 10), "slot": "of the mask", "owner": s.cfg.Topology.Self(),
+	})
+}
+
 // admit fences the call on the epoch, then hands the mask to the read gate, which decides
 // ownership, holds and the lease for every slot the way a keyed read does.
 func (s *SlotScanner) admit(ctx context.Context, epoch, db, bucketID uint64, mask *cluster.SlotMask) error {
-	committed := s.cfg.Topology.Committed()
-	ids := map[string]string{"db": strconv.FormatUint(db, 10), "bucket": strconv.FormatUint(bucketID, 10), "e": strconv.FormatUint(committed, 10)}
-	if epoch != committed {
-		ids["e_seen"] = strconv.FormatUint(epoch, 10)
-		ids["slot"] = "of the mask"
-		ids["owner"] = s.cfg.Topology.Self()
-		return scanError(cluster.CodeStaleEpoch, cluster.CondStaleEpoch, ids)
+	if committed := s.cfg.Topology.Committed(); epoch != committed {
+		return s.staleScan(db, bucketID, epoch)
 	}
 	if _, ok := s.cfg.Topology.Database(db); !ok {
 		// The scan names databases by id, so the text may not: the entry node knows the names and
@@ -153,21 +160,67 @@ func (s *SlotScanner) plan(db, bucketID uint64, filter []byte, mask cluster.Slot
 	if err != nil {
 		return scanPlan{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf("the filter is not a BSON document: %v", err)}
 	}
+	dbName, bucketName := strconv.FormatUint(db, 10), strconv.FormatUint(bucketID, 10)
+	if row, ok := s.cfg.Topology.Database(db); ok && row.Name != "" {
+		dbName = row.Name
+	}
+	if view.Name != "" {
+		bucketName = view.Name
+	}
 	for _, element := range elements {
+		wanted := element.Value()
+		typed := append([]byte{byte(wanted.Type)}, wanted.Value...)
 		entry, found := entryNamed(table, element.Key())
 		if !found || isStoreType(entry.Type) {
-			return scanPlan{}, scanError(cluster.CodeFieldType, cluster.CondFieldNotDeclared, map[string]string{
-				"field": element.Key(), "db": strconv.FormatUint(db, 10), "bucket": strconv.FormatUint(bucketID, 10),
-				"declared": declaredScalars(table),
-			})
+			refusal := fieldNotDeclared(dbName, bucketName, table, element.Key(), typed)
+			if !found {
+				// Only a missing name can be a lag: a store field stays one after the node catches up.
+				return scanPlan{}, &undeclaredName{refusal: refusal, dbID: db, db: dbName, bucket: bucketName}
+			}
+			return scanPlan{}, refusal
 		}
-		wanted := element.Value()
-		plan.filter = append(plan.filter, scanFilterTerm{fieldID: entry.ID, want: append([]byte{byte(wanted.Type)}, wanted.Value...)})
+		plan.filter = append(plan.filter, scanFilterTerm{fieldID: entry.ID, want: typed})
 		if plan.need != nil {
 			plan.need = append(plan.need, entry.ID)
 		}
 	}
 	return plan, nil
+}
+
+// scanPlanRequest is what planCurrent plans: the call's bucket, filter, mask and projection, and the epoch
+// it was admitted under.
+type scanPlanRequest struct {
+	db, bucketID uint64
+	filter       []byte
+	mask         cluster.SlotMask
+	project      []uint16
+	epoch        uint64
+}
+
+// planCurrent is plan for a call that may meet an owner that is behind: a filter name the declaration
+// lacks catches this node up with the cluster's committed schema, reads the declaration again (an entry
+// older than the published version is fetched anew) and plans once more. One catch-up per call. A name
+// still undeclared after that is refused without the tag. The epoch is checked again after the wait,
+// because the catch-up applies membership changes too and the mask was admitted before it (BUG-1191).
+func (s *SlotScanner) planCurrent(ctx context.Context, req scanPlanRequest) (scanPlan, error) {
+	plan, err := s.plan(req.db, req.bucketID, req.filter, req.mask, req.project)
+	var tag *undeclaredName
+	if !errors.As(err, &tag) || s.cfg.CatchUp == nil {
+		return plan, bareRefusal(err)
+	}
+	if err := s.cfg.CatchUp(ctx, tag.dbID, tag.db, tag.bucket); err != nil {
+		return scanPlan{}, err
+	}
+	if s.cfg.Topology.Committed() != req.epoch {
+		return scanPlan{}, s.staleScan(req.db, req.bucketID, req.epoch)
+	}
+	if s.cfg.Schema.View(req.db, req.bucketID).Stale {
+		if err := s.cfg.Schema.Refetch(ctx, req.db, req.bucketID); err != nil {
+			return scanPlan{}, codedLookup(fmt.Errorf("reading the declaration of %s.%s after the node caught up: %w", tag.db, tag.bucket, err))
+		}
+	}
+	plan, err = s.plan(req.db, req.bucketID, req.filter, req.mask, req.project)
+	return plan, bareRefusal(err)
 }
 
 func entryNamed(table machine.FieldTable, name string) (machine.FieldEntry, bool) {
@@ -403,10 +456,7 @@ func (s *SlotScanner) ListAdmitted(ctx context.Context, req cluster.SlotListRequ
 		return cluster.SlotListReply{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf("a sub-scan wants %d documents, and it must want at least 1", req.Want)}
 	}
 	if committed := s.cfg.Topology.Committed(); req.Epoch != committed {
-		return cluster.SlotListReply{}, scanError(cluster.CodeStaleEpoch, cluster.CondStaleEpoch, map[string]string{
-			"db": strconv.FormatUint(req.DBID, 10), "bucket": strconv.FormatUint(req.BucketID, 10), "e": strconv.FormatUint(committed, 10),
-			"e_seen": strconv.FormatUint(req.Epoch, 10), "slot": "of the mask", "owner": s.cfg.Topology.Self(),
-		})
+		return cluster.SlotListReply{}, s.staleScan(req.DBID, req.BucketID, req.Epoch)
 	}
 	return s.page(ctx, req)
 }
@@ -419,7 +469,7 @@ func (s *SlotScanner) Admit(ctx context.Context, epoch, db, bucketID uint64, mas
 
 // page reads one page of an admitted call.
 func (s *SlotScanner) page(ctx context.Context, req cluster.SlotListRequest) (cluster.SlotListReply, error) {
-	plan, err := s.plan(req.DBID, req.BucketID, req.Filter, req.Mask, req.Fields)
+	plan, err := s.planCurrent(ctx, scanPlanRequest{db: req.DBID, bucketID: req.BucketID, filter: req.Filter, mask: req.Mask, project: req.Fields, epoch: req.Epoch})
 	if err != nil {
 		return cluster.SlotListReply{}, err
 	}
@@ -460,7 +510,7 @@ func (s *SlotScanner) Count(ctx context.Context, req cluster.SlotCountRequest) (
 	if err := s.admit(ctx, req.Epoch, req.DBID, req.BucketID, &req.Mask); err != nil {
 		return 0, err
 	}
-	plan, err := s.plan(req.DBID, req.BucketID, req.Filter, req.Mask, nil)
+	plan, err := s.planCurrent(ctx, scanPlanRequest{db: req.DBID, bucketID: req.BucketID, filter: req.Filter, mask: req.Mask, epoch: req.Epoch})
 	if err != nil {
 		return 0, err
 	}

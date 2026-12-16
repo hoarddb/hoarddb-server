@@ -14,6 +14,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/harness"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
+	"github.com/hoarddb/hoarddb-server/internal/hostslowness"
 )
 
 // ledgerBucket is the bucket proofIDsOwnedBy places ids in.
@@ -234,6 +235,29 @@ func TestNoAckedWriteLostFailsOnAMissingIdAndExcusesTheDeclaredOne(t *testing.T)
 	}
 }
 
+// TestNoAckedWriteLostReportNamesEachNodesAnswerAndLateOutcome: BUG-1080 item 1. The report of
+// an unreadable write lists, per node, the answer it gave (its code, or "not found") and says
+// whether the write turned up inside the late grace; this write is never written, so every
+// node answers not found and it never turns up.
+func TestNoAckedWriteLostReportNamesEachNodesAnswerAndLateOutcome(t *testing.T) {
+	c := ledgerSetup(t, 2, harness.Options{})
+	l := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket})
+	l.FeedAck(harness.Ack{Client: "ada", ID: "never", Seq: 1, Outcome: machine.OutcomeApplied, Copies: 2, RF: 2, Via: "n1", ServedBy: "n1"})
+	verdict := verdictNamed(t, l.Check(proofCtx(t), c, harness.CheckOptions{Settle: 50 * time.Millisecond}), harness.InvNoAckedWriteLost)
+	if verdict.OK {
+		t.Fatalf("a write that never turned up was judged %+v, want a violation", verdict)
+	}
+	for _, node := range c.IDs() {
+		want := fmt.Sprintf("a read through %s answered: not found", node)
+		if !strings.Contains(verdict.Detail, want) {
+			t.Fatalf("the verdict %q does not report %s's answer as %q", verdict.Detail, node, want)
+		}
+	}
+	if !strings.Contains(verdict.Detail, "still unreadable") {
+		t.Fatalf("the verdict %q does not say the write never turned up inside the late grace", verdict.Detail)
+	}
+}
+
 // judge runs Check with a short settle on a ledger whose acks were fed by hand and so are
 // not on the cluster, and returns the verdict of one invariant.
 func judge(t *testing.T, l *harness.Ledger, c *harness.Cluster, name string) harness.Verdict {
@@ -374,8 +398,131 @@ func TestADeadlineFromARunningNodeIsAViolationAndFromAKilledNodeIsNot(t *testing
 	for i := range 3 {
 		endless.FeedObs(harness.Obs{Client: "ada", ID: "x", Seq: -1, Via: "n1", Code: cluster.CodeLeaseLapsed, ViaRunning: true, At: began.Add(time.Duration(i) * 1600 * time.Millisecond)})
 	}
-	if verdict := judge(t, endless, c, harness.InvRefusalsAreNamed); verdict.OK || !strings.Contains(verdict.Detail, "n1 refused every request for 3.2s (3 in a row), longer than 3s") {
-		t.Fatalf("three refusals in a row over 3.2 s were judged %+v, want a violation naming the node and the time", verdict)
+	// HostSlowness 1 pins the bound to 3 s: on a loaded host the measured factor would scale the
+	// slack and 3.2 s would pass, which says nothing about the bound's shape (BUG-1132).
+	endlessVerdict := verdictNamed(t, endless.Check(proofCtx(t), c, harness.CheckOptions{Settle: 50 * time.Millisecond, HostSlowness: 1}), harness.InvRefusalsAreNamed)
+	if endlessVerdict.OK || !strings.Contains(endlessVerdict.Detail, "n1 refused every request for 3.2s (3 in a row), longer than 3s") {
+		t.Fatalf("three refusals in a row over 3.2 s were judged %+v, want a violation naming the node and the time", endlessVerdict)
+	}
+}
+
+// TestCheckJudgesARowByTheHostRecordTheLedgerReadWithIt: I5's default bound takes its host
+// slowness from the run itself (BUG-1132). The ledger reads the process's host usage with
+// every refusal and every fault (LedgerOptions.HostUsage; the kernel's run-queue account by
+// default), and Check stretches a row's 0.9 s slack by the waiting inside that row: no probe,
+// and nothing measured at Check, where the second fix read the test's own goroutines as load.
+// Break: pass one process-wide factor to every row, stop reading the usage in FeedObs or in
+// Fault, or ignore CheckOptions.HostSlowness when a row pins it.
+func TestCheckJudgesARowByTheHostRecordTheLedgerReadWithIt(t *testing.T) {
+	c := ledgerSetup(t, 2, harness.Options{})
+	began := time.Unix(1_800_000_000, 0)
+	// The fake record: every reading is a minute of history plus what the test set.
+	var cpu, waited time.Duration
+	read := func() hostslowness.Usage {
+		return hostslowness.Usage{CPU: time.Minute + cpu, Waited: time.Minute + waited}
+	}
+	refuse := func(l *harness.Ledger, at time.Time, ranBy, waitedBy time.Duration) {
+		cpu, waited = ranBy, waitedBy
+		l.FeedObs(harness.Obs{Client: "ada", ID: "x", Seq: -1, Via: "n1", Code: cluster.CodeLeaseLapsed, ViaRunning: true, At: at})
+	}
+	// row is a ledger with refusals at 0, 1.5 s and lasted, the process having run 2 s by the
+	// end and waited waitedBy for a CPU.
+	row := func(lasted, waitedBy time.Duration) *harness.Ledger {
+		l := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket, HostUsage: read})
+		refuse(l, began, 0, 0)
+		refuse(l, began.Add(1500*time.Millisecond), time.Second, waitedBy/2)
+		refuse(l, began.Add(lasted), 2*time.Second, waitedBy)
+		return l
+	}
+	verdictOf := func(l *harness.Ledger, opts harness.CheckOptions) harness.Verdict {
+		opts.Settle = 50 * time.Millisecond
+		return verdictNamed(t, l.Check(proofCtx(t), c, opts), harness.InvRefusalsAreNamed)
+	}
+	if verdict := verdictOf(row(3500*time.Millisecond, 2*time.Second), harness.CheckOptions{}); !verdict.OK {
+		t.Errorf("a 3.5 s row during which the host kept the process waiting as long as it ran (bound 3.9 s) was judged %+v, want OK", verdict)
+	}
+	if verdict := verdictOf(row(3030*time.Millisecond, 0), harness.CheckOptions{}); verdict.OK || !strings.Contains(verdict.Detail, "n1 refused every request for 3.03s (3 in a row), longer than 3s") {
+		t.Errorf("a 3.03 s row during which the process never waited for a CPU was judged %+v, want it held to exactly 3 s", verdict)
+	}
+	if verdict := verdictOf(row(4700*time.Millisecond, 18*time.Second), harness.CheckOptions{}); !verdict.OK {
+		t.Errorf("a 4.7 s row on a host ten times as slow (capped at 3: bound 4.8 s) was judged %+v, want OK", verdict)
+	}
+	if verdict := verdictOf(row(4900*time.Millisecond, 18*time.Second), harness.CheckOptions{}); verdict.OK || !strings.Contains(verdict.Detail, "longer than 4.8s") {
+		t.Errorf("a 4.9 s row on a host ten times as slow was judged %+v, want it held to the cap, 4.8 s", verdict)
+	}
+	if verdict := verdictOf(row(3500*time.Millisecond, 18*time.Second), harness.CheckOptions{HostSlowness: 1}); verdict.OK || !strings.Contains(verdict.Detail, "longer than 3s") {
+		t.Errorf("a 3.5 s row judged at a pinned host slowness of 1 was judged %+v, want 3 s whatever the record says", verdict)
+	}
+	// A row timed from a fault starts its record at the fault: the ledger reads the usage there too.
+	afterFault := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket, HostUsage: read})
+	now := time.Now()
+	refuse(afterFault, now.Add(-time.Second), 0, 0)
+	cpu, waited = 10*time.Second, 10*time.Second
+	afterFault.Fault("restart n2")
+	refuse(afterFault, now.Add(3500*time.Millisecond), 12*time.Second, 12*time.Second)
+	if verdict := verdictOf(afterFault, harness.CheckOptions{}); !verdict.OK {
+		t.Errorf("a 3.5 s row from its fault, the host keeping the process waiting as long as it ran since that fault (bound 3.9 s), was judged %+v, want OK", verdict)
+	}
+}
+
+// TestTheLedgerRecordsWhenARequestWasAskedAndWhetherTheClientGaveUp: I5 counts a refusal that
+// came back only because the client's deadline ran out from when the request was asked
+// (BUG-1132), so the ledger must record both for its own calls. A call whose deadline has
+// already passed is the shortest such call there is.
+// Break: stop setting Asked or ClientGaveUp in Ledger.Read or Ledger.Write.
+func TestTheLedgerRecordsWhenARequestWasAskedAndWhetherTheClientGaveUp(t *testing.T) {
+	c := ledgerSetup(t, 2, harness.Options{})
+	l := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket})
+	for name, call := range map[string]func(ctx context.Context) error{
+		"read":  func(ctx context.Context) error { _, err := l.Read(ctx, c, "n1", "ada", "x"); return err },
+		"write": func(ctx context.Context) error { _, err := l.Write(ctx, c, "n1", "ada", "x"); return err },
+	} {
+		before := time.Now()
+		expired, cancel := context.WithDeadline(context.Background(), before.Add(-time.Second))
+		err := call(expired)
+		cancel()
+		if err == nil {
+			t.Fatalf("a %s whose deadline had passed was served", name)
+		}
+		seen := l.Obs()
+		last := seen[len(seen)-1]
+		if !last.ClientGaveUp || last.Asked.Before(before) || last.Asked.After(last.At) {
+			t.Errorf("a %s whose deadline had passed was recorded as %+v, want ClientGaveUp and Asked between the call's start (%s) and its answer", name, last, before)
+		}
+	}
+	// A request the node answers inside the client's deadline is the node's own answer.
+	if _, err := l.Read(proofCtx(t), c, "n1", "ada", "never-written"); err == nil {
+		t.Fatal("a read of an id nobody wrote was served a document")
+	}
+	seen := l.Obs()
+	if last := seen[len(seen)-1]; last.ClientGaveUp {
+		t.Errorf("a NOT_FOUND answered inside its deadline was recorded as %+v, want ClientGaveUp false", last)
+	}
+}
+
+// TestARowJustOverThreeSecondsIsAllowedOnASlowHostAndFlaggedOnAQuietOne: the default
+// bound is the 2.1 s stop bound plus 0.9 s of slack, and only the slack may scale with the
+// host's measured slowness (BUG-1132). A 3.03 s row is inside a host measured twice as slow
+// (the bound becomes 2.1 s + 1.8 s = 3.9 s) and still outside a quiet one (3 s), so scaling
+// the slack keeps I5 sharp where the measurement is 1.
+func TestARowJustOverThreeSecondsIsAllowedOnASlowHostAndFlaggedOnAQuietOne(t *testing.T) {
+	c := ledgerSetup(t, 2, harness.Options{})
+	began := time.Unix(1_800_000_000, 0)
+	over := func() *harness.Ledger {
+		l := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: ledgerBucket})
+		for _, after := range []time.Duration{0, 1500 * time.Millisecond, 3030 * time.Millisecond} {
+			l.FeedObs(harness.Obs{Client: "ada", ID: "x", Seq: -1, Via: "n1", Code: cluster.CodeLeaseLapsed, ViaRunning: true, At: began.Add(after)})
+		}
+		return l
+	}
+	verdictFor := func(hostSlowness float64) harness.Verdict {
+		return verdictNamed(t, over().Check(proofCtx(t), c, harness.CheckOptions{Settle: 50 * time.Millisecond, HostSlowness: hostSlowness}), harness.InvRefusalsAreNamed)
+	}
+	if verdict := verdictFor(2); !verdict.OK {
+		t.Fatalf("a 3.03 s row on a host measured twice as slow (bound 3.9 s) was judged %+v, want OK: only the 0.9 s slack scales", verdict)
+	}
+	if verdict := verdictFor(1); verdict.OK || !strings.Contains(verdict.Detail, "n1 refused every request for 3.03s (3 in a row), longer than 3s") {
+		t.Fatalf("the same 3.03 s row on a quiet host (bound 3 s) was judged %+v, want a violation naming the node and the time", verdict)
 	}
 }
 

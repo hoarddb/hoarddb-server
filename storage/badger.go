@@ -104,20 +104,6 @@ func applyExperimentOverrides(opts badger.Options) (badger.Options, error) {
 		}
 	}
 
-	// WithDetectConflicts: accepted values are "true", "false"
-	if val := os.Getenv("HOARDDB_EXPERIMENT_BADGER_DETECT_CONFLICTS"); val != "" {
-		switch strings.ToLower(val) {
-		case "true":
-			opts = opts.WithDetectConflicts(true)
-			appliedOverrides = append(appliedOverrides, "HOARDDB_EXPERIMENT_BADGER_DETECT_CONFLICTS="+val)
-		case "false":
-			opts = opts.WithDetectConflicts(false)
-			appliedOverrides = append(appliedOverrides, "HOARDDB_EXPERIMENT_BADGER_DETECT_CONFLICTS="+val)
-		default:
-			return badger.Options{}, fmt.Errorf("HOARDDB_EXPERIMENT_BADGER_DETECT_CONFLICTS invalid value %q; accepted: true, false", val)
-		}
-	}
-
 	// WithNumCompactors: integer 2–16
 	if val := os.Getenv("HOARDDB_EXPERIMENT_BADGER_NUM_COMPACTORS"); val != "" {
 		num, err := strconv.Atoi(val)
@@ -237,7 +223,10 @@ func badgerOptions(path string, tuning BadgerTuning, key []byte) (badger.Options
 		// rewrites the checksum too, and for an encrypted store repairs it
 		// through the same keystream.
 		WithChecksumVerificationMode(options.OnBlockRead).
-		WithTableSyncMode(tableSync)
+		WithTableSyncMode(tableSync).
+		// No committed transaction reads, so the check never fires, and with it on a held
+		// snapshot keeps every commit's keys in the heap, which this store does not need.
+		WithDetectConflicts(false)
 
 	// Every table also holds, in its bloom filter, the document prefix or the
 	// store prefix of each key, so a document read and a store-field list leave

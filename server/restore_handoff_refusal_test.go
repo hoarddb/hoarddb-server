@@ -19,7 +19,6 @@ func TestARestoreWrapKeepsTheClassOfTheRefusalItWraps(t *testing.T) {
 		err  error
 		want transport.ErrorCode
 	}{
-		{"a restore that does not fit the disk", ErrRestoreInsufficientDiskSpace, transport.ErrUnavailable},
 		{"a database being created twice", ErrDatabaseAlreadyExists, transport.ErrAlreadyExists},
 		{"a bucket that is not there", ErrBucketNotFound, transport.ErrNotFound},
 		{"a request the server cannot name a class for", errors.New("something broke"), transport.ErrInternal},
@@ -47,7 +46,6 @@ func TestRefusalsTheServerRaisesForACallerOrAMemberHaveTheirOwnClass(t *testing.
 		want transport.ErrorCode
 	}{
 		{"a factor on a standalone server", errRFStandalone("b", 3), transport.ErrInvalidArgument},
-		{"a restore that does not fit the disk", fmt.Errorf("%w: bucket d/b needs roughly 9 free byte(s)", ErrRestoreInsufficientDiskSpace), transport.ErrUnavailable},
 	} {
 		if got := codeFor(tt.err); got != tt.want {
 			t.Errorf("%s answers code %d, want %d: %v", tt.name, got, tt.want, tt.err)

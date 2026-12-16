@@ -407,7 +407,6 @@ func fanOutRequests() map[string]struct {
 		"search":   {transport.OpSearch, SearchRequest{Database: "app", Bucket: "User", Filter: map[string]interface{}{"N": int32(1)}}},
 		"describe": {transport.OpBucketStats, BucketStatsRequest{Database: "app", Bucket: "User"}},
 		"info":     {transport.OpBucketInfo, BucketInfoRequest{Database: "app", Bucket: "User"}},
-		"dump":     {transport.OpDumpStart, DumpStartRequest{Database: "app", Bucket: "User", AcceptStores: true, AcceptDead: true}},
 	}
 }
 
@@ -429,16 +428,6 @@ func TestLostPartRefusesTheFanOut(t *testing.T) {
 	}
 	for label, read := range fanOutRequests() {
 		reply := n.asRoot(read.op, read.request)
-		if read.op == transport.OpDumpStart && reply.Opcode == transport.OpDumpStart {
-			// A dump meets the lost part when it reaches it: a chunk is
-			// refused, and the dump never ends cleanly.
-			for reply.Opcode != transport.OpError {
-				reply = n.asRoot(transport.OpDumpChunk, DumpChunkRequest{Database: "app", Bucket: "User"})
-				if eof, _ := bson.Raw(reply.Payload).Lookup("eof").BooleanOK(); eof {
-					t.Fatal("a dump with a lost part ended cleanly")
-				}
-			}
-		}
 		text := refusalTextOrEmpty(t, reply)
 		if reply.Opcode != transport.OpError || errorCodeOf(t, reply) != transport.ErrUnavailable || !strings.Contains(text, "not held") ||
 			bsonNamesAPart(reply.Payload) {
@@ -447,78 +436,6 @@ func TestLostPartRefusesTheFanOut(t *testing.T) {
 	}
 	if n.s.bucketStoreOpen("app", partName("User", p)) {
 		t.Error("a read created the lost part again")
-	}
-}
-
-// dumpCollection dumps app.<bucket> through handler as the CLI does: start,
-// chunks to EOF, done with the digests of what it received. It returns the
-// documents, the start's manifest and the done's answer.
-func dumpCollection(t *testing.T, send func(transport.Opcode, any) *transport.Frame, bucket string) ([]bson.Raw, DumpStartResponse, DumpDoneResponse) {
-	t.Helper()
-	var started DumpStartResponse
-	decodeAnswer(t, send(transport.OpDumpStart, DumpStartRequest{Database: "app", Bucket: bucket, AcceptStores: true, AcceptDead: true}), &started)
-	var documents []bson.Raw
-	var docsFile, storesFile []byte
-	for {
-		var chunk DumpChunkResponse
-		decodeAnswer(t, send(transport.OpDumpChunk, DumpChunkRequest{Database: "app", Bucket: bucket}), &chunk)
-		switch chunk.Section {
-		case "":
-			docsFile = append(docsFile, chunk.Data...)
-			for rest := chunk.Data; len(rest) > 0; {
-				size := int(rest[0]) | int(rest[1])<<8 | int(rest[2])<<16 | int(rest[3])<<24
-				documents = append(documents, bson.Raw(rest[:size]))
-				rest = rest[size:]
-			}
-		case dumpSectionStores:
-			storesFile = append(storesFile, chunk.Data...)
-		}
-		if chunk.EOF {
-			break
-		}
-	}
-	var done DumpDoneResponse
-	decodeAnswer(t, send(transport.OpDumpDone, DumpDoneRequest{Database: "app", Bucket: bucket, Digest: digestOf(docsFile), StoresDigest: digestOf(storesFile)}), &done)
-	return documents, started, done
-}
-
-// TestDumpOfASpreadCollectionFansIn is B3 at the one-member door: the dump of
-// a spread collection is one stream of every document of every part, under
-// the collection's name, whose digests the server checks and whose manifest
-// says spread; and it holds the same documents a whole bucket's dump holds.
-func TestDumpOfASpreadCollectionFansIn(t *testing.T) {
-	tw := newFanOutTwins(t)
-	now := time.Now()
-	for i := 0; i < 600; i++ {
-		tw.both(transport.OpPut, InsertRequest{Database: "app", Bucket: "User", Key: fanOutKey(i), Data: fanOutDocument(i, now)})
-	}
-	wholeDocs, _, wholeDone := dumpCollection(t, tw.whole.asRoot, "User")
-	spreadDocs, started, done := dumpCollection(t, tw.spread.asRoot, "User")
-	if started.Manifest == nil || started.Manifest.Bucket != "User" || started.Manifest.Placement != placementSpread {
-		t.Fatalf("the spread dump's manifest is %+v, want bucket User, placement spread", started.Manifest)
-	}
-	if done.Documents != 600 || int64(len(spreadDocs)) != done.Documents || done.Documents != wholeDone.Documents {
-		t.Fatalf("the spread dump streamed %d documents and counted %d; the whole dump %d", len(spreadDocs), done.Documents, wholeDone.Documents)
-	}
-	sortRaw := func(docs []bson.Raw) {
-		sort.Slice(docs, func(i, j int) bool { return bytes.Compare(docs[i], docs[j]) < 0 })
-	}
-	sortRaw(wholeDocs)
-	sortRaw(spreadDocs)
-	for i := range wholeDocs {
-		if !bytes.Equal(wholeDocs[i], spreadDocs[i]) {
-			t.Fatalf("document %d differs:\nwhole  %s\nspread %s", i, wholeDocs[i], spreadDocs[i])
-		}
-	}
-	if done.Bytes != wholeDone.Bytes {
-		t.Errorf("the spread dump streamed %d bytes, the whole one %d", done.Bytes, wholeDone.Bytes)
-	}
-	// The router claimed no dump slot: a second dump starts at once after.
-	if again, _, _ := dumpCollection(t, tw.spread.asRoot, "User"); len(again) != 600 {
-		t.Errorf("a second dump streamed %d documents", len(again))
-	}
-	if left := tw.spread.s.spreadDumps.running(); left != 0 {
-		t.Errorf("%d router dump sessions left after both dumps ended", left)
 	}
 }
 
@@ -573,9 +490,7 @@ func TestPartNameNeverReachesAClient(t *testing.T) {
 		}
 	}
 	for label, read := range fanOutRequests() {
-		if read.op != transport.OpDumpStart {
-			check(label, n.asRoot(read.op, read.request))
-		}
+		check(label, n.asRoot(read.op, read.request))
 	}
 	// A part refuses its share of a large find; the refusal is the
 	// collection's.
@@ -584,28 +499,6 @@ func TestPartNameNeverReachesAClient(t *testing.T) {
 		t.Errorf("a find past the result ceiling answered %s %q, want a refusal naming app.User", tooLarge.Opcode, tooLarge.Payload)
 	}
 	check("a part's refusal", tooLarge)
-
-	// The dump: its start, chunks and done, and a second collection's dump
-	// meeting the first's part on the one slot.
-	check("dump start", n.asRoot(transport.OpDumpStart, DumpStartRequest{Database: "app", Bucket: "User", AcceptStores: true, AcceptDead: true}))
-	check("dump chunk", n.asRoot(transport.OpDumpChunk, DumpChunkRequest{Database: "app", Bucket: "User"}))
-	check("a second dump's start", n.asRoot(transport.OpDumpStart, DumpStartRequest{Database: "app", Bucket: "Other", AcceptStores: true, AcceptDead: true}))
-	busy := n.asRoot(transport.OpDumpChunk, DumpChunkRequest{Database: "app", Bucket: "Other"})
-	if busy.Opcode != transport.OpError || !strings.Contains(refusalTextOrEmpty(t, busy), "app/User") {
-		t.Errorf("a second dump meeting the first's part answered %s %q, want a refusal naming app/User", busy.Opcode, busy.Payload)
-	}
-	check("a second dump refused", busy)
-	check("the second dump's done", n.asRoot(transport.OpDumpDone, DumpDoneRequest{Database: "app", Bucket: "Other"}))
-	for {
-		chunk := n.asRoot(transport.OpDumpChunk, DumpChunkRequest{Database: "app", Bucket: "User"})
-		check("dump chunk", chunk)
-		var answer DumpChunkResponse
-		decodeAnswer(t, chunk, &answer)
-		if answer.EOF {
-			break
-		}
-	}
-	check("dump done", n.asRoot(transport.OpDumpDone, DumpDoneRequest{Database: "app", Bucket: "User"}))
 
 	// A lost part's refusal.
 	drop := transport.NewFrame(transport.OpDeleteBucket, spreadMarshal(t, DeleteBucketRequest{Database: "app", Name: partName("User", spreadPartOf(t, "User-0"))}))
@@ -693,43 +586,6 @@ func TestFanOutTakesTheRouterGateOnce(t *testing.T) {
 	}
 	if held := n.s.queryInFlight(); held != 0 {
 		t.Fatalf("%d execute slots held after every call answered", held)
-	}
-}
-
-// TestIdleSpreadDumpIsTakenOver: a dump of a spread collection whose client
-// sent nothing for the dump pin ceiling is ended by the collection's next
-// dump start, which is not refused as one already running; within the
-// ceiling it is.
-func TestIdleSpreadDumpIsTakenOver(t *testing.T) {
-	n := newSpreadNode(t, nil)
-	for i := 0; i < 20; i++ {
-		if reply := n.send(transport.OpPut, InsertRequest{Database: "app", Bucket: "User", Key: fmt.Sprintf("d-%d", i), Data: map[string]interface{}{"N": int32(i)}}); reply.Opcode == transport.OpError {
-			t.Fatal(refusalText(t, reply))
-		}
-	}
-	start := DumpStartRequest{Database: "app", Bucket: "User", AcceptStores: true, AcceptDead: true}
-	if reply := n.asRoot(transport.OpDumpStart, start); reply.Opcode == transport.OpError {
-		t.Fatal(refusalText(t, reply))
-	}
-	if reply := n.asRoot(transport.OpDumpChunk, DumpChunkRequest{Database: "app", Bucket: "User"}); reply.Opcode == transport.OpError {
-		t.Fatal(refusalText(t, reply))
-	}
-	busy := n.asRoot(transport.OpDumpStart, start)
-	if busy.Opcode != transport.OpError || !strings.Contains(refusalTextOrEmpty(t, busy), "already running") {
-		t.Fatalf("a second dump start within the ceiling answered %s %q, want already running", busy.Opcode, busy.Payload)
-	}
-	previous := dumpPinCeilingOverrideForTest
-	dumpPinCeilingOverrideForTest = 50 * time.Millisecond
-	t.Cleanup(func() { dumpPinCeilingOverrideForTest = previous })
-	time.Sleep(100 * time.Millisecond)
-	if documents, _, done := dumpCollection(t, n.asRoot, "User"); len(documents) != 20 || done.Documents != 20 {
-		t.Fatalf("the dump after the idle one streamed %d documents and counted %d, want 20", len(documents), done.Documents)
-	}
-	if left := n.s.spreadDumps.running(); left != 0 {
-		t.Errorf("%d router dump sessions left", left)
-	}
-	if n.s.dump != nil {
-		t.Error("a part's dump slot is still claimed")
 	}
 }
 

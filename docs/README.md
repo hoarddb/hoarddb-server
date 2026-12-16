@@ -34,6 +34,7 @@ sidebar lists every page.
 | [How-to: a video library](howto-video.md) | Files on your storage, with owner, path, counters, comments and viewer progress here |
 | [HQL reference](hql-spec.md) | The statement families, and `help all` for the whole list |
 | [Machine-readable help](ai-help.md) | Every statement as JSON, for a tool or an agent |
+| [hoardDB for an agent](ai/agent-guide.md) | The start, connect, write and read loop to copy, with the exact failure messages |
 | [Use hoardDB from an editor](mcp.md) | A reader account, `mcp.json` for Claude Code and Cursor, and the four read-only tools |
 | [Indexes](indexes.md) | A lookup that does not scan, and documents that expire |
 | [Default settings](defaults.md) | Every setting at its value when you set nothing |
@@ -49,6 +50,8 @@ sidebar lists every page.
 | [Replication](replication.md) | How the ring keeps copies across nodes |
 | [Durability](durability.md) | Buffered databases for a fast load, what a crash can lose, and the confirmation that ends one |
 | [Backup and restore](backup-restore.md) | A `dump`/`restore` drill, what it guarantees and what it carries |
+| [Scripting](scripting.md) | `-c`, `-f` and `--json`: statements without a terminal, one JSON object each, the exit codes |
+| [Scripting](scripting.md) | `-c`, `-f` and `--json`: statements without a terminal, one JSON object each, the exit codes |
 | [Load a file](ingest.md) | A BSON or JSON Lines file, or a directory of .bson files, into a bucket, with progress and a resume |
 | [Let hoardDB suggest a design](plan.md) | A dump of your data, or a description of what you store, turned into a starting design |
 
@@ -113,7 +116,8 @@ The Go driver is [`github.com/hoarddb/hoarddb-go`](https://github.com/hoarddb/ho
 `go get github.com/hoarddb/hoarddb-go` and use its package `ring`. Its README starts with a
 working program.
 
-To write a driver in another language, start from `clients/handbook/`. It holds what a driver
+To write a driver in another language, start from the handbook in the `handbook/` directory of
+[hoarddb-go](https://github.com/hoarddb/hoarddb-go). It holds what a driver
 is built from: the wire
 protocol, trust, the login exchange, the error codes, and the frozen test vectors
-that settle any disagreement. Everything under `clients/` is Apache-2.0.
+that settle any disagreement. The drivers are Apache-2.0.

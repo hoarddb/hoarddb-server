@@ -131,8 +131,7 @@ func (h *fenceHold) release() {
 }
 
 // fencedDispatch is Server.dispatch inside the fence, for the standalone entry
-// points: NewHandler with clustering off, and restore's routeOrdinaryWrite and
-// routeOrdinaryDDL. A mutation scoped to a bucket takes that bucket's fence in
+// points: NewHandler with clustering off, and routeWrite. A mutation scoped to a bucket takes that bucket's fence in
 // fenceModeFor's mode; database-level DDL, scoped to no bucket, takes the
 // database's own (database, "") fence shared. Reads and unscoped frames pass straight through: readers do
 // not take the fence (spec §5.2.2). Never call it from a path already inside a

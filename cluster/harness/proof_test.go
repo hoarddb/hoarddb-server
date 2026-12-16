@@ -49,14 +49,15 @@ func proofSetup(t *testing.T, opts harness.Options) *harness.Cluster {
 // and waits replication.wc_timeout_ms for the copy; a test that runs a short knob (the
 // write-concern timeout test uses 250 ms) can see the copy answer late the first time it is
 // dialled on a loaded host. The refusal text says a retry is safe and repairs the copy, so the
-// test is about the knob and not about the first dial.
+// test is about the knob and not about the first dial. A DECL_UNAVAILABLE refusal (a member
+// that has not applied the latest membership change, BUG-1148) also says nothing was done.
 func proofCreateBucket(t *testing.T, c *harness.Cluster, leader *wire.Node) error {
 	t.Helper()
 	var last error
 	for range 5 {
 		_, last = leader.CreateBucket(proofCtx(t), proofDB, proofBucket, wire.Field{Name: "name", Type: "string"})
 		var refusal *cluster.Error
-		if last == nil || !errors.As(last, &refusal) || refusal.Code != cluster.CodeUnavailable {
+		if last == nil || !errors.As(last, &refusal) || refusal.Code != cluster.CodeUnavailable && refusal.Code != cluster.CodeDeclUnavailable {
 			return last
 		}
 		c.AwaitLeases(30 * time.Second)

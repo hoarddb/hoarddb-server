@@ -373,18 +373,3 @@ func TestUpdateThatWouldNestPastTheBoundIsRefused(t *testing.T) {
 		t.Errorf("a rename that keeps the document at 100 levels was refused: %s", answer.refusal)
 	}
 }
-
-// TestRestoreRefusesADocumentNestedPastTheBound: a dump's documents are
-// decoded one by one before they are written back; one past the bound is
-// refused by the depth bound, one at it decodes.
-func TestRestoreRefusesADocumentNestedPastTheBound(t *testing.T) {
-	for _, arrays := range []bool{false, true} {
-		if _, err := decodeRestoreDocument(nestedDocumentBytes(maxNestingDepthUnderTest, arrays)); err != nil {
-			t.Errorf("arrays=%t: a dumped document at the bound was refused: %v", arrays, err)
-		}
-		_, err := decodeRestoreDocument(nestedDocumentBytes(maxNestingDepthUnderTest+1, arrays))
-		if err == nil || !strings.Contains(err.Error(), nestingRefusalPhrase) {
-			t.Errorf("arrays=%t: a dumped document 101 deep: %v, want the depth bound's refusal", arrays, err)
-		}
-	}
-}

@@ -113,9 +113,9 @@ func (b bucketRef) projection(names []string) ([]uint16, error) {
 		entry, found := entryNamed(b.table, name)
 		switch {
 		case !found:
-			return nil, &cluster.Error{Code: cluster.CodeFieldType, Message: fmt.Sprintf(
-				"field %q is not declared in %s.%s (declared scalar fields: %s). Nothing was read. Run 'describe bucket %s in %s' to see the fields, or correct the name",
-				name, b.db, b.name, declaredScalars(b.table), b.name, b.db)}
+			err := fieldNotDeclared(b.db, b.name, b.table, name, nil)
+			err.Message += fmt.Sprintf(" Nothing was read. Run 'describe bucket %s in %s' to see the fields", b.name, b.db)
+			return nil, b.undeclaredIn(err)
 		case isStoreType(entry.Type):
 			verb := "list"
 			if entry.Type == "blobStore" {

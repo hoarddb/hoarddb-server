@@ -410,6 +410,15 @@ func WrapSyncFault(inner storage.KV) *SyncFault {
 	return &SyncFault{KV: inner}
 }
 
+// CommitVersion forwards to the wrapped store when it reports one (storage.VersionReporter), and
+// is 0 when it does not, which gives a dump snapshot no write budget, as the bare store would.
+func (f *SyncFault) CommitVersion() uint64 {
+	if reporter, ok := f.KV.(storage.VersionReporter); ok {
+		return reporter.CommitVersion()
+	}
+	return 0
+}
+
 // FailNextSync arms a one-shot fault: the next Commit(true) commits its batch unsynced and
 // then returns an error, as a failed sync of a committed batch does.
 func (f *SyncFault) FailNextSync() {

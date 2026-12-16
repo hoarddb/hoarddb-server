@@ -244,3 +244,104 @@ func TestHandoffDecodeAllocationIsBoundedByTheInput(t *testing.T) {
 		t.Fatalf("refusing a lying length allocated %d bytes per call, as much as the claimed bitmap", perCall)
 	}
 }
+
+// readyBody builds a HANDOFF_READY body of epoch 9 over bitmap, followed by tail.
+func readyBody(bitmap, tail []byte) []byte {
+	body := binary.BigEndian.AppendUint64(nil, 9)
+	body = appendBitmap(body, bitmap)
+	return append(body, tail...)
+}
+
+// readyPositions is the new form's tail: flags, then each position.
+func readyPositions(flags byte, positions ...cluster.Position) []byte {
+	tail := []byte{flags}
+	for _, pos := range positions {
+		tail = cluster.AppendPosition(tail, pos)
+	}
+	return tail
+}
+
+// TestAReadyOfSeveralPairsCarriesEachPairsPosition (BUG-1057 part 2): the new form is
+// [toEpoch][bitmap][flags][position x n], told from the old by its length.
+//
+// [BREAK] EncodeHandoffReady ignores Positions and writes the old form: the round trip fails.
+func TestAReadyOfSeveralPairsCarriesEachPairsPosition(t *testing.T) {
+	bitmap := u33Bitmap(t, 1, 9, 4000)
+	positions := []cluster.Position{{Epoch: 4, Seq: 9}, {Epoch: 3, Seq: 1}, {Epoch: 4, Seq: 2}}
+	t.Run("round trip", func(t *testing.T) {
+		raw, err := EncodeHandoffReady(HandoffReady{ToEpoch: 9, Bitmap: bitmap, Positions: positions})
+		if err != nil {
+			t.Fatalf("EncodeHandoffReady: %v", err)
+		}
+		if want := readyBody(bitmap, readyPositions(0, positions...)); !bytes.Equal(raw, want) {
+			t.Fatalf("the new form is %x, want %x", raw, want)
+		}
+		msg, err := DecodeHandoffReady(raw)
+		if err != nil {
+			t.Fatalf("DecodeHandoffReady: %v", err)
+		}
+		if msg.ToEpoch != 9 || !bytes.Equal(msg.Bitmap, bitmap) || msg.Opened || len(msg.Positions) != 3 {
+			t.Fatalf("decoded %+v", msg)
+		}
+		for index, pos := range positions {
+			if msg.Positions[index] != pos {
+				t.Errorf("position %d is %s, want %s", index, msg.Positions[index], pos)
+			}
+		}
+	})
+	t.Run("one pair is the new form too", func(t *testing.T) {
+		one := u33Bitmap(t, 7)
+		raw, err := EncodeHandoffReady(HandoffReady{ToEpoch: 9, Bitmap: one, Positions: positions[:1]})
+		if err != nil {
+			t.Fatalf("EncodeHandoffReady: %v", err)
+		}
+		msg, err := DecodeHandoffReady(raw)
+		if err != nil || len(msg.Positions) != 1 || msg.Positions[0] != positions[0] || msg.AppliedPos != (cluster.Position{}) {
+			t.Fatalf("decoded %+v, %v, want the new form with one position (17 bytes past a one-slot bitmap)", msg, err)
+		}
+	})
+	t.Run("the old form still decodes", func(t *testing.T) {
+		msg, err := DecodeHandoffReady(readyBody(bitmap, cluster.AppendPosition(nil, positions[0])))
+		if err != nil || msg.Positions != nil || msg.AppliedPos != positions[0] {
+			t.Fatalf("decoded %+v, %v, want the old form at %s", msg, err, positions[0])
+		}
+	})
+	t.Run("a count that is not the bitmap's is refused", func(t *testing.T) {
+		if _, err := EncodeHandoffReady(HandoffReady{ToEpoch: 9, Bitmap: bitmap, Positions: positions[:2]}); err == nil {
+			t.Error("EncodeHandoffReady wrote two positions for a bitmap of three")
+		}
+		for _, count := range []int{0, 2, 4} {
+			body := readyBody(bitmap, readyPositions(0, make([]cluster.Position, count)...))
+			if _, err := DecodeHandoffReady(body); err == nil {
+				t.Errorf("DecodeHandoffReady took %d positions for a bitmap of three", count)
+			}
+		}
+	})
+	t.Run("flag bits 1 to 7 are refused", func(t *testing.T) {
+		for bit := 1; bit < 8; bit++ {
+			if _, err := DecodeHandoffReady(readyBody(bitmap, readyPositions(1<<bit, positions...))); err == nil {
+				t.Errorf("DecodeHandoffReady took flag bit %d", bit)
+			}
+		}
+	})
+	t.Run("a length that is neither form is refused", func(t *testing.T) {
+		for _, extra := range []int{positionSize - 1, positionSize + 1} {
+			if _, err := DecodeHandoffReady(readyBody(bitmap, make([]byte, extra))); err == nil {
+				t.Errorf("DecodeHandoffReady took %d bytes after a bitmap of three slots", extra)
+			}
+		}
+	})
+	t.Run("the opened flag round trips", func(t *testing.T) {
+		raw, err := EncodeHandoffReady(HandoffReady{ToEpoch: 9, Bitmap: bitmap, Positions: positions, Opened: true})
+		if err != nil {
+			t.Fatalf("EncodeHandoffReady: %v", err)
+		}
+		if want := readyBody(bitmap, readyPositions(1, positions...)); !bytes.Equal(raw, want) {
+			t.Fatalf("the opened form differs from the expected bytes (flag byte %#x, want 0x1)", raw[10+len(bitmap)])
+		}
+		msg, err := DecodeHandoffReady(raw)
+		if err != nil || !msg.Opened || len(msg.Positions) != 3 {
+			t.Fatalf("decoded %+v, %v, want the opened flag and three positions", msg, err)
+		}
+	})
+}

@@ -28,7 +28,10 @@ type ringTranscriptRow struct {
 	// setup runs before the recorded statements and is not recorded.
 	setup []string
 	// seed writes documents the statement grammar cannot spell (a datetime).
-	seed       func(t *testing.T, ctx context.Context, client *ring.Client)
+	seed func(t *testing.T, ctx context.Context, client *ring.Client)
+	// ready waits, after setup and before the first recorded statement, for a background pass
+	// that setup started, so no recorded line depends on how far the pass got.
+	ready      func(t *testing.T, ctx context.Context, session *RingSession)
 	statements []string
 	// settleAfter is the index of a statement that leaves work to a background pass, and
 	// settle waits for that pass before the next statement is recorded. Without it a
@@ -93,10 +96,16 @@ var ringTranscriptRows = []ringTranscriptRow{
 	{slug: "help", statements: []string{
 		"help", "help all", "help create", "help db", "help set", "help nothing",
 	}},
-	// 'seeding retry app 5' names a slot this node holds no record of, so it is refused as
-	// SEED_NOT_HELD with the 'status seeding' fix, not answered with a vague UNAVAILABLE.
-	{slug: "seeding", setup: []string{"create database app"}, statements: []string{
+	// create database returns before the node's pass writes the new slots' records, so until
+	// then a slot of app has no record (absent) and afterwards it is ready (BUG-1146). The row
+	// waits for ready, so 'seeding retry app 5' pins the ready refusal (SEED_NOT_HELD naming
+	// the state) and 'seeding forget app 5' pins SEED_HELD. The absent wording is pinned on a
+	// database that does not exist, which no pass can change.
+	{slug: "seeding", setup: []string{"create database app"}, ready: func(t *testing.T, ctx context.Context, session *RingSession) {
+		ringWaitForSlotRecords(t, ctx, session, "app", "5", "0x0a4e")
+	}, statements: []string{
 		"status seeding", "status seeding app", "status seeding app 5", "status seeding nobody", "seeding retry app 5", "seeding retry app 0x0a4e", "seeding forget app 5",
+		"seeding retry nobody 5", "seeding forget nobody 5",
 		"seeding retry app", "seeding retry app 9000", "seeding forget", "status seeding app 5 6", "help seeding", "help status",
 	}},
 	{slug: "cluster", statements: []string{"nodes", "status"}},
@@ -162,6 +171,32 @@ func ringWaitForSlotCopies(t *testing.T, ctx context.Context, session *RingSessi
 	}
 }
 
+// ringWaitForSlotRecords waits until this node holds a ready record for each named slot of
+// database. It polls 'seeding retry', which changes nothing for a slot that is absent or
+// ready, the only two states a slot of a new one-copy database on a lone node passes through.
+func ringWaitForSlotRecords(t *testing.T, ctx context.Context, session *RingSession, database string, slots ...string) {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for _, slot := range slots {
+		for {
+			_, err := session.Execute(ctx, "seeding retry "+database+" "+slot)
+			if err != nil && strings.Contains(err.Error(), "is ready on this node") {
+				break
+			}
+			if err != nil && !strings.Contains(err.Error(), "is absent on this node") {
+				t.Fatalf("waiting for the record of slot %s of %s: %v", slot, database, err)
+			}
+			if err == nil {
+				t.Fatalf("waiting for the record of slot %s of %s: the retry was accepted, so the slot was seeding", slot, database)
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("slot %s of %s still has no record after a minute: %v", slot, database, err)
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
+}
+
 func ringRecord(ctx context.Context, session *RingSession, statements []string) string {
 	var out strings.Builder
 	for _, statement := range statements {
@@ -201,6 +236,9 @@ func TestRingREPLTranscript(t *testing.T) {
 			}
 			if row.seed != nil {
 				row.seed(t, ctx, client)
+			}
+			if row.ready != nil {
+				row.ready(t, ctx, session)
 			}
 			var transcript strings.Builder
 			for index, statement := range row.statements {

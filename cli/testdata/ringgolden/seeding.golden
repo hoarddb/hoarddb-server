@@ -15,11 +15,15 @@ SEEDING
 ---
 No seeding row for database "nobody". Run 'status seeding' to list every row.
 [h]oardDB> seeding retry app 5
-Error: SEED_NOT_HELD: slot 5 of database "app" is absent on this node, and only a seeding or stalled slot can be restarted, so nothing was changed. Run 'status seeding app 5' to see it, or 'nodes' to see which node owns the slot
+Error: SEED_NOT_HELD: slot 5 of database "app" is ready on this node, and only a seeding or stalled slot can be restarted, so nothing was changed. Run 'status seeding app 5' to see it, or 'nodes' to see which node owns the slot
 [h]oardDB> seeding retry app 0x0a4e
-Error: SEED_NOT_HELD: slot 2638 of database "app" is absent on this node, and only a seeding or stalled slot can be restarted, so nothing was changed. Run 'status seeding app 2638' to see it, or 'nodes' to see which node owns the slot
+Error: SEED_NOT_HELD: slot 2638 of database "app" is ready on this node, and only a seeding or stalled slot can be restarted, so nothing was changed. Run 'status seeding app 2638' to see it, or 'nodes' to see which node owns the slot
 [h]oardDB> seeding forget app 5
-Error: SEED_NOT_HELD: slot 5 of database "app" has no record on this node, so there is nothing to forget and nothing was changed. Run 'status seeding' to list the slots this node keeps a record of, or 'nodes' to see which node owns the slot
+Error: SEED_HELD: slot 5 of database "app" is ready on this node, and a forget removes only a retired record, so nothing was changed. Run 'status seeding app 5' to see it, or 'seeding retry app 5' to start the slot again from a fresh cut
+[h]oardDB> seeding retry nobody 5
+Error: SEED_NOT_HELD: slot 5 of database "nobody" is absent on this node, and only a seeding or stalled slot can be restarted, so nothing was changed. Run 'status seeding nobody 5' to see it, or 'nodes' to see which node owns the slot
+[h]oardDB> seeding forget nobody 5
+Error: SEED_NOT_HELD: slot 5 of database "nobody" has no record on this node, so there is nothing to forget and nothing was changed. Run 'status seeding' to list the slots this node keeps a record of, or 'nodes' to see which node owns the slot
 [h]oardDB> seeding retry app
 Error: PARSE_ERROR: cannot read the statement at character 18: found the end of the statement, expected a slot number. The form is 'seeding retry <db> <slot>'. For example 'seeding retry app 5'. Run 'help seeding' for every form
 [h]oardDB> seeding retry app 9000

@@ -69,6 +69,17 @@ func systemAnswerOutcome(answer WriteAnswer) (skipped bool, err error) {
 // for the sweep's verification; false when the cache cannot say (the entry then waits).
 func (n *Node) expiryTable(entry storage.ExpiryEntry) (cluster.AdmittedExpire, bool) {
 	view := n.schema.View(entry.DBID, entry.BucketID)
+	if view.Present && view.Stale {
+		// A member that serves no client never refreshes an entry fetched before the last bump, and
+		// the sweep would judge by an expiry an alter has since set or dropped (BUG-1183). One read
+		// per due entry of a stale bucket; a read that fails leaves the entry waiting.
+		ctx, cancel := context.WithTimeout(n.stopCtx, schemaFetchWait)
+		defer cancel()
+		if err := n.schema.Refetch(ctx, entry.DBID, entry.BucketID); err != nil {
+			return cluster.AdmittedExpire{}, false
+		}
+		view = n.schema.View(entry.DBID, entry.BucketID)
+	}
 	if !view.Present {
 		return cluster.AdmittedExpire{}, false
 	}

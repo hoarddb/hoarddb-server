@@ -104,7 +104,7 @@ func (b bucketRef) updateOps(req UpdateRequest) ([]cluster.FieldOp, error) {
 		wholeValue := part.code == cluster.UpdateSet || part.code == cluster.UpdateMin || part.code == cluster.UpdateMax
 		_, ops, err := b.documentFieldOps(part.doc, wholeValue)
 		if err != nil {
-			return nil, err
+			return nil, bareRefusal(err)
 		}
 		for _, op := range ops {
 			op.OpCode = part.code
@@ -114,9 +114,7 @@ func (b bucketRef) updateOps(req UpdateRequest) ([]cluster.FieldOp, error) {
 	for _, name := range req.Unset {
 		entry, ok := entryNamed(b.table, name)
 		if !ok || isStoreType(entry.Type) {
-			return nil, &cluster.Error{Code: cluster.CodeFieldType, Message: cluster.CodeFieldType.Text(cluster.CondFieldNotDeclared, map[string]string{
-				"field": name, "db": b.db, "bucket": b.name, "declared": declaredScalars(b.table),
-			})}
+			return nil, fieldNotDeclared(b.db, b.name, b.table, name, nil)
 		}
 		fields = append(fields, cluster.FieldOp{FieldID: entry.ID, OpCode: cluster.UpdateUnset})
 	}
@@ -152,9 +150,7 @@ func (b bucketRef) renameOps(pairs bson.D) ([]cluster.FieldOp, error) {
 		}
 		source, ok := entryNamed(b.table, pair.Key)
 		if !ok || isStoreType(source.Type) {
-			return nil, &cluster.Error{Code: cluster.CodeFieldType, Message: cluster.CodeFieldType.Text(cluster.CondFieldNotDeclared, map[string]string{
-				"field": pair.Key, "db": b.db, "bucket": b.name, "declared": declaredScalars(b.table),
-			})}
+			return nil, fieldNotDeclared(b.db, b.name, b.table, pair.Key, nil)
 		}
 		target, ok := entryNamed(b.table, targetName)
 		if !ok {

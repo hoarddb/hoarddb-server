@@ -80,19 +80,16 @@ func (o restoreOp) describe() string {
 // restoreTransport is what the sender needs of a connection. It is the seam a test
 // replaces; the real one is clientRestoreTransport.
 type restoreTransport interface {
-	// NextRequestID returns a request id no other request of this connection uses.
-	NextRequestID() [16]byte
-	// Send sends ops as one RING_BATCH under id and returns one answer per operation, in
-	// order. A refusal of the whole frame, or a lost connection, is the error.
-	Send(ctx context.Context, ops []restoreOp, id [16]byte) ([]ringDocAnswer, error)
+	// Send sends ops as one frame and returns one answer per operation, in order. The frame is
+	// the same value on every attempt for the same operations, so a resend goes out on the
+	// driver Batch of the first send, under the request ids the driver kept on it. A refusal of
+	// the whole frame, or a lost connection, is the error.
+	Send(ctx context.Context, ops []restoreOp, frame *ringFrame) ([]ringDocAnswer, error)
 	close() error
 }
 
 // clientRestoreTransport is the restoreTransport of a live client.
 type clientRestoreTransport struct{ client *ring.Client }
-
-// NextRequestID implements restoreTransport.
-func (t clientRestoreTransport) NextRequestID() [16]byte { return t.client.NextRequestID() }
 
 func (t clientRestoreTransport) close() error { return t.client.Close() }
 
@@ -100,29 +97,35 @@ func (t clientRestoreTransport) close() error { return t.client.Close() }
 // does not declare, a value it cannot encode) is that operation's refusal and the frame is
 // not sent at all: every refused operation stops a restore, and a part of a frame sent
 // without it would push into a document whose insert never went out.
-func (t clientRestoreTransport) Send(ctx context.Context, ops []restoreOp, id [16]byte) ([]ringDocAnswer, error) {
-	batch := t.client.NewBatch()
-	answers := make([]ringDocAnswer, len(ops))
-	for index, op := range ops {
-		bucket := t.client.Bucket(op.database, op.bucket).In(batch)
-		var err error
-		switch op.kind {
-		case restoreInsert:
-			_, err = bucket.Insert(ctx, op.id, op.fields)
-		case restorePush:
-			_, err = bucket.Push(ctx, op.id, op.field, op.element)
-		case restorePut:
-			_, err = bucket.Put(ctx, op.id, op.field, op.key, op.element)
-		case restorePushHeap:
-			_, err = bucket.PushHeap(ctx, op.id, op.field, op.key, op.priority, op.element)
+func (t clientRestoreTransport) Send(ctx context.Context, ops []restoreOp, frame *ringFrame) ([]ringDocAnswer, error) {
+	if frame.batch == nil {
+		batch := t.client.NewBatch()
+		answers := make([]ringDocAnswer, len(ops))
+		for index, op := range ops {
+			bucket := t.client.Bucket(op.database, op.bucket).In(batch)
+			var err error
+			switch op.kind {
+			case restoreInsert:
+				_, err = bucket.Insert(ctx, op.id, op.fields)
+			case restorePush:
+				_, err = bucket.Push(ctx, op.id, op.field, op.element)
+			case restorePut:
+				_, err = bucket.Put(ctx, op.id, op.field, op.key, op.element)
+			case restorePushHeap:
+				_, err = bucket.PushHeap(ctx, op.id, op.field, op.key, op.priority, op.element)
+			}
+			if err != nil {
+				answers[index].Err = err
+				return answers, nil
+			}
 		}
-		if err != nil {
-			answers[index].Err = err
-			return answers, nil
-		}
+		frame.batch = batch
 	}
-	result, err := batch.Send(ctx, ring.WithRequestID(id))
+	result, err := frame.batch.Send(ctx)
 	if err != nil {
+		// A frame the driver sent as several per-owner frames may have answered some of them. A
+		// restore stops on any failed frame and reports only what the ring confirmed, so the
+		// answers beside the error are not used: the report may understate, never overstate.
 		return nil, err
 	}
 	return restoreAnswersOf(result), nil
@@ -211,9 +214,10 @@ func restoreUnconfirmed(write ring.WriteResult) error {
 	return &ring.Error{Code: ringwire.CodeUnavailable, Message: "the owner did not confirm this write, so its outcome is unknown"}
 }
 
-// restoreSender sends frames and keeps each frame's request id for its whole life: when the
-// ring did not confirm a frame it sends the same operations again under that id, so the owner
-// answers Deduped for what it had already applied (section 3.4 step 6).
+// restoreSender sends frames one at a time and keeps each frame's driver Batch for its whole
+// life: when the ring did not confirm a frame it sends the same Batch again, under the request
+// ids the driver kept on it, so the owner answers Deduped for what it had already applied
+// (section 3.4 step 6). Frames are not sent in parallel: the pushes of a store are ordered data.
 type restoreSender struct {
 	transport restoreTransport
 	// pause waits before resend number attempt; a test replaces it.
@@ -253,7 +257,7 @@ func (e *restoreUnknownError) Unwrap() error { return e.cause }
 // operation. The returned error is a refusal of the whole frame, or *restoreUnknownError when
 // no send was ever answered. A refusal of one operation is in its answer.
 func (s *restoreSender) send(ctx context.Context, ops []restoreOp) ([]ringDocAnswer, error) {
-	id := s.transport.NextRequestID()
+	frame := &ringFrame{}
 	s.lastResent = false
 	var lost error
 	for attempt := 0; attempt <= ringMaxResends; attempt++ {
@@ -264,7 +268,7 @@ func (s *restoreSender) send(ctx context.Context, ops []restoreOp) ([]ringDocAns
 				return nil, err
 			}
 		}
-		answers, err := s.transport.Send(ctx, ops, id)
+		answers, err := s.transport.Send(ctx, ops, frame)
 		switch {
 		case err == nil:
 			// An answer that clears by waiting (a slot that is moving, an owner that is down,

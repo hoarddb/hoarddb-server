@@ -101,7 +101,7 @@ The bucket's `id` differs on your machine.
 | --- | --- |
 | `ping` | the node's own reply: its id, version, serving state, member and voter count, epoch |
 | `describe` | `server` for the node and its databases; `db:app` for one database and its buckets; `bucket:app/User` for the fields and entry count, plus `sample: 10` for ten documents |
-| `query` | `op: "list"` for one page of documents, or `op: "count"` for how many match, from one bucket; `filter` holds equalities on declared scalar fields |
+| `query` | `op: "list"` for one page of documents the node you reached holds (on a cluster, part of the bucket), or `op: "count"` for how many match across the cluster, from one bucket; `filter` holds equalities on declared scalar fields |
 | `store` | one document's own store: `peek` for the element a pop would take, `list` for a page, `count`, `get` for one keyed element, `nearest` for the elements closest to a vector |
 
 All four are read-only, and there is no write, delete or admin tool. Write with

@@ -19,10 +19,19 @@ type Clock interface{ BootNow() time.Duration }
 type LeaseConfig struct {
 	// Heartbeat and StepDown are cluster.heartbeat_ms and cluster.step_down_ms.
 	Heartbeat, StepDown time.Duration
-	// Members is the cluster's member count; 1 means no lease at all.
+	// Members is the cluster's member count; 1 means no lease at all, and 0 means the settings are
+	// not known yet, under which every lease event is refused.
 	Members int
 	// WallClock is true where a wall clock exists for the cross-check.
 	WallClock bool
+	// StateSeq is the state_seq of the committed state these settings were read from
+	// (supervisor.noteState), 0 for the initial configuration. A renewal round stamps its
+	// LEASE_REQ with it, so a grantor can refuse a round whose lease length predates a lowering
+	// (the stamp and G2).
+	StateSeq int64
+	// Serving is true when this node's own row in that state is active or leaving: the rows that
+	// own or still serve slots. The activation rule reads it.
+	Serving bool
 }
 
 // tickGapHeartbeats is the observed-progress upper bound in heartbeats: a tick more than this many
@@ -42,8 +51,18 @@ const tickGapHeartbeats = 3
 // against a fresh reading, and the grant that follows is a new round trip on a clock that advanced.
 const clockLatchTicks = 3
 
-// TickGapLimit is the longest gap between two ticks that keeps the lease.
+// TickGapLimit is the longest gap between two ticks that keeps the lease, judged on the
+// heartbeat in force at the later tick alone. The machine itself judges a tick against
+// LeaseState.tickGapLimit, which also counts the heartbeat in force at the previous one.
 func (c LeaseConfig) TickGapLimit() time.Duration { return tickGapHeartbeats * c.Heartbeat }
+
+// tickGapLimit is the gap rule's bound for a tick under cfg: three of the larger of the heartbeat
+// in force at the previous tick and the one in force now. The renewer slept on the previous
+// tick's heartbeat, so a lowering applied during that sleep, or several, must not void the lease
+// on the gap; the bound is never looser than the setting in force before the lowering.
+func (s *LeaseState) tickGapLimit(cfg LeaseConfig) time.Duration {
+	return tickGapHeartbeats * max(s.TickHeartbeat, cfg.Heartbeat)
+}
 
 // LapseCause is why a lease stopped being valid: one cause per condition of conventions
 // section 15 that ends validity. It is a record for the operator and the logs; no rule reads it.
@@ -105,11 +124,14 @@ type LeaseState struct {
 	SentAt    time.Duration // bootNow of the last LEASE_REQ
 	TickAt    time.Duration // bootNow of the previous Tick; 0 = none yet
 	TickWall  time.Duration // wall reading at that tick; 0 when none
-	Nonce     uint64        // nonce of the last LEASE_REQ
-	LastNonce uint64        // nonce of the last accepted grant; a grant must be newer
-	Term      uint64        // this node's Raft term, set by the caller
-	Epoch     uint64        // the epoch of the last accepted grant
-	Behind    bool          // a higher-epoch grant said the cluster moved
+	// TickHeartbeat is the heartbeat in force at the previous tick, written with TickAt: the one
+	// the renewer slept on before the next tick (tickGapLimit).
+	TickHeartbeat time.Duration
+	Nonce         uint64 // nonce of the last LEASE_REQ
+	LastNonce     uint64 // nonce of the last accepted grant; a grant must be newer
+	Term          uint64 // this node's Raft term, set by the caller
+	Epoch         uint64 // the epoch of the last accepted grant
+	Behind        bool   // a higher-epoch grant said the cluster moved
 	// ClockLatch is the number of good ticks still needed after a void by the stopped-clock or
 	// wall-clock row; while it is above zero no grant or own quorum renews the lease. A good tick
 	// advances the boot clock, within the gap limit, with the wall clock in agreement.
@@ -156,6 +178,8 @@ type OwnQuorum struct {
 type ServeCheck struct {
 	At             time.Duration
 	CommittedEpoch uint64
+	// Wall is the wall reading beside At; 0 means no reading (the cross-check is skipped).
+	Wall time.Duration
 }
 
 // Tick is the once-per-heartbeat renewer tick.
@@ -179,6 +203,9 @@ type LeaseDecision struct {
 	Cause    LapseCause
 	LapsedAt time.Duration
 	Ended    bool
+	// Renewed is set on the decision of an accepted renewal, a grant or the leader's own quorum
+	// round: the lease now runs to a new Until. No rule reads it; the renewer reports it.
+	Renewed bool
 }
 
 // Apply feeds one event to the lease rule and returns what the caller does
@@ -214,7 +241,13 @@ type LeaseDecision struct {
 //   - An accepted grant records its nonce in LastNonce; a grant whose nonce is
 //     not newer than LastNonce, or whose RTT is negative, changes nothing.
 func (s *LeaseState) Apply(ev LeaseEvent, cfg LeaseConfig) LeaseDecision {
-	if cfg.Members == 1 {
+	switch cfg.Members {
+	case 0:
+		// The settings are not known yet (the process has not noted a committed state): nothing
+		// may be served under a lease, and nothing is recorded, so the first real settings judge
+		// the lease as it stands (BUG-1162).
+		return LeaseDecision{Refusal: cluster.CodeLeaseLapsed, Cause: LapseNeverHeld}
+	case 1:
 		return LeaseDecision{Valid: true}
 	}
 	switch e := ev.(type) {
@@ -228,7 +261,7 @@ func (s *LeaseState) Apply(ev LeaseEvent, cfg LeaseConfig) LeaseDecision {
 	case OwnQuorum:
 		return s.ownQuorum(e, cfg)
 	case ServeCheck:
-		return s.serveCheck(e)
+		return s.serveCheck(e, cfg)
 	}
 	return LeaseDecision{Refusal: cluster.CodeLeaseLapsed}
 }
@@ -271,7 +304,7 @@ func (s *LeaseState) noteExpiry(at time.Duration) {
 // says so. wasHeld is Held before the renewal; a lease not held at all was in a lapse.
 func (s *LeaseState) accepted(wasHeld bool, at, left time.Duration, epoch, term uint64) LeaseDecision {
 	s.noteExpiry(at)
-	d := LeaseDecision{Valid: true}
+	d := LeaseDecision{Valid: true, Renewed: true}
 	if !wasHeld || s.Cause != LapseNone {
 		d.Cause, d.LapsedAt = s.lapseRecord()
 		d.Ended = true
@@ -304,7 +337,7 @@ func (s *LeaseState) tick(e Tick, cfg LeaseConfig) LeaseDecision {
 			wallOff = -wallOff
 		}
 		switch {
-		case elapsed > cfg.TickGapLimit():
+		case elapsed > s.tickGapLimit(cfg):
 			clocksOK = false
 			s.lapse(wasHeld, LapseTickGap, e.At)
 			if s.ClockLatch > 0 {
@@ -319,7 +352,7 @@ func (s *LeaseState) tick(e Tick, cfg LeaseConfig) LeaseDecision {
 			s.ClockLatch--
 		}
 	}
-	s.TickAt, s.TickWall = e.At, e.Wall
+	s.TickAt, s.TickWall, s.TickHeartbeat = e.At, e.Wall, cfg.Heartbeat
 	valid := clocksOK && s.Held && e.At < s.Until && e.At > s.RenewedAt
 	if clocksOK && wasHeld && !valid {
 		s.lapse(wasHeld, LapseNoProgress, e.At) // expiry was noted first, so this is a tick at or before the renewal
@@ -376,9 +409,25 @@ func (s *LeaseState) ownQuorum(e OwnQuorum, cfg LeaseConfig) LeaseDecision {
 	return s.accepted(wasHeld, e.At, cfg.StepDown-e.RTT, e.CommittedEpoch, e.Term)
 }
 
-func (s *LeaseState) serveCheck(e ServeCheck) LeaseDecision {
+// serveCheck re-checks the lease at an answer. Besides the epoch row it applies the tick's wall
+// rule to the time since the last tick: a boot clock that stalled while the wall clock moved is
+// the case no tick arrives to catch (BUG-1178). It does not touch ClockLatch, which only ticks
+// advance: the void stands because every later serve check measures against the same tick
+// baseline, and the next tick, which sees the same disagreement, latches it.
+func (s *LeaseState) serveCheck(e ServeCheck, cfg LeaseConfig) LeaseDecision {
 	wasHeld := s.Held
 	s.noteExpiry(e.At)
+	if cfg.WallClock && e.Wall != 0 && s.TickAt != 0 && s.TickWall != 0 {
+		wallOff := (e.Wall - s.TickWall) - (e.At - s.TickAt)
+		if wallOff < 0 {
+			wallOff = -wallOff
+		}
+		if wallOff > cfg.Heartbeat {
+			s.lapse(wasHeld, LapseWallClock, e.At)
+			s.Held = false
+			return s.decide(wasHeld, false)
+		}
+	}
 	if e.CommittedEpoch != s.Epoch {
 		s.lapse(wasHeld, LapseEpoch, e.At)
 		s.Held = false

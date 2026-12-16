@@ -23,7 +23,7 @@ func TestAJoinersRecordsThatAppearAfterTheReportersLastLookAreStillReported(t *t
 	var held atomic.Pointer[string]
 	release := make(chan struct{})
 	c, ids := joinDataCluster(t, 2, func(o *harness.Options) {
-		o.BeforeSeedPass = func(ctx context.Context, id string) {
+		o.BeforeSeedPass = func(ctx context.Context, id string, _ uint64) {
 			if want := held.Load(); want != nil && *want == id {
 				select {
 				case <-release:

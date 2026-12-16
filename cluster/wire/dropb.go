@@ -7,6 +7,7 @@ import (
 	"fmt"
 	jitter "math/rand/v2"
 	"strconv"
+	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
@@ -29,6 +30,10 @@ type BucketSweeper interface {
 
 // DropBucketConfig is the collaborators of a DropBucket.
 type DropBucketConfig struct {
+	// AwaitState returns once the node has applied the cluster's committed state; only the marker step,
+	// which reads the schema version, calls it. change names the bucket and the statement a refusal asks to run again. Nil
+	// means no wait.
+	AwaitState func(ctx context.Context, change stateChange) error
 	// Sender orders the declaration and reverse-index writes.
 	Sender Sender
 	// Declarations reads a declaration by name from its owner.
@@ -103,6 +108,11 @@ const (
 const (
 	// maxDropAttempts bounds the times one run starts over when another change moves under it.
 	maxDropAttempts = 8
+	// dropStepTries bounds the times one drop step is sent while its owner answers unknown.
+	dropStepTries = 8
+	// dropSweepMargin is the time a synchronous drop keeps in hand before its caller's deadline: with
+	// less left it stops sweeping and leaves the rest to the background loop (BUG-1157).
+	dropSweepMargin = 2 * time.Second
 	// sweptBatchSlots is how many swept slots one bitmap write records.
 	sweptBatchSlots = 64
 )
@@ -191,7 +201,9 @@ func (d *DropBucket) finishSwept(ctx context.Context, dbID, bucketID uint64) err
 	if !found {
 		return nil
 	}
-	run := &dropRun{DropBucket: d, ctx: ctx, dbID: dbID, dbName: dbName, name: name, pinned: bucketID, reclaim: true}
+	// The loop's context ends only when the node stops, so a delete this member must send to
+	// another is bounded: a silent owner costs the pass one timeout, not the pass.
+	run := &dropRun{DropBucket: d, ctx: ctx, dbID: dbID, dbName: dbName, name: name, pinned: bucketID, reclaim: true, forwardBound: linkCallTimeout}
 	_, err = run.finish(bucketID)
 	return err
 }
@@ -202,6 +214,48 @@ func (d *DropBucket) SweepSlot(ctx context.Context, slot uint16, dbID, bucketID 
 		return fmt.Errorf("sweeping slot %d of bucket %016x: %w", slot, bucketID, err)
 	}
 	return nil
+}
+
+// rewriteFor returns the read-modify-write a drop makes for spec, to run at the key's owner under
+// the pair's lock. It is the only place a drop's closures are built: the run uses it for the write
+// it sends, and the owner of a forwarded step uses it on the spec the frame carried, so the guard
+// that runs is the same code wherever the statement was dialled. sent is the fields the step put
+// in Op.Fields; only the swept bitmap (RewriteDropSwept) is taken from them.
+func (d *DropBucket) rewriteFor(ctx context.Context, dbID uint64, spec RewriteSpec, sent []cluster.FieldOp) (func() ([]cluster.FieldOp, error), error) {
+	dbName, ok := d.cfg.DatabaseName(dbID)
+	if !ok {
+		return nil, refuse(cluster.CodeNotFound, "dropping bucket %q: database id %d is not in the committed state. Run 'show databases' to list what exists", spec.Name, dbID)
+	}
+	run := &dropRun{DropBucket: d, ctx: ctx, dbID: dbID, dbName: dbName, name: spec.Name, pinned: spec.BucketID}
+	switch spec.Kind {
+	case RewriteDropMarker:
+		// The other steps compare the stored id and state and read no schema version.
+		if d.cfg.AwaitState != nil {
+			if err := d.cfg.AwaitState(ctx, stateChange{Bucket: spec.Name, Database: dbName, Statement: fmt.Sprintf("drop bucket %s in %s", spec.Name, dbName)}); err != nil {
+				return nil, err
+			}
+		}
+		return run.rewriteMarker, nil
+	case RewriteDropReverseUpsert:
+		// Built from the name, never from the frame: the document says what its owner checked.
+		fields := []cluster.FieldOp{
+			{FieldID: createFieldState, Value: stringValue(machine.StateDropping)},
+			{FieldID: createFieldName, Value: stringValue(spec.Name)},
+		}
+		// Checked at the owner under the reverse pair's lock: the loop deletes the declaration and then
+		// this document under the same lock, so a write that sees the declaration still dropping lands
+		// before that delete, and one that does not sees it gone and writes nothing.
+		return func() ([]cluster.FieldOp, error) { return fields, run.checkDeclaration(spec.BucketID) }, nil
+	case RewriteDropSwept:
+		// Checked at the owner under the pair's lock: field 6 on a declaration that is not this
+		// bucket's dropping one would corrupt it.
+		return func() ([]cluster.FieldOp, error) { return sent, run.checkDeclaration(spec.BucketID) }, nil
+	case RewriteDropDeclarationDelete:
+		return func() ([]cluster.FieldOp, error) { return nil, run.checkDeclaration(spec.BucketID) }, nil
+	case RewriteDropReverseDelete:
+		return func() ([]cluster.FieldOp, error) { return nil, run.checkReverse(spec.BucketID) }, nil
+	}
+	return nil, fmt.Errorf("rewrite kind %d is not a step of drop bucket", spec.Kind)
 }
 
 // step reports a finished step to the crash seam.
@@ -241,6 +295,9 @@ type dropRun struct {
 	// steps counts the writes and the bump of this run that committed, across every attempt, so a failure
 	// after the first never says not_applied.
 	steps stepGuard
+	// forwardBound, when not zero, bounds the peer call of a write this run has to send to another
+	// member (WriteRequest.ForwardBound). The sweep loop's run sets it; a client's keeps its deadline.
+	forwardBound time.Duration
 }
 
 // drive runs attempts until the drop is done, fails, or gives up, and reports how many it made.
@@ -257,7 +314,7 @@ func (r *dropRun) drive() (done bool, tries int, err error) {
 		r.lostBump = false
 		done, err := r.attempt()
 		if err != nil || done {
-			return done, restarts + lost + 1, r.steps.bound(err)
+			return done, restarts + lost + 1, r.steps.boundSaying(err, r.earlierStepSentence())
 		}
 		wait := alterBackoff(0, rng)
 		if r.lostBump {
@@ -267,10 +324,16 @@ func (r *dropRun) drive() (done bool, tries int, err error) {
 			wait = alterBackoff(restarts-1, rng)
 		}
 		if err := sleepTimer(r.ctx, wait); err != nil {
-			return false, restarts + lost, r.steps.bound(err)
+			return false, restarts + lost, r.steps.boundSaying(err, r.earlierStepSentence())
 		}
 	}
 	return false, restarts + lost, nil
+}
+
+// earlierStepSentence is what a refusal of this drop adds once one of its steps committed: the step
+// that failed says what it did not do, and the drop may be under way all the same.
+func (r *dropRun) earlierStepSentence() string {
+	return fmt.Sprintf("An earlier step of this statement already took effect, so the bucket may already be dropping: it then refuses reads and writes while its documents are deleted. It is safe to repeat; run 'show buckets in %s' to see whether it is still listed.", r.dbName)
 }
 
 // attempt is the drop once. done false means something moved and the caller reads again.
@@ -373,11 +436,26 @@ func (r *dropRun) attempt1() (done bool, err error) {
 		return true, r.cfg.Sweeper.Enqueue(r.dbID, decl.BucketID)
 	}
 	if err := r.sweep(decl, swept); err != nil {
-		return false, err
+		return false, r.pastDeadline(decl.BucketID, err)
 	}
 	done, err = r.finish(decl.BucketID)
-	r.finished = done && err == nil && !r.movedAway
-	return done, err
+	if err != nil {
+		return false, r.pastDeadline(decl.BucketID, err)
+	}
+	r.finished = done && !r.movedAway
+	return done, nil
+}
+
+// pastDeadline is err as a run past its bump answers it: a failure because the caller's context
+// ended (the swept-bitmap write or a final delete that ran out of time after the last per-slot
+// check) is the hand-off, whose message names the commands, not the bare context error
+// (BUG-1164). An error already answered by handOff is left as it is.
+func (r *dropRun) pastDeadline(bucketID uint64, err error) error {
+	var handed *finalApplied
+	if r.ctx.Err() == nil || errors.As(err, &handed) {
+		return err
+	}
+	return r.handOff(bucketID)
 }
 
 func (r *dropRun) notFound() error {
@@ -389,24 +467,18 @@ func (r *dropRun) notFound() error {
 // becomes dropping, field 3 the version the bump will publish, field 5 the table in force (a
 // published pending table is folded and an unpublished one, inert, is dropped with field 8).
 func (r *dropRun) mark() error {
-	encID, err := store.EncodeComponent(r.name)
-	if err != nil {
-		return fmt.Errorf("encoding bucket name %q: %w", r.name, err)
-	}
-	slot := storage.SlotOf(storage.PlacementKey(r.dbName, systemBucketName, encID))
-	placeholder := []cluster.FieldOp{
-		{FieldID: declFieldVersion, OpCode: cluster.UpdateSet}, {FieldID: createFieldState, OpCode: cluster.UpdateSet},
-		{FieldID: declFieldFields, OpCode: cluster.UpdateSet}, {FieldID: declFieldPending, OpCode: cluster.UpdateUnset},
-		{FieldID: declFieldAggregates, OpCode: cluster.UpdateUnset},
-	}
-	return r.write(slot, "the dropping marker", cluster.Op{
-		Class: cluster.OpUpdate, BucketID: store.BucketsBucketID, SchemaVersionSeen: r.cfg.Published(r.dbID), EncID: encID, Fields: placeholder,
-	}, r.rewriteMarker)
+	return r.write("the dropping marker", RewriteDropMarker, r.pinned, nil)
 }
 
 // rewriteMarker is the owner's read-modify-write of the marker, run under the declaration
 // pair's lock. It refuses to build while a bump is mid-publication, as an alter does, because
 // the version it writes must be one above the version every node is publishing.
+//
+// It drops an unpublished pending table with field 8, where an alter never replaces one
+// (BUG-1181), and that is on purpose: a dropping bucket never serves again and its sweep deletes
+// by bucket id, not by field table, so nothing an alter acknowledged outlives the marker, and an
+// alter that died before its bump must not block the drop.
+// TestADropIsNotBlockedByAnOrphanedPendingTable pins it.
 func (r *dropRun) rewriteMarker() ([]cluster.FieldOp, error) {
 	decl, _, found, err := r.cfg.Declarations.Read(r.ctx, r.dbID, r.name)
 	if err != nil {
@@ -453,26 +525,8 @@ func (r *dropRun) rewriteMarker() ([]cluster.FieldOp, error) {
 // reverseDropping upserts the reverse-index document with state dropping and the bucket's name:
 // an upsert, not a rewrite: create writes the reverse document FIRST, so a declaration normally has one, but a reverse document that is missing (damage, or a drop that raced a loser's reclaim) must not make the drop fail on a missing key.
 func (r *dropRun) reverseDropping(bucketID uint64) error {
-	encID, err := store.EncodeComponent(idBytes(bucketID))
-	if err != nil {
-		return fmt.Errorf("encoding bucket id %016x: %w", bucketID, err)
-	}
-	slot := storage.SlotOf(storage.PlacementKey(r.dbName, systemBucketName, encID))
-	fields := []cluster.FieldOp{
-		{FieldID: createFieldState, Value: stringValue(machine.StateDropping)},
-		{FieldID: createFieldName, Value: stringValue(r.name)},
-	}
-	// Checked at the owner under the reverse pair's lock: the loop deletes the declaration and then
-	// this document under the same lock, so a write that sees the declaration still dropping lands
-	// before that delete, and one that does not sees it gone and writes nothing.
-	err = r.write(slot, "the reverse-index marker", cluster.Op{
-		Class: cluster.OpUpsert, BucketID: store.BucketsBucketID, SchemaVersionSeen: r.cfg.Published(r.dbID),
-		EncID: encID, IDValue: bucketIDValue(bucketID), Fields: fields,
-	}, func() ([]cluster.FieldOp, error) { return fields, r.checkDeclaration(bucketID) })
-	if err != nil {
-		return err
-	}
-	return nil
+	// The two fields (state dropping, the name) are built by the owner's rewrite, with its guard.
+	return r.write("the reverse-index marker", RewriteDropReverseUpsert, bucketID, nil)
 }
 
 // bump commits the run's one BUMP_SCHEMA, and reports moved when another change took the
@@ -523,11 +577,20 @@ func (r *dropRun) sweep(decl machine.Declaration, swept []byte) error {
 	// per-slot sweeps below find them and sync nothing. A kill in the middle of the pre-pass leaves
 	// some records and no bitmap bit; the drop is run again and writes the rest.
 	if err := r.cfg.Sweeper.RecordSweeps(r.dbID, decl.BucketID, unswept); err != nil {
+		if r.ctx.Err() != nil {
+			return r.handOff(decl.BucketID)
+		}
 		return fmt.Errorf("writing the sweep records of bucket %q: %w", r.name, err)
 	}
 	pending := 0
 	for _, slot := range unswept {
+		if r.deadlineNear() {
+			return r.handOff(decl.BucketID)
+		}
 		if err := r.SweepSlot(r.ctx, slot, r.dbID, decl.BucketID); err != nil {
+			if r.ctx.Err() != nil {
+				return r.handOff(decl.BucketID)
+			}
 			return err
 		}
 		swept[slot/8] |= 1 << (slot % 8)
@@ -548,6 +611,26 @@ func (r *dropRun) sweep(decl machine.Declaration, swept []byte) error {
 	return nil
 }
 
+// deadlineNear reports that the caller's deadline leaves less than dropSweepMargin, so the run
+// stops sweeping while it still has time to answer.
+func (r *dropRun) deadlineNear() bool {
+	deadline, ok := r.ctx.Deadline()
+	return ok && time.Until(deadline) < dropSweepMargin
+}
+
+// handOff leaves the rest of the sweep to the node's background loop, which finishes the drop and
+// frees the name, and answers the caller that the bucket is dropping (BUG-1157). It runs only after
+// the bump has committed, so the drop is in force and is reported applied: the caller's deadline
+// cut short this node's share of the work, not the drop. The slots swept but not yet in the bitmap
+// are swept again by the loop, which finds them empty.
+func (r *dropRun) handOff(bucketID uint64) error {
+	if err := r.cfg.Sweeper.Enqueue(r.dbID, bucketID); err != nil {
+		return fmt.Errorf("leaving the sweep of bucket %q in database %q to the background loop: %w", r.name, r.dbName, err)
+	}
+	return r.steps.lastStep(appliedWrite(refuse(cluster.CodeBucketDropping, "bucket %q in database %q is being dropped: the drop has committed, and because this request's deadline was close, this node's background loop is deleting the rest of its documents. Nothing is lost. Run 'drop bucket %s in %s' again to wait for it to finish (it is safe to repeat), or 'show buckets in %s' to watch it leave the list; the name is free once it has",
+		r.name, r.dbName, r.name, r.dbName, r.dbName)))
+}
+
 // recordSwept writes field 6 of the dropping declaration. A declaration already gone means
 // another run finished, which is not this run's failure.
 func (r *dropRun) recordSwept(decl machine.Declaration, swept []byte) error {
@@ -555,17 +638,8 @@ func (r *dropRun) recordSwept(decl machine.Declaration, swept []byte) error {
 	if err != nil {
 		return fmt.Errorf("encoding the swept bitmap of bucket %q: %w", r.name, err)
 	}
-	encID, err := store.EncodeComponent(r.name)
-	if err != nil {
-		return fmt.Errorf("encoding bucket name %q: %w", r.name, err)
-	}
-	slot := storage.SlotOf(storage.PlacementKey(r.dbName, systemBucketName, encID))
-	fields := []cluster.FieldOp{{FieldID: declFieldSwept, OpCode: cluster.UpdateSet, Value: stored[declFieldSwept]}}
-	// Checked at the owner under the pair's lock: field 6 on a declaration that is not this
-	// bucket's dropping one would corrupt it.
-	err = r.write(slot, "the swept bitmap", cluster.Op{
-		Class: cluster.OpUpdate, BucketID: store.BucketsBucketID, SchemaVersionSeen: r.cfg.Published(r.dbID), EncID: encID, Fields: fields,
-	}, func() ([]cluster.FieldOp, error) { return fields, r.checkDeclaration(decl.BucketID) })
+	// The bitmap is the one value that travels with a step: only this run knows which slots it swept.
+	err = r.write("the swept bitmap", RewriteDropSwept, decl.BucketID, stored[declFieldSwept])
 	var refusal *cluster.Error
 	if errors.Is(err, errDropGone) || errors.Is(err, errDropMoved) || (errors.As(err, &refusal) && refusal.Code == cluster.CodeNotFound) {
 		return nil
@@ -581,14 +655,7 @@ func (r *dropRun) recordSwept(decl machine.Declaration, swept []byte) error {
 // while a declaration still carries it. Each delete is checked at its owner under the pair's
 // lock, so a slow run cannot delete a bucket a faster run's name was re-created as.
 func (r *dropRun) finish(bucketID uint64) (bool, error) {
-	nameEnc, err := store.EncodeComponent(r.name)
-	if err != nil {
-		return false, fmt.Errorf("encoding bucket name %q: %w", r.name, err)
-	}
-	nameSlot := storage.SlotOf(storage.PlacementKey(r.dbName, systemBucketName, nameEnc))
-	err = r.write(nameSlot, "the declaration delete", cluster.Op{
-		Class: cluster.OpDelete, BucketID: store.BucketsBucketID, SchemaVersionSeen: r.cfg.Published(r.dbID), EncID: nameEnc,
-	}, func() ([]cluster.FieldOp, error) { return nil, r.checkDeclaration(bucketID) })
+	err := r.write("the declaration delete", RewriteDropDeclarationDelete, bucketID, nil)
 	switch {
 	case (errors.Is(err, errDropGone) || errors.Is(err, errDropMoved)) && !r.reclaim:
 		// Gone: another run finished. Moved: the declaration is not this bucket's dropping one any
@@ -601,14 +668,7 @@ func (r *dropRun) finish(bucketID uint64) (bool, error) {
 	if err := r.step(dropStepDeclaration); err != nil {
 		return false, err
 	}
-	idEnc, err := store.EncodeComponent(idBytes(bucketID))
-	if err != nil {
-		return false, fmt.Errorf("encoding bucket id %016x: %w", bucketID, err)
-	}
-	idSlot := storage.SlotOf(storage.PlacementKey(r.dbName, systemBucketName, idEnc))
-	err = r.write(idSlot, "the reverse-index delete", cluster.Op{
-		Class: cluster.OpDelete, BucketID: store.BucketsBucketID, SchemaVersionSeen: r.cfg.Published(r.dbID), EncID: idEnc,
-	}, func() ([]cluster.FieldOp, error) { return nil, r.checkReverse(bucketID) })
+	err = r.write("the reverse-index delete", RewriteDropReverseDelete, bucketID, nil)
 	if err != nil && !errors.Is(err, errDropGone) && !errors.Is(err, errDropMoved) {
 		return false, err
 	}
@@ -664,15 +724,42 @@ func (r *dropRun) checkReverse(bucketID uint64) error {
 
 // write orders one ring document at majority and refuses anything less (an applied_degraded
 // declaration write is not a success: a schema change must be durable on every copy that will
-// serve it, conv 20).
-func (r *dropRun) write(slot uint16, what string, op cluster.Op, rewrite func() ([]cluster.FieldOp, error)) error {
-	var requestID [16]byte
-	if _, err := entropy.Read(requestID[:]); err != nil {
-		return fmt.Errorf("drawing the request id of %s: %w", what, err)
+// serve it, conv 20). The step's read-modify-write is built from its kind by rewriteFor and travels
+// as a RewriteSpec beside the closure, so a member that does not own the slot sends the step to
+// the owner, which builds the same closure. swept is the bitmap of the one step that carries a
+// value (RewriteDropSwept); every other step sends its kind's placeholder alone.
+func (r *dropRun) write(what string, kind RewriteKind, bucketID uint64, swept []byte) error {
+	spec := RewriteSpec{Kind: kind, BucketID: bucketID, Name: r.name}
+	op, err := rewriteOp(spec, r.cfg.Published(r.dbID))
+	if err != nil {
+		return fmt.Errorf("%s of the drop of bucket %q in database %q: %w", what, r.name, r.dbName, err)
 	}
-	answer, err := r.cfg.Sender.Write(r.ctx, WriteRequest{
-		Slot: slot, DBID: r.dbID, Op: op, Concern: machine.ConcernMajority, RequestID: requestID, Rewrite: rewrite,
+	if kind == RewriteDropSwept {
+		op.Fields[0].Value = swept
+	}
+	slot := storage.SlotOf(storage.PlacementKey(r.dbName, systemBucketName, op.EncID))
+	rewrite, err := r.rewriteFor(r.ctx, r.dbID, spec, op.Fields)
+	if err != nil {
+		return fmt.Errorf("%s of the drop of bucket %q in database %q: %w", what, r.name, r.dbName, err)
+	}
+	answer, repeated, err := r.send(what, WriteRequest{
+		Slot: slot, DBID: r.dbID, Op: op, Concern: machine.ConcernMajority,
+		Rewrite: rewrite, RewriteSpec: &spec, ForwardBound: r.forwardBound,
 	})
+	if repeated && errors.Is(err, errDropGone) && (kind == RewriteDropDeclarationDelete || kind == RewriteDropReverseDelete) {
+		// A delete answered unknown and then gone is most likely this run's own delete: it applied
+		// before the unknown answer. Counting it as done is safe either way, because the next delete
+		// is checked at its owner (checkReverse) exactly as a reclaim run's is, and without this
+		// the run would take its own delete for another run's and leave the reverse document.
+		r.steps.committedStep()
+		return nil
+	}
+	if repeated && errors.Is(err, errDropMoved) && kind == RewriteDropMarker {
+		// The marker answered unknown and then moved is most likely this run's own marker: the
+		// repeat finds the declaration dropping. Counting it makes a later refusal say unknown,
+		// the cautious word, where not_applied would claim nothing changed (BUG-1164).
+		r.steps.committedStep()
+	}
 	if err != nil {
 		if errors.Is(err, errDropMoved) || errors.Is(err, errDropGone) {
 			return err
@@ -701,4 +788,37 @@ func (r *dropRun) write(slot uint16, what string, op cluster.Op, rewrite func() 
 	}
 	return unknownOutcome(refuse(cluster.CodeUnavailable, "%s of the drop of bucket %q in database %q has an unknown outcome. Run 'drop bucket %s in %s' again: it is safe to repeat",
 		what, r.name, r.dbName, r.name, r.dbName))
+}
+
+// send orders req and asks again, up to dropStepTries times, while the owner answers unknown (it is
+// stopping, it no longer owns the slot, or its lease lapsed as it answered: machine.Answer rows B',
+// E and E'). Every drop step is a read-modify-write rebuilt and checked at the owner under the
+// pair's lock, so a step that did apply before the unknown answer comes back as applied, gone or
+// moved, and one that did not is simply made; the caller's switch handles each. Each try draws a
+// new request id and goes through the Sender again, which resolves the slot's owner anew. repeated
+// reports that the answer returned is not the first try's.
+func (r *dropRun) send(what string, req WriteRequest) (answer WriteAnswer, repeated bool, err error) {
+	var rng *jitter.Rand
+	for try := 0; ; try++ {
+		if _, err := entropy.Read(req.RequestID[:]); err != nil {
+			return WriteAnswer{}, try > 0, fmt.Errorf("drawing the request id of %s: %w", what, err)
+		}
+		answer, err = r.cfg.Sender.Write(r.ctx, req)
+		if err != nil || !answerUnknown(answer) || try+1 == dropStepTries {
+			return answer, try > 0, err
+		}
+		if rng == nil {
+			seed := jitter.Uint64()
+			rng = jitter.New(jitter.NewPCG(seed, seed))
+		}
+		if sleepTimer(r.ctx, alterBackoff(try, rng)) != nil {
+			// The caller's time ran out between tries: the last answer, unknown, stands.
+			return answer, try > 0, nil
+		}
+	}
+}
+
+// answerUnknown reports an answer the owner could not vouch for and that carries nothing else.
+func answerUnknown(answer WriteAnswer) bool {
+	return answer.Outcome == machine.OutcomeUnknown && !answer.Held && !answer.Forward && answer.ApplyFailure == nil
 }

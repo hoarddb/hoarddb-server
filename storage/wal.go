@@ -305,8 +305,12 @@ type WAL struct {
 	// dirGuard refuses appends once dir is no longer the directory the log
 	// opened: an append to the open, unlinked segment would be fsynced and
 	// acknowledged, and lost at the next restart (BUG-0390).
-	dirGuard    *dirGuard
-	mu          sync.Mutex
+	dirGuard *dirGuard
+	mu       sync.Mutex
+	// removeErr is the first failure of RemoveOldestSynced's removal or directory sync. Once set, every
+	// later call returns it and removes nothing, because a removal that may not be durable cannot be
+	// followed by another one that assumes it was.
+	removeErr   error
 	activeFile  *os.File
 	activeIndex int
 	// writeOff is where the next entry is written in the active segment, and

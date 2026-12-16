@@ -57,7 +57,15 @@ var stateVersions = []StateVersionRow{
 	// carries durability in place of rf (one of the two), and a database row of the snapshot carries
 	// durability when it is buffered (buffered-durability spec 3.0). A build without them cannot read
 	// the row, and a buffered database must not be created in a cluster that still runs a build that
-	// would acknowledge it as durable.
+	// would acknowledge it as durable. The peers exchange FORWARD_REWRITE and FORWARD_REWRITE_REPLY
+	// (kinds 0x35 and 0x36), a step of a drop bucket or an alter bucket sent to the member that owns
+	// the "_buckets" key it rewrites; a member sends one only once this level is committed
+	// (FeatureForwardedRewrite), so a build without the kinds never receives it. The peers also
+	// exchange DUMP_PIN and DUMP_PIN_REPLY (kinds 0x37 and 0x38), sent only once this level is
+	// committed (FeatureDumpSnapshot). CATCHUP_REQ carries a kind byte, sent only once this level is committed
+	// (FeatureCatchUpKind). HANDOFF_READY (kind 0x06) carries a position per pair in a form
+	// that only a member that has applied this level sends (FeatureReadyPositions); every 1.4 build
+	// decodes both forms, and nothing of it is stored.
 	{Level: 8},
 }
 

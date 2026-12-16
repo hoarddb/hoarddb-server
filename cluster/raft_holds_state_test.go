@@ -39,6 +39,7 @@ func removedMemberSetup(t *testing.T, genuineRestarts int) (*Raft, string) {
 	genuine := openOrFail(t, quickRaft(t, dirG, "n1"))
 	addrG := genuine.cfg.Listener.Addr().String()
 	commitMember(t, genuine, "n2", MemberActive)
+	committed := genuine.State().StateSeq
 	if err := genuine.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -55,6 +56,10 @@ func removedMemberSetup(t *testing.T, genuineRestarts int) (*Raft, string) {
 	}
 	genuine = restartOnAddr(t, dirG, "n1", addrG)
 	awaitLeader(t, genuine)
+	// Leading is not having applied: the restarted leader re-applies its log after it is
+	// elected, and a removal built on a state_seq it has not reached yet is refused as
+	// STATE_MOVED (BUG-1073).
+	awaitApplied(t, genuine, committed)
 	if _, err := proposeRemoval(genuine, "n2"); err != nil {
 		t.Fatalf("remove n2: %v", err)
 	}

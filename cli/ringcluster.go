@@ -143,7 +143,36 @@ func (s *RingSession) clusterStatus(ctx context.Context) (RingOutput, error) {
 	if node.Members <= 1 {
 		lines = append(lines, ringAloneNote(node.Epoch, node.Leader))
 	}
-	return RingOutput{Lines: lines}, nil
+	return RingOutput{Lines: lines, Result: statusResult(node)}, nil
+}
+
+// statusResult is the --json form of status: the facts the text prints, in snake_case. A fact the text
+// leaves out when the server sends none is left out here too; catch_up in particular is absent, never
+// false, when the server did not say. version is not part of it (the note's decision 3).
+func statusResult(node ring.NodeDescription) map[string]any {
+	refused := node.RefusedPeers
+	if refused == nil {
+		refused = []string{}
+	}
+	result := map[string]any{"node_id": node.NodeID, "member_state": node.MemberState, "epoch": node.Epoch,
+		"serving": node.Serving, "members": node.Members, "voters": node.Voters, "uptime_seconds": node.UptimeMS / 1000, "refused_peers": refused}
+	if node.Leader != "" {
+		result["leader"] = node.Leader
+	}
+	if node.CatchUp != nil {
+		result["catch_up"] = map[string]any{"pairs_behind": node.CatchUp.PairsBehind, "held": node.CatchUp.Held, "seeding": node.CatchUp.Seeding,
+			"checked": node.CatchUp.Checked, "caught_up": node.CatchUp.CaughtUp()}
+	}
+	for key, value := range map[string]string{"key_id": node.KeyID, "cluster_identity": node.ClusterIdentity, "state_range": node.StateRange,
+		"password_key": node.PasswordKey} {
+		if value != "" {
+			result[key] = value
+		}
+	}
+	if node.ClusterVersion > 0 {
+		result["cluster_version"] = node.ClusterVersion
+	}
+	return result
 }
 
 // catchUpText words describe_node's catch_up for the Catch-up line of 'status'. It is the server's

@@ -154,7 +154,12 @@ func (d *DetectorState) Apply(ev DetectorEvent, cfg DetectorConfig) DetectorActi
 	case DownApplied:
 		d.downSince[e.Subject] = e.At
 	case DownCleared:
+		// The committed row leaving down shows the member was alive at its activation (or is
+		// replaced or removed), as an answered probe would: its next failures are a new run.
+		// Without this a second kill at the same incarnation, before any answered probe,
+		// finds reported[subject] still set and is never proposed down (BUG-1196).
 		delete(d.downSince, e.Subject)
+		d.forgetRun(e.Subject)
 	case SubjectRenewed:
 		d.forgetRun(e.Subject)
 	}

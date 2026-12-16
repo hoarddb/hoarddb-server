@@ -374,8 +374,8 @@ func TestConcurrentAltersLoseNoField(t *testing.T) {
 
 // TestCrashBetweenPendingAndBumpLeavesTheOldTableInForce: the process dies after the pending
 // table is durable and before the bump. The old table stays in force and the bucket stays
-// writable; the new field is refused as undeclared; running the same alter again writes the
-// same table and commits the bump.
+// writable; the new field is refused as undeclared; running the same alter again puts the
+// table it left in force, without writing it again, and announces it.
 func TestCrashBetweenPendingAndBumpLeavesTheOldTableInForce(t *testing.T) {
 	r := newU40Rig(t)
 	crash := &crashingBumper{}
@@ -412,13 +412,19 @@ func TestCrashBetweenPendingAndBumpLeavesTheOldTableInForce(t *testing.T) {
 		t.Fatalf("describe shows the pending field before its bump: %v %+v", err, described.table.Entries)
 	}
 
-	// The same alter again finishes it, with the same ids.
+	// The same alter again finishes it, with the same ids. The owner never replaces a pending
+	// table it has not seen published (BUG-1181), so the re-run commits the bump that publishes
+	// the table as it stands and then, finding its change in force, the bump that announces it.
+	writes := len(r.sender.fields)
 	table := r.run(u40Add("Email", "string"))
 	if got := u40ID(t, table, "Email"); got != 6 || !equalTables(table, decl.Pending.Table) {
 		t.Fatalf("the re-run built %+v, the interrupted one wrote %+v", table, decl.Pending.Table)
 	}
-	if got := r.node.topology.Published(r.dbID); got != 2 {
-		t.Fatalf("published = %d after the re-run, want 2", got)
+	if got := len(r.sender.fields) - writes; got != 0 {
+		t.Fatalf("the re-run wrote the declaration %d times; the table was already written", got)
+	}
+	if got := r.node.topology.Published(r.dbID); got != 3 {
+		t.Fatalf("published = %d after the re-run, want 3: one bump publishes the table, one announces it", got)
 	}
 	if err := r.insertUser("late", bson.E{Key: "Email", Value: "e"}); err != nil {
 		t.Fatalf("a write naming the field after the re-run: %v", err)
@@ -639,8 +645,9 @@ func (b *movingBumper) BumpSchema(ctx context.Context, dbID uint64, from, to int
 	return b.node.BumpSchema(ctx, dbID, from, to, note)
 }
 
-// TestAlterRebuildsAfterAStateMovedBump: a bump refused STATE_MOVED changes nothing, the alter
-// reads again and writes the same pending table, and the second bump publishes it once.
+// TestAlterRebuildsAfterAStateMovedBump: a bump refused STATE_MOVED changes nothing and leaves the
+// alter's table written. The owner never replaces it (BUG-1181), so the alter does not write it
+// again: it reads again, publishes the table as it stands, and announces it with a bump of its own.
 func TestAlterRebuildsAfterAStateMovedBump(t *testing.T) {
 	r := newU40Rig(t)
 	moving := &movingBumper{node: r.node}
@@ -650,14 +657,14 @@ func TestAlterRebuildsAfterAStateMovedBump(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if moving.calls != 2 || len(r.sender.sent) != 2 {
-		t.Fatalf("%d bump calls and %d declaration writes, want 2 and 2: a refused bump repeats from the write", moving.calls, len(r.sender.sent))
+	if moving.calls != 3 || len(r.sender.sent) != 1 {
+		t.Fatalf("%d bump calls and %d declaration writes, want 3 and 1: the refused bump, the one that publishes the table, the one that announces it", moving.calls, len(r.sender.sent))
 	}
 	if got := u40ID(t, table, "Email"); got != 6 {
 		t.Fatalf("Email got id %d, want 6: the rebuilt table must be the same one", got)
 	}
-	if got := r.node.topology.Published(r.dbID); got != 2 {
-		t.Fatalf("published = %d, want 2", got)
+	if got := r.node.topology.Published(r.dbID); got != 3 {
+		t.Fatalf("published = %d, want 3", got)
 	}
 }
 

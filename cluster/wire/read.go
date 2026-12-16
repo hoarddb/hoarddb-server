@@ -256,7 +256,9 @@ func routeReadOnce[T any](ctx context.Context, r *Reader, req ReadRequest, route
 // forwardRead reroutes the read once, to owner, keeping its request id.
 func forwardRead[T any](ctx context.Context, r *Reader, owner string, req ReadRequest, send func(context.Context, string, ReadRequest) (T, error)) (T, error) {
 	req.Hop++
-	if req.Hop > 1 {
+	// No owner means every copy of the slot is down (BUG-0785): the gate's NOT_OWNER refusal
+	// without an owner is the UNAVAILABLE text that says so, and nothing goes to a node named "".
+	if req.Hop > 1 || owner == "" {
 		var none T
 		return none, r.cfg.Gate.refusal(cluster.CodeNotOwner, req)
 	}

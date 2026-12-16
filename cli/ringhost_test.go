@@ -30,6 +30,20 @@ func reserveLoopbackPort() (string, error) {
 	return addr, nil
 }
 
+// reserveWildcardPort is reserveLoopbackPort for a listener on the wildcard address, which a
+// cluster member does not publish as its client address.
+func reserveWildcardPort() (string, error) {
+	loopback, err := reserveLoopbackPort()
+	if err != nil {
+		return "", err
+	}
+	_, port, err := net.SplitHostPort(loopback)
+	if err != nil {
+		return "", err
+	}
+	return net.JoinHostPort("0.0.0.0", port), nil
+}
+
 // ringTestHostAttempts is how many ports newRingDriverHostOn tries before it gives up.
 const ringTestHostAttempts = 5
 
@@ -59,7 +73,7 @@ func startRingTestServiceWith(t *testing.T, reserve func() (string, error), logg
 		cfg := config.DefaultConfig()
 		cfg.Storage.DataDir = t.TempDir()
 		cfg.Server.NodeID = clusterTestNodeID
-		cfg.Server.Listen = reserveClusterPeerAddr(t)
+		cfg.Server.Listen = reserveClusterPeerAddr(t, addr)
 		cfg.TCP.Listen = addr
 		cfg.Cluster.Enabled = true
 		// Metrics are on by default on one fixed loopback port, which every test
@@ -418,4 +432,11 @@ func TestRingTestHostRetriesWhenItsReservedPortIsTaken(t *testing.T) {
 	if _, err := client.CreateDatabase(ctx, "app", 0); err != nil {
 		t.Fatalf("the host started after the retry does not serve: %v", err)
 	}
+}
+
+// warmRoutingView makes the client fetch its view of the cluster now. hoarddb-go v0.5.0 fetches
+// it on the first Batch.Send, which is a request of its own: a test that arms a droppingRelay
+// before that send would lose the reply to the view and never the frame's.
+func warmRoutingView(ctx context.Context, client *ring.Client) {
+	_, _ = client.NewBatch().Send(ctx)
 }

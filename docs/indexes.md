@@ -1,7 +1,8 @@
 # Indexes
 
 hoardDB keeps no indexes. `db.User.list({filter: …})` reads every document of
-the bucket, and an `index` clause in `create bucket` or `alter bucket` is
+the bucket that the node you are connected to holds (on a cluster that is part of the bucket,
+see [Limitations](limitations.md)), and an `index` clause in `create bucket` or `alter bucket` is
 refused, so a filtered list costs more as the bucket grows.
 
 A read by `_id_` does not: `db.User["ada"].get()` goes to the node that owns

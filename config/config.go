@@ -91,29 +91,12 @@ type ServerConfig struct {
 	// with expired documents left starts the next pass at once rather than
 	// waiting for the next interval. Zero or less uses the default.
 	TTLSweepBudgetSeconds int `yaml:"ttl_sweep_budget_seconds" env:"HOARDDB_TTL_SWEEP_BUDGET_SECONDS"`
-	// DumpPinCeilingSeconds bounds how long a FIFO/LIFO bucket's compaction
-	// pin may be held for one dump (dump-restore-spec.md §16.3) before it is
-	// force-released and the dump fails loudly. Zero or unset falls back to
-	// the 5-minute default (server/dump.go's defaultDumpPinCeiling); a
-	// continuously-popped queue should be dumped in a maintenance window
-	// with this raised instead.
-	DumpPinCeilingSeconds int `yaml:"dump_pin_ceiling_seconds" env:"HOARDDB_DUMP_PIN_CEILING_SECONDS"`
 	// DiskHighWaterPct is the used-disk watermark (0-100) at or above which
 	// this node copies in no bucket it does not already hold, and votes
 	// against adding a cluster member: an mmap-backed write into a full disk
 	// crashes the node (SIGBUS) no matter how cleanly the error path handles
 	// it. Zero disables the guard.
 	DiskHighWaterPct int `yaml:"disk_high_water_pct" env:"HOARDDB_DISK_HIGH_WATER"`
-	// RestoreDiskHeadroomMultiplier bounds how much free disk space a restore
-	// requires before it starts writing one bucket (dump-restore-spec.md
-	// §9.1/§11/§19 A-15): the check is `free bytes >= multiplier * that
-	// bucket's raw dump bytes`, evaluated per bucket, before that bucket
-	// starts. The archived design used 1.2x (documents only); this defaults
-	// to 2.0x because a restore is a full write path — WAL, LSM compaction,
-	// index rebuild — not just the document bytes themselves. Zero or unset
-	// falls back to the 2.0 default (server/restore.go's
-	// defaultRestoreDiskHeadroomMultiplier).
-	RestoreDiskHeadroomMultiplier float64 `yaml:"restore_disk_headroom_multiplier" env:"HOARDDB_RESTORE_DISK_HEADROOM_MULTIPLIER"`
 	// AutoRebalance is whether a membership change immediately starts moving
 	// data so every bucket's ring owner and replicas hold a copy. When false,
 	// the operator drives rebalancing explicitly (`migrate` per bucket or a
@@ -399,11 +382,9 @@ const MaxBlobBytesCeiling = transport.MaxFrameLength - BlobFrameReserve
 const DefaultMaxDocumentBytes = 24 << 20 // 24 MiB
 
 // MaxDocumentBytesCeiling is the largest MaxDocumentBytes a node accepts. A
-// document at the ceiling must fit a write frame, the replication frame that
-// carries it to a replica, and the dump window
-// (server/dump.go:maxDumpDocumentBytes) with their envelopes; 30 MiB leaves
-// 2 MiB of the 32 MiB frame for all of them, which
-// TestThirtyMiBDocumentReplicatesDumpsAndRestores measures. That holds for the
+// document at the ceiling must fit a write frame and the replication frame
+// that carries it to a replica, with their envelopes; 30 MiB leaves 2 MiB of
+// the 32 MiB frame for both. That holds for the
 // legacy single-engine server only. A ring node ignores this setting and refuses
 // a document over 16 MiB less 64 KiB (the peer message bound less its envelope),
 // so the ceiling must not be read as what a ring cluster can replicate (BUG-0946).
@@ -419,17 +400,15 @@ func DefaultConfig() *Config {
 	return &Config{
 		Debug: DebugConfig{PProfBlockRateNS: 1000000, PProfMutexFraction: 100},
 		Server: ServerConfig{
-			Listen:                        "127.0.0.1:4433",
-			MaxConns:                      1000,
-			MaxPeerConns:                  64,
-			ReplicationFactor:             1,
-			WALRetentionSeconds:           60,
-			TTLSweepSeconds:               60,
-			TTLSweepBudgetSeconds:         5,
-			DumpPinCeilingSeconds:         300,
-			DiskHighWaterPct:              85,
-			RestoreDiskHeadroomMultiplier: 2.0,
-			AutoRebalance:                 true,
+			Listen:                "127.0.0.1:4433",
+			MaxConns:              1000,
+			MaxPeerConns:          64,
+			ReplicationFactor:     1,
+			WALRetentionSeconds:   60,
+			TTLSweepSeconds:       60,
+			TTLSweepBudgetSeconds: 5,
+			DiskHighWaterPct:      85,
+			AutoRebalance:         true,
 			// The root user defaults to admin so a no-argument start still
 			// has an identity to bootstrap; the password is generated on
 			// first start when none is configured (see cmd/server).
@@ -738,20 +717,7 @@ func applyEnvOverrides(cfg *Config) error {
 		}
 		*ptr = b
 	}
-	setFloat := func(ptr *float64, env string) {
-		v := os.Getenv(env)
-		if v == "" {
-			return
-		}
-		f, err := strconv.ParseFloat(v, 64)
-		if err != nil {
-			badVariables = append(badVariables, fmt.Errorf(
-				"%s=%q is not a number. Set it to a number such as 2.0, or unset it to keep the current value of %g",
-				env, v, *ptr))
-			return
-		}
-		*ptr = f
-	}
+
 	setString(&cfg.Server.Listen, "HOARDDB_LISTEN")
 	setString(&cfg.Server.NodeID, "HOARDDB_NODE_ID")
 	setString(&cfg.Storage.DataDir, "HOARDDB_DATA_DIR")
@@ -775,7 +741,6 @@ func applyEnvOverrides(cfg *Config) error {
 	setInt(&cfg.Debug.PProfBlockRateNS, "HOARDDB_PPROF_BLOCK_RATE_NS")
 	setInt(&cfg.Debug.PProfMutexFraction, "HOARDDB_PPROF_MUTEX_FRACTION")
 	setInt(&cfg.Server.ReplicationFactor, "HOARDDB_REPLICATION_FACTOR")
-	setInt(&cfg.Server.DumpPinCeilingSeconds, "HOARDDB_DUMP_PIN_CEILING_SECONDS")
 	setString(&cfg.Server.WriteConcern, "HOARDDB_WRITE_CONCERN")
 	setInt(&cfg.Server.MaxConns, "HOARDDB_MAX_CONNS")
 	setInt(&cfg.Server.MaxPeerConns, "HOARDDB_MAX_PEER_CONNS")
@@ -796,12 +761,6 @@ func applyEnvOverrides(cfg *Config) error {
 	setInt(&cfg.Server.TTLSweepSeconds, "HOARDDB_TTL_SWEEP_SECONDS")
 	setInt(&cfg.Server.TTLSweepBudgetSeconds, "HOARDDB_TTL_SWEEP_BUDGET_SECONDS")
 	setInt(&cfg.Server.DiskHighWaterPct, "HOARDDB_DISK_HIGH_WATER")
-	setFloat(&cfg.Server.RestoreDiskHeadroomMultiplier, "HOARDDB_RESTORE_DISK_HEADROOM_MULTIPLIER")
-	if cfg.Server.RestoreDiskHeadroomMultiplier < 1.0 {
-		slog.Warn("clamping restore_disk_headroom_multiplier below 1.0x to the default",
-			"value", cfg.Server.RestoreDiskHeadroomMultiplier, "default", 2.0)
-		cfg.Server.RestoreDiskHeadroomMultiplier = 2.0
-	}
 	setBool(&cfg.Server.AutoRebalance, "HOARDDB_AUTO_REBALANCE")
 	setInt(&cfg.Storage.BadgerBlockCacheMB, "HOARDDB_BADGER_BLOCK_CACHE_MB")
 	setInt(&cfg.Storage.BadgerIndexCacheMB, "HOARDDB_BADGER_INDEX_CACHE_MB")

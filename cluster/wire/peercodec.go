@@ -315,9 +315,15 @@ func DecodeWriteBatchBody(body []byte) ([]WriteEntry, error) {
 	return entries, r.done()
 }
 
-// EncodeCatchUpReqBody is the body of CATCHUP_REQ: [fromPosition:16][fromCursor:8].
+// EncodeCatchUpReqBody is the body of CATCHUP_REQ: [fromPosition:16][fromCursor:8] and, once the
+// cluster runs FeatureCatchUpKind, [kind:1]. The 24-byte form is written when Kind is unstated, so a
+// sender below that level keeps today's bytes.
 func EncodeCatchUpReqBody(req CatchUpRequest) []byte {
-	return binary.BigEndian.AppendUint64(cluster.AppendPosition(nil, req.From), req.FromCursor)
+	body := binary.BigEndian.AppendUint64(cluster.AppendPosition(nil, req.From), req.FromCursor)
+	if req.Kind != CatchUpKindUnstated {
+		body = append(body, byte(req.Kind))
+	}
+	return body
 }
 
 // DecodeCatchUpReqBody reads a CATCHUP_REQ body; the caller fills Slot, DB, Node and Epoch.
@@ -331,7 +337,19 @@ func DecodeCatchUpReqBody(body []byte) (CatchUpRequest, error) {
 	if err != nil {
 		return CatchUpRequest{}, err
 	}
-	return CatchUpRequest{From: from, FromCursor: cursor}, r.done()
+	req := CatchUpRequest{From: from, FromCursor: cursor}
+	if len(r.rest) == 0 {
+		return req, nil
+	}
+	kind, err := r.u8()
+	if err != nil {
+		return CatchUpRequest{}, err
+	}
+	if kind != byte(CatchUpKindCopy) && kind != byte(CatchUpKindShort) {
+		return CatchUpRequest{}, peerRefusal("CATCHUP_REQ names kind %d, want %d (copy) or %d (short)", kind, CatchUpKindCopy, CatchUpKindShort)
+	}
+	req.Kind = CatchUpKind(kind)
+	return req, r.done()
 }
 
 // EncodeCatchUpChunkBody is the body of CATCHUP_CHUNK:
@@ -400,7 +418,8 @@ func DecodeCatchUpChunkBody(body []byte) (CatchUpChunk, error) {
 // request id, and the operation in cluster.EncodeClientOp's form: the client's bytes
 // unchanged, no flags byte and no stamp, because the ordering owner alone builds the record
 // body (storage-format spec §1.2). The slot and database ride in the envelope. A request
-// with a Rewrite or a ClaimSink cannot cross: both are closures over the forwarder's memory.
+// with a Rewrite or a ClaimSink cannot cross here: both are closures over the forwarder's
+// memory. A Rewrite that has a RewriteSpec crosses as FORWARD_REWRITE (EncodeForwardRewriteBody).
 func EncodeForwardWriteBody(req WriteRequest) ([]byte, error) {
 	if req.Rewrite != nil || req.ClaimSink != nil {
 		return nil, peerRefusal("a write with a read-modify-write or a claim sink cannot be forwarded in this build: send it to the owner of its slot")
@@ -428,6 +447,16 @@ func EncodeForwardWriteBody(req WriteRequest) ([]byte, error) {
 // FromNode and FrameEpoch from the envelope.
 func DecodeForwardWriteBody(body []byte) (WriteRequest, error) {
 	r := &peerReader{rest: body, what: "FORWARD_WRITE"}
+	req, err := r.forwardWrite()
+	if err != nil {
+		return WriteRequest{}, err
+	}
+	return req, r.done()
+}
+
+// forwardWrite reads the members of a FORWARD_WRITE body and leaves what follows them unread:
+// nothing for a FORWARD_WRITE, the rewrite trailer for a FORWARD_REWRITE.
+func (r *peerReader) forwardWrite() (WriteRequest, error) {
 	var req WriteRequest
 	var err error
 	if req.Hop, err = r.u8(); err != nil {
@@ -470,7 +499,7 @@ func DecodeForwardWriteBody(body []byte) (WriteRequest, error) {
 	if req.Op, err = cluster.DecodeClientOp(raw); err != nil {
 		return WriteRequest{}, fmt.Errorf("decoding the forwarded operation: %w", err)
 	}
-	return req, r.done()
+	return req, nil
 }
 
 // Reply statuses of FORWARD_WRITE_REPLY and FORWARD_READ_REPLY.

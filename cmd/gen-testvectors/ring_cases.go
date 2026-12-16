@@ -40,7 +40,7 @@ var ringReplyFields = []string{"write_outcome", "copies_confirmed", "served_by",
 var ringFieldTable = map[string][]string{
 	"list":  {"database", "bucket", "filter", "fields", "limit", "cursor", "epoch", "local", "expand"},
 	"count": {"database", "bucket", "filter"},
-	"admin": {"cmd", "database", "name", "bucket", "rf", "fields", "aggregates", "add", "drop", "slot", "anyway", "limit", "cursor", "confirm", "expect_bucket_id", "node_id", "data_addr", "witness", "accept_loss",
+	"admin": {"cmd", "database", "name", "bucket", "rf", "storage", "fields", "aggregates", "add", "drop", "expire_field", "expire_paths", "drop_expire", "slot", "anyway", "limit", "cursor", "confirm", "expect_bucket_id", "node_id", "data_addr", "witness", "accept_loss",
 		"expect_seq", "expect_drop_seq", "roles", "credential", "enabled", "role", "db", "key_id", "to", "durability"},
 	"topology":       {"epoch", "state_seq"},
 	"topology reply": {"epoch", "state_seq", "unchanged", "members", "witnesses", "voters", "table", "databases[].name", "databases[].id", "databases[].rf"},

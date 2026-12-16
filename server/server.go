@@ -206,9 +206,6 @@ type Server struct {
 	// operation in flight here (spread_gate.go); an entry only while held or
 	// awaited, like fences. Zero value is ready to use.
 	routerGates routerGateMap
-	// spreadDumps is the dump of each spread collection this node routes that
-	// a client is dumping (spread_dump.go); an entry only while it runs.
-	spreadDumps spreadDumpMap
 
 	// authReqMu guards authReqSeen, the bounded request_id dedup table for
 	// user mutations (spec 6.1).
@@ -224,40 +221,6 @@ type Server struct {
 	// closeUserSessions is a no-op. Atomic: a cluster member's user-table
 	// follower reads it from its own goroutine while Start installs it.
 	userSessionCloser atomic.Pointer[func(username string) int]
-
-	// dumpMu guards dump, lastDump AND restorePins: dump-restore-spec.md §10
-	// allows at most one live dump per server (so a session pointer, rather
-	// than a map, is enough there), while §9.7's restore pin is per bucket —
-	// two concurrent merge restores into different buckets, or even the same
-	// bucket, are allowed (§9.2 makes a merge idempotent); only a --drop
-	// restore is mutually exclusive with anything else on its bucket. Both
-	// live under this one mutex, not two separate ones, because the dump
-	// pin and the restore pin have to be checked and set as a single atomic
-	// step against each other (server/dump.go's claimDump, server/restore.go's
-	// claimBucketRestorePin) — a dump-pin check and a restore-pin insert
-	// under two different mutexes had a window where both could win the
-	// same bucket (fix round 1, Important #1). The pin ceiling itself is
-	// operator configurable (config.Server.DumpPinCeilingSeconds,
-	// HOARDDB_LISTEN-style), read directly off s.config where it's used
-	// rather than copied into a field here — the same pattern
-	// WALRetentionSeconds already uses.
-	dumpMu      sync.Mutex
-	dump        *dumpSession
-	lastDump    *dumpSession
-	restorePins map[string]*restoreBucketPin
-	// dumpWG is what both Stop paths wait on for a dump's walk, which reads
-	// the store they close. dumpWalksStopped, guarded by dumpMu,
-	// refuses a walk launched once that wait has begun; launchDumpWalk
-	// (dump.go) says why the two go together.
-	dumpWG           sync.WaitGroup
-	dumpWalksStopped bool
-
-	// restoreSessionMu guards restoreSessions: unlike the dump session
-	// above, more than one restore can be live at once (server/restore.go),
-	// so this is a map keyed by the server-generated session id rather than
-	// a single pointer.
-	restoreSessionMu sync.Mutex
-	restoreSessions  map[string]*restoreSession
 }
 
 // Config returns the server configuration.
@@ -328,14 +291,12 @@ func (s *Server) Stop() error {
 	s.logger.Info("shutting down server")
 
 	// Cancel context to signal all goroutines, and wait for the reclaimer,
-	// the capacity sampler, the TTL sweeper and any dump walk: they use the store, which
-	// closes below. The cancel comes first because a dump walk blocked on a
-	// document nobody reads leaves only when it sees it.
+	// the capacity sampler and the TTL sweeper: they use the store, which
+	// closes below.
 	s.cancel()
 	s.reclaimWG.Wait()
 	s.capacityWG.Wait()
 	s.ttlWG.Wait()
-	s.stopDumpWalks()
 
 	// Close audit logger if running.
 	if s.audit != nil {

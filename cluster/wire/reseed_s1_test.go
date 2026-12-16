@@ -404,7 +404,7 @@ func TestTheSweepsRerunOnceAfterReady(t *testing.T) {
 // [BREAK: recognise only the coded error]
 func TestACatchUpAnsweredBelowTheHorizonOverThePeerChannelResetsThePair(t *testing.T) {
 	source := newU32Node(t, "source", nil)
-	horizon := source.rep.belowHorizon(CatchUpRequest{Slot: u32Slot, DB: u32DB, Node: "copy", From: u32Pos(u32Epoch, 3)}, u32Pos(u32Epoch, 90))
+	horizon := source.rep.belowHorizon(CatchUpRequest{Slot: u32Slot, DB: u32DB, Node: "copy", From: u32Pos(u32Epoch, 3)}, u32Pos(u32Epoch, 90), true)
 	var coded *cluster.Error
 	if !errors.As(horizon, &coded) {
 		t.Fatalf("the source's horizon answer is %T, want a coded error", horizon)

@@ -57,7 +57,7 @@ An address with an IPv6 zone, such as `[fe80::1%eth0]:4433`, only means somethin
 
 **Which node starts the cluster.** One rule: a node starts a new cluster when `HOARDDB_SEED_NODES` is empty or names only itself, and joins when it names any other node. So the first node lists nobody (or only itself), and every later node lists the nodes that already exist, not itself. Do not give every node the same list: all of them would wait to be joined and none would start the cluster. A node that waits to be joined logs a warning, and `entry-ring node open` shows `join` instead of `bootstrap`.
 
-**Trust.** A node is not started with its peers' keys. Each node prints its own key id on its start-up line (`entry-ring node open`, field `key_id`), and a member admits the node with `join <node>@<host:port> --key-id <key id>`. List the nodes in `HOARDDB_SEED_NODES` as `<node-id>@<address>`; seeds need no fingerprints. A seed that names this node's own id at an address other than its advertised one is refused, naming both. The start-up line shows the node id (`id`), its key id (`key_id`), the cluster's identity (`cluster_identity`, or `none yet (waiting to be joined: ...)`), its advertised address (`data_addr`), `bootstrap` or `join` (`mode`) and its directory (`dir`). A node that founds a cluster prints its cluster identity once the cluster exists.
+**Trust.** A node is not started with its peers' keys. Each node prints its own key id on its start-up line (`entry-ring node open`, field `key_id`), and a member admits the node with `join <node>@<host:port> --key-id <key id>`. List the nodes in `HOARDDB_SEED_NODES` as `<node-id>@<address>`; seeds need no fingerprints. A seed that names this node's own id at an address other than its advertised one is refused, naming both. The start-up line shows the node id (`id`), its key id (`key_id`), the cluster's identity (`cluster_identity`, or `none yet (waiting to be joined: ...)` for a node that is joining and holds no cluster yet), its advertised address (`data_addr`), `bootstrap` or `join` (`mode`) and its directory (`dir`). A node that founds a cluster prints its cluster identity once the cluster exists; a member whose state is still loading prints the identity its ring directory recorded, or `unknown yet (its cluster state has not loaded: run 'status' once it serves)`, and says it started a new cluster only at the start that created it.
 
 **The cluster identity.** A cluster has an identity, `SHA256:<64 hex>`: the key id of the anchor key the founding node minted. Every member prints it on its start-up line. Set it on a node that is about to join, with `HOARDDB_CLUSTER_IDENTITY` (`cluster.identity`) or `--cluster-identity` (the flag wins over the setting), and that node refuses any other cluster from the start. It is optional but recommended. Without it, a node that holds no cluster state accepts the first cluster that admits it, logs `this node joined cluster SHA256:... and is bound to it: it refuses any other cluster from now on. Start it with --cluster-identity SHA256:... to say so from the start`, and records that identity in the file `cluster.identity` in its ring directory (`<data dir>/ring/`). From then on it refuses any other cluster, with a text that names the identity it is bound to; to move the node to another cluster, stop it, move its data directory aside (keep it) and start it again on an empty one. A node started with a `--cluster-identity` that differs from the one it is bound to, or from its own log, refuses to start and names both. **Without `--cluster-identity`, whoever reaches the new node's internode port first binds it.** Any process that can connect to that port and presents a self-consistent ledger of its own (one it minted itself) is accepted as the node's cluster, and the node then refuses your real cluster. On any network you do not fully control, start a joining node with `--cluster-identity`.
 
@@ -101,16 +101,16 @@ A node that votes is promoted by the join while the cluster has a free voter slo
 | `HOARDDB_WRITE_CONCERN` | per database | `1` (or `one`), `majority` or `all`; `majority` when the database has more than one copy, `one` otherwise. Any other value stops the server at start and names these |
 | `HOARDDB_TTL_SWEEP_SECONDS` | `60` | Seconds between TTL sweeps (YAML `server.ttl_sweep_seconds`). A document in a bucket with a TTL index can be read for up to one interval after it expires, plus the time a backlog takes to drain. `0` disables the sweeper: nothing expires. See [indexes.md](indexes.md). |
 | `HOARDDB_TTL_SWEEP_BUDGET_SECONDS` | `5` | Longest one TTL sweep runs (YAML `server.ttl_sweep_budget_seconds`). A sweep that ends on its budget with expired documents left starts the next one at once. `0` or less uses the default. |
-| `HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS` | `60` | Seconds between the entry-ring node's background reclaim ticks (YAML `replication.retention_check_seconds`, 1 to 3600). Each tick sweeps the dedupe entries that have left `replication.dedupe_window`, retired fields, dropped buckets and expired records, on the `storage.reclaim_keys_per_second` budget every background sweep shares. A tick does not remove write-ahead log segments, and nothing else does ([Replication](replication.md#the-log-only-grows)). A value outside the range stops the server at start, naming the key. |
+| `HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS` | `60` | Seconds between the entry-ring node's background reclaim ticks (YAML `replication.retention_check_seconds`, 1 to 3600). Each tick sweeps the dedupe entries that have left `replication.dedupe_window`, retired fields, dropped buckets and expired records, on the `storage.reclaim_keys_per_second` budget every background sweep shares. A tick removes write-ahead log segments only while a log cut is armed ([Replication](replication.md#the-log-grows-until-you-free-it)). A value outside the range stops the server at start, naming the key. |
 | `HOARDDB_REPLICATION_STOP_DRAIN_MS` | `8000` | Milliseconds (YAML `replication.stop_drain_ms`, 0 to 120000) a node being stopped cleanly waits, counted from the start of its stop and including the hand-over of Raft leadership, for its copies to receive what the node acknowledged. A write sent to the node meanwhile is answered `STOPPING`, which a client can send again under the same request id (the Go driver will do so by itself in a coming release); reads are served. `0` does not wait: the stop logs what its copies lack and stops at once. The default and the closes that follow it fit inside Docker's default stop timeout of 10 seconds, after which `docker stop` sends `SIGKILL`: with a longer grace period (Kubernetes' `terminationGracePeriodSeconds` is 30 seconds by default) the value can be raised, and with a shorter one it must be lowered, or the kill arrives mid-wait and the stop is a crash. A value outside the range stops the server at start, naming the key. |
-| `HOARDDB_WAL_RETENTION_INTERVAL` | `60` | No effect on a ring node: no pass removes its write-ahead log segments, so the log grows for as long as the node takes writes ([Replication](replication.md#the-log-only-grows)). (`server.wal_retention_seconds`) |
+| `HOARDDB_WAL_RETENTION_INTERVAL` | `60` | No effect on a ring node: its write-ahead log grows for as long as the node takes writes, until you free it ([Replication](replication.md#the-log-grows-until-you-free-it)). (`server.wal_retention_seconds`) |
 | `HOARDDB_DISK_HIGH_WATER` | `85` | Used-disk percent (0-100) at or above which this node copies in no bucket it does not already hold and votes against a new cluster member: an mmap-backed write into a full disk crashes the node (SIGBUS). A bucket it refuses stays on its other copies, and is unwritable if this node is its owner, until space is freed. `0` disables the guard. |
 | `HOARDDB_AUTO_REBALANCE` | `true` | No effect: nothing reads it. YAML: `server.auto_rebalance`. |
 
-Write concern applies to a database with more than one copy. No log retention runs on a
-ring node: every ring node keeps a write-ahead log and nothing removes its segments, so
-the log grows with writes even on a single node
-([Replication](replication.md#the-log-only-grows)).
+Write concern applies to a database with more than one copy. No log retention runs by itself on a
+ring node: every ring node keeps a write-ahead log, and the log grows with writes, even
+on a single node, until you free it
+([Replication](replication.md#the-log-grows-until-you-free-it)).
 
 A cluster with exactly two members can permanently lose the ability to change
 membership at all if either node dies (a majority of 2 is 2) — this is logged
@@ -307,9 +307,9 @@ change the log's format: every node with a log writes segment format 2.
 of log at rest, so the disk high-water mark (`server.disk_high_water_pct`) is reached 128 MiB sooner.
 A node that cannot make its next segment because the disk has no room refuses
 writes, and `status`, `HEALTH_CHECK` and `/ready` say so with the fix: free
-space, or turn preallocation off. Each start begins a new log segment and nothing removes
-the old ones, so the log keeps growing with writes
-([Replication](replication.md#the-log-only-grows)).
+space, or turn preallocation off. Each start begins a new log segment and leaves
+the old ones, so the log keeps growing with writes until you free it
+([Replication](replication.md#the-log-grows-until-you-free-it)).
 
 **What each start logs** (INFO, with the fields `mode`, `configured`,
 `filesystem` and `reason`):
@@ -325,8 +325,8 @@ the old ones, so the log keeps growing with writes
 (auto: ext2/3/4), spare ready`, and `HEALTH_CHECK` carries it as the `wal` field.
 Three node-wide series, `hoarddb_node_log_bytes`, `hoarddb_node_log_segments`
 and `hoarddb_node_log_reclaimable_bytes`, report the log on disk when metrics are
-on: its bytes (the spare included), the segment files it holds, and the bytes
-below the lowest position this node's own slots and catch-ups still need. None
+on: its bytes (the spare included), the segment files it holds, and an upper bound
+of the bytes a log cut could free. None
 carries a bucket or database label.
 
 **Where to put the log.** A separate device can be mounted at
@@ -437,12 +437,6 @@ always used.
 Together they bound the memory queries hold on a node: at most the
 concurrency times the ceiling. A query whose client disconnects stops, and
 gives its slot back.
-
-### Backup and restore
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `HOARDDB_DUMP_PIN_CEILING_SECONDS` | `300` | Maximum time a `dump` of a FIFO/LIFO bucket may hold that bucket's compaction pinned before the dump fails with a named error instead of pinning indefinitely. See [Backup and restore](backup-restore.md). |
 
 ### Logging
 
@@ -691,7 +685,7 @@ Prometheus serves `/metrics` on the metrics listen address: `http://127.0.0.1:94
 | `hoarddb_node_seed_bytes_total` | counter | Bytes of seed chunks this node applied as a receiver since the process started; one series per node, no label |
 | `hoarddb_node_seed_retries_total` | counter | Seed pulls this node moved to another source or restarted on a fresh cut since the process started; one series per node, no label |
 | `hoarddb_node_log_bytes`, `hoarddb_node_log_segments` | gauge | Bytes the node's write-ahead log holds on disk (the spare included) and the segment files it holds; one series each per node, no label |
-| `hoarddb_node_log_reclaimable_bytes` | gauge | Bytes of the log below the lowest position that every slot this node holds, and every catch-up it serves, still needs. A measure only: nothing removes them, so the log grows until the disk is full, and the figure leaves out what other copies of your buckets on other nodes need. The node's start-up INFO line names the slot and database that holds the rest; one series per node, no label |
+| `hoarddb_node_log_reclaimable_bytes` | gauge | Upper bound of the bytes a log cut could free on this node: the log below what its busy slots, its holds and the catch-ups it serves still need. A cut also waits for the other copies of this node's slots on other nodes, which the figure does not look at. Nothing is removed until a cut is armed ([Replication](replication.md#the-log-grows-until-you-free-it)). The node's start-up INFO line names what holds the rest; one series per node, no label |
 | `hoarddb_document_cache_hits_total`, `hoarddb_document_cache_misses_total` | counter | Document reads the cache answered, and ones that read the store; present only when `HOARDDB_DOCUMENT_CACHE_MB` is set; one series per node, no label |
 | `hoarddb_document_cache_fills_refused_total`, `hoarddb_document_cache_invalidations_total`, `hoarddb_document_cache_downgrades_total`, `hoarddb_document_cache_evictions_total` | counter | Fills the cache refused because a write landed during the read; documents it dropped because a write changed them; documents that stopped answering reads of every field because a store field changed; documents evicted to stay within the budget |
 | `hoarddb_document_cache_bytes`, `hoarddb_document_cache_entries`, `hoarddb_document_cache_budget_bytes` | gauge | What the cache holds now (bytes charged, documents) and its budget |

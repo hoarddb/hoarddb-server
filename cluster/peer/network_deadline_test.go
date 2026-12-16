@@ -3,6 +3,7 @@ package peer
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"testing"
 	"time"
@@ -112,5 +113,60 @@ func TestAPeerSilentForSilentAfterStillStartsTheBackoff(t *testing.T) {
 	}
 	if _, err := a.net.Call(peerCtx(t), "b", transport.ChannelData, LaneMain, peerWrite(0x03, "next")); !errors.Is(err, ErrBackoff) {
 		t.Fatalf("the call after a peer stayed silent for three times SilentAfter: %v, want ErrBackoff", err)
+	}
+}
+
+// TestADialThatEndsOnItsCallersDeadlineDoesNotPutThePeerInBackoff is BUG-1141. A Tick's catch-up
+// workers start calls on the catch-up lane until the advance budget ends, and a call that needs a
+// new connection on a loaded host dials after that deadline has passed while the context's timer
+// has not run yet. The dial fails at once with "i/o timeout", which net reports as
+// context.DeadlineExceeded, not the socket's os.ErrDeadlineExceeded, so Call read the caller's
+// own deadline as the peer failing: hundreds of such dials a minute kept a healthy previous
+// owner's catch-up lane in backoff, every catch-up to it was refused without being sent, and the
+// restarted owner's returned pairs stayed held far past the bound.
+// [BREAK: in callerDeadlinePassed, match os.ErrDeadlineExceeded alone]
+func TestADialThatEndsOnItsCallersDeadlineDoesNotPutThePeerInBackoff(t *testing.T) {
+	idA, idB := peerTestIdentity(t), peerTestIdentity(t)
+	addrs := map[string]string{}
+	lookup := func(id string) (string, bool) { addr, ok := addrs[id]; return addr, ok }
+	a := peerTestNode(t, "a", idA, []string{idB.fp}, lookup, nil)
+	b := peerTestNode(t, "b", idB, []string{idA.fp}, lookup, func(cfg *Config) {
+		cfg.Data = func(_ context.Context, _ transport.Handshake, req transport.Message) (*transport.Message, error) {
+			return &transport.Message{Env: transport.Envelope{Version: transport.EnvelopeVersion, Kind: req.Env.Kind}, Body: req.Body}, nil
+		}
+	})
+	addrs["a"], addrs["b"] = a.addr, b.addr
+
+	late := deadlineFirstCtx{Context: context.Background(), deadline: time.Now().Add(-time.Millisecond)}
+	for range 3 {
+		_, err := a.net.Call(late, "b", transport.ChannelData, LaneCatchUp, peerWrite(0x03, "late"))
+		if err == nil || errors.Is(err, ErrBackoff) {
+			t.Fatalf("a call whose deadline passed before it dialed: %v, want the dial's deadline error and no backoff", err)
+		}
+	}
+	reply, err := a.net.Call(peerCtx(t), "b", transport.ChannelData, LaneCatchUp, peerWrite(0x03, "next"))
+	if err != nil || string(reply.Body) != "next" {
+		t.Fatalf("the call after dials that ended on their caller's deadline: %v. b was never given time to answer, so its lane must not be in backoff", err)
+	}
+}
+
+// TestADialDeadlineErrorBeforeItsCallersDeadlineStillStartsTheBackoff: the BUG-1141 excuse for a
+// dial's context.DeadlineExceeded holds only once the caller's own deadline has passed. A dial
+// that reports a deadline while the caller still has a minute left ran out of a deadline of its
+// own, which is the peer's failure.
+// [BREAK: in callerDeadlinePassed, excuse context.DeadlineExceeded whatever the caller's deadline]
+func TestADialDeadlineErrorBeforeItsCallersDeadlineStillStartsTheBackoff(t *testing.T) {
+	idA := peerTestIdentity(t)
+	a := peerTestNode(t, "a", idA, nil, func(string) (string, bool) { return "127.0.0.1:1", true }, func(cfg *Config) {
+		cfg.Dial = func(context.Context, string, transport.Channel, string) (net.Conn, error) {
+			return nil, context.DeadlineExceeded
+		}
+	})
+	patient := deadlineFirstCtx{Context: context.Background(), deadline: time.Now().Add(time.Minute)}
+	if _, err := a.net.Call(patient, "b", transport.ChannelData, LaneCatchUp, peerWrite(0x03, "x")); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a call whose dial reports a deadline: %v, want context.DeadlineExceeded", err)
+	}
+	if _, err := a.net.Call(patient, "b", transport.ChannelData, LaneCatchUp, peerWrite(0x03, "x")); !errors.Is(err, ErrBackoff) {
+		t.Fatalf("the call after a dial failed with a minute of the caller's deadline left: %v, want ErrBackoff", err)
 	}
 }

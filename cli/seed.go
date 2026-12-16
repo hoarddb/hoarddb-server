@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"regexp"
 	"strings"
 
@@ -76,13 +75,13 @@ type seedFailure struct {
 	Exit  int    `json:"exit"`
 }
 
-// RunSeedCommand implements 'hoarddb seed'. Progress and every message go to stderr; with --json
+// seedVerb implements 'hoarddb seed'. Progress and every message go to stderr; with --json
 // the report objects go to stdout. The exit code is the shared table of cli/exitcodes.go.
-func RunSeedCommand(args []string) int {
+func seedVerb(inv Invocation, args []string) int {
 	installClientLogger(false)
-	ctx, stop := verbStopContext()
+	ctx, stop := verbStopContext(inv)
 	defer stop()
-	return runSeed(ctx, args, seedEnv{stdout: os.Stdout, stderr: os.Stderr})
+	return runSeed(ctx, args, seedEnv{stdout: inv.Stdout, stderr: inv.Stderr})
 }
 
 // parseSeedArgs reads the flags, which may stand before or after the layout (Go's flag package

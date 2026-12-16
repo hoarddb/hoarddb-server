@@ -51,6 +51,9 @@ func (n *Node) newSeedSource(slots recordSlots) *SeedSource {
 		SlotState:     slots.State,
 		RetiredIntact: slots.RetiredIntact,
 		Deferred:      n.pairDeferred,
+		Seeded: func(slot uint16, db uint64, node string) bool {
+			return n.raft.SeedBit(node, int64(db), slot)
+		},
 	})
 }
 

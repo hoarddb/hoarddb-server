@@ -176,6 +176,12 @@ func (a *LocalAdvancer) advanceLocked(pair *cluster.Pair, slot uint16, db uint64
 		a.floor.releaseUnappended(key, added, step.Appended)
 		return err
 	}
+	if failAdvanceAfterStage != nil {
+		// The record is appended, so the hold stays as the batch.Set failure below leaves it.
+		if err := failAdvanceAfterStage(slot, db); err != nil {
+			return fmt.Errorf("staging the pair record of slot %d database %d: %w", slot, db, err)
+		}
+	}
 	var record [localPairRecordLen]byte
 	binary.BigEndian.PutUint64(record[0:], to.Applied.Epoch)
 	binary.BigEndian.PutUint64(record[8:], to.Applied.Seq)

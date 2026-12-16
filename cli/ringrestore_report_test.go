@@ -183,9 +183,8 @@ type failingAfterTransport struct {
 	sent          int
 }
 
-func (f *failingAfterTransport) NextRequestID() [16]byte { return f.inner.NextRequestID() }
-func (f *failingAfterTransport) close() error            { return f.inner.close() }
-func (f *failingAfterTransport) Send(ctx context.Context, ops []restoreOp, id [16]byte) ([]ringDocAnswer, error) {
+func (f *failingAfterTransport) close() error { return f.inner.close() }
+func (f *failingAfterTransport) Send(ctx context.Context, ops []restoreOp, id *ringFrame) ([]ringDocAnswer, error) {
 	f.sent++
 	if f.sent > f.healthyFrames {
 		answers := make([]ringDocAnswer, len(ops))

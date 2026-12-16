@@ -1283,8 +1283,8 @@ func TestThreeVotersLeaderLossDuringAlter(t *testing.T) {
 	defer finds.conclude()
 	c := h3Setup(t, harness.P0, harness.Options{})
 	leader := c.AwaitLeader(10 * time.Second)
-	// An alter runs on the node that owns the bucket's declaration and cannot be forwarded. Find a
-	// bucket whose declaration a follower owns, so the alter is on a live node when the leader dies.
+	// The alter is run on the node that owns the bucket's declaration. Find a bucket whose
+	// declaration a follower owns, so the alter is on a live node when the leader dies.
 	const candidates = 16
 	// Sixteen creates in a row are sixteen pairs of declaration writes on a cluster a few
 	// seconds old, and a lease round that runs late refuses one of them NO_QUORUM (BUG-0899;
@@ -1300,26 +1300,14 @@ func TestThreeVotersLeaderLossDuringAlter(t *testing.T) {
 	}
 	c.AwaitConverged(10 * time.Second)
 	bucket, owner := "", ""
-	var unplaced []error
 	for i := 0; i < candidates && owner == ""; i++ {
 		name := fmt.Sprintf("c2b%d", i)
-		// A probe refused for a lease that lapsed for a moment says nothing about who owns the
-		// declaration, so it is asked again (BUG-0899); an alter is safe to repeat.
-		err := proofRetryTransient(c, func() error {
-			_, alterErr := c.Node(leader).AlterBucket(proofCtx(t), proofDB, name, wire.AlterChange{Add: []wire.FieldEntry{{Name: "c2probe", Type: "int"}}})
-			return alterErr
-		})
-		if err == nil {
-			continue
+		if declOwner := relayDeclOwner(t, c, proofDB, name); declOwner != leader {
+			bucket, owner = name, declOwner
 		}
-		if found := relayOwnsPattern.FindStringSubmatch(err.Error()); found != nil && found[1] != leader {
-			bucket, owner = name, found[1]
-			continue
-		}
-		unplaced = append(unplaced, fmt.Errorf("%s: %w", name, err))
 	}
 	if owner == "" {
-		t.Fatalf("no bucket in 16 had a declaration owned by a follower of the leader %s; probes that named no owner: %v", leader, errors.Join(unplaced...))
+		t.Fatalf("no bucket in 16 had a declaration owned by a follower of the leader %s", leader)
 	}
 	l := harness.NewLedger(t, harness.LedgerOptions{DB: proofDB, Bucket: bucket, ProbeID: "c2-0"})
 	// The first write follows sixteen creates and the probing alters at once, and a lease that

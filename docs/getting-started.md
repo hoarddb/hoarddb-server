@@ -198,7 +198,7 @@ OK  id=bob
 ```
 
 `insert` returns the document's id. A document is read by id with
-`db.User["ada"].get()`, and `list` pages through the bucket (`list({filter: …,
+`db.User["ada"].get()`, and `list` pages through the bucket held by the node you are connected to (`list({filter: …,
 limit: 10})`; a page that is not the last prints a `more:` line to continue
 from). `upsert` adds a document or replaces the one with the same `_id_`, and
 `delete` removes a document and its stores. On a cluster, `count` answers the

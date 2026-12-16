@@ -355,9 +355,7 @@ func codeFor(err error) transport.ErrorCode {
 		return refusal.code
 	case errors.As(err, &batch):
 		return batch.code
-	case errors.As(err, &nameTooLong), errors.Is(err, errCreateInputRefused), errors.Is(err, ErrRestoreReservedName),
-		errors.Is(err, ErrRestoreFormatVersion), errors.Is(err, ErrRestorePathEscapesRoot), errors.Is(err, ErrRestoreStoreTypeMismatch),
-		errors.Is(err, ErrRestoreDropBlobDataLoss), errors.Is(err, ErrRestoreNoActiveSession):
+	case errors.As(err, &nameTooLong), errors.Is(err, errCreateInputRefused):
 		return transport.ErrInvalidArgument
 	case errors.Is(err, ErrBucketNotFound), errors.Is(err, ErrDatabaseNotFound):
 		return transport.ErrNotFound
@@ -375,24 +373,16 @@ func codeFor(err error) transport.ErrorCode {
 		errors.Is(err, ErrSaltReused), errors.Is(err, ErrTooManyUsers), errors.Is(err, ErrLastAdmin):
 		return transport.ErrInvalidArgument
 	case errors.Is(err, ErrForwardLost),
-		errors.Is(err, ErrRestoreInsufficientDiskSpace),
-		errors.Is(err, ErrRestoreBucketBeingDumped), errors.Is(err, ErrRestoreBucketConflict),
 		errors.Is(err, errBatchChainStopped), errors.Is(err, errBatchShuttingDown), errors.Is(err, errReplayingLog),
 		errors.Is(err, ErrSpreadMarkShort), errors.Is(err, ErrSpreadPartLost), errors.Is(err, ErrSpreadDropping), errors.Is(err, ErrSpreadRecreated):
 		return transport.ErrUnavailable
 	case errors.Is(err, ErrLegacyOpcodeOnRingNode), errors.Is(err, ErrOldClusterOpcode):
 		return transport.ErrInvalidArgument
-	case errors.Is(err, ErrDumpRequiresRoot), errors.Is(err, ErrDeadRestoreOnly):
+	case errors.Is(err, ErrDeadRestoreOnly):
 		return transport.ErrPermissionDenied
-	case errors.Is(err, ErrDumpAlreadyRunning):
-		return transport.ErrConflict
-	case errors.Is(err, ErrDumpNoActiveSession), errors.Is(err, ErrDumpDocumentTooLarge), errors.Is(err, ErrDumpNeedsNewerClient), errors.Is(err, ErrBlobTooLarge), errors.Is(err, ErrBlobEmpty), errors.Is(err, ErrDocumentTooLarge), errors.Is(err, ErrDocumentTooDeep), errors.Is(err, ErrMalformedPayload), errors.Is(err, ErrUpdateOperand), errors.Is(err, ErrPeekLimit), errors.Is(err, ErrFilteredUpdateOnSpread), errors.Is(err, ErrPopLimit), errors.Is(err, ErrClaimLimit), errors.Is(err, ErrLeaseOption), errors.Is(err, ErrClaimEntryTooLarge), errors.Is(err, ErrDeadOption), errors.Is(err, ErrExistsRefused), errors.Is(err, ErrWrongBucketType), errors.Is(err, ErrUnknownWriteConcern), errors.Is(err, ErrPathRefused), errors.Is(err, ErrAdmittedSetByClient), errors.Is(err, ErrRepairBoundSetByClient), errors.Is(err, ErrEmptyDocumentID),
+	case errors.Is(err, ErrBlobTooLarge), errors.Is(err, ErrBlobEmpty), errors.Is(err, ErrDocumentTooLarge), errors.Is(err, ErrDocumentTooDeep), errors.Is(err, ErrMalformedPayload), errors.Is(err, ErrUpdateOperand), errors.Is(err, ErrPeekLimit), errors.Is(err, ErrFilteredUpdateOnSpread), errors.Is(err, ErrPopLimit), errors.Is(err, ErrClaimLimit), errors.Is(err, ErrLeaseOption), errors.Is(err, ErrClaimEntryTooLarge), errors.Is(err, ErrDeadOption), errors.Is(err, ErrExistsRefused), errors.Is(err, ErrWrongBucketType), errors.Is(err, ErrUnknownWriteConcern), errors.Is(err, ErrPathRefused), errors.Is(err, ErrAdmittedSetByClient), errors.Is(err, ErrRepairBoundSetByClient), errors.Is(err, ErrEmptyDocumentID),
 		errors.Is(err, ErrFilterRefused), errors.Is(err, ErrNotSupportedOnSpread):
 		return transport.ErrInvalidArgument
-	case errors.Is(err, ErrDumpPinCeilingExceeded):
-		return transport.ErrUnavailable
-	case errors.Is(err, ErrDumpDigestMismatch):
-		return transport.ErrConflict
 	case errors.Is(err, ErrResultTooLarge):
 		return transport.ErrResultTooLarge
 	case errors.Is(err, errBatchOverBound):

@@ -73,7 +73,7 @@ var pageVerbs = map[string]func(t *testing.T, host pageHost, args []string) stri
 	"restore": func(t *testing.T, host pageHost, args []string) string {
 		if slices.Contains(args, "--verify") {
 			_, stdout, stderr := captureProcessStreams(t, func() int {
-				return verbRunners["restore"](args)
+				return verbRunners["restore"](ProcessInvocation(), args)
 			})
 			return stdout + stderr
 		}

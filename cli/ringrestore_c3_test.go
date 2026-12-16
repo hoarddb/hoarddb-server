@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hoarddb/hoarddb-go/hoarddbwire"
 	"github.com/hoarddb/hoarddb-go/ring"
@@ -212,17 +213,11 @@ func c3FilesUnder(t *testing.T, root string) []string {
 // count of each one.
 type unknownFrameTransport struct {
 	err  error
-	ids  [][16]byte
+	ids  []*ringFrame
 	docs []int
 }
 
-func (u *unknownFrameTransport) NextRequestID() [16]byte {
-	var id [16]byte
-	id[0] = byte(len(u.ids) + 1)
-	return id
-}
-
-func (u *unknownFrameTransport) Send(_ context.Context, ops []restoreOp, id [16]byte) ([]ringDocAnswer, error) {
+func (u *unknownFrameTransport) Send(_ context.Context, ops []restoreOp, id *ringFrame) ([]ringDocAnswer, error) {
 	u.ids = append(u.ids, id)
 	u.docs = append(u.docs, len(ops))
 	return nil, u.err
@@ -257,7 +252,7 @@ func TestC3RestoreAnUnknownFrameIsResentUnderTheSameRequestIDThenStopsUnknown(t 
 	}
 	for index, id := range script.ids {
 		if id != script.ids[0] {
-			t.Errorf("send %d went out under request id %x; a resend must reuse %x, or the owner cannot answer Deduped", index, id, script.ids[0])
+			t.Errorf("send %d went out under frame %p; a resend must reuse %p, or the owner cannot answer Deduped", index, id, script.ids[0])
 		}
 		if script.docs[index] != len(ops) {
 			t.Errorf("send %d carried %d operations, want the whole frame's %d: a resend replays the same operations at the same positions", index, script.docs[index], len(ops))
@@ -632,16 +627,10 @@ func TestC3RestoreAnUnknownCreateIsReadBackNotSentAgain(t *testing.T) {
 // answeredTransport answers each Send from answer and records every request id.
 type answeredTransport struct {
 	answer func(send int, ops []restoreOp) []ringDocAnswer
-	ids    [][16]byte
+	ids    []*ringFrame
 }
 
-func (a *answeredTransport) NextRequestID() [16]byte {
-	var id [16]byte
-	id[0] = byte(len(a.ids) + 1)
-	return id
-}
-
-func (a *answeredTransport) Send(_ context.Context, ops []restoreOp, id [16]byte) ([]ringDocAnswer, error) {
+func (a *answeredTransport) Send(_ context.Context, ops []restoreOp, id *ringFrame) ([]ringDocAnswer, error) {
 	a.ids = append(a.ids, id)
 	return a.answer(len(a.ids)-1, ops), nil
 }
@@ -689,7 +678,7 @@ func TestC3RestoreAWriteRefusedByAMemberBehindIsRetriedThenExplained(t *testing.
 			t.Fatalf("the answer is still the refusal of a member that was behind: %v", answers[0].Err)
 		}
 		if len(script.ids) != 2 || script.ids[0] != script.ids[1] {
-			t.Errorf("the frame was sent %d times with ids %x, want the same frame twice under one id", len(script.ids), script.ids)
+			t.Errorf("the frame was sent %d times with ids %p, want the same frame twice under one id", len(script.ids), script.ids)
 		}
 	})
 
@@ -820,17 +809,11 @@ func TestC3RestoreThePortKeepsNoSecondWay(t *testing.T) {
 // unknownUpsertTransport fails every upsert frame with err and records the request id of each.
 type unknownUpsertTransport struct {
 	err   error
-	ids   [][16]byte
+	ids   []*ringFrame
 	frame []int
 }
 
-func (u *unknownUpsertTransport) NextRequestID() [16]byte {
-	var id [16]byte
-	id[0] = byte(len(u.ids) + 1)
-	return id
-}
-
-func (u *unknownUpsertTransport) Upserts(_ context.Context, _, _ string, docs []ringIngestDoc, id [16]byte) ([]ringDocAnswer, error) {
+func (u *unknownUpsertTransport) Upserts(_ context.Context, _, _ string, docs []ringIngestDoc, id *ringFrame) ([]ringDocAnswer, error) {
 	u.ids = append(u.ids, id)
 	u.frame = append(u.frame, len(docs))
 	return nil, u.err
@@ -848,7 +831,7 @@ func TestC3IngestAnUnknownFrameIsResentThenReportedWithItsSpan(t *testing.T) {
 	script := &unknownUpsertTransport{err: sentinel}
 	sender := &ringBatchSender{
 		database: "app", bucket: "User", transport: script,
-		pause:        func(context.Context, int) error { return nil },
+		pause: func(context.Context, int) error { return nil }, now: time.Now,
 		maxDocuments: ringMaxBatchDocuments, maxBytes: ringFrameByteBudget,
 	}
 	docs := []ringIngestDoc{{Ordinal: 7, ID: "one"}, {Ordinal: 8, ID: "two"}}
@@ -869,7 +852,7 @@ func TestC3IngestAnUnknownFrameIsResentThenReportedWithItsSpan(t *testing.T) {
 	}
 	for index, id := range script.ids {
 		if id != script.ids[0] {
-			t.Errorf("send %d went out under request id %x; a resend must reuse %x", index, id, script.ids[0])
+			t.Errorf("send %d went out under frame %p; a resend must reuse %p", index, id, script.ids[0])
 		}
 		if script.frame[index] != len(docs) {
 			t.Errorf("send %d carried %d documents, want the whole frame's %d: a resend replays the same documents at the same positions", index, script.frame[index], len(docs))
@@ -894,9 +877,7 @@ func TestC3IngestAnUnknownFrameIsResentThenReportedWithItsSpan(t *testing.T) {
 // the owner's outcome, and no error at all.
 type answeredUpsertTransport struct{ answers []ringDocAnswer }
 
-func (a *answeredUpsertTransport) NextRequestID() [16]byte { return [16]byte{1} }
-
-func (a *answeredUpsertTransport) Upserts(_ context.Context, _, _ string, docs []ringIngestDoc, _ [16]byte) ([]ringDocAnswer, error) {
+func (a *answeredUpsertTransport) Upserts(_ context.Context, _, _ string, docs []ringIngestDoc, _ *ringFrame) ([]ringDocAnswer, error) {
 	if len(a.answers) != len(docs) {
 		return nil, fmt.Errorf("the stub answers %d documents, the frame carries %d", len(a.answers), len(docs))
 	}
@@ -908,16 +889,20 @@ func (a *answeredUpsertTransport) close() error { return nil }
 // TestC3IngestAnUnknownAnswerIsNotCountedApplied is BUG-1041's acceptance: a batch answer carries
 // a per-document outcome, and one value, "unknown", says the owner holds the document durably but
 // can no longer vouch that it reached enough copies. Ingest must not count it applied or refused:
-// it stops at exit 8 and names the span, exactly as for a frame nobody answered. An answer the
+// once the resends of BUG-1150 run out it stops at exit 8 and names the span, exactly as for a frame nobody answered. An answer the
 // owner marked applied or deduped is counted as before.
 func TestC3IngestAnUnknownAnswerIsNotCountedApplied(t *testing.T) {
 	t.Run("an unknown outcome stops the run and names the span", func(t *testing.T) {
 		script := &answeredUpsertTransport{answers: []ringDocAnswer{
 			{Outcome: ringDocOutcomeUnknown}, {Outcome: ringDocOutcomeUnknown},
 		}}
+		// The answer stays unknown past ringLeaderlessWait (BUG-1150 resends within it), so the
+		// clock moves by each pause rather than the test sleeping 30 s.
+		clock := time.Unix(0, 0)
 		sender := &ringBatchSender{
 			database: "app", bucket: "User", transport: script,
-			pause:        func(context.Context, int) error { return nil },
+			pause:        func(context.Context, int) error { clock = clock.Add(ringMaxPause); return nil },
+			now:          func() time.Time { return clock },
 			maxDocuments: ringMaxBatchDocuments, maxBytes: ringFrameByteBudget,
 		}
 		docs := []ringIngestDoc{{Ordinal: 7, ID: "one"}, {Ordinal: 8, ID: "two"}}
@@ -955,7 +940,7 @@ func TestC3IngestAnUnknownAnswerIsNotCountedApplied(t *testing.T) {
 		}}
 		sender := &ringBatchSender{
 			database: "app", bucket: "User", transport: script,
-			pause:        func(context.Context, int) error { return nil },
+			pause: func(context.Context, int) error { return nil }, now: time.Now,
 			maxDocuments: ringMaxBatchDocuments, maxBytes: ringFrameByteBudget,
 		}
 		docs := []ringIngestDoc{{Ordinal: 1, ID: "one"}, {Ordinal: 2, ID: "two"}}
@@ -1014,7 +999,7 @@ func TestC3IngestTheOutcomeConversionCarriesTheOwnersWord(t *testing.T) {
 	}}
 	sender := &ringBatchSender{
 		database: "app", bucket: "User", transport: &answeredUpsertTransport{answers: ringDocAnswersOf(unknown)},
-		pause:        func(context.Context, int) error { return nil },
+		pause: func(context.Context, int) error { return nil }, now: time.Now,
 		maxDocuments: ringMaxBatchDocuments, maxBytes: ringFrameByteBudget,
 	}
 	docs := []ringIngestDoc{{Ordinal: 7, ID: "one"}, {Ordinal: 8, ID: "two"}}

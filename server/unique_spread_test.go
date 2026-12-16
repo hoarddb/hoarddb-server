@@ -3,8 +3,6 @@ package server
 import (
 	"strings"
 	"testing"
-
-	"github.com/hoarddb/hoarddb-bson/bson"
 )
 
 // uniqueCreate creates app/name as a hash bucket declaring a unique Email,
@@ -88,91 +86,6 @@ func TestUniqueRefusedOnSpreadNamesTheWholeCreate(t *testing.T) {
 	}
 }
 
-// TestRestoreKeepsTheManifestPlacement is T-65 (build step 12b): the dump
-// manifest records placement and a restore creates the bucket with it, so a
-// whole bucket restores whole with its unique index, and a spread one spread.
-// The manifest and the request are read and written by wire names, so this
-// test compiles against the parent and fails on what the parent does.
-func TestRestoreKeepsTheManifestPlacement(t *testing.T) {
-	s := newTestServer(t)
-	ctx := rootContext()
-	if resp, err := s.CreateDatabase("app"); err != nil || !resp.Success {
-		t.Fatalf("CreateDatabase = %+v, %v", resp, err)
-	}
-	if resp := uniqueCreate(t, s, "Whole", "", "whole"); !resp.Success {
-		t.Fatalf("creating the whole bucket: %+v", resp)
-	}
-	if resp := createPlacementBucket(t, s, "Spread", BucketTypeHash, "spread"); !resp.Success {
-		t.Fatalf("creating the spread bucket: %+v", resp)
-	}
-	for _, name := range []string{"Whole", "Spread"} {
-		mustInsert(t, s, "app", name, "k1", map[string]interface{}{"Email": "a@example.com"})
-	}
-
-	for _, want := range []string{"whole", "spread"} {
-		name := strings.ToUpper(want[:1]) + want[1:]
-		manifest, raw := dumpBucketRaw(t, s, ctx, "app", name, 1)
-		if got := asWire(t, manifest)["placement"]; got != want {
-			t.Fatalf("the dump manifest of %s records placement %v, want %q", name, got, want)
-		}
-		if resp, err := s.DeleteBucket(DeleteBucketRequest{Database: "app", Name: name}); err != nil || !resp.Success {
-			t.Fatalf("dropping %s: %+v, %v", name, resp, err)
-		}
-		start := restoreStartFromManifest(t, manifest, name, 0, raw, false, false)
-		start["placement"] = asWire(t, manifest)["placement"]
-		payload, err := bson.Marshal(start)
-		if err != nil {
-			t.Fatalf("encoding the restore start: %v", err)
-		}
-		var req RestoreStartRequest
-		if err := bson.Unmarshal(payload, &req); err != nil {
-			t.Fatalf("decoding the restore start: %v", err)
-		}
-		if _, _, msg := restoreBucketRaw(t, s, ctx, req, raw, 1); msg != "" {
-			t.Fatalf("restoring %s refused: %s", name, msg)
-		}
-		if got := describedPlacement(t, s, name); got != want {
-			t.Errorf("restored %s describes placement %q, want %q", name, got, want)
-		}
-	}
-}
-
-// TestRestoreDropRefusedByTheCreateLeavesTheExistingBucket is the 12b
-// verifier's hazard: restore --drop deleted the live bucket before its create
-// ran, so a create the unique-on-spread rule refuses left no bucket at all.
-// The refusal is now decided before the delete, so the bucket and a sentinel
-// document survive and the answer says nothing was dropped.
-func TestRestoreDropRefusedByTheCreateLeavesTheExistingBucket(t *testing.T) {
-	s := newTestServer(t)
-	ctx := rootContext()
-	if resp, err := s.CreateDatabase("app"); err != nil || !resp.Success {
-		t.Fatalf("CreateDatabase = %+v, %v", resp, err)
-	}
-	if resp := createPlacementBucket(t, s, "Live", BucketTypeHash, "whole"); !resp.Success {
-		t.Fatalf("creating the live bucket: %+v", resp)
-	}
-	mustInsert(t, s, "app", "Live", "sentinel", map[string]interface{}{"n": int32(1)})
-
-	// A dump of a spread bucket carrying a unique index: the shape a dump made
-	// before the refusal existed has, built by hand.
-	req := RestoreStartRequest{Database: "app", Bucket: "Live", FormatVersion: 3, StoreType: BucketTypeHash,
-		Indexes:    []string{"Email"},
-		IndexSpecs: []DumpIndexSpec{{ID: 0, Name: "Email_1", Fields: []string{"Email"}, Unique: true}},
-		Placement:  "spread", Drop: true}
-	_, _, msg := restoreBucketRaw(t, s, ctx, req, nil, 0)
-	for _, want := range []string{"placement: whole", "Email", "not dropped"} {
-		if !strings.Contains(msg, want) {
-			t.Errorf("the refusal lacks %q: %s", want, msg)
-		}
-	}
-	if doc := documentOf(t, s, "app", "Live", "sentinel"); doc == nil {
-		t.Fatal("the sentinel document is gone: the live bucket was dropped before the refused create")
-	}
-	if got := describedPlacement(t, s, "Live"); got != "whole" {
-		t.Errorf("the live bucket describes placement %q, want whole", got)
-	}
-}
-
 // TestUniqueOnIDAloneIsAllowedOnSpread: _id_ is unique by construction, so
 // declaring it unique is not a cross-part check and stays accepted.
 func TestUniqueOnIDAloneIsAllowedOnSpread(t *testing.T) {
@@ -185,33 +98,5 @@ func TestUniqueOnIDAloneIsAllowedOnSpread(t *testing.T) {
 			"indices": []interface{}{map[string]interface{}{"field": "_id_", "unique": true}}}})
 	if err != nil || !resp.Success || resp.Placement != "spread" {
 		t.Fatalf("unique _id_ on a spread bucket answered %+v, %v, want success", resp, err)
-	}
-}
-
-// TestRestoreIntoAnExistingBucketKeepsItsPlacement: a restore without --drop
-// merges documents and leaves the bucket's own placement, whatever the dump
-// recorded.
-func TestRestoreIntoAnExistingBucketKeepsItsPlacement(t *testing.T) {
-	s := newTestServer(t)
-	ctx := rootContext()
-	if resp, err := s.CreateDatabase("app"); err != nil || !resp.Success {
-		t.Fatalf("CreateDatabase = %+v, %v", resp, err)
-	}
-	for _, kept := range []string{"whole", "spread"} {
-		other := map[string]string{"whole": "spread", "spread": "whole"}[kept]
-		name := "Into" + kept
-		if resp := createPlacementBucket(t, s, name, BucketTypeHash, kept); !resp.Success {
-			t.Fatalf("creating %s: %+v", name, resp)
-		}
-		mustInsert(t, s, "app", name, "k1", map[string]interface{}{"n": int32(1)})
-		manifest, raw := dumpBucketRaw(t, s, ctx, "app", name, 1)
-		req := restoreRequestFromManifest(manifest, int64(len(raw)), false)
-		req.Placement = other
-		if _, _, msg := restoreBucketRaw(t, s, ctx, req, raw, 1); msg != "" {
-			t.Fatalf("restore into %s refused: %s", name, msg)
-		}
-		if got := describedPlacement(t, s, name); got != kept {
-			t.Errorf("%s restored with a dump saying %s describes placement %q, want %q", name, other, got, kept)
-		}
 	}
 }

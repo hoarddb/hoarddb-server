@@ -111,10 +111,8 @@ func (m *heldMember) catchUpRequests() int {
 // takes no record, the hold's log line names this node's own copy instead of the catch-up, and
 // once the copy is ready the pair opens on the next Tick: one handoff_retry_ms.
 //
-// The catch-up still fetches the records on every Tick and applies none. Leaving that fetch out
-// was tried and taken back: under load it left about 280 pairs of a restarted member held for
-// minutes where the fetching build released them (seed 68138101), so what the fetch's answer does
-// for a pair that is not ready is not understood yet, and the bug stays open.
+// The first catch-up fetches the records and applies none; the next ones wait for the seed
+// (BUG-1032 cause 3, TestAHeldPairWhoseOwnCopyIsNotReadyIsNotCaughtUpAgainEveryTick).
 func TestAHeldPairWhoseOwnCopyIsNotReadySaysSoAndOpensOnTheTickAfterItsSeed(t *testing.T) {
 	member := newHeldMember(t, nil)
 	slot := member.owned[0]

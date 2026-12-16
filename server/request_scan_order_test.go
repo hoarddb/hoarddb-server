@@ -9,13 +9,12 @@ import (
 	"testing"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
-	"github.com/hoarddb/hoarddb-bson/x/bsonx/bsoncore"
 
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// BUG-0539: the validating scan (refuseDeepRequest at the top of NewHandler,
-// and restoreChunk's scan of each record) answers bytes it refuses before any
+// BUG-0539: the validating scan (refuseDeepRequest at the top of NewHandler)
+// answers bytes it refuses before any
 // of our own code reads them. requestDecodeHook observes the reads; these
 // tests send, for each request class, bytes the scan refuses (a document
 // nested one level past the bound, built from bytes) and bytes it accepts.
@@ -147,41 +146,6 @@ func requestOrderCases(t *testing.T) []orderCase {
 				wireDocument("a", pastTheBound())),
 			accepted: frameCase(unauthenticated, handler, transport.OpPong, wireString("ok", "1")),
 		},
-		restoreOrderCase(t, s, handler, root),
-	}
-}
-
-// restoreOrderCase sends one heap record in a restore chunk. The chunk's
-// envelope carries the record inside a binary value, which the request's scan
-// does not descend into; restoreChunk scans the record itself.
-func restoreOrderCase(t *testing.T, s *Server, handler transport.RequestHandler, root context.Context) orderCase {
-	t.Helper()
-	start := func(t *testing.T, bucket string) string {
-		t.Helper()
-		answer := sendOrderFrame(t, root, handler, transport.OpRestoreStart, mustMarshalBSON(t, RestoreStartRequest{
-			Database: "app", Bucket: bucket, FormatVersion: dumpManifestFormatVersion, StoreType: BucketTypeHeap, Bytes: 4096}))
-		var started RestoreStartResponse
-		if answer.Opcode == transport.OpError || bson.Unmarshal(answer.Payload, &started) != nil || started.SessionID == "" {
-			t.Fatalf("starting the restore of app/%s: answered %s %q", bucket, answer.Opcode, answer.Payload)
-		}
-		return started.SessionID
-	}
-	chunk := func(bucket string, record []byte) func(t *testing.T) (*transport.Frame, []byte) {
-		return func(t *testing.T) (*transport.Frame, []byte) {
-			session := start(t, bucket)
-			payload := mustMarshalBSON(t, RestoreChunkRequest{Database: "app", Bucket: bucket, SessionID: session, Data: record})
-			// Only the record's reads count: the envelope is bytes the
-			// request's own scan accepted.
-			return sendOrderFrame(t, root, handler, transport.OpRestoreChunk, payload), record
-		}
-	}
-	return orderCase{
-		name: "restore chunk record", subject: "The dumped record", acceptedOK: true,
-		distinctive: []string{"zqrecord-refused-5521"},
-		refused: chunk("restoredrefused", wireRequest(wireString("_id_", "zqrecord-refused-5521"),
-			bsoncore.AppendInt64Element(nil, "priority", 1), wireDocument("value", pastTheBound()))),
-		accepted: chunk("restoredaccepted", wireRequest(wireString("_id_", "ordinary"),
-			bsoncore.AppendInt64Element(nil, "priority", 1), wireDocument("value", wireRequest(wireString("n", "1"))))),
 	}
 }
 

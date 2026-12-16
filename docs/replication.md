@@ -27,43 +27,94 @@ The new copies are made in the background, and `describe database app` shows how
 many are ready. A lower factor is refused; a database that needs fewer copies is
 dumped, created again and restored.
 
-## The log only grows
+## The log grows until you free it
 
 Every ring node keeps a write-ahead log, in `wal/` inside `ring/` under its data
-directory, and appends each write to it. Nothing removes a segment: no pass,
-statement or flag shortens the log, so it grows for as long as the node
-takes writes, and a restart does not reset it (each start begins a new segment
-and leaves the old ones in place). The log is also replayed at every start from
-the earliest position any of the node's copies still needs, so a long log is a
-slower start too.
+directory, and appends each write to it. No pass shortens the log by itself, so it
+grows for as long as the node takes writes, and a restart does not reset it (each
+start begins a new segment and leaves the old ones in place). The log is also
+replayed at every start from the earliest position any of the node's copies still
+needs, so a long log is a slower start too.
 
-Three settings near this page do not change that:
+### Free the log once
+
+A node removes the part of its log that nothing needs when you ask it to, once per
+request. In the node's data directory:
+
+    touch ring/CUT_LOG_ONCE
+
+The node sees the file at its next retention tick (60 seconds by default,
+`replication.retention_check_seconds`), removes the log segments it can, deletes the
+file and writes one line to `ring/CUT_LOG_STATUS`. The same line is in the node's log:
+
+    2026-12-15T11:19:00Z done: log cut: removed 121 segments (7.6 GiB) below log sequence 9402118; the log now holds 312.0 MiB in 5 segments. ...
+
+To free the log again later, create the file again. Each node has its own log, so
+arm each node whose log you want shorter. No statement, flag or restart is involved.
+
+A cut runs only when the node can tell that no other member needs what it would
+remove. Before the first segment goes, the node syncs its store and asks every other
+copy of every slot it holds, whether it owns the slot or only copies it, for the
+position that copy has applied. The cut waits, and `ring/CUT_LOG_STATUS` says
+`waiting:` with the reason and what ends the wait, while
+
+- the cluster has not been finalized to version 8 (`finalize to 8`, see
+  [Compatibility](compatibility.md)),
+- a member is down and this node holds a slot of a database that keeps more than
+  one copy (a node whose databases all keep one copy does not wait for a member
+  that is down), or a copy does not answer,
+- a member is joining or leaving, the node is handing a slot over, or it still has
+  its record of a slot it gave to another member: the member that takes a slot over
+  is brought level from the log of the member that held it,
+- a copy of one of this node's slots is behind, replaying its log after a restart,
+  or being copied,
+- this node is sending a slot to another member, or one of its own slots is not ready.
+
+The node tries again at every tick, so a cut that waits runs by itself once the
+cluster is whole and level. It stays armed for 24 hours; after that the status line
+says `expired:` and nothing more is cut until you create the file again. To stop a
+cut that is waiting, remove `ring/CUT_LOG_ONCE`.
+
+What stays in the log after a cut: records not yet synced to disk, everything a
+catch-up this node is serving still reads, and everything from the oldest record
+that a slot of this node has in the log and has not applied. A slot that is only
+idle does not hold the log. The status line names what holds
+the rest.
+
+A node that needs records a log no longer holds cannot be caught up from that log
+(`LOG_BELOW_HORIZON`). The slot has to be copied whole to it from a member that
+holds it; `status seeding` on that node shows the copy. Until the copy is done, a
+slot that node holds a copy of is served by its owner, and a slot that node owns is
+not served.
+
+### Settings that do not bound the log
 
 - `replication.retained_log_seconds` (`HOARDDB_REPLICATION_RETAINED_LOG_SECONDS`)
   and `replication.log_max_bytes` (`HOARDDB_REPLICATION_LOG_MAX_BYTES`) are
   accepted and bound nothing.
 - `replication.retention_check_seconds` (`HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS`)
   sets the tick of the node's background reclaim work (dedupe entries past
-  `replication.dedupe_window`, retired fields, dropped buckets, expired records),
-  and that tick removes no log segment.
+  `replication.dedupe_window`, retired fields, dropped buckets, expired records).
+  A tick removes log segments only while `ring/CUT_LOG_ONCE` exists.
 
-What an operator can do:
+### Watch the log
 
-- Measure it. `hoarddb_node_log_bytes` and `hoarddb_node_log_segments` give the size of
+- `hoarddb_node_log_bytes` and `hoarddb_node_log_segments` give the size of
   the ring log (`ring/wal/` under the data directory) and its segment count, and
-  `hoarddb_node_log_reclaimable_bytes` says how much of it is below the lowest position this
-  node's own slots and catch-ups still need. It is a measure only: nothing removes it, and
-  the figure leaves out what other copies of your buckets need. The same facts
-  are in the INFO line at the end of every start, which also names the slot and database that
-  holds the rest. `hoarddb_node_disk_used_bytes` shows the filesystem filling, log included.
-- Free space on this node, or grow its volume, before the disk high-water mark of
-  `server.disk_high_water_pct` (85 by default). At that mark the node copies in no
-  bucket it does not already hold and votes against a new member, though it keeps
-  writing to the buckets it holds. Adding a member does not free space on this one.
+  `hoarddb_node_log_reclaimable_bytes` says how much of it a cut could free. That figure
+  is an upper bound: a cut also waits for the other copies of this node's slots, which
+  the figure does not look at. The same facts are in the INFO line at the end of every
+  start, which names what holds the rest and, when a cut would not run now, why.
+  `hoarddb_node_disk_used_bytes` shows the filesystem filling, log included.
+- Free the log, free other space on this node, or grow its volume, before the disk
+  high-water mark of `server.disk_high_water_pct` (85 by default). At that mark the
+  node copies in no bucket it does not already hold and votes against a new member,
+  though it keeps writing to the buckets it holds. Adding a member does not free
+  space on this one.
 
 A node whose disk fills cannot append to its log or commit to its store, and stops
 taking writes. Plan for the log in the node's disk budget: there is no setting
-that caps it.
+that caps it, and a cut runs only when you arm one.
 
 ## Restart a node
 
@@ -82,7 +133,8 @@ and `stop: drained` once every copy is current; a stop with nothing owed logs ne
 What the wait cannot do: it cannot reach a copy that is down for good, so the log says
 `stop: not draining` and names the copy, and it does not apply to a database that keeps one copy.
 Writes to the slots the stopped node owns still fail for a few seconds, until the cluster commits
-the node down and moves them. A node that was just started has to hear from its copies before the
+the node down and moves them. When the member that leads the cluster stops, the others elect a new
+leader. Until they have, every member refuses writes with `NO_QUORUM`; the drivers retry it. A node that was just started has to hear from its copies before the
 wait can end, which is why step 2 comes before step 3.
 
 ## Members with data

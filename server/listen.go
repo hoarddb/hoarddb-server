@@ -207,9 +207,6 @@ func newService(cfg *config.Config, logger *slog.Logger, keys *NodeKeys) (*Servi
 	if err := credentials.sealCredentialFiles(cfg.Storage.DataDir, logger); err != nil {
 		return nil, err
 	}
-	if err := removeLeftoverLIFOSpills(cfg.Storage.DataDir, logger); err != nil {
-		return nil, err
-	}
 	tlsCfg, fingerprint, err := credentials.loadNodeTLS(cfg.Storage.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("make server TLS config: %w", err)
@@ -620,14 +617,12 @@ func (qs *Service) Stop() error {
 	}
 
 	// Cancel context to signal all goroutines, and wait for the reclaimer,
-	// the capacity sampler, the TTL sweeper and any dump walk: they use the store, which
-	// closes below. The cancel comes first because a dump walk blocked on a
-	// document nobody reads leaves only when it sees it.
+	// the capacity sampler and the TTL sweeper: they use the store, which
+	// closes below.
 	qs.core.cancel()
 	qs.core.reclaimWG.Wait()
 	qs.core.capacityWG.Wait()
 	qs.core.ttlWG.Wait()
-	qs.core.stopDumpWalks()
 
 	// Close audit logger if running.
 	if qs.core.audit != nil {

@@ -21,7 +21,7 @@ func TestTheCutPointIsTheLowestBoundOfEveryTerm(t *testing.T) {
 		wantHolder LogHolder
 	}{
 		{
-			name:       "the idlest pair holds the log",
+			name:       "the lowest pair that is not quiet holds the log",
 			in:         logCutInputs{synced: 200, pairs: pairs},
 			wantAt:     30,
 			wantHolder: LogHolder{Term: TermPair, Slot: 2, DB: 7, At: 30},
@@ -51,10 +51,22 @@ func TestTheCutPointIsTheLowestBoundOfEveryTerm(t *testing.T) {
 			wantHolder: LogHolder{Term: TermPin, Pin: PinSeed, Slot: 4, DB: 9, At: 15},
 		},
 		{
-			name:       "a catch-up above the idlest pair does not bind",
+			name:       "a catch-up above the lowest busy pair does not bind",
 			in:         logCutInputs{synced: 200, pairs: pairs, pinned: true, pin: PinnedFloor{Kind: PinCatchUp, Slot: 4, DB: 9, Floor: 45}},
 			wantAt:     30,
 			wantHolder: LogHolder{Term: TermPair, Slot: 2, DB: 7, At: 30},
+		},
+		{
+			name:       "a quiet pair holds nothing",
+			in:         logCutInputs{synced: 200, pairs: []cutPair{{slot: 1, db: 7, cursor: 20, quiet: true}, {slot: 2, db: 7, cursor: 60}}},
+			wantAt:     60,
+			wantHolder: LogHolder{Term: TermPair, Slot: 2, DB: 7, At: 60},
+		},
+		{
+			name:       "with every pair quiet the synced tail is the bound",
+			in:         logCutInputs{synced: 200, pairs: []cutPair{{slot: 1, db: 7, cursor: 20, quiet: true}}},
+			wantAt:     201,
+			wantHolder: LogHolder{Term: TermUnsynced, At: 201},
 		},
 		{
 			name:       "a pair whose cursor is unknown holds nothing",
@@ -65,7 +77,7 @@ func TestTheCutPointIsTheLowestBoundOfEveryTerm(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := computeLogCut(tt.in)
+			got, _ := computeLogCut(tt.in)
 			if got.at != tt.wantAt {
 				t.Fatalf("the cut point is %d, want %d", got.at, tt.wantAt)
 			}
@@ -76,15 +88,15 @@ func TestTheCutPointIsTheLowestBoundOfEveryTerm(t *testing.T) {
 	}
 }
 
-// The cut point of a log that holds nothing is 1, the scan start a node with no pair cursor opens
-// with (LoadLocalPairRecords returns 1 then), and the idlest of several equal pairs is all named.
+// The cut point of a log that holds nothing is 1, its synced tail + 1, and of several pairs that hold
+// the log at one sequence at most three are named.
 func TestTheCutPointOfAnEmptyLogAndOfTiedPairs(t *testing.T) {
-	empty := computeLogCut(logCutInputs{})
+	empty, _ := computeLogCut(logCutInputs{})
 	if empty.at != 1 {
 		t.Errorf("the cut point of an empty log is %d, want 1", empty.at)
 	}
 
-	tied := computeLogCut(logCutInputs{synced: 99, pairs: []cutPair{
+	tied, _ := computeLogCut(logCutInputs{synced: 99, pairs: []cutPair{
 		{slot: 5, db: 2, cursor: 40}, {slot: 6, db: 2, cursor: 40}, {slot: 7, db: 2, cursor: 40}, {slot: 8, db: 2, cursor: 40}, {slot: 9, db: 2, cursor: 80},
 	}})
 	if tied.at != 40 {
@@ -115,8 +127,12 @@ func peekNode(t *testing.T, entries int) (*Node, string) {
 	return &Node{wal: wal, floor: newLogFloor(wal), pairs: &cluster.PairSet{}}, logDir
 }
 
+// setTailCursor gives the pair a log cursor and a record appended above its applied position, so the
+// pair is not quiet and holds the log at the cursor. A quiet pair holds nothing (T-C12).
 func setTailCursor(n *Node, slot uint16, db uint64, cursor uint64) {
-	n.pairs.With(slot, db, func(pair *cluster.Pair) { pair.TailCursor = cursor })
+	n.pairs.With(slot, db, func(pair *cluster.Pair) {
+		pair.TailCursor, pair.AppendedEpoch, pair.AppendedSeq = cursor, 1, pair.AppliedPos.Seq+1
+	})
 }
 
 func TestTheReportNamesThePairThatHoldsTheLog(t *testing.T) {
@@ -124,12 +140,12 @@ func TestTheReportNamesThePairThatHoldsTheLog(t *testing.T) {
 	setTailCursor(n, 3, 7, 3)
 	setTailCursor(n, 4, 7, 6)
 
-	report, err := n.LogRetention()
+	report, err := n.logFigures()
 	if err != nil {
 		t.Fatalf("LogRetention: %v", err)
 	}
 	if report.CutAt != 3 {
-		t.Fatalf("CutAt = %d, want 3, the idle pair's cursor", report.CutAt)
+		t.Fatalf("CutAt = %d, want 3, the busy pair's cursor", report.CutAt)
 	}
 	if len(report.Holders) != 1 || report.Holders[0].Term != TermPair || report.Holders[0].Slot != 3 || report.Holders[0].DB != 7 {
 		t.Fatalf("holders = %+v, want slot 3 of database 7", report.Holders)
@@ -139,15 +155,15 @@ func TestTheReportNamesThePairThatHoldsTheLog(t *testing.T) {
 	}
 
 	text := formatLogRetention(report, func(db uint64) string { return fmt.Sprintf("db%d", db) })
-	for _, want := range []string{"slot 3 of database db7", "lies below the position this node's own slots and catch-ups still need", "8 segments"} {
+	for _, want := range []string{"slot 3 of database db7", "up to ", " of the log could be freed (1 segment)", "has a record in the log that is not applied yet", "8 segments", "Run 'touch ring/CUT_LOG_ONCE' under the data directory to free it once"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the report %q does not say %q", text, want)
 		}
 	}
 
-	// The idle pair writes again: the floor rises to the next pair and the holder follows it.
+	// The pair's cursor moves on: the floor rises to the next pair and the holder follows it.
 	setTailCursor(n, 3, 7, 7)
-	report, err = n.LogRetention()
+	report, err = n.logFigures()
 	if err != nil {
 		t.Fatalf("LogRetention after the pair advanced: %v", err)
 	}
@@ -166,7 +182,7 @@ func TestTheReportNamesAnOpenSeed(t *testing.T) {
 		return []PinnedFloor{{Kind: PinSeed, Slot: 11, DB: 7, Floor: 2}}
 	})
 
-	report, err := n.LogRetention()
+	report, err := n.logFigures()
 	if err != nil {
 		t.Fatalf("LogRetention: %v", err)
 	}
@@ -200,7 +216,7 @@ func TestAFirstWriteInFlightHoldsTheLogAndIsNamed(t *testing.T) {
 	appendTo(t, n, 8)
 	setTailCursor(n, 3, 7, 5)
 
-	report, err := n.LogRetention()
+	report, err := n.logFigures()
 	if err != nil {
 		t.Fatalf("LogRetention: %v", err)
 	}
@@ -218,7 +234,7 @@ func TestTheBootHoldIsNamedAndKeptOnATie(t *testing.T) {
 	setTailCursor(n, 3, 7, 5)
 
 	n.floor.holdBoot(3)
-	report, err := n.LogRetention()
+	report, err := n.logFigures()
 	if err != nil {
 		t.Fatalf("LogRetention: %v", err)
 	}
@@ -227,7 +243,7 @@ func TestTheBootHoldIsNamedAndKeptOnATie(t *testing.T) {
 	}
 
 	n.floor.holdBoot(1)
-	if report, err = n.LogRetention(); err != nil {
+	if report, err = n.logFigures(); err != nil {
 		t.Fatalf("LogRetention: %v", err)
 	}
 	if report.CutAt != 1 || !report.Holders[0].Boot {
@@ -236,7 +252,7 @@ func TestTheBootHoldIsNamedAndKeptOnATie(t *testing.T) {
 
 	n.floor.release(pairKey{slot: 9, db: 7})
 	n.floor.holdBoot(2)
-	if report, err = n.LogRetention(); err != nil {
+	if report, err = n.logFigures(); err != nil {
 		t.Fatalf("LogRetention: %v", err)
 	}
 	want := LogHolder{Term: TermHold, Boot: true, At: 2}
@@ -258,7 +274,7 @@ func TestAnUnsyncedRecordHoldsTheLog(t *testing.T) {
 	}
 	setTailCursor(n, 3, 7, 5)
 
-	report, err := n.LogRetention()
+	report, err := n.logFigures()
 	if err != nil {
 		t.Fatalf("LogRetention: %v", err)
 	}
@@ -288,7 +304,7 @@ func TestThePeekRemovesNothing(t *testing.T) {
 		return names
 	}
 	before, pairBefore := listing(), n.pairs.Snapshot(3, 7)
-	report, err := n.LogRetention()
+	report, err := n.logFigures()
 	if err != nil {
 		t.Fatalf("LogRetention: %v", err)
 	}

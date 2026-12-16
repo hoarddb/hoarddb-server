@@ -1,7 +1,6 @@
 package wire
 
 import (
-	"context"
 	"testing"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
@@ -22,7 +21,7 @@ func TestABatchAnswerIsNotUsedAfterAnEpochMovesThePairWithManyPairs(t *testing.T
 		}
 	}
 	node := newU33Node("A")
-	link := &hookLink{u33Link: node.link, hookPeer: "B"}
+	link := &hookLink{u33Link: node.link, hookPeer: "B", finished: make(chan struct{})}
 	node.h = NewHandoff(HandoffConfig{Self: "A", Pairs: node.pairs, Link: link, CatchUp: node.catch, Drain: node.drain, Clock: node.clock, Retry: u33Retry})
 	node.h.OnEpoch(state)
 	for _, slot := range owned {
@@ -45,7 +44,7 @@ func TestABatchAnswerIsNotUsedAfterAnEpochMovesThePairWithManyPairs(t *testing.T
 			t.Errorf("STOPPED from B: %v", err)
 		}
 	}
-	_ = node.h.Tick(context.Background())
+	tickPastHook(t, node, link)
 	opened, wrong := 0, 0
 	for _, slot := range owned {
 		if target, known := node.h.CachedTarget(slot, u33DB); known && target != ahead {

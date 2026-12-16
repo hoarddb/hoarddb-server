@@ -63,50 +63,6 @@ func TestApplyExperimentOverridesCompression(t *testing.T) {
 	}
 }
 
-func TestApplyExperimentOverridesDetectConflicts(t *testing.T) {
-	tests := []struct {
-		name       string
-		envValue   string
-		wantErr    bool
-		wantErrMsg string
-		wantVal    bool
-	}{
-		{"true", "true", false, "", true},
-		{"false", "false", false, "", false},
-		{"true uppercase", "TRUE", false, "", true},
-		{"false mixed case", "FaLsE", false, "", false},
-		{"invalid", "maybe", true, "HOARDDB_EXPERIMENT_BADGER_DETECT_CONFLICTS invalid value", false},
-		{"empty string not allowed", "", false, "", false}, // empty means no override
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if tt.envValue != "" {
-				t.Setenv("HOARDDB_EXPERIMENT_BADGER_DETECT_CONFLICTS", tt.envValue)
-			}
-			baseOpts := badger.DefaultOptions("/tmp/test")
-			baseDetectConflicts := baseOpts.DetectConflicts
-			resultOpts, err := applyExperimentOverrides(baseOpts)
-			if tt.wantErr {
-				if err == nil {
-					t.Errorf("expected error, got nil")
-				}
-				if tt.wantErrMsg != "" && !containsSubstring(err.Error(), tt.wantErrMsg) {
-					t.Errorf("error message %q does not contain %q", err.Error(), tt.wantErrMsg)
-				}
-			} else {
-				if err != nil {
-					t.Errorf("unexpected error: %v", err)
-				}
-				if tt.envValue != "" && resultOpts.DetectConflicts != tt.wantVal {
-					t.Errorf("DetectConflicts = %v, want %v", resultOpts.DetectConflicts, tt.wantVal)
-				} else if tt.envValue == "" && resultOpts.DetectConflicts != baseDetectConflicts {
-					t.Errorf("DetectConflicts changed when no override set")
-				}
-			}
-		})
-	}
-}
-
 func TestApplyExperimentOverridesNumCompactors(t *testing.T) {
 	tests := []struct {
 		name       string

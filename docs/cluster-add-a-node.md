@@ -243,6 +243,17 @@ and the leader logs the same.
 [h]oardDB> replace-node node-c --with node-c@192.0.2.3:4433 --key-id SHA256:c3d14e71b0a83d56c2f19e8a7d3b6c05e4f1a2b9c8d7e6f5a4b3c2d1e0f9a8b7 --accept-loss
 ```
 
+While the replaced node is joining, another member answers for its pairs of a
+database with replication factor 1, and holds the only copy of what is written to
+them in that time. Once the replaced node is active it takes those writes over
+from that member. **If that member is down by then, those pairs are refused until
+it is back**, because serving them without it would lose the writes it
+acknowledged. Start that member again to end the wait. A member that stays down is
+declared dead 10 minutes after it went down (`dead_ms`); the pairs then open without
+what only it held, and the replaced node's log says so. If that member lost its
+data as well, replace it too with `replace-node ... --accept-loss`: the pairs open
+when the statement commits, and the writes that were only on it are lost.
+
 `replace-node` needs a leader, so a majority of the voters must be up. In a cluster
 of two voters, one lost node leaves no majority and the statement cannot run:
 restore that node's data (put the moved `ring` directory back and restart it) so

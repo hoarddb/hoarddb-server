@@ -225,9 +225,8 @@ func TestRestoreMemoryBoundBitesWhenTheRestoreHoldsTheBucket(t *testing.T) {
 // scripted transport, which records the frames and so would hold the whole file.
 type frameDroppingTransport struct{ scripted *scriptedRestoreTransport }
 
-func (f *frameDroppingTransport) NextRequestID() [16]byte { return f.scripted.NextRequestID() }
-func (f *frameDroppingTransport) close() error            { return nil }
-func (f *frameDroppingTransport) Send(_ context.Context, ops []restoreOp, _ [16]byte) ([]ringDocAnswer, error) {
+func (f *frameDroppingTransport) close() error { return nil }
+func (f *frameDroppingTransport) Send(_ context.Context, ops []restoreOp, _ *ringFrame) ([]ringDocAnswer, error) {
 	return make([]ringDocAnswer, len(ops)), nil
 }
 

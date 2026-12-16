@@ -300,10 +300,6 @@ func (h *CommandHandler) Handle(cmd *Cmd) error {
 		return h.handleUser(cmd)
 	case "admin":
 		return h.handleAdmin(cmd)
-	case "dump":
-		return h.handleDump(cmd.Args)
-	case "restore":
-		return h.handleRestore(cmd.Args)
 	default:
 		return usagef("unknown command type: %s", cmd.Type)
 	}
@@ -1257,11 +1253,12 @@ Example:
   the refusals above, so a bucket that will need unique or filtered updates should be created whole.
   Every other store type is whole and takes no placement.
 
-  Placement is fixed when the bucket is created. To change it, recreate the bucket:
-    dump --out ./dump-User app User
+  Placement is fixed when the bucket is created. To change it, recreate the bucket
+  (the two hoarddb commands run from your shell):
+    hoarddb dump --db app --bucket User --out User.hoarddump
     drop bucket User in app
     create bucket User in app { placement: whole, Name string, Email string unique }
-    restore --dir ./dump-User
+    hoarddb restore User.hoarddump
   A dump does not carry blob payloads or blob store contents; copy those out first. A restore into an
   existing bucket restores documents, not placement.`,
 

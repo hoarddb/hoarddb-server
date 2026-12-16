@@ -204,12 +204,17 @@ func NewTailScanner(log cluster.LogReader, writer *Writer, applied func(slot uin
 // cannot read yet stops and is listed in d instead of failing the open (BUG-0760).
 // It stops between two records when ctx ends, which Scan does not: a close must not wait for a
 // long tail, and a boot pass never leaves a pair half-applied (each record is one atomic advance).
-func (s *TailScanner) ScanBoot(ctx context.Context, from uint64, d *replayDeferrals) error {
+//
+// horizon is the log's first retained sequence when from is that sequence, and 0 for a scan that is
+// not a horizon scan (the retry pass of a boot replay starts at a pair's stopped cursor and is
+// never clamped). A horizon scan judges the pairs whose cursor lies below it (Writer.replayFrom).
+func (s *TailScanner) ScanBoot(ctx context.Context, from, horizon uint64, d *replayDeferrals) error {
+	start := newScanStart(horizon)
 	replay := func(rec cluster.WALRecord) error {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("the boot replay was stopped: %w", err)
 		}
-		return s.writer.replay(rec, d)
+		return s.writer.replayFrom(rec, d, start)
 	}
 	if err := s.replayer.Replay(cluster.Cursor(from), cluster.Position{}, replay); err != nil {
 		return fmt.Errorf("scanning the log tail from cursor %d: %w", from, err)
@@ -226,8 +231,12 @@ func (s *TailScanner) Scan(ctx context.Context, from uint64) error {
 
 // ScanRecovering is Scan for the recovery of one pair, which starts at that pair's cursor: another
 // pair whose own cursor is below that start is left to its own recovery (Writer.replayFrom, BUG-0841).
-func (s *TailScanner) ScanRecovering(ctx context.Context, from uint64, recovering pairKey) error {
-	return s.scan(ctx, from, scanStart{cursor: from, recovering: recovering})
+//
+// horizon is as in ScanBoot: the log's first sequence when from is that sequence, else 0.
+func (s *TailScanner) ScanRecovering(ctx context.Context, from, horizon uint64, recovering pairKey) error {
+	start := newScanStart(horizon)
+	start.cursor, start.recovering = from, recovering
+	return s.scan(ctx, from, start)
 }
 
 func (s *TailScanner) scan(_ context.Context, from uint64, start scanStart) error {

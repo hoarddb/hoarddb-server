@@ -69,7 +69,6 @@ func TestConnectPathIsShared(t *testing.T) {
 	t.Run("every entry point reports a dead listener and a wrong password alike", func(t *testing.T) {
 		session := newGoldenSession(t)
 		deadAddress := closedTCPAddr(t)
-		dumpDir := t.TempDir()
 		input := writeBSONFile(t, "users.bson", bson.D{{Key: "_id", Value: "a"}})
 
 		entries := []struct {
@@ -83,14 +82,6 @@ func TestConnectPathIsShared(t *testing.T) {
 				code, _, stderr := runMainCapturing(t, connection...)
 				return code, stderr
 			}, `refused the scram-argon2id login for "admin"`},
-			{"dump", func(connection []string) (int, string) {
-				run := runProcessVerb(t, "dump", RunDumpCommand, connection, []string{"--out", dumpDir}, []string{"app"})
-				return run.code, run.stderr
-			}, ""},
-			{"restore", func(connection []string) (int, string) {
-				run := runProcessVerb(t, "restore", RunRestoreCommand, connection, []string{"--dir", dumpDir}, nil)
-				return run.code, run.stderr
-			}, ""},
 			{"ingest", func(connection []string) (int, string) {
 				code, _, stderr := runRingIngestForTest(t, append([]string{input, "--into", "app.x"}, connection...)...)
 				return code, stderr

@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/bootclock"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
+	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/namepolicy"
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/store"
@@ -190,23 +192,31 @@ type Node struct {
 	docCache *docCache // nil when DocumentCacheMB is 0; the observer of kv when set
 	wal      *storage.WAL
 	pairs    *cluster.PairSet
+	// readGate is the gate the reader and the scanner share; the dump snapshot's open check reads
+	// whether a slot is served through it.
+	readGate *ReadGate
 	bumps    *cluster.BumpApplier
 	topology *ClusterTopology
 	handoff  *Handoff
-	fetcher  *Fetcher
-	schema   *CacheSchema
-	writer   *Writer
-	reader   *Reader
-	scanner  *SlotScanner
-	creator  *CreateBucket
-	alterer  *AlterBucket
-	dropper  *DropBucket
-	coord    *Coordinator
-	own      *PairOwnership
-	progress joinerProgressCache // pairs-ready counts per state_seq (membership_facts.go)
+	// beforeHoldWrite is a test seam: it runs between a write's Held answer and its HoldWrite, where
+	// a barrier can end (BUG-1170). Nil outside tests.
+	beforeHoldWrite func()
+	fetcher         *Fetcher
+	schema          *CacheSchema
+	writer          *Writer
+	reader          *Reader
+	scanner         *SlotScanner
+	creator         *CreateBucket
+	alterer         *AlterBucket
+	dropper         *DropBucket
+	coord           *Coordinator
+	own             *PairOwnership
+	progress        joinerProgressCache // pairs-ready counts per state_seq (membership_facts.go)
 	// restarted is true when a previous process of this node had joined a cluster (BUG-0743).
 	restarted bool
-	tail      *TailScanner
+	// undecidedProbe replaces undecidedCause in tests that have no raft; nil in production.
+	undecidedProbe func() string
+	tail           *TailScanner
 	// recovering shares one recoverPair among the writers of a pair that all got the same failure.
 	recovering pairFlights
 	// live is how describe_node learns the leader and the lease; the real one reads the
@@ -248,6 +258,9 @@ type Node struct {
 	// it wakes the reclaim loop for the dedupe sweep; slice B hangs the log retention pass
 	// on the same tick.
 	retention *time.Ticker
+	// cut is the armed log cut (logcut.go): the one attempt that may run at a time. Nil until the open
+	// has replayed the log.
+	cut *logCutter
 	// bootReplay finishes the boot replay of the pairs that waited for a declaration (BUG-0760):
 	// bootReplayStop ends it and bootReplayDone closes when it has. Both are nil when no pair waited.
 	bootReplayStop context.CancelFunc
@@ -346,6 +359,7 @@ func OpenNode(ctx context.Context, cfg NodeConfig) (*Node, error) {
 	}
 	stopCtx, stopReads := context.WithCancel(context.Background())
 	node := &Node{stopCtx: stopCtx, stopReads: stopReads, cfg: cfg, format: &formatState{at: formatAt, rows: formats.rows}, pairs: &cluster.PairSet{}, bumps: &cluster.BumpApplier{}, bucketIDs: newBucketIDCache(bucketIDCacheSize), retire: NewRetireSweep(), reclaim: newReclaimBudget(reclaimBudgetConfig{KeysPerSecond: cfg.ReclaimKeysPerSecond})}
+	node.pairs.SetReleaseMasks(pairHoldMask, pairCleanMask)
 	incarnation, err := nextIncarnation(cfg)
 	if err != nil {
 		return nil, err
@@ -373,6 +387,26 @@ var raftApplyGate func(kind byte)
 // heldApplies is HoldAppliesForTest's gate; nil in production.
 var heldApplies func(node string, kind byte)
 
+// composeApplyGate is the gate a networked node hands its Raft: the node's own
+// ClusterOptions.ApplyGate, then the process-wide seam (raftApplyGate, else HoldAppliesForTest's
+// gate for node id). Nil, as in production, when none is set.
+func composeApplyGate(own func(kind byte), id string) func(kind byte) {
+	process := raftApplyGate
+	if held := heldApplies; held != nil && process == nil {
+		process = func(kind byte) { held(id, kind) }
+	}
+	switch {
+	case own == nil:
+		return process
+	case process == nil:
+		return own
+	}
+	return func(kind byte) {
+		own(kind)
+		process(kind)
+	}
+}
+
 // HoldAppliesForTest makes every node opened from now on in this process call gate with its id and
 // the command kind before its Raft FSM applies each command (nil removes it for later opens; a node
 // keeps the gate it opened with). A gate that blocks holds that node's committed state where it is,
@@ -380,6 +414,35 @@ var heldApplies func(node string, kind byte)
 // replaying the cluster's log). Public because the harness lives in another package.
 func HoldAppliesForTest(gate func(node string, kind byte)) {
 	heldApplies = gate
+}
+
+// heldPublishes is HoldPublishesForTest's gate; nil in production.
+var heldPublishes func(node string, dbID uint64, to int64)
+
+// HoldPublishesForTest makes every node opened from now on in this process call gate with its id, the
+// database and the schema version before its schema publisher publishes that version (nil removes it
+// for later opens; a node keeps the gate it opened with). A gate that blocks leaves the node with the
+// bump applied and not published, the second window of BUG-1186, on a real server node that has no
+// ClusterOptions to set. Public because the servers that use it are opened in other packages.
+func HoldPublishesForTest(gate func(node string, dbID uint64, to int64)) {
+	heldPublishes = gate
+}
+
+// composePublishHold is the hook a node hands its schema publisher: the node's own
+// ClusterOptions.BeforePublish, then HoldPublishesForTest's gate for node id. Nil, as in production,
+// when neither is set.
+func composePublishHold(own func(dbID uint64, to int64), id string) func(dbID uint64, to int64) {
+	held := heldPublishes
+	switch {
+	case held == nil:
+		return own
+	case own == nil:
+		return func(dbID uint64, to int64) { held(id, dbID, to) }
+	}
+	return func(dbID uint64, to int64) {
+		own(dbID, to)
+		held(id, dbID, to)
+	}
 }
 
 func (n *Node) open(ctx context.Context) error {
@@ -461,8 +524,23 @@ func (n *Node) open(ctx context.Context) error {
 		return err
 	}
 	// The scan starts at or below every log record whose commit is above the cut: the marker's
-	// floor covers the first writes of pairs no record's cursor covers (I-8, §3.6).
-	start := min(n.kv.VouchedFloor(), from)
+	// floor covers the first writes of pairs no record's cursor covers (I-8, §3.6). A pair record's
+	// cursor below the log's first retained sequence is a quiet pair: nothing it owes is gone, so the
+	// scan starts at that sequence. A marker floor below it is not: the log lacks records whose
+	// commits the vouched cut may have discarded, and the open stays refused.
+	first, err := n.wal.FirstSequenceChecked()
+	if err != nil {
+		return fmt.Errorf("reading the first sequence of the log before the boot replay: %w", err)
+	}
+	floor := n.kv.VouchedFloor()
+	if floor < first {
+		return &RingStoreRefusal{
+			Err: fmt.Errorf("the store's sync marker says the log is needed from sequence %d, but the log's earliest retained entry is %d, so the "+
+				"records between were removed and the commits they would replay may have been lost: %w", floor, first, storage.ErrBelowHorizon),
+			Advice: ringDirAdvice(n.cfg.Dir, n.cfg.Cluster != nil),
+		}
+	}
+	start := max(min(floor, from), first)
 	// The boot hold is registered before the floor source is set, so no sync during the scan can
 	// carry a floor above a record the boot still owes (trap 5). LoadLocalPairRecords' synced
 	// rewrite above ran with no source and kept the marker's floor.
@@ -481,7 +559,7 @@ func (n *Node) open(ctx context.Context) error {
 	}
 	waiting := newReplayDeferrals(nil, n.own.Defer)
 	scanStarted := time.Now()
-	err = n.tail.ScanBoot(ctx, start, waiting)
+	err = n.tail.ScanBoot(ctx, start, horizonOf(start, first), waiting)
 	if err != nil {
 		// A refused record names the damage or the build; the advice is this node's to add.
 		return ringRefusalWithAdvice(err, n.cfg.Dir, n.cfg.Cluster != nil)
@@ -499,6 +577,9 @@ func (n *Node) open(ctx context.Context) error {
 		return fmt.Errorf("syncing the node store after the boot replay: %w", err)
 	}
 	n.logRetentionAtBoot()
+	// Built before the sweep starts; it reads no file here, so a refused open has touched neither the
+	// sentinel nor the status file.
+	n.cut = newLogCutter(n)
 	// The sweep starts last: the pairs are loaded and replayed, so a note replayed from the
 	// Raft log finds them and the dedupe sweep judges entries against a loaded ordinal, and
 	// it runs on its own context so a short-lived ctx cannot stop it. The retention ticker
@@ -509,6 +590,7 @@ func (n *Node) open(ctx context.Context) error {
 		KV: n.kv, Pairs: n.pairs, Declarations: n.fetcher, BucketName: n.fetcher.readName,
 		Published: n.topology.Published, KeysPerSecond: n.cfg.ReclaimKeysPerSecond,
 		Tick: n.retention.C, TickInterval: n.cfg.RetentionCheck, Dedupe: n.dedupe, Expiry: n.expiry, Budget: n.reclaim,
+		LogCut: n.cut.tick,
 		OnError: func(err error) {
 			if n.cl != nil {
 				n.cl.report(err)
@@ -546,7 +628,7 @@ func (n *Node) openLog() error {
 // when it exists and kept for the open.
 //
 // A cluster member is refused: it cannot tell its seeded pairs, which never passed through the
-// log, from the log-borne ones. A single node is never seeded and nothing truncates its log, so it
+// log, from the log-borne ones. A single node is never seeded and no automatic cut shortens its log (a log cut by hand or a later cut leaves a first sequence above 1, which this refuses), so it
 // rebuilds the store by the boot replay when its Raft state is there and its log begins at sequence
 // 1, and is refused when it does not, or when its log is missing or empty while its Raft holds a
 // database. It runs only when the store is
@@ -687,7 +769,7 @@ func (n *Node) startBootReplay(waiting map[pairKey]struct{}, lowest uint64) {
 			seq := n.stateSeq()
 			pass := newReplayDeferrals(waiting, n.own.Defer)
 			passStarted := time.Now()
-			err := n.tail.ScanBoot(ctx, lowest, pass)
+			err := n.tail.ScanBoot(ctx, lowest, 0, pass)
 			if ctx.Err() != nil {
 				return
 			}
@@ -764,10 +846,10 @@ func (n *Node) waitBootReplay(ctx context.Context, pace time.Duration, seq int64
 const bootReplayPoll = 25 * time.Millisecond
 
 // raftTimings are the Raft library's heartbeat, election and leader-lease timers as these
-// options set them: the node's own 200/200/100 ms, each replaced by the value the caller set, so
-// a node whose operator sets nothing behaves as it always has.
+// options set them: config.DefaultClusterConfig's, each replaced by the value the caller set, so
+// the documented default is the one a node whose operator sets nothing runs.
 func (o *ClusterOptions) raftTimings() (heartbeat, election, lease time.Duration) {
-	heartbeat, election, lease = 200*time.Millisecond, 200*time.Millisecond, 100*time.Millisecond
+	heartbeat, election, lease = defaultRaftTimings()
 	if o.RaftHeartbeat > 0 {
 		heartbeat = o.RaftHeartbeat
 	}
@@ -778,6 +860,14 @@ func (o *ClusterOptions) raftTimings() (heartbeat, election, lease time.Duration
 		lease = o.RaftLease
 	}
 	return heartbeat, election, lease
+}
+
+// defaultRaftTimings are config.DefaultClusterConfig's three Raft timers, the one source of the
+// defaults (raft-timings spec, section 8).
+func defaultRaftTimings() (heartbeat, election, lease time.Duration) {
+	def := config.DefaultClusterConfig()
+	return time.Duration(def.RaftHeartbeatMS) * time.Millisecond, time.Duration(def.RaftElectionMS) * time.Millisecond,
+		time.Duration(def.RaftLeaderLeaseMS) * time.Millisecond
 }
 
 func (n *Node) openRaft() error {
@@ -791,10 +881,11 @@ func (n *Node) openRaft() error {
 			return fmt.Errorf("minting a key for a node opened without one: %w", err)
 		}
 	}
+	heartbeat, election, lease := defaultRaftTimings()
 	raftConfig := cluster.RaftConfig{
+		HeartbeatTimeout: heartbeat, ElectionTimeout: election, LeaderLease: lease,
 		NodeID: n.cfg.NodeID, Dir: n.cfg.Dir, Incarnation: n.incarnation, Bootstrap: true, Member: n.cfg.Cluster != nil, NodeKey: nodeKey, Anchor: n.cfg.Anchor,
-		HeartbeatTimeout: 200 * time.Millisecond, ElectionTimeout: 200 * time.Millisecond, LeaderLease: 100 * time.Millisecond,
-		Schema:      schemaPublisher{bumps: n.bumps, pairs: n.pairs, retire: n.retire},
+		Schema:      schemaPublisher{bumps: n.bumps, pairs: n.pairs, retire: n.retire, before: composePublishHold(n.cl.beforePublish(), n.cfg.NodeID)},
 		RaiseFormat: func(version uint8) error { return raiseRingFormat(n.cfg.Dir, n.format, version) },
 	}
 	var listener net.Listener
@@ -813,11 +904,7 @@ func (n *Node) openRaft() error {
 		}
 		raftConfig.Bootstrap = !n.cl.opts.Join
 		raftConfig.OnApply = n.cl.onApply
-		raftConfig.ApplyGate = raftApplyGate
-		if held := heldApplies; held != nil && raftApplyGate == nil {
-			id := n.cfg.NodeID
-			raftConfig.ApplyGate = func(kind byte) { held(id, kind) }
-		}
+		raftConfig.ApplyGate = composeApplyGate(n.cl.opts.ApplyGate, n.cfg.NodeID)
 		raftConfig.VerifyKeys = !n.cl.opts.InsecureTestOnly
 		raftConfig.ClusterIdentity, raftConfig.OnBound = n.cl.opts.ClusterIdentity, n.cl.opts.OnBound
 		raftConfig.AskVoteSignature = n.askVoteSignature
@@ -874,7 +961,7 @@ func (n *Node) wire() error {
 	n.writes = peers.writes
 	handoffCfg := HandoffConfig{
 		Self: n.cfg.NodeID, Pairs: n.pairs, Link: peers.link, CatchUp: peers.catchUp, Drain: peers.drain, Clock: bootclock.New(), Restarted: n.restarted, Opened: n.tailOpened,
-		Deferred: n.pairDeferred, Ready: n.handoffReady(), Barrier: n.buffered.barrier,
+		Deferred: n.pairDeferred, Ready: n.handoffReady(), Barrier: n.buffered.barrier, ClusterVersion: n.raft.ClusterVersion,
 	}
 	if n.cl != nil {
 		handoffCfg.Wake = n.cl.signal
@@ -890,24 +977,26 @@ func (n *Node) wire() error {
 	schema := n.schema
 	lease := peers.lease
 	n.lease = lease
-	n.live = nodeLive{node: n, clock: bootclock.New()}
+	n.live = nodeLive{node: n, clock: bootclock.New(), wall: wallClock}
 	n.writer = NewWriter(WriterConfig{
-		Topology: topology, Pairs: n.pairs, Log: n.logFor(), KV: n.kv, Applier: applier, Clock: bootclock.New(),
+		Topology: topology, Pairs: n.pairs, Log: n.logFor(), KV: n.kv, Applier: applier, Clock: bootclock.New(), Wall: wallClock,
 		Lease: lease, Dedupe: NewKVDedupeReader(n.kv), Schema: schema, Replication: peers.replication,
-		WCTimeout: n.wcTimeout(), StopDrain: n.stopDrain(), DedupeWindow: window, NotReady: peers.notReady, Advancer: peers.advancer, Settled: n.handoffApplied,
+		ClusterVersion: n.raft.ClusterVersion,
+		WCTimeout:      n.wcTimeout(), StopDrain: n.stopDrain(), DedupeWindow: window, NotReady: peers.notReady, Advancer: peers.advancer, Settled: n.handoffApplied,
 		GuardObserved: n.cfg.GuardObserved, DrainObserved: n.cfg.DrainObserved, StoreManyObserved: n.cfg.StoreManyObserved, Floor: n.floor,
 		Buffered: n.buffered,
 	})
 	gate := NewReadGate(ReadGateConfig{
-		Topology: topology, Pairs: n.pairs, Clock: bootclock.New(), Lease: lease, Schema: schema, Slots: peers.slots, Settled: n.handoffApplied,
+		Topology: topology, Pairs: n.pairs, Clock: bootclock.New(), Wall: wallClock, Lease: lease, Schema: schema, Slots: peers.slots, Settled: n.handoffApplied,
 		Undecided: n.undecidedCause, Demand: n.handoff.Demand,
 	})
+	n.readGate = gate
 	n.reader = NewReader(ReaderConfig{
 		Gate: gate, KV: n.kv, Holder: n.handoff, PeerReachable: peers.reachable,
 		Forward: peers.reads, Self: n.cfg.NodeID, NearestMaxElements: n.cfg.NearestMaxElements,
 		StaleReads: n.topology.StaleReads, CorruptKeyAdvice: n.ringAdvice(), DocCache: n.docCache,
 	})
-	n.scanner = NewSlotScanner(SlotScannerConfig{KV: n.kv, Topology: topology, Schema: schema, Gate: gate, CorruptKeyAdvice: n.ringAdvice()})
+	n.scanner = NewSlotScanner(SlotScannerConfig{KV: n.kv, Topology: topology, Schema: schema, Gate: gate, CorruptKeyAdvice: n.ringAdvice(), CatchUp: n.scanCatchUp})
 	n.own = NewRestartedPairOwnership(n.pairs, PairOwnershipConfig{Restarted: n.restarted, Hold: n.holdRestarted, Settled: n.handoffSettled})
 	n.tail = NewTailScanner(n.wal, n.writer, func(slot uint16, db uint64) cluster.Position {
 		return n.pairs.Snapshot(slot, db).AppliedPos
@@ -921,7 +1010,7 @@ func (n *Node) wire() error {
 	n.dropper = n.newDropper()
 	n.alterer = NewAlterBucket(AlterBucketConfig{
 		Sender: sender, Declarations: n.fetcher, Topology: topology, DatabaseName: n.topology.DatabaseName,
-		Committed: n.committedSchema, Published: n.topology.Published, Bumper: n, Queue: &AlterQueue{},
+		Committed: n.committedSchema, Published: n.topology.Published, Bumper: n, Queue: &AlterQueue{}, AwaitState: n.awaitClusterState,
 	})
 	return nil
 }
@@ -930,7 +1019,7 @@ func (n *Node) wire() error {
 func (n *Node) newDropper() *DropBucket {
 	return NewDropBucket(DropBucketConfig{
 		Sender: nodeSender{node: n}, Declarations: n.fetcher, Topology: n.topology, DatabaseName: n.topology.DatabaseName,
-		BucketName: n.fetcher.readName, Committed: n.committedSchema, Published: n.topology.Published, Bumper: n, Sweeper: n.retire, ReverseState: n.fetcher.readReverse,
+		BucketName: n.fetcher.readName, Committed: n.committedSchema, Published: n.topology.Published, Bumper: n, Sweeper: n.retire, ReverseState: n.fetcher.readReverse, AwaitState: n.awaitClusterState,
 	})
 }
 
@@ -982,13 +1071,20 @@ type schemaPublisher struct {
 	bumps  *cluster.BumpApplier
 	pairs  *cluster.PairSet
 	retire *RetireSweep
+	// before is ClusterOptions.BeforePublish: nil in production.
+	before func(dbID uint64, to int64)
 }
 
 // Stage implements cluster.SchemaPublisher.
 func (p schemaPublisher) Stage(dbID uint64, version int64) { p.bumps.Stage(dbID, version) }
 
 // Publish implements cluster.SchemaPublisher.
-func (p schemaPublisher) Publish(dbID uint64, to int64) { p.bumps.Apply(dbID, to, p.pairs) }
+func (p schemaPublisher) Publish(dbID uint64, to int64) {
+	if p.before != nil {
+		p.before(dbID, to)
+	}
+	p.bumps.Apply(dbID, to, p.pairs)
+}
 
 // Forget implements cluster.SchemaPublisher.
 func (p schemaPublisher) Forget(dbID uint64) { p.bumps.Forget(dbID) }
@@ -1046,12 +1142,33 @@ func (s nodeSender) writeAndWaitForHolds(ctx context.Context, req WriteRequest) 
 	if ctxDeadline, bounded := ctx.Deadline(); bounded && ctxDeadline.Before(deadline) {
 		deadline = ctxDeadline
 	}
+	endedRetried := false
 	for answer.Held {
-		release, parked, err := n.handoff.HoldWrite(ctx, HeldRequest{
+		if n.beforeHoldWrite != nil {
+			n.beforeHoldWrite()
+		}
+		release, parked, noHold, err := n.handoff.holdWrite(ctx, HeldRequest{
 			Slot: req.Slot, DB: req.DBID, RequestID: req.RequestID, Deadline: max(time.Until(deadline), time.Nanosecond),
 		})
 		if err != nil {
 			return WriteAnswer{}, fmt.Errorf("holding the write to slot %d of database %d: %w", req.Slot, req.DBID, err)
+		}
+		if !parked && strings.HasPrefix(answer.HoldCause, restartUndecidedPrefix) && n.waitOutUndecided(ctx, time.Until(deadline)) {
+			// The undecided window of a restart opens no barrier to park on and ends by itself (BUG-1063).
+			if answer, err = s.writeHere(ctx, req); err != nil {
+				return answer, err
+			}
+			continue
+		}
+		if !parked && noHold && !endedRetried && n.barrierMayHaveEnded(req.Slot, req.DBID) {
+			// The barrier the Held answer named ended between that answer and HoldWrite (BUG-1170).
+			// One more pass, whatever cause the answer carried: it may be stale. A second Held with
+			// no hold open falls through to the refusal below, so this never loops.
+			endedRetried = true
+			if answer, err = s.writeHere(ctx, req); err != nil {
+				return answer, err
+			}
+			continue
 		}
 		if !parked {
 			// No hold the Handoff could end is open (a replay, a lagging epoch, or the parked-write
@@ -1075,6 +1192,14 @@ func (s nodeSender) writeAndWaitForHolds(ctx context.Context, req WriteRequest) 
 		}
 	}
 	return answer, nil
+}
+
+// barrierMayHaveEnded says a Held answer on a pair with no open Handoff hold can be one whose
+// barrier just ended. It cannot when a replay owns the pair (flagReplayNeeded: fenced until a
+// replay, flagBootReplay: the boot replay waits for a declaration): nothing in the call ends
+// those, so they are refused at once (BUG-1170).
+func (n *Node) barrierMayHaveEnded(slot uint16, dbID uint64) bool {
+	return n.pairs.Snapshot(slot, dbID).Flags&(flagReplayNeeded|flagBootReplay) == 0
 }
 
 // writeHere is one pass of a write through this node's write path: Held when the pair is held,
@@ -1114,7 +1239,7 @@ func (s nodeSender) writeHere(ctx context.Context, req WriteRequest) (WriteAnswe
 		}
 		if answer.HoldCause == "" {
 			if pair := n.pairs.Snapshot(req.Slot, req.DBID); pair.Flags&flagReplayed == 0 {
-				answer.HoldCause = n.undecidedCause()
+				answer.HoldCause = n.undecided()
 				if answer.HoldCause == "" {
 					noteNotReplayed(req.Slot, req.DBID, pair)
 				}
@@ -1144,11 +1269,11 @@ func (s nodeSender) writeHere(ctx context.Context, req WriteRequest) (WriteAnswe
 func (n *Node) recoverPair(ctx context.Context, slot uint16, db uint64) error {
 	return n.recovering.do(ctx, pairKey{slot, db}, func() error {
 		n.pairs.Snapshot(slot, db) // drains the pair's pending list before the scan's end is read
-		from, err := n.recoverFrom(slot, db)
+		from, horizon, err := n.recoverFrom(slot, db)
 		if err != nil {
 			return err
 		}
-		if err := n.tail.ScanRecovering(ctx, from, pairKey{slot, db}); err != nil {
+		if err := n.tail.ScanRecovering(ctx, from, horizon, pairKey{slot, db}); err != nil {
 			return err
 		}
 		// A scan that returned cleanly can leave the owed record unapplied. The practical case is a pair
@@ -1221,11 +1346,37 @@ func (f *pairFlights) do(ctx context.Context, key pairKey, run func() error) err
 }
 
 // recoverFrom is the cursor recoverPair replays from: the pair record's WAL cursor, or 1
-// when the pair has no record. On a cluster node the record is the seed record, read
-// through the Reconciler (seeding-completion plan §0.2); a single node keeps the 32-byte
-// record. The horizon clamp ("start at the horizon" on ErrBelowHorizon) is the
-// storage-format plan's F8, not this function's.
-func (n *Node) recoverFrom(slot uint16, db uint64) (uint64, error) {
+// when the pair has no record, and never below the log's first retained sequence. On a
+// cluster node the record is the seed record, read through the Reconciler (seeding-completion
+// plan §0.2); a single node keeps the 32-byte record. A cursor below the first retained
+// sequence is a quiet pair whose log was cut past it. The log's first sequence is read through
+// the checked call: a directory that cannot be listed is an error here, never an empty log
+// that would start the scan past every record. The second result is the horizon of the scan:
+// the first sequence when the scan starts there, else 0 (see horizonOf).
+func (n *Node) recoverFrom(slot uint16, db uint64) (from, horizon uint64, err error) {
+	cursor, err := n.recordCursor(slot, db)
+	if err != nil {
+		return 0, 0, err
+	}
+	first, err := n.wal.FirstSequenceChecked()
+	if err != nil {
+		return 0, 0, fmt.Errorf("reading the first sequence of the log to recover slot %d: %w", slot, err)
+	}
+	from = max(cursor, first)
+	return from, horizonOf(from, first), nil
+}
+
+// horizonOf is first when a scan starting at from starts at the log's first retained sequence,
+// the scans that judge the pairs below it, and 0 for a scan that starts anywhere else.
+func horizonOf(from, first uint64) uint64 {
+	if from == first {
+		return first
+	}
+	return 0
+}
+
+// recordCursor is the WAL cursor of the pair's record, or 1 when the pair has none.
+func (n *Node) recordCursor(slot uint16, db uint64) (uint64, error) {
 	if n.cl != nil {
 		record, found := n.cl.seeding.Load().recon.Record(slot, db)
 		if !found {
@@ -1441,8 +1592,15 @@ func (n *Node) awaitDatabaseApplied(ctx context.Context, dbID uint64) error {
 // again after a restart (BUG-1112). It waits, within the same catch-up cap, for the member's own
 // state machine to apply that log, and reports true when it has not by then. A member of a larger
 // ring that is not the leader is catchUpToLeader's: it asks the others.
+//
+// A member that has applied nothing yet cannot tell which of the two it is: its member list is
+// empty until its log is applied, on a ring of three as on a ring of one. So it waits for whichever
+// comes first, its own election (it is alone) or a member list that names others (it is not, and
+// will not be elected while it follows). In the second case it asks the others, which it could not
+// do before it knew of them. Waiting for the election alone held every request through a
+// just-restarted member of a larger ring for the whole cap (BUG-1131).
 func (n *Node) ownLogUnapplied(ctx context.Context) bool {
-	if !n.raft.IsLeader() && len(n.raft.MemberIDs()) > 1 {
+	if n.followsOthers() {
 		return false
 	}
 	catchUpCap := forwardCatchUpWait
@@ -1451,7 +1609,23 @@ func (n *Node) ownLogUnapplied(ctx context.Context) bool {
 	}
 	ctx, cancel := context.WithTimeout(ctx, catchUpCap)
 	defer cancel()
+	for !n.raft.IsLeader() {
+		if n.followsOthers() {
+			return n.catchUpToLeader(ctx)
+		}
+		select {
+		case <-ctx.Done():
+			return true
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 	return n.raft.AwaitLogApplied(ctx) != nil
+}
+
+// followsOthers is true for a member that is not the leader of a ring its applied state says has
+// other members: the others can tell it how far the cluster got.
+func (n *Node) followsOthers() bool {
+	return !n.raft.IsLeader() && len(n.raft.MemberIDs()) > 1
 }
 
 // probeAskWait is the longest this member waits for one other member's answer to "how far have
@@ -1543,23 +1717,25 @@ func (n *Node) CreateBucketDeclared(ctx context.Context, db, name string, spec E
 	if err := requireCreateBucketFeatures(n.raft.ClusterVersion()); err != nil {
 		return 0, err
 	}
-	dbID, err := n.database(ctx, db)
-	if err != nil {
-		return 0, err
-	}
-	entries := make([]FieldEntry, len(fields))
-	for i, field := range fields {
-		entries[i] = FieldEntry{Name: field.Name, Type: field.Type}
-	}
-	references, err := n.resolveReferences(ctx, db, name, fields)
-	if err != nil {
-		return 0, err
-	}
-	bucketID, err := n.creator.RunWithReferences(ctx, dbID, name, entries, references, spec, aggregates...)
-	if err != nil {
-		return 0, fmt.Errorf("creating bucket %q in database %q: %w", name, db, err)
-	}
-	return bucketID, nil
+	return retryTransientDDL(ctx, fmt.Sprintf("create bucket %s in %s { … }", name, db), func() (uint64, error) {
+		dbID, err := n.database(ctx, db)
+		if err != nil {
+			return 0, err
+		}
+		entries := make([]FieldEntry, len(fields))
+		for i, field := range fields {
+			entries[i] = FieldEntry{Name: field.Name, Type: field.Type}
+		}
+		references, err := n.resolveReferences(ctx, db, name, fields)
+		if err != nil {
+			return 0, err
+		}
+		bucketID, err := n.creator.RunWithReferences(ctx, dbID, name, entries, references, spec, aggregates...)
+		if err != nil {
+			return 0, fmt.Errorf("creating bucket %q in database %q: %w", name, db, err)
+		}
+		return bucketID, nil
+	})
 }
 
 // AlterBucket adds and drops fields of bucket name in database db and returns the field
@@ -1639,9 +1815,17 @@ func (b bucketRef) documentFieldOps(doc bson.D, checkTypes bool) (string, []clus
 		}
 		entry, ok := entryNamed(b.table, element.Key)
 		if !ok || isStoreType(entry.Type) {
-			return "", nil, &cluster.Error{Code: cluster.CodeFieldType, Message: cluster.CodeFieldType.Text(cluster.CondFieldNotDeclared, map[string]string{
-				"field": element.Key, "db": b.db, "bucket": b.name, "declared": declaredScalars(b.table),
-			})}
+			var value []byte
+			if kind, raw, err := bson.MarshalValue(element.Value); err == nil {
+				value = append([]byte{byte(kind)}, raw...)
+			}
+			refusal := fieldNotDeclared(b.db, b.name, b.table, element.Key, value)
+			if !ok {
+				// Only a missing name can be a lag: a field that is declared as a store stays one after the
+				// node catches up, so a catch-up would only repeat the refusal at the cost of a round.
+				return "", nil, b.undeclaredIn(refusal)
+			}
+			return "", nil, refusal
 		}
 		kind, raw, err := bson.MarshalValue(element.Value)
 		if err != nil {
@@ -1736,18 +1920,19 @@ func (n *Node) Insert(ctx context.Context, db, bucket string, doc bson.D, option
 	if err != nil {
 		return Inserted{}, err
 	}
-	ref, err := n.bucket(ctx, db, bucket)
-	if err != nil {
-		return Inserted{}, err
-	}
-	id, fields, err := ref.documentOp(doc)
-	if err != nil {
-		return Inserted{}, err
-	}
-	template := ref.template()
-	template.Fields = fields
-	answer, err := n.coord.Insert(ctx, InsertRequest{
-		Database: db, Bucket: bucket, DBID: ref.dbID, ID: id, Template: template, RequestID: opts.requestID, Deadline: opts.deadline, Concern: opts.concern,
+	var answer InsertAnswer
+	err = n.withCurrentTable(ctx, db, bucket, true, func(ref bucketRef) error {
+		id, fields, err := ref.documentOp(doc)
+		if err != nil {
+			return err
+		}
+		template := ref.template()
+		template.Fields = fields
+		observeStamp(ref, template.DeclVersion)
+		answer, err = n.coord.Insert(ctx, InsertRequest{
+			Database: db, Bucket: bucket, DBID: ref.dbID, ID: id, Template: template, RequestID: opts.requestID, Deadline: opts.deadline, Concern: opts.concern,
+		})
+		return err
 	})
 	if err != nil {
 		return Inserted{}, err
@@ -1814,25 +1999,29 @@ func (n *Node) Upsert(ctx context.Context, db, bucket string, doc bson.D, option
 	if err != nil {
 		return Inserted{}, err
 	}
-	ref, err := n.bucket(ctx, db, bucket)
-	if err != nil {
-		return Inserted{}, err
-	}
-	id, fields, err := ref.documentOp(doc)
-	if err != nil {
-		return Inserted{}, err
-	}
-	if id == "" {
-		return Inserted{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
-			"an upsert into %s.%s needs an _id_. Nothing was written. Send db.%s.upsert({_id_: \"<id>\", …}), or db.%s.insert({…}) to have one made", db, bucket, bucket, bucket)}
-	}
-	encID, err := store.EncodeComponent(id)
-	if err != nil {
-		return Inserted{}, fmt.Errorf("encoding the _id_ %q: %w", id, err)
-	}
-	op := ref.template()
-	op.Class, op.IDValue, op.Fields = cluster.OpUpsert, stringValue(id), fields
-	answer, err := n.send(ctx, ref, encID, op, opts)
+	var id string
+	var answer WriteAnswer
+	err = n.withCurrentTable(ctx, db, bucket, true, func(ref bucketRef) error {
+		var fields []cluster.FieldOp
+		var err error
+		id, fields, err = ref.documentOp(doc)
+		if err != nil {
+			return err
+		}
+		if id == "" {
+			return &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
+				"an upsert into %s.%s needs an _id_. Nothing was written. Send db.%s.upsert({_id_: \"<id>\", …}), or db.%s.insert({…}) to have one made", db, bucket, bucket, bucket)}
+		}
+		encID, err := store.EncodeComponent(id)
+		if err != nil {
+			return fmt.Errorf("encoding the _id_ %q: %w", id, err)
+		}
+		op := ref.template()
+		op.Class, op.IDValue, op.Fields = cluster.OpUpsert, stringValue(id), fields
+		observeStamp(ref, op.DeclVersion)
+		answer, err = n.send(ctx, ref, encID, op, opts)
+		return err
+	})
 	if err != nil {
 		return Inserted{}, err
 	}
@@ -1880,23 +2069,22 @@ func (n *Node) GetFields(ctx context.Context, db, bucket, id string, fields []st
 	if err := checkFieldNames("fields", fields); err != nil {
 		return Document{}, err
 	}
-	ref, err := n.bucket(ctx, db, bucket)
-	if err != nil {
-		return Document{}, err
-	}
-	project, err := ref.projection(fields)
-	if err != nil {
-		return Document{}, err
-	}
-	encID, err := store.EncodeComponent(id)
-	if err != nil {
-		return Document{}, fmt.Errorf("encoding the _id_ %q: %w", id, err)
-	}
-	doc, err := n.readDocument(ctx, ref, encID, project)
-	if err != nil {
-		return Document{}, fmt.Errorf("reading %q from %s.%s: %w", id, db, bucket, err)
-	}
-	return doc, nil
+	var doc Document
+	err := n.withCurrentTable(ctx, db, bucket, false, func(ref bucketRef) error {
+		project, err := ref.projection(fields)
+		if err != nil {
+			return err
+		}
+		encID, err := store.EncodeComponent(id)
+		if err != nil {
+			return fmt.Errorf("encoding the _id_ %q: %w", id, err)
+		}
+		if doc, err = n.readDocument(ctx, ref, encID, project); err != nil {
+			return fmt.Errorf("reading %q from %s.%s: %w", id, db, bucket, err)
+		}
+		return nil
+	})
+	return doc, err
 }
 
 // readDocument reads the document encID of ref from its slot's owner. project is the
@@ -1937,9 +2125,7 @@ func (n *Node) Delete(ctx context.Context, db, bucket, id string, options ...Wri
 func (b bucketRef) storeField(field string) (uint16, error) {
 	entry, ok := entryNamed(b.table, field)
 	if !ok || !isStoreType(entry.Type) {
-		return 0, &cluster.Error{Code: cluster.CodeFieldType, Message: cluster.CodeFieldType.Text(cluster.CondFieldNotDeclared, map[string]string{
-			"field": field, "db": b.db, "bucket": b.name, "declared": declaredScalars(b.table),
-		})}
+		return 0, fieldNotDeclared(b.db, b.name, b.table, field, nil)
 	}
 	return entry.ID, nil
 }
@@ -2214,6 +2400,10 @@ func (n *Node) Close() error {
 			n.retention.Stop()
 		}
 		n.retire.Close()
+		if n.cut != nil {
+			// No attempt of the log cut outlives the log or the store.
+			n.cut.close()
+		}
 		errs = append(errs, n.stopCluster())
 		if n.raft != nil {
 			errs = append(errs, n.raft.Close())

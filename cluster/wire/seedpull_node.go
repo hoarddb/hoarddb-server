@@ -454,7 +454,7 @@ func (n *Node) driveSeeding(ctx context.Context) error {
 		return nil
 	}
 	if hook := n.cl.opts.BeforeSeedPass; hook != nil {
-		hook(ctx)
+		hook(ctx, seq)
 	}
 	var err error
 	switch seedPassFor(self, first, parts.recon.HasRecords()) {

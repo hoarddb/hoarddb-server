@@ -784,6 +784,7 @@ type u36HandoffTopo struct {
 }
 
 func (t *u36HandoffTopo) Committed() uint64                      { return 2 }
+func (t *u36HandoffTopo) StepDownMs() int64                      { return 2000 }
 func (t *u36HandoffTopo) Self() string                           { return t.self }
 func (t *u36HandoffTopo) Members() int                           { return 2 }
 func (t *u36HandoffTopo) Table() *cluster.SlotTable              { return t.table }

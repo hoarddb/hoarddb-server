@@ -98,9 +98,15 @@ func (s *ringServer) resolveSpec(ctx context.Context, near bucketRef, spec RingE
 	default:
 		bucketID, declared := declaredReference(near, spec.Field)
 		if !declared {
-			return expandSpec{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: cluster.CodeInvalidArgument.Text(cluster.CondExpandNoBucket, map[string]string{
+			refusal := &cluster.Error{Code: cluster.CodeInvalidArgument, Message: cluster.CodeInvalidArgument.Text(cluster.CondExpandNoBucket, map[string]string{
 				"field": spec.Field, "bucket": near.name, "db": near.db,
 			})}
+			if _, named := entryNamed(near.table, spec.Field); !named {
+				// A field the table lacks may be one the node has not applied yet; a field it has and that
+				// holds no reference stays so after a catch-up.
+				return expandSpec{}, near.undeclaredIn(refusal)
+			}
+			return expandSpec{}, refusal
 		}
 		far, err = s.node.bucketByID(ctx, bucketID, func(database, bucket string) error {
 			return s.authz.Authorize(ctx, RingAccess{Database: database, Bucket: bucket, Class: RingClassGet})
@@ -158,12 +164,17 @@ func checkExpandWhere(far bucketRef, names []string, where bson.Raw) error {
 			continue
 		}
 		why := fmt.Sprintf("%s.%s declares no scalar field of that name", far.db, far.name)
-		if entry, ok := entryNamed(far.table, key); ok && !isStoreType(entry.Type) {
+		entry, declared := entryNamed(far.table, key)
+		if declared && !isStoreType(entry.Type) {
 			why = "the fields of the expansion leave it out, so the document the where reads does not have it"
 		}
-		return &cluster.Error{Code: cluster.CodeInvalidArgument, Message: cluster.CodeInvalidArgument.Text(cluster.CondExpandWhereField, map[string]string{
+		refusal := &cluster.Error{Code: cluster.CodeInvalidArgument, Message: cluster.CodeInvalidArgument.Text(cluster.CondExpandWhereField, map[string]string{
 			"field": key, "why": why, "db": far.db, "bucket": far.name,
 		})}
+		if !declared {
+			return far.undeclaredIn(refusal)
+		}
+		return refusal
 	}
 	return nil
 }
@@ -180,9 +191,13 @@ func checkExpandNearFields(near bucketRef, fields []string, specs []RingExpandSp
 			return expandDepthRefusal(spec.Field)
 		}
 		if why := expandFieldRefusal(near, spec.Field); why != "" {
-			return &cluster.Error{Code: cluster.CodeInvalidArgument, Message: cluster.CodeInvalidArgument.Text(cluster.CondExpandFieldType, map[string]string{
+			refusal := &cluster.Error{Code: cluster.CodeInvalidArgument, Message: cluster.CodeInvalidArgument.Text(cluster.CondExpandFieldType, map[string]string{
 				"field": spec.Field, "db": near.db, "bucket": near.name, "why": why,
 			})}
+			if _, declared := entryNamed(near.table, spec.Field); !declared {
+				return near.undeclaredIn(refusal)
+			}
+			return refusal
 		}
 		if fields == nil || spec.Field == idFieldName || slices.Contains(fields, spec.Field) {
 			continue
@@ -210,7 +225,12 @@ type expandAnswer struct {
 func (s *ringServer) expandRows(ctx context.Context, near bucketRef, specs []RingExpandSpec, ids [][]string, local bool) (answers [][]byte, kept []int, filtered int, served string, err error) {
 	resolved := make([]expandSpec, len(specs))
 	for j, spec := range specs {
-		if resolved[j], err = s.resolveSpec(ctx, near, spec); err != nil {
+		near, err = s.currentByName(ctx, near, nil, func(current bucketRef) error {
+			var refusal error
+			resolved[j], refusal = s.resolveSpec(ctx, current, spec)
+			return refusal
+		})
+		if err != nil {
 			return nil, nil, 0, "", err
 		}
 	}

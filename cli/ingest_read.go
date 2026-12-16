@@ -25,10 +25,8 @@ const (
 	formatJSONL inputFormat = "jsonl"
 )
 
-// ingestMaxDocumentBytes is the largest single document ingest sends. It is
-// server/dump.go:maxDumpDocumentBytes (frame limit less 64 KiB of envelope),
-// which is unexported; the value is the same by construction and is checked
-// against the frame limit here so a change to either is visible in review.
+// ingestMaxDocumentBytes is the largest single document ingest sends: the
+// frame limit less 64 KiB of envelope.
 const ingestMaxDocumentBytes = transport.MaxFrameLength - 64*1024
 
 // readerStart says where in the input a reader begins, so a resumed run reports

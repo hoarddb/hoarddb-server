@@ -341,7 +341,7 @@ func TestHelpPlacementTopic(t *testing.T) {
 	help := helpTopicText(t, "placement")
 	for _, want := range []string{"spread", "whole", "unique", "filter", "one node", "blob payloads",
 		"create bucket User in app { placement: whole, Name string, Email string unique }",
-		"dump --out ./dump-User app User", "restore --dir ./dump-User"} {
+		"hoarddb dump --db app --bucket User --out User.hoarddump", "hoarddb restore User.hoarddump"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("help placement does not mention %q:\n%s", want, help)
 		}

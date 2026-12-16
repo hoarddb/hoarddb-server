@@ -158,6 +158,9 @@ func (s *supervisor) step(ctx context.Context) {
 		n.handoff.OnEpoch(state)
 		s.onState(state)
 	}
+	// Anchor (b), every step while leading: after the state is fed, so a lowering fed in this step is
+	// anchored by this step's read of the applied seq.
+	noteLeaderAnchor(n.raft, n.handoff, s.clock)
 	if hook := n.cl.opts.BeforeSupervisorWork; hook != nil {
 		hook(ctx)
 	}
@@ -215,15 +218,21 @@ func (s *supervisor) onState(state cluster.ClusterState) {
 	s.saySelfDead(state)
 }
 
+// leaseConfigOf is the lease settings committed state gives node self.
+func leaseConfigOf(state cluster.ClusterState, self string) machine.LeaseConfig {
+	return machine.LeaseConfig{
+		Heartbeat: time.Duration(state.Settings.HeartbeatMs) * time.Millisecond,
+		StepDown:  time.Duration(state.Settings.StepDownMs) * time.Millisecond,
+		Members:   leaseMemberCount(state), WallClock: true,
+		StateSeq: state.StateSeq, Serving: rowServing(state, self),
+	}
+}
+
 // noteState is onState under the supervisor's lock; it returns the members whose row reads removed
 // in state and did not in the state before.
 func (s *supervisor) noteState(state cluster.ClusterState) (newlyRemoved []string) {
 	n := s.n
-	cfg := machine.LeaseConfig{
-		Heartbeat: time.Duration(state.Settings.HeartbeatMs) * time.Millisecond,
-		StepDown:  time.Duration(state.Settings.StepDownMs) * time.Millisecond,
-		Members:   leaseMemberCount(state), WallClock: true,
-	}
+	cfg := leaseConfigOf(state, n.cfg.NodeID)
 	n.cl.leaseCfg.Store(&cfg)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -301,6 +310,17 @@ func (s *supervisor) noteState(state cluster.ClusterState) (newlyRemoved []strin
 		n.cl.repl.copySetChanged()
 	}
 	return newlyRemoved
+}
+
+// rowServing reports whether member id's row in state is active or leaving: the rows that own or
+// still serve slots.
+func rowServing(state cluster.ClusterState, id string) bool {
+	for _, member := range state.Members {
+		if member.ID == id {
+			return member.State == cluster.MemberActive || member.State == cluster.MemberLeaving
+		}
+	}
+	return false
 }
 
 // wentActive reports whether a member that was down in the previous state is active in state.

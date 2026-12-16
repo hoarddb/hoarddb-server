@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
@@ -30,6 +31,9 @@ type ReadGateConfig struct {
 	Pairs *cluster.PairSet
 	// Clock is the boot clock the lease re-check reads.
 	Clock machine.Clock
+	// Wall is the wall reading the serve-time lease cross-check compares with Clock (BUG-1178).
+	// Nil sends no reading, which skips the cross-check.
+	Wall func() time.Duration
 	// Lease is the node's lease (conv §15).
 	Lease ServeChecker
 	// Schema is the declaration cache (conv §20).
@@ -132,7 +136,7 @@ func (g *ReadGate) MissCause(slot uint16, db uint64) string {
 
 // leaseDecision is one serve check; a refusal that names the lapse is given this decision.
 func (g *ReadGate) leaseDecision() machine.LeaseDecision {
-	return g.cfg.Lease.Serve(machine.ServeCheck{At: g.cfg.Clock.BootNow(), CommittedEpoch: g.cfg.Topology.Committed()})
+	return g.cfg.Lease.Serve(serveCheckNow(g.cfg.Clock, g.cfg.Wall, g.cfg.Topology.Committed()))
 }
 
 func (g *ReadGate) owner(slot uint16, rf int) (cluster.Member, bool) {
@@ -156,6 +160,11 @@ type evaluation struct {
 
 // holdCause says why a pair this node would read is held, in words a developer can act
 // on. It is empty when no hold applies.
+//
+// A dump snapshot's open check relies on every input here either being fixed for the epoch or
+// clearing only in a publish the PairSet's release count sees (online dump spec 5.4, the input
+// table). A new hold reason added here must be added to that table, and must either bump the
+// count (pairHoldMask, pairCleanMask) or be shown never to clear inside an epoch.
 func (g *ReadGate) holdCause(pair cluster.Pair, rank1, settled bool, req ReadRequest) string {
 	switch {
 	case pair.Flags&flagAwaiting != 0:
@@ -351,6 +360,9 @@ func (g *ReadGate) verdict(req ReadRequest, run evaluation) (ReadVerdict, error)
 		return ReadVerdict{}, g.refusalFor(run.decision.Code, req, run.lease)
 	case run.decision.Hold:
 		return ReadVerdict{Held: true, HoldCause: run.cause}, nil
+	case run.decision.Forward && run.owner == "":
+		// Every copy is down: there is nobody to forward to, and refusal names the slot (BUG-1166).
+		return ReadVerdict{}, g.refusal(cluster.CodeNotOwner, req)
 	case run.decision.Forward:
 		return ReadVerdict{Forward: true, Owner: run.owner}, nil
 	}
@@ -493,9 +505,8 @@ func (g *ReadGate) slotIsClean(table *cluster.SlotTable, rf int, self string, db
 		return false
 	}
 	pair := g.cfg.Pairs.ReadView(slot, db)
-	const mustBeClear = flagAwaiting | flagSending | flagBootReplay | flagReplayNeeded
-	const mustBeSet = flagReplayed | flagStopProved
-	if pair.Flags&mustBeClear != 0 || pair.Flags&mustBeSet != mustBeSet {
+	// The same masks the release count is judged with (spec 5.2), so a new hold flag joins both.
+	if pair.Flags&pairHoldMask != 0 || pair.Flags&pairCleanMask != pairCleanMask {
 		return false
 	}
 	return g.holdCause(pair, true, true, ReadRequest{Slot: slot, DBID: db}) == ""
@@ -621,8 +632,7 @@ func (g *ReadGate) refusalFor(code cluster.Code, req ReadRequest, lease machine.
 	if code == cluster.CodeLeaseLapsed {
 		// A read gets the read's own text: the figures are the same and a read wrote
 		// nothing (BUG-0787).
-		condition = cluster.CondLeaseLapsedRead
-		fillLeaseLapsed(args, lease, g.cfg.Clock.BootNow(), g.cfg.Topology)
+		condition = fillLeaseLapsed(args, lease, g.cfg.Clock.BootNow(), g.cfg.Topology, true)
 	}
 	return &cluster.Error{Code: code, Message: code.Text(condition, args)}
 }

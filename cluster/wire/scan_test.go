@@ -40,6 +40,7 @@ type u48Topo struct {
 }
 
 func (t *u48Topo) Committed() uint64                      { return u48Epoch }
+func (t *u48Topo) StepDownMs() int64                      { return 2000 }
 func (t *u48Topo) Self() string                           { return t.self }
 func (t *u48Topo) Members() int                           { return 3 }
 func (t *u48Topo) Table() *cluster.SlotTable              { return t.table }

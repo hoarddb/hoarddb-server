@@ -130,9 +130,9 @@ type ReplicationConfig struct {
 func DefaultClusterConfig() ClusterConfig {
 	return ClusterConfig{
 		Enabled:               true,
-		RaftHeartbeatMS:       200,
-		RaftElectionMS:        200,
-		RaftLeaderLeaseMS:     100,
+		RaftHeartbeatMS:       400,
+		RaftElectionMS:        400,
+		RaftLeaderLeaseMS:     300,
 		RaftSnapshotThreshold: 128,
 		RaftTrailingLogs:      64,
 		Voters:                3,

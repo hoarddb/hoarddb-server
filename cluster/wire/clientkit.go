@@ -22,8 +22,12 @@ type ClientBucket struct {
 	FieldIDs map[string]uint16
 }
 
-// ClientBucket resolves database db's bucket name to the header values a client sends.
+// ClientBucket resolves database db's bucket name to the header values a client sends. Like
+// describe_bucket, it first catches this node up with the cluster's committed schema when the node can
+// (Node.describeCatchUp, one read-index round), so the header is at least as new as every alter
+// acknowledged before the call; a node that cannot answers from its own table.
 func (n *Node) ClientBucket(ctx context.Context, db, name string) (ClientBucket, error) {
+	n.describeCatchUp(ctx, db, name)
 	ref, err := n.bucket(ctx, db, name)
 	if err != nil {
 		return ClientBucket{}, fmt.Errorf("resolving bucket %q in database %q for a client: %w", name, db, err)

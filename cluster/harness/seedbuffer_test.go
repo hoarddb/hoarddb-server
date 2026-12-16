@@ -87,12 +87,16 @@ func TestWritesDuringASeedLandOnTheNewCopy(t *testing.T) {
 }
 
 // queuedSeedPair returns a pair the added node holds a seeding record for and whose pull has
-// not started, so a write sent now reaches it before its snapshot ends.
+// not started, so a write sent now reaches it before its snapshot ends. It is the queued pair
+// with the highest slot: the pull takes its queue in slot order, so that pair is the last one it
+// reaches and the caller's writes have the whole queue's time to arrive. The lowest queued slot
+// is the next one pulled, and on a loaded host it was ready before the first write was sent.
 func queuedSeedPair(t *testing.T, c *harness.Cluster, added string, dbID uint64) (uint16, string) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
-		for slot := range uint16(storage.SlotCount) {
+		for below := range uint16(storage.SlotCount) {
+			slot := uint16(storage.SlotCount) - 1 - below
 			if c.Node(added).SlotRecordState(slot, dbID) != machine.SlotSeeding {
 				continue
 			}

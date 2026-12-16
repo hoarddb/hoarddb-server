@@ -182,7 +182,16 @@ func (n *Node) ringAdvice() string { return storeAdvice(n.cfg.Dir, n.cfg.Cluster
 func ringRefusalWithAdvice(err error, ringDir string, member bool) error {
 	var record *cluster.ReplayRecordError
 	var otherFormat *storage.VouchedMarkerFormatError
+	var hole *LogHoleError
 	switch {
+	case errors.As(err, &hole):
+		// Records the pair never applied are gone from the log: the segments, or a copy of the
+		// directory that still holds them, are the way back, never an empty directory.
+		advice := ringDirAdvice(ringDir, member)
+		if !member {
+			advice = "The log segments live in " + filepath.Join(ringDir, "wal") + ". " + advice
+		}
+		return &RingStoreRefusal{Err: err, Advice: advice}
 	case errors.As(err, &record):
 		// The log is the problem: rebuilding the store would not help.
 		return &RingStoreRefusal{Err: err, Advice: unreadRingAdvice(ringDir, member, "the sequence number above")}

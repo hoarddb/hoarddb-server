@@ -89,7 +89,8 @@ naming the element.
 **Why `Owner` is a plain field on `Session`.** "The sessions this user owns" is
 the one read that crosses the kind. It is served by `list` with an equality
 filter on a declared scalar field, and that is the right tool for a read that
-runs once per login. If it ran on every turn, the layout would add a
+runs once per login on a one-node ring. On a cluster, a bucket `list` answers only for
+the documents held by the node you are connected to, so it shows part of the answer. If it ran on every turn, the layout would add a
 `Sessions hashStore` to `User` and write both sides, the way the chat and
 social examples do for membership.
 
@@ -102,7 +103,9 @@ social examples do for membership.
 - Recall is one `nearest` on the user's memories. It compares every element of
   that store, so the call costs what that user's memory count is worth.
 - A session's owner is written once, as a field. Listing a user's sessions is a
-  filtered list, which runs on the nodes that hold the bucket's slots.
+  filtered list, which answers only for the documents the node you are connected
+  to holds ([Limitations](limitations.md)). For an exact count use `db.Session.count({filter: {Owner: "u7"}})`;
+  to list every session on a cluster, add a `Sessions hashStore` to `User` and read it by key.
 - Everything is one write per fact. There is no second table to keep in step
   except the one you choose to add for a hot cross-entity read.
 
@@ -155,6 +158,9 @@ OK  pushed: Messages now holds 41 elements
 [h]oardDB [scenarios_agent]> db.Session.list({filter: {Owner: "u7"}, limit: 3})
 {"Messages": "fifoStore (41 elements)", "Owner": "u7", "_id_": "s15"}
 ```
+
+This list shows the sessions held by the node you are connected to. On a
+cluster of more than one node it can leave out sessions that another node holds.
 
 A list of documents shows each store field as its type and element count, not
 its contents; the contents are read on the document. The seeded text is random

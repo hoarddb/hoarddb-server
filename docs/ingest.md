@@ -176,7 +176,7 @@ $ hoarddb ingest users.bson --into app.users --buffered --insecure
 ingest: users.bson → app.users — 3 read, 3 written in <time>
   created database app
   created bucket app.users with 1 field: name string
-durable: confirmed on 1 nodes (database app stays buffered: when the last file is loaded run 'alter database app { durability: durable }')
+durable: confirmed on 1 node (database app stays buffered: when the last file is loaded run 'alter database app { durability: durable }')
 ```
 
 Run the `alter database` statement from the last line when the last file is in; until then a
@@ -208,7 +208,7 @@ do to a bucket you already made.
 
 ## Machine-readable output
 
-`--json` prints one JSON object on standard output when the run ends. Everything else — the
+`--json` prints one JSON object on standard output when the run ends. Its first member is `format_version`, `1`, the shape of the object; a script can check it before it reads the rest. Everything else — the
 progress line and the text summary — goes to standard error.
 
 ```json
@@ -278,6 +278,7 @@ one thing an interruption costs is the time the file takes to read again.
 | `--on-error stop\|skip` | stop at the first document that cannot be loaded (default), or skip it |
 | `--rejects <file>` | with `--on-error skip`: write the skipped documents to this file |
 | `--batch <n>` | documents per request, 1 to 255, default 100 |
+| `--parallel <n>` | requests in flight at once, 1 to 16, default 4; `--parallel 1` sends one at a time. If one request fails the others in flight finish and are counted, then the run stops. A durable load is limited by waiting for the disk and the copies, so more requests in flight load faster |
 | `--buffered` | create a missing database buffered, or load into a buffered one; the run ends by confirming every write ([Load fast](#load-fast-with---buffered)) |
 | `--dry-run` | print what would be created and written, and write nothing |
 | `--json` | print one JSON result object on standard output |

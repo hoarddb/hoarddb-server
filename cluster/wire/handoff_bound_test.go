@@ -101,6 +101,9 @@ func TestRestartHoldFollowsAStepDownRaisedAfterTheEpoch(t *testing.T) {
 func TestRestartHoldKeepsTheEpochBoundWhenStepDownIsLowered(t *testing.T) {
 	state := u0813WithStepDown(u33State(1, 3, u33Active("A", "B", "C")), 1, u0813Raised)
 	node, slot := u0813Owner(t, state, u0813WithStepDown(state, 2, 1500))
+	// The grantor anchor at the lowering's feed (A0a), so the lowered window ends at the epoch's
+	// bound and the hold is the one this guard was written for.
+	node.h.NoteGrantorApplied(2, 0)
 	node.h.RestartHold(slot, u33DB, 3, 1)
 	if bound := u0813Bound(t, node, slot); bound != u0813RaisedBound {
 		t.Fatalf("the restart hold opened with bound %s after step_down_ms was lowered, want the epoch's %s", bound, u0813RaisedBound)
@@ -180,9 +183,14 @@ func TestHandoffStopBoundIsTheLargerOfTheEpochAndTheLatestState(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			node, slot := u0813Owner(t, tc.states...)
 			epoch := uint64(tc.states[0].Epoch)
+			var lastSeq int64
 			for _, state := range tc.states {
 				epoch = max(epoch, uint64(state.Epoch))
+				lastSeq = max(lastSeq, state.StateSeq)
 			}
+			// A grantor that applied every state fed, known at the instant they were fed (A0a's
+			// anchor): a lowering's window ends one old bound after its feed, as before the anchor.
+			node.h.NoteGrantorApplied(lastSeq, 0)
 			node.clock.set(tc.wait)
 			if _, decided := node.h.RestartHold(slot, u33DB, 3, epoch); !decided {
 				t.Fatal("RestartHold is undecided at the epoch it was fed")
@@ -210,6 +218,9 @@ func TestAFailoverSoonAfterALoweredStepDownWaitsTheOldLeases(t *testing.T) {
 	node.h.OnEpoch(first)
 	node.clock.set(time.Second)
 	node.h.OnEpoch(lowered)
+	// The grantor anchor at the same instant (A0a): the window ends one old bound after the feed,
+	// as it did before the anchor, and the expected wait is unchanged.
+	node.h.NoteGrantorApplied(2, time.Second)
 	node.clock.set(2 * time.Second)
 	node.h.OnEpoch(second)
 	node.clock.set(2*time.Second + u0813RaisedBound - time.Millisecond)

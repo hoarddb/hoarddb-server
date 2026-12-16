@@ -42,7 +42,8 @@ func (n *Node) StopDrainResult() StopDrainResult {
 	return n.stopResult
 }
 
-// BeginStop is the first step of a clean stop: the node refuses new writes with STOPPING, hands
+// BeginStop is the first step of a clean stop: the node refuses new writes with STOPPING (UNAVAILABLE
+// while the cluster version does not carry that code, Writer.StoppingCode), hands
 // leadership over, and waits up to replication.stop_drain_ms for its copies to hold what it
 // acknowledged, so that a copy that takes its slots over has the records the node ordered. It never
 // refuses to stop: past the bound it logs what is left and returns. A server calls it before it
@@ -168,7 +169,7 @@ func (n *Node) unchecked() bool {
 }
 
 func (n *Node) drainFacts(scan Owed, budget time.Duration) drainFacts {
-	return drainFacts{node: n.cfg.NodeID, budget: budget, pairs: scan.Pairs, perCopy: scan.PerCopy}
+	return drainFacts{node: n.cfg.NodeID, budget: budget, pairs: scan.Pairs, perCopy: scan.PerCopy, refusal: n.writer.StoppingCode()}
 }
 
 // drainPollFor widens the poll with the candidate list: at 800,000 candidates it polls at the cap,

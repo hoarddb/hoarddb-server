@@ -215,7 +215,7 @@ func TestEveryOwnConnectionKindLeavesTheLeaseAskFree(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), leaseAskBound)
 			defer cancel()
-			_, round, err := follower.AskLeaseRound(ctx, follower.cfg.Clock.BootNow())
+			_, round, err := follower.AskLeaseRound(ctx, leaseConfig, follower.cfg.Clock.BootNow())
 			if err != nil {
 				t.Fatalf("a lease ask behind an in-flight %s failed (turn held by %q): %v", row.wire, transport.HolderName(round.Turn.Holder), err)
 			}

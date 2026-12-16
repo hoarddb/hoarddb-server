@@ -123,6 +123,7 @@ func barrierRows() []barrierRow {
 	readySentState := func(b *BarrierPair) {
 		b.Hold = HoldNone
 		b.ReadySent = true
+		b.OpenedAt = b.AppliedPos
 		b.Held = nil
 	}
 
@@ -819,5 +820,55 @@ func TestRestartHoldStaleAndFutureRequests(t *testing.T) {
 	c.Apply(commit(t0+time.Second, 7, nodeB, nodeA, nodeB, true, 0))
 	if c.Hold != HoldAwaiting || c.Peer != nodeA || c.Rank1At != t0+time.Second || c.StopProved {
 		t.Fatalf("a further epoch: %+v; want awaiting from the new commit with peer a", c)
+	}
+}
+
+// TestBarrierR1EndsOnAnOpenedReadyBelowTheDrain (BUG-1057 part 2b, row R1): a READY marked opened ends
+// the sending hold although its position is below DrainTo, because the new owner is open and orders on
+// top of what it held then; one that is not marked keeps the hold, as before.
+//
+// [BREAK] onHandoffReady ignores e.Opened: the opened case keeps the hold.
+func TestBarrierR1EndsOnAnOpenedReadyBelowTheDrain(t *testing.T) {
+	ready := func(opened bool, from string, epoch uint64) HandoffReadyArrived {
+		return HandoffReadyArrived{From: from, To: nodeA, ToEpoch: epoch, AppliedPos: barrierPos(5, 3), Opened: opened}
+	}
+	for _, tc := range []struct {
+		name     string
+		ev       HandoffReadyArrived
+		wantEnds bool
+	}{
+		{"opened, below the drain", ready(true, nodeB, 6), true},
+		{"not opened, below the drain", ready(false, nodeB, 6), false},
+		{"opened, from a stranger", ready(true, nodeC, 6), false},
+		{"opened, for another epoch", ready(true, nodeB, 7), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pair := withHeld(sendingPair(), HeldOp{RequestID: [16]byte{1}})
+			act := pair.Apply(tc.ev)
+			if ended := pair.Hold == HoldNone; ended != tc.wantEnds || act.ClearHold != tc.wantEnds || pair.ReadyRecv != tc.wantEnds {
+				t.Fatalf("hold ended %v, ClearHold %v, ReadyRecv %v, want %v", ended, act.ClearHold, pair.ReadyRecv, tc.wantEnds)
+			}
+			if tc.wantEnds && len(act.ForwardHeld) != 1 {
+				t.Fatalf("forwarded %d held operations, want 1", len(act.ForwardHeld))
+			}
+		})
+	}
+}
+
+// TestBarrierOpenedAtIsTheDecidedPosition: OpenedAt is the applied position the catch-up reported when
+// the machine decided READY, and a resend (row Q4) leaves it alone.
+//
+// [BREAK] maybeReady does not set OpenedAt.
+func TestBarrierOpenedAtIsTheDecidedPosition(t *testing.T) {
+	pair := readyPair()
+	pair.StopProved = false
+	pair.Apply(CatchUpDone{AppliedPos: barrierPos(5, 12), Target: barrierPos(5, 9), Current: true})
+	act := pair.Apply(HandoffStoppedArrived{From: nodeA, To: nodeB, ToEpoch: 6, Valid: true})
+	if !act.SendReady || pair.OpenedAt != barrierPos(5, 12) {
+		t.Fatalf("SendReady %v, OpenedAt %s, want READY decided with OpenedAt 5:12", act.SendReady, pair.OpenedAt)
+	}
+	resend := pair.Apply(HandoffReqArrived{From: nodeA, To: nodeB, FromEpoch: 5, ToEpoch: 6, Valid: true})
+	if !resend.SendReady || pair.OpenedAt != barrierPos(5, 12) {
+		t.Fatalf("after a resend SendReady %v, OpenedAt %s, want 5:12 kept", resend.SendReady, pair.OpenedAt)
 	}
 }

@@ -53,3 +53,33 @@ func TestFailNextReadOfArmsOneGetOfExactlyThatKey(t *testing.T) {
 	}
 	snapshot.Discard()
 }
+
+// TestSyncFaultForwardsCommitVersion pins that the wrapper reports the wrapped store's commit
+// version, so a dump snapshot on a wrapped store keeps its write budget, and reports 0 over a store
+// that has none.
+func TestSyncFaultForwardsCommitVersion(t *testing.T) {
+	inner, err := storage.OpenBadgerKV(t.TempDir(), storage.BadgerTuning{MemTableMB: 64}, nil)
+	if err != nil {
+		t.Fatalf("OpenBadgerKV: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := inner.Close(); err != nil {
+			t.Errorf("closing the store: %v", err)
+		}
+	})
+	wrapped := kvfault.WrapSyncFault(inner)
+	before := wrapped.CommitVersion()
+	batch := wrapped.NewBatch()
+	if err := batch.Set([]byte("k"), []byte("v")); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	if err := batch.Commit(false); err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+	if moved := wrapped.CommitVersion() - before; moved != 1 {
+		t.Fatalf("one batch through the wrapper moved CommitVersion by %d, want 1", moved)
+	}
+	if version := kvfault.WrapSyncFault(kvfault.New()).CommitVersion(); version != 0 {
+		t.Fatalf("a wrapper over a store without a commit version reports %d, want 0", version)
+	}
+}

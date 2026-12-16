@@ -37,8 +37,7 @@ func TestTheServerCarriesTheConfiguredRaftTimings(t *testing.T) {
 }
 
 // TestANodeThatSetsNoRaftTimingKeepsTheClustersOwn: with no setting the three reach the cluster
-// as the 200/200/100 ms it has always run at, so a node that sets nothing behaves exactly as
-// before. [BREAK: change a default in DefaultClusterConfig]
+// as the documented defaults, 400/400/300 ms (raft-timings spec rung C, BUG-1127). [BREAK: change a default in DefaultClusterConfig]
 func TestANodeThatSetsNoRaftTimingKeepsTheClustersOwn(t *testing.T) {
 	peer := ringClusterPeerPort(t)
 	cfg, identity, fingerprint := ringPlanFixture(t, func(cfg *config.Config) {
@@ -53,7 +52,7 @@ func TestANodeThatSetsNoRaftTimingKeepsTheClustersOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
-	want := [3]time.Duration{200 * time.Millisecond, 200 * time.Millisecond, 100 * time.Millisecond}
+	want := [3]time.Duration{400 * time.Millisecond, 400 * time.Millisecond, 300 * time.Millisecond}
 	got := [3]time.Duration{options.RaftHeartbeat, options.RaftElection, options.RaftLease}
 	if got != want {
 		t.Errorf("a node that sets no Raft timing opens with %v, want the cluster's own %v", got, want)

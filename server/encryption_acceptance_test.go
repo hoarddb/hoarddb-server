@@ -215,14 +215,3 @@ func copyDataDir(t *testing.T, from, to string) {
 		t.Fatalf("copying %s to %s: %v", from, to, err)
 	}
 }
-
-// TestAcceptanceBadgerStructure is scripts/encryption-acceptance.sh's rule-2
-// hook: the script stops a live sealed node and points this at its data
-// directory. Without the variable there is nothing to check.
-func TestAcceptanceBadgerStructure(t *testing.T) {
-	dataDir := os.Getenv("HOARDDB_ENCRYPTION_ACCEPTANCE_DIR")
-	if dataDir == "" {
-		t.Skip("HOARDDB_ENCRYPTION_ACCEPTANCE_DIR is unset; scripts/encryption-acceptance.sh sets it")
-	}
-	AssertBadgerStructureEncrypted(t, dataDir)
-}

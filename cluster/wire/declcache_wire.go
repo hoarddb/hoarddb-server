@@ -80,7 +80,7 @@ func (s *CacheSchema) View(db, bucketID uint64) SchemaView {
 	if !ok {
 		return SchemaView{Published: published}
 	}
-	return SchemaView{Present: true, Decl: entry.Decl, Name: entry.Name, Seen: entry.Seen, Published: published}
+	return SchemaView{Present: true, Decl: entry.Decl, Name: entry.Name, Seen: entry.Seen, Published: published, Stale: entry.Seen < published}
 }
 
 // Refetch fills the cache for a bucket id from the ring. A stale entry already knows its name;

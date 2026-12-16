@@ -240,7 +240,7 @@ func (s *Seeder) Seed(ctx context.Context, gen *model.Generator, database string
 
 // verify reads every count back: documents per bucket with Count, and the elements of every
 // store of every document with StoreCount, so a seed that lost a write does not report success.
-// A heapStore is skipped: the client has no push that takes a priority, so none is seeded.
+// A heapStore is skipped by choice: the seed does not seed heaps, so none is seeded.
 func (s *Seeder) verify(ctx context.Context, gen *model.Generator, database string, progress *Progress) error {
 	progress.Phase("count verification")
 	client := s.clients[0]

@@ -90,6 +90,16 @@ var (
 			return answer, err
 		}
 	}
+	// unknownFrom answers the n-th write and every later one unknown without applying it: an owner that
+	// never vouches again, past a drop's repeats of a step (BUG-1156).
+	unknownFrom = func(at int) func(int, func() (WriteAnswer, error)) (WriteAnswer, error) {
+		return func(n int, apply func() (WriteAnswer, error)) (WriteAnswer, error) {
+			if n >= at {
+				return WriteAnswer{Outcome: machine.OutcomeUnknown}, nil
+			}
+			return apply()
+		}
+	}
 	// refusesAt fails the n-th write with err before it is ordered.
 	refusesAt = func(at int, refusal error) func(int, func() (WriteAnswer, error)) (WriteAnswer, error) {
 		return func(n int, apply func() (WriteAnswer, error)) (WriteAnswer, error) {
@@ -227,7 +237,7 @@ func TestCreateAlterDropOutcomes(t *testing.T) {
 			{name: "apply failure of the marker the node cannot vouch for", script: applyFailsAt(0, machine.OutcomeUnknown), want: "unknown"},
 			{name: "apply failure of the second write", script: applyFailsAt(1, machine.OutcomeApplied), want: "unknown"},
 			{name: "degraded marker", script: answersAt(0, machine.OutcomeAppliedDegraded), want: "unknown"},
-			{name: "an unknown outcome of the marker", script: answersAt(0, machine.OutcomeUnknown), want: "unknown"},
+			{name: "an unknown outcome of the marker on every try", script: unknownFrom(0), want: "unknown"},
 			{name: "the bump gave up before it was sent, after two writes committed", bump: notApplied(unavailableRefusal()), want: "unknown"},
 			{name: "the bump was sent and its outcome is unknown", bump: unknownOutcome(unavailableRefusal()), want: "unknown"},
 		} {

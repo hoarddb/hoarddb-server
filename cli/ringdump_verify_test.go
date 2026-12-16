@@ -80,7 +80,7 @@ func TestDumpOutputVerifies(t *testing.T) {
 	}
 
 	verifyCode, verifyStdout, verifyStderr := captureProcessStreams(t, func() int {
-		return verbRunners["restore"]([]string{outPath, "--verify"})
+		return verbRunners["restore"](ProcessInvocation(), []string{outPath, "--verify"})
 	})
 	if verifyCode != ExitOK {
 		t.Fatalf("restore --verify exited %d, want %d\nstdout: %s\nstderr: %s", verifyCode, ExitOK, verifyStdout, verifyStderr)

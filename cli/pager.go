@@ -251,7 +251,7 @@ func terminalCanTakeEscapes() bool {
 // user nothing until the work finished — which is indistinguishable from a hang.
 func streamsProgress(cmd *Cmd) bool {
 	switch cmd.Method {
-	case "ingest", "dump", "restore":
+	case "ingest":
 		return true
 	}
 	return false

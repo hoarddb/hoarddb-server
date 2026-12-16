@@ -369,13 +369,14 @@ func TestARaftIdleBoundUnderTheRaftTimersIsRefused(t *testing.T) {
 }
 
 // TestTheRaftTimersDefaultToTheValuesTheClusterRuns: a node that sets none of the three Raft timers
-// opens on 200/200/100 ms, the values cluster/wire carries for every node. The default has to be the
-// value the cluster actually runs, or a node that sets nothing changes behaviour the moment the
-// settings start reaching it (BUG-1094). [BREAK: change a default in DefaultClusterConfig]
+// opens on 400/400/300 ms (raft-timings spec, rung C, BUG-1127): a leader rides out a Raft answer
+// 220 to 260 ms late where 200/200/100 deposed it at 60 to 80 ms; 300/300/200 still stepped down
+// in two of six reproduction runs. cluster/wire reads these values, so they
+// are the ones every node runs. [BREAK: change a default in DefaultClusterConfig]
 func TestTheRaftTimersDefaultToTheValuesTheClusterRuns(t *testing.T) {
 	got := DefaultClusterConfig()
-	if got.RaftHeartbeatMS != 200 || got.RaftElectionMS != 200 || got.RaftLeaderLeaseMS != 100 {
-		t.Errorf("the Raft timers default to %d/%d/%d ms, want the cluster's own 200/200/100",
+	if got.RaftHeartbeatMS != 400 || got.RaftElectionMS != 400 || got.RaftLeaderLeaseMS != 300 {
+		t.Errorf("the Raft timers default to %d/%d/%d ms, want 400/400/300 (raft-timings spec, rung C)",
 			got.RaftHeartbeatMS, got.RaftElectionMS, got.RaftLeaderLeaseMS)
 	}
 }
@@ -526,5 +527,19 @@ func TestStopDrainDefaultValidationAndZero(t *testing.T) {
 	}
 	if cfg.Replication.StopDrainMS != 0 {
 		t.Errorf("replication.stop_drain_ms: 0 in the file loaded as %d, want 0 (not replaced by the default)", cfg.Replication.StopDrainMS)
+	}
+}
+
+// TestALeadersDeathAloneNeverLapsesASurvivorAtTheDefaults pins rule T3 of the raft-timings spec,
+// 3 x raft_heartbeat_ms <= step_down_ms - 4 x heartbeat_ms: with three voters and no split vote a
+// new leader exists within three heartbeat timeouts of the old one's death, and a survivor's lease
+// holds while the election takes under step_down_ms - 4 x heartbeat_ms (spec 5.3). A guard: green
+// at 200/200/100, 300/300/200 and 400/400/300. [BREAK: raise RaftHeartbeatMS to 600]
+func TestALeadersDeathAloneNeverLapsesASurvivorAtTheDefaults(t *testing.T) {
+	raft, lease := DefaultClusterConfig(), DefaultCommittedTimings()
+	election := 3 * raft.RaftHeartbeatMS
+	margin := lease.StepDownMS - 4*lease.HeartbeatMS
+	if election > margin {
+		t.Errorf("3 x cluster.raft_heartbeat_ms is %d ms, over step_down_ms - 4 x heartbeat_ms = %d ms: a leader's death alone could lapse a survivor's lease (raft-timings spec, T3)", election, margin)
 	}
 }

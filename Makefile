@@ -1,4 +1,4 @@
-.PHONY: all build-cli build-server build clean run-cli run-server lint golangci fmt vet test docs-links e2e-preflight e2e-stop encryption-acceptance ring-encryption-acceptance ci build-matrix
+.PHONY: all build-cli build-server build clean run-cli run-server lint golangci fmt vet test docs-links e2e-preflight e2e-stop ring-encryption-acceptance ci build-matrix
 
 # One Makefile, two trees. In the private repository this file sits in hoardDB/
 # and the scripts are one level up (../scripts). In the published tree
@@ -90,7 +90,7 @@ docs-links:
 	@bash $(SCRIPTS)/docs-link-check.sh
 
 ifneq ($(PRIVATE_TREE),)
-.PHONY: perf-gate leak-lint install-path docs-fast docs-check docs-sync docs-selftest docs-audience docs-defaults docs-env docs-names docs-store-layout binary-names docs-all hygiene docker-smoke-selftest publish-tree-check export-tool-selftest encryption-acceptance-selftest ring-encryption-acceptance-selftest durability-drill durability-drill-selftest test-shards test-shards-selftest check check-selftest vectors vectors-check bson-vectors bson-vectors-check trust-vectors trust-vectors-check routing-vectors routing-vectors-check scram-vectors scram-vectors-check bug-close-check bug-close-check-selftest cluster-fault-seeds cluster-fault-nightly cluster-fault-seeds-selftest touches-cluster touches-cluster-selftest ringroll-selftest
+.PHONY: ai-tables ai-tables-check perf-gate leak-lint install-path docs-fast docs-check docs-sync docs-selftest docs-audience docs-defaults docs-env docs-names docs-store-layout binary-names docs-all hygiene docker-smoke-selftest publish-tree-check export-tool-selftest ring-encryption-acceptance-selftest durability-drill durability-drill-selftest test-shards test-shards-selftest check check-selftest vectors vectors-check bson-vectors bson-vectors-check trust-vectors trust-vectors-check routing-vectors routing-vectors-check scram-vectors scram-vectors-check bug-close-check bug-close-check-selftest cluster-fault-seeds cluster-fault-nightly cluster-fault-seeds-selftest touches-cluster touches-cluster-selftest ringroll-selftest
 
 # The driver wire vectors (clients/handbook/testing.md section 1): regenerate
 # clients/testdata/driver-vectors/v1.json: the ring vectors are built from the
@@ -167,9 +167,10 @@ test-shards:
 test-shards-selftest:
 	@bash $(SCRIPTS)/test-shards-selftest.sh
 
-# The rolling-upgrade rehearsal's acceptance test (docs/specs/ru6-note.md; gate 18's first
-# step): three local runs of scripts/ringroll/roll.sh side by side, the store anchors, the
-# tamper cases and the mutation table. ~15 to 20 minutes; no VM.
+# The rolling-upgrade leg's acceptance test (docs/specs/ru6-note.md; gate 18's first
+# step): three local runs of scripts/ringroll/roll.sh side by side (v1.3.0 built from its
+# tag here, rolled to this tree and finalized), the store anchors, the tamper cases and the
+# mutation table. ~25 to 35 minutes; no VM.
 ringroll-selftest:
 	@bash $(SCRIPTS)/ringroll-selftest.sh
 
@@ -191,6 +192,14 @@ export-tool-selftest:
 
 # The doc index is generated from each document's **Status:** line, so it cannot
 # drift. See docs/specs/README.md for the scheme.
+# docs/user/ai/protocol.json and errors.json are generated from transport/opcodes.go and
+# cluster/code.go (cmd/gen-aitables). The driver vectors stay the wire authority.
+ai-tables:
+	go run ./cmd/gen-aitables
+
+ai-tables-check:
+	go test -count=1 -run 'TestCommittedTablesMatchTheGoTables' ./cmd/gen-aitables
+
 docs-check:
 	@bash $(SCRIPTS)/docs-status.sh --check
 
@@ -330,17 +339,12 @@ bug-close-check-selftest:
 # its selftest gates; the pair costs about 3 s here (check 2.8 s, selftest 0.5 s, 2026-12-02).
 docs-fast: docs-check docs-links docs-audience docs-selftest bug-close-check-selftest bug-close-check
 
-docs-all: docs-check docs-links docs-audience docs-defaults docs-env docs-names docs-store-layout binary-names docker-smoke-selftest docs-selftest hygiene
+docs-all: ai-tables-check docs-check docs-links docs-audience docs-defaults docs-env docs-names docs-store-layout binary-names docker-smoke-selftest docs-selftest hygiene
 
 # Assemble the public tree and prove it builds, lints and tests on its own
 # (REL-13, docs/internals/process/publish-tree.md). Publishes nothing.
 publish-tree-check:
 	@bash $(SCRIPTS)/publish-tree-check.sh
-
-# Proves the script below is safe to run twice at once and reports a failed
-# write as one (about 30 s; it starts real servers, so it is not in docs-all).
-encryption-acceptance-selftest:
-	@bash $(SCRIPTS)/encryption-acceptance-selftest.sh
 
 # Proves the checks of the ring encryption acceptance run can fail: a marker
 # planted in a ring store, a ring log or the rest of a data directory is found
@@ -381,22 +385,12 @@ e2e-preflight:
 e2e-stop:
 	@bash $(SCRIPTS)/e2e-preflight.sh $(ARGS) --stop
 
-# At-rest encryption, Stage 1 acceptance (spec rev 4 section 7): a sealed and a
-# plaintext node, written through the CLI and checked with the servers stopped.
-# It builds its own binaries into its own scratch directory and never touches
-# ./data:
-#
-#   make encryption-acceptance                        every Stage 1 leg
-#   make encryption-acceptance ARGS="--base 27433"    a port triple of your choosing (default: free ports are picked)
-encryption-acceptance:
-	@bash $(SCRIPTS)/encryption-acceptance.sh $(ARGS)
-
 # Ring encryption at rest acceptance (ring encryption spec section 9.3): a sealed
 # single node with its refusals and mode switch, a plaintext control, the escrow
 # rehearsal (a sealed node recovered from its exported node master), and three
 # sealed nodes in a cluster, written through the CLI and grepped raw. About a
 # minute; it builds its own binaries into its own scratch directory and never
-# touches ./data. It replaces encryption-acceptance when the earlier engine goes.
+# touches ./data.
 #
 #   make ring-encryption-acceptance                        every leg, free ports chosen
 #   make ring-encryption-acceptance ARGS="--leg escrow"    one leg (single, escrow or cluster)

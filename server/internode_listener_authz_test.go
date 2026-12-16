@@ -153,24 +153,3 @@ func TestMemberSessionIsRefusedOpcodesMembersDoNotSend(t *testing.T) {
 		t.Fatalf("memberGatedOpcodes = %v, want exactly OpMigrate", memberGatedOpcodes)
 	}
 }
-
-// TestDumpRootGateExemptsOnlyTheNodeIdentity is the same rule on the dump and
-// restore path, which has its own gate.
-func TestDumpRootGateExemptsOnlyTheNodeIdentity(t *testing.T) {
-	s := userTestServer(t)
-
-	reader := &transport.Session{Peer: true}
-	reader.SetIdentity(transport.Identity{
-		Username: "reader", Roles: []string{"reader"}, Databases: []string{"app"},
-		Grants: []transport.ScopedGrant{{Role: "reader", DB: "app"}},
-	})
-	if err := requireRootIdentity(transport.WithSession(context.Background(), reader), s); err == nil {
-		t.Fatal("a read-only user on an internode session passed the dump gate")
-	}
-
-	node := &transport.Session{Peer: true}
-	node.SetIdentity(transport.Identity{Username: NodeUser})
-	if err := requireRootIdentity(transport.WithSession(context.Background(), node), s); err != nil {
-		t.Fatalf("a cluster member's forwarded dump was refused: %v", err)
-	}
-}

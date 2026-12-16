@@ -43,6 +43,7 @@ func newStampedRound(leader bool, hb time.Duration) *stampedRound {
 		Self: "a", Clock: clock, Control: script, Seat: seat, Lease: lease,
 		Config:    func() machine.LeaseConfig { return cfg },
 		Committed: func() uint64 { return 5 },
+		Applied:   func() leaseApplied { return leaseApplied{StateSeq: 40} },
 		Report:    func(error) {},
 		Warn:      func(string) {},
 	})

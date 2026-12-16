@@ -22,6 +22,7 @@ const ringDialTimeout = 20 * time.Second
 // ringTrustRefusal is the one text for a ring dial that trusts no server. The
 // session and the verbs share it, so the two cannot drift apart.
 const ringTrustRefusal = "The CLI trusts no server by default. Pass -fingerprint SHA256:<hex> (the server prints it when it starts), " +
+	"or run 'hoarddb fingerprint <data_dir>/keys/server.crt' on the server's host, " +
 	"or -insecure for a node you started yourself on this machine"
 
 // ringLoginFix replaces the driver's "check Options" sentence after a refused login: a CLI user
@@ -235,6 +236,7 @@ func dialDriverSession(ctx context.Context, stderr, notice io.Writer, flags *glo
 		_, _ = fmt.Fprintln(stderr, terminalSafeText(errNoCredentials().Error()))
 		return nil, "", "", ExitUsage
 	}
+	flags.secrets.AddCredential(stderr, "login password", resolved.password)
 	first, all := ringFingerprints(flags.fingerprints)
 	options := ring.Options{
 		Addr: resolved.addr, User: resolved.username, Password: resolved.password,

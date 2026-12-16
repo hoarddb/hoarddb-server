@@ -25,7 +25,9 @@ type Pipeline struct {
 // section locks that entry and never a fresh map lookup: a Drop followed by a re-create
 // cannot hand the second section an entry without the pending list.
 type PipelineRef struct {
-	e *pairEntry
+	e   *pairEntry
+	set *PairSet
+	key pairKey
 }
 
 // WithPipeline is the owner write's first section: it runs fn on the pair's state under the
@@ -46,9 +48,9 @@ func (p *PairSet) WithPipeline(slot uint16, db uint64, fn func(*Pair, *Pipeline)
 			entry.mu.Unlock()
 			continue
 		}
-		entry.publish()
+		entry.publish(p, key)
 		entry.mu.Unlock()
-		return &PipelineRef{e: entry}
+		return &PipelineRef{e: entry, set: p, key: key}
 	}
 }
 
@@ -60,7 +62,10 @@ func (r *PipelineRef) With(fn func(*Pair, *Pipeline)) {
 	r.e.mu.Lock()
 	defer r.e.mu.Unlock()
 	fn(&r.e.state, &Pipeline{e: r.e})
-	r.e.publish()
+	if beforePublish != nil {
+		beforePublish(r.key.slot, r.key.db)
+	}
+	r.e.publish(r.set, r.key)
 }
 
 // Len is the number of pending writes.

@@ -5,10 +5,6 @@
 # by its selftest, scripts/ring-encryption-acceptance-selftest.sh, so the
 # selftest exercises the very functions the run trusts. Source it; do not run it.
 #
-# The marker helpers are copied from the earlier engine's
-# encryption-acceptance-markers.sh, which goes with that engine's acceptance
-# script (ring encryption at rest spec section 9.3).
-#
 # Why markers are not just random: a store compresses its blocks, and a marker is
 # only visible to grep if it is stored contiguously. Two strings that share a
 # prefix or a suffix can be stored as a back-reference, so grep -F for the whole

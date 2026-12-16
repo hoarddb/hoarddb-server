@@ -120,7 +120,7 @@ func TestIngestBufferedOnALiveRing(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("ingest --buffered: exit %d\n%s", code, stderr)
 	}
-	for _, want := range []string{"durable: confirmed on 1 nodes (database app stays buffered: when the last file is loaded run 'alter database app { durability: durable }')"} {
+	for _, want := range []string{"durable: confirmed on 1 node (database app stays buffered: when the last file is loaded run 'alter database app { durability: durable }')"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, stderr)
 		}
@@ -158,7 +158,7 @@ func TestIngestBufferedOnALiveRing(t *testing.T) {
 	// Without the flag a buffered target still ends with the sync.
 	third := writeBSONFile(t, "third.bson", bson.D{{Key: "_id", Value: "c"}, {Key: "name", Value: "Cy"}})
 	code, _, stderr = ingestOnHost(t, addr, third, "--into", "app.users")
-	if code != ExitOK || !strings.Contains(stderr, "durable: confirmed on 1 nodes") {
+	if code != ExitOK || !strings.Contains(stderr, "durable: confirmed on 1 node") {
 		t.Errorf("no flag, buffered target: exit %d, want the sync line:\n%s", code, stderr)
 	}
 	// A durable database prints no durability line and the report leaves the members out.
@@ -246,5 +246,15 @@ func TestInterruptedBufferedIngestSaysItIsNotConfirmed(t *testing.T) {
 	want := "durable: NOT confirmed: the run was interrupted before its closing sync; run the same command again, or run 'alter database app { durability: durable }'"
 	if code != ExitInterrupted || !strings.Contains(stderr, want) {
 		t.Errorf("exit %d, stderr:\n%s\nwant exit %d and %q", code, stderr, ExitInterrupted, want)
+	}
+}
+
+// TestSyncedNodesTextAgreesWithTheCount (BUG-1185): one node is "1 node", every other count
+// takes the plural, in the ingest and the restore summaries alike.
+func TestSyncedNodesTextAgreesWithTheCount(t *testing.T) {
+	for count, want := range map[int32]string{0: "0 nodes", 1: "1 node", 2: "2 nodes", 3: "3 nodes"} {
+		if got := syncedNodesText(count); got != want {
+			t.Errorf("syncedNodesText(%d) = %q, want %q", count, got, want)
+		}
 	}
 }

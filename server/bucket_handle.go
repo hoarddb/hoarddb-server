@@ -1,7 +1,6 @@
 package server
 
 import (
-	"fmt"
 	"sync/atomic"
 
 	"github.com/hoarddb/hoarddb-server/storage"
@@ -55,30 +54,6 @@ func (s *Server) resolveRecord(database, bucket string) (heldRecord, error) {
 		return heldRecord{}, s.missingBucketErr(database, bucket)
 	}
 	return held, nil
-}
-
-// resolveCommittedBucket is a handle on database/bucket with engines on the
-// node's store, for a caller that reads the live bucket without writing it
-// (restore's checks; spec §5.4 class H). It is built under the record's read
-// lock, which waits out a create or a write in flight, and answers not found
-// for a name whose create failed after the registry claimed it, as lockBucket
-// does. The caller does not hold the lock afterwards: the handle's facts are
-// copies, and its engines read the store.
-func (s *Server) resolveCommittedBucket(database, bucket string) (*inMemoryBucket, error) {
-	held, err := s.resolveRecord(database, bucket)
-	if err != nil {
-		return nil, err
-	}
-	held.rec.mu.RLock()
-	defer held.rec.mu.RUnlock()
-	if !held.current() || held.rec.id.Load() == 0 {
-		return nil, bucketNotFoundErr(database, bucket)
-	}
-	handle := s.handleLocked(database, held)
-	if err := s.buildEngines(handle, s.kv, handle.slot, handle.id.Load()); err != nil {
-		return nil, fmt.Errorf("opening bucket %q in database %q: %w", bucket, database, err)
-	}
-	return handle, nil
 }
 
 // closeRecordLocked is phase two of a drop, for a record the caller unlinked

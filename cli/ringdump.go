@@ -115,27 +115,32 @@ type dumpUsageError struct{ Message string }
 
 func (e *dumpUsageError) Error() string { return terminalSafeText(e.Message) }
 
-// RunRingDumpCommand implements the standalone 'hoarddb dump' verb on the ring. Progress
-// and every message go to stderr; --json's one object goes to stdout, so a script can read
-// the result without parsing the report. The exit code is the shared table of
-// cli/exitcodes.go.
-func RunRingDumpCommand(args []string) int {
+// dumpVerb implements the standalone 'hoarddb dump' verb on the ring. Progress and every
+// message go to stderr; --json's one object goes to stdout, so a script can read the result
+// without parsing the report. The exit code is the shared table of cli/exitcodes.go.
+func dumpVerb(inv Invocation, args []string) int {
 	installClientLogger(false)
 	// SIGINT and SIGTERM end the run alike; see verbStopContext.
-	ctx, stop := verbStopContext()
+	ctx, stop := verbStopContext(inv)
 	defer stop()
-	return runRingDump(ctx, args, ringDumpEnv{stdout: os.Stdout, stderr: os.Stderr})
+	return runRingDump(ctx, args, ringDumpEnv{stdout: inv.Stdout, stderr: inv.Stderr})
 }
+
+// verbJSONFormatVersion is the shape version of the --json object of dump, restore and
+// ingest. It is not the dump file's format version (dumpWriteFormatVersion): it changes only
+// when a key of these objects is renamed or removed, so a script can check it before reading.
+const verbJSONFormatVersion = 1
 
 // ringDumpJSON is the one object --json prints after the text lines of a run that wrote
 // its file (section 3.1, "What the tool prints").
 type ringDumpJSON struct {
-	File        string                  `json:"file"`
-	Databases   int64                   `json:"databases"`
-	Buckets     int64                   `json:"buckets"`
-	Entities    int64                   `json:"entities"`
-	Elements    int64                   `json:"elements"`
-	Consistency ringDumpJSONConsistency `json:"consistency"`
+	FormatVersion int                     `json:"format_version"`
+	File          string                  `json:"file"`
+	Databases     int64                   `json:"databases"`
+	Buckets       int64                   `json:"buckets"`
+	Entities      int64                   `json:"entities"`
+	Elements      int64                   `json:"elements"`
+	Consistency   ringDumpJSONConsistency `json:"consistency"`
 	// QueueMessagesLeftOut is true when the dump held a fifoStore or lifoStore field: the
 	// claimed and dead-lettered messages of such a field are in no list reply, so they are
 	// not in the file (section 3.1, rev 7). The text is the sentence the run printed.
@@ -403,11 +408,12 @@ func (r *ringDumpRun) printJSON(env ringDumpEnv) {
 		return
 	}
 	object := ringDumpJSON{
-		File:      r.writer.finalPath,
-		Databases: r.counters.Databases,
-		Buckets:   r.counters.Buckets,
-		Entities:  r.counters.Entities,
-		Elements:  r.counters.Elements,
+		FormatVersion: verbJSONFormatVersion,
+		File:          r.writer.finalPath,
+		Databases:     r.counters.Databases,
+		Buckets:       r.counters.Buckets,
+		Entities:      r.counters.Entities,
+		Elements:      r.counters.Elements,
 		Consistency: ringDumpJSONConsistency{
 			Word:      dumpConsistencyWord,
 			Statement: dumpStartStatement,

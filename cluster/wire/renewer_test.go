@@ -77,7 +77,7 @@ func (s *scriptControl) Apply(ev machine.LeaseEvent, cfg machine.LeaseConfig) ma
 	return decision
 }
 
-func (s *scriptControl) AskLeaseRound(_ context.Context, sentAt time.Duration) (machine.GrantReceived, control.LeaseRound, error) {
+func (s *scriptControl) AskLeaseRound(_ context.Context, _ machine.LeaseConfig, sentAt time.Duration) (machine.GrantReceived, control.LeaseRound, error) {
 	s.nonce++
 	s.asks = append(s.asks, sentAt)
 	s.lease.SentAt, s.lease.Nonce = sentAt, s.nonce // what Control's RequestSent hook applies
@@ -95,13 +95,15 @@ func (s *scriptControl) VerifyLeader() (time.Duration, error) {
 
 func (s *scriptControl) Term() uint64 { return 3 }
 
+func (s *scriptControl) TermBarrierApplied() bool { return true }
+
 // scriptQuorum stands in for the node's controlLease and records the sentAt of every epoch
 // confirmation, so a test can tell the round's start from a fresh clock reading.
 type scriptQuorum struct {
 	confirmed []time.Duration
 }
 
-func (*scriptQuorum) noteQuorum(time.Duration) {}
+func (*scriptQuorum) noteQuorum(time.Duration, time.Duration) {}
 
 func (q *scriptQuorum) confirmEpoch(_ uint64, sentAt time.Duration) {
 	q.confirmed = append(q.confirmed, sentAt)
@@ -121,10 +123,17 @@ func runScripted(t *testing.T, leader bool, hb, round time.Duration, rounds int)
 		Self: "a", Clock: clock, Control: script, Seat: script, Lease: script.quorum,
 		Config:    func() machine.LeaseConfig { return cfg },
 		Committed: func() uint64 { return 5 },
+		Applied:   func() leaseApplied { return leaseApplied{StateSeq: 40} },
 		Report:    func(error) {},
 		Warn:      func(string) {},
 	})
 	r.freeze = newFreezeWatch(clock, time.Now)
+	// The scripted rounds move the scripted clock from the round's goroutine, so the rounds run to
+	// their end with no tick in flight; the ticks in flight are BUG-1142's harness test.
+	r.awaitRound = func(done <-chan struct{}, _ time.Duration) bool {
+		<-done
+		return true
+	}
 	r.wait = func(ctx context.Context, d time.Duration) bool {
 		script.waits = append(script.waits, d)
 		clock.advance(d)

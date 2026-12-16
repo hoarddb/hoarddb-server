@@ -154,7 +154,7 @@ func TestU71LeaseGetRefusesAWrongFieldOrStoreTypeBeforeReadingAnything(t *testin
 		"a heap store":     {"Ranked", cluster.CodeInvalidArgument, "fifoStore or lifoStore"},
 		"a btree store":    {"Tree", cluster.CodeInvalidArgument, "fifoStore or lifoStore"},
 		"a blob store":     {"Files", cluster.CodeInvalidArgument, "fifoStore or lifoStore"},
-		"an unknown field": {"", cluster.CodeFieldType, "#999"},
+		"an unknown field": {"", cluster.CodeFieldType, "field id 999"},
 	} {
 		req := env.leaseGet(t, "b1", tc.field, first.Lease)
 		if tc.field == "" {
@@ -167,6 +167,24 @@ func TestU71LeaseGetRefusesAWrongFieldOrStoreTypeBeforeReadingAnything(t *testin
 		if reads := counted.snapshots.Load(); reads != 0 {
 			t.Fatalf("%s: %d snapshots were opened before the refusal", name, reads)
 		}
+	}
+}
+
+// A read refused for an undeclared field id names the request, not a write, and tells
+// the caller to send the request again (BUG-1190).
+func TestFieldOfReadRefusalForAnUndeclaredIdNamesTheRequest(t *testing.T) {
+	env := u66Start(t)
+	c := env.login(t)
+	u71Push(t, env, c, "b1", "Queue", "a")
+	first, _, _ := u71Claim(t, env, c, "b1", "Queue", 1)
+	req := env.leaseGet(t, "b1", "Queue", first.Lease)
+	req.Read.FieldID = 999
+	refusal := u66Refusal(t, c.keyed(req), cluster.CodeFieldType)
+	if strings.Contains(refusal.Message, "the write") {
+		t.Errorf("a read refusal says %q, want no mention of a write", refusal.Message)
+	}
+	if !strings.Contains(refusal.Message, "send the request again") {
+		t.Errorf("a read refusal says %q, want it to say send the request again", refusal.Message)
 	}
 }
 

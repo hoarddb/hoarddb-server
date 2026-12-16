@@ -15,6 +15,19 @@ import (
 // expiry forms on each bucket.
 func idleBucketsTracedObjects(t *testing.T, count int, expiring bool) float64 {
 	t.Helper()
+	const attempts = 3
+	for range attempts {
+		if perBucket := idleBucketsTracedObjectsOnce(t, count, expiring); perBucket >= 0 {
+			return perBucket
+		}
+		t.Logf("the heap shrank during the measurement (expiring=%v); measuring again", expiring)
+	}
+	t.Fatalf("the heap shrank during every one of %d measurements (expiring=%v): something else in the process is freeing objects. Run the test alone", attempts, expiring)
+	return 0
+}
+
+func idleBucketsTracedObjectsOnce(t *testing.T, count int, expiring bool) float64 {
+	t.Helper()
 	kv := openKV(t, t.TempDir())
 	defer func() {
 		if err := kv.Close(); err != nil {
@@ -62,7 +75,22 @@ func idleBucketsTracedObjects(t *testing.T, count int, expiring bool) float64 {
 	if err := batch.Commit(true); err != nil {
 		t.Fatal(err)
 	}
-	return float64(read()-before) / float64(count)
+	return tracedObjectsPerBucket(before, read(), count)
+}
+
+// tracedObjectsPerBucket is the heap objects added per bucket between two readings. The gauge can
+// fall (another test's objects freed), so the difference is signed; a negative figure means a
+// disturbed measurement, never a pass.
+func tracedObjectsPerBucket(before, after uint64, count int) float64 {
+	return float64(int64(after)-int64(before)) / float64(count)
+}
+
+// TestTracedObjectsPerBucketIsSignedWhenTheHeapShrinks pins BUG-1168: a heap that holds fewer
+// objects after the rows than before gives a negative figure, never 1.8e14 from a wrapped uint64.
+func TestTracedObjectsPerBucketIsSignedWhenTheHeapShrinks(t *testing.T) {
+	if got := tracedObjectsPerBucket(1000, 900, 100_000); got != -0.001 {
+		t.Errorf("a heap that shrank by 100 objects over 100000 buckets gives %v per bucket, want -0.001", got)
+	}
 }
 
 // TestIdleExpiringBucketsAddNoGCTracedObjects is the ring's form of the server's

@@ -235,9 +235,10 @@ built and tested with, as its `go.mod` pins them:
 
 Use the `hoarddb-go` of your server's row; a combination the table does not list has not been tested.
 `hoarddb-go` before v0.1.2 cannot read the error frames that say whether a write took effect, so do not
-use it against these releases. There is no Node.js or Python
-driver for the ring yet; to write one, start from the handbook in `clients/handbook/` of the
-repository.
+use it against these releases. Ring drivers for Node.js and Python are in
+[hoarddb-node](https://github.com/hoarddb/hoarddb-node) and
+[hoarddb-python](https://github.com/hoarddb/hoarddb-python). To write another, start from the
+handbook in the `handbook/` directory of [hoarddb-go](https://github.com/hoarddb/hoarddb-go).
 
 ## Supported platforms
 

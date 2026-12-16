@@ -97,7 +97,7 @@ func TestFlagErrorsExit1(t *testing.T) {
 	}{
 		{"an unknown flag", []string{"-bogus"}, []string{"flag provided but not defined: -bogus"}},
 		{"an unknown long flag", []string{"--bogus"}, []string{"flag provided but not defined: -bogus"}},
-		{"a flag that is only a verb flag", []string{"--json"}, []string{"flag provided but not defined: -json"}},
+		{"a flag that is only a verb flag", []string{"--out", "x"}, []string{"flag provided but not defined: -out"}},
 		{"a flag with no value", []string{"-address"}, []string{"flag needs an argument: -address"}},
 		{"a statement as a positional argument", []string{"show databases"}, []string{"takes no positional arguments", "to run a verb, put it first"}},
 		{"a statement after flags", []string{"-insecure", "show databases"}, []string{"takes no positional arguments"}},
@@ -182,11 +182,7 @@ func TestRunMainDispatchesVerbsFirst(t *testing.T) {
 		"ingest":  "hoarddb ingest",
 	} {
 		t.Run(verb, func(t *testing.T) {
-			var code int
-			var stdout, stderr string
-			code, stdout, stderr = captureProcessStreams(t, func() int {
-				return RunMain(Invocation{Args: []string{verb, "--bogus"}, Stdin: strings.NewReader(""), Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}, Getenv: func(string) string { return "" }})
-			})
+			code, stdout, stderr := runMainCapturing(t, verb, "--bogus")
 			if code != ExitUsage {
 				t.Errorf("RunMain(%s --bogus) = %d, want %d", verb, code, ExitUsage)
 			}
@@ -204,9 +200,7 @@ func TestEveryVerbRunsOnTheRing(t *testing.T) {
 	for verb := range verbRunners {
 		t.Run(verb, func(t *testing.T) {
 			t.Setenv("HOARDDB_CLI_RING", "1")
-			code, stdout, stderr := captureProcessStreams(t, func() int {
-				return RunMain(Invocation{Args: []string{verb, "--bogus"}, Stdin: strings.NewReader(""), Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}, Getenv: func(string) string { return "" }})
-			})
+			code, stdout, stderr := runMainCapturing(t, verb, "--bogus")
 			if strings.Contains(stdout+stderr, "not ported to the ring yet") {
 				t.Errorf("hoarddb %s is still guarded as an unported verb:\nstdout: %s\nstderr: %s", verb, stdout, stderr)
 			}
@@ -259,7 +253,7 @@ func TestFingerprintHelpDoesNotSayNotYetSupported(t *testing.T) {
 		t.Errorf("the -h text must describe -fingerprint and not call it unsupported:\n%s%s", stdout, stderr)
 	}
 	for _, verb := range []string{"dump", "restore", "ingest"} {
-		code, out, errOut := captureProcessStreams(t, func() int { return verbRunners[verb]([]string{"-h"}) })
+		code, out, errOut := captureProcessStreams(t, func() int { return verbRunners[verb](ProcessInvocation(), []string{"-h"}) })
 		_ = code
 		if strings.Contains(out+errOut, "not yet supported") {
 			t.Errorf("hoarddb %s -h still says -fingerprint is not yet supported:\n%s%s", verb, out, errOut)

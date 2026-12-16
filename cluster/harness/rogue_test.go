@@ -129,23 +129,20 @@ func TestAForwardedWriteIsNeverForwardedAgain(t *testing.T) {
 	}
 }
 
-// TestAnAlterFromANonOwnerNamesTheNodeThatOwnsTheDeclaration: an alter closes over the
-// owner's state and cannot be forwarded; the refusal names the node to send it to. With the
-// proposal relay the owner can always finish it, so no refusal points at the Raft leader.
-func TestAnAlterFromANonOwnerNamesTheNodeThatOwnsTheDeclaration(t *testing.T) {
+// TestAnAlterThroughEveryMemberCompletes: until BUG-1129 was fixed an alter through a member
+// that did not own the declaration was refused with the name of the member to connect to. The
+// declaration write is now sent to its owner, so the alter completes through each member, the
+// Raft leader included, and none of them answers with another member's name.
+func TestAnAlterThroughEveryMemberCompletes(t *testing.T) {
 	c := proofSetup(t, harness.Options{NoDetection: true})
 	leader := c.AwaitLeader(10 * time.Second)
 	for _, id := range c.IDs() {
-		_, err := c.Node(id).AlterBucket(proofCtx(t), proofDB, proofBucket, wire.AlterChange{Add: []wire.FieldEntry{{Name: "age" + id, Type: "int"}}})
-		if err == nil {
-			continue
+		err := proofRetryTransient(c, func() error {
+			_, alterErr := c.Node(id).AlterBucket(proofCtx(t), proofDB, proofBucket, wire.AlterChange{Add: []wire.FieldEntry{{Name: "age" + id, Type: "int"}}})
+			return alterErr
+		})
+		if err != nil {
+			t.Fatalf("alter through %s (leader %s, declaration on %s): %v; want it to complete", id, leader, relayDeclOwner(t, c, proofDB, proofBucket), err)
 		}
-		if !strings.Contains(err.Error(), "owns the declaration") || strings.Contains(err.Error(), "not the Raft leader") {
-			t.Fatalf("alter through %s (leader %s): %v; want a refusal that says which node owns the declaration and to run the alter there", id, leader, err)
-		}
-	}
-	_, err := c.Node(leader).AlterBucket(proofCtx(t), proofDB, proofBucket, wire.AlterChange{Add: []wire.FieldEntry{{Name: "agez", Type: "int"}}})
-	if err != nil && !strings.Contains(err.Error(), "Connect to") {
-		t.Fatalf("the leader's refusal %v does not say where to run the alter", err)
 	}
 }

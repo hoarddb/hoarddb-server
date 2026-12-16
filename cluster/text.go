@@ -27,6 +27,7 @@ const (
 	CondDeclarationWriteFailed
 	CondResultTooLarge
 	CondFieldNotDeclared
+	CondFieldNotDeclaredUnnamed
 	CondDocumentExists
 	CondNotOwner
 	CondStaleEpoch
@@ -106,6 +107,30 @@ const (
 	// CondNodeStopping is STOPPING: a node in a clean stop orders no new writes while its copies
 	// catch up with what it already acknowledged.
 	CondNodeStopping
+	// CondLeaseNeverHeld is LEASE_LAPSED on a write to a node not yet granted a lease since it
+	// started: it served nothing, so "stopped serving" and a lapse age would be false (A0a
+	// review, F4).
+	CondLeaseNeverHeld
+	// CondLeaseNeverHeldRead is CondLeaseNeverHeld on a read.
+	CondLeaseNeverHeldRead
+	// CondEntryBehindWrite is UNAVAILABLE on a write whose entry node has not applied the cluster's
+	// committed schema and could not catch up inside its bound (BUG-1186). <lag> says which step ran out.
+	CondEntryBehindWrite
+	// CondEntryBehindRead is CondEntryBehindWrite on a read.
+	CondEntryBehindRead
+	// CondClientDeclarationAhead is SCHEMA_NOT_CURRENT on a keyed request whose header carries a
+	// declaration version above the node's after the node caught up with the cluster's committed
+	// schema: no committed declaration has that version (BUG-1186). CondClientDeclarationStale is the
+	// other direction, a client below the node.
+	CondClientDeclarationAhead
+	// CondCommittedNotShown is UNAVAILABLE, tagged unknown, on the answer of a create or alter that
+	// committed while the node that ran it had not published the committed schema version inside its
+	// bound, so it cannot show the declaration yet (BUG-1186).
+	CondCommittedNotShown
+	// CondFieldNotDeclaredUnnamedRead is CondFieldNotDeclaredUnnamed on a read: the request names
+	// an undeclared field id, and sending the request again naming a declared field is the fix
+	// (BUG-1190).
+	CondFieldNotDeclaredUnnamedRead
 )
 
 // Kind says what a text's fix is, so the grammar check knows what to hold it
@@ -188,6 +213,9 @@ var refusalTexts = map[Code]map[Condition]conditionText{
 		CondMessageTooLarge: {KindNone, `this write is larger than a cluster member can send another member (the limit is <limit>). Nothing was written. Send smaller values, or keep the file on your own storage and store a pointer document that says where it is (see Large file stores in the user guide)`},
 	},
 	CodeUnavailable: {
+		CondEntryBehindWrite:        {KindCLI, `<node> has not caught up with the cluster's committed schema yet (<lag>), so it cannot check the fields of this write to <db>.<bucket>. Nothing was written. Send the write again in a moment: a retry with the same request id is safe. Or send it through another node. If it keeps failing, run 'nodes' to see whether <node> is still starting or cut off from the others`},
+		CondEntryBehindRead:         {KindCLI, `<node> has not caught up with the cluster's committed schema yet (<lag>), so it cannot say which fields <db>.<bucket> declares. Nothing was read. Run the command again in a moment, or send it through another node. If it keeps failing, run 'nodes' to see whether <node> is still starting or cut off from the others`},
+		CondCommittedNotShown:       {KindCLI, `the <statement> of <db>.<bucket> was committed, but <node> is still publishing schema version <v>, so it cannot show the result yet. Do not run the statement again. Run 'describe bucket <bucket> in <db>' in a moment to see it`},
 		CondPoisonedLog:             {KindCLI, `writes to "<db>.<bucket>" are paused on <node>: the write at position <epoch>:<seq> could not be appended to the retained log (<cause>). Nothing was acknowledged and no position was consumed; the slot resumes after the node restarts and replays. Run 'show replication for <db>.<bucket> slot <slot>' to list the paused slots, and 'nodes' to see the node`},
 		CondDeclarationWriteFailed:  {KindCLI, `<op> <db>.<bucket>: the declaration write was confirmed by <c> of <rf> copies, and a declaration must be durable on every copy that is ready to serve it before a schema change is published, so the change was not committed and nothing was altered. Nothing was changed. Retry in a few seconds; 'show replication for <db>._buckets slot <slot>' lists the copies that are behind and 'nodes' shows whether they are down, and a database whose replication factor is above the copies that can be ready is set back with 'alter database <db> { replication_factor: <n> }'`},
 		CondForwardWriteUnreachable: {KindCLI, `this node forwarded the write to <owner>, which owns its slot, and could not reach <owner> (the connection failed, or <owner> is in backoff after a recent failure). Whether the write was applied is UNKNOWN: <owner> may have applied it before the connection broke. Run 'nodes' to see <owner>, then retry with the same request id, which is safe`},
@@ -210,7 +238,9 @@ var refusalTexts = map[Code]map[Condition]conditionText{
 		CondResultTooLarge: {KindAPI, `list <db>.<bucket>: the first document alone is <n> bytes and a document is never split, so the page cannot be built. Read it by key: 'db.<bucket>["<id>"].get()'`},
 	},
 	CodeFieldType: {
-		CondFieldNotDeclared: {KindCLI, `field "<field>" is not declared in <db>.<bucket>, and a bucket stores only declared fields (declared: <declared>). Run 'alter bucket <bucket> { add <field> <type> }' to declare it, or correct the field name`},
+		CondFieldNotDeclared:            {KindCLI, `field "<field>" is not declared in <db>.<bucket>, and a bucket stores only declared fields (declared: <declared>). Run 'alter bucket <bucket> { add <field> <type> }' to declare it, or correct the field name`},
+		CondFieldNotDeclaredUnnamed:     {KindNone, `field id <field> is not declared in <db>.<bucket>, which stores only declared fields (declared: <declared>). The field may have been retired, or the write may name an id no declaration ever had. Check the bucket's declared fields with describe bucket, and send the write again naming one of them`},
+		CondFieldNotDeclaredUnnamedRead: {KindNone, `field id <field> is not declared in <db>.<bucket>, which stores only declared fields (declared: <declared>). The field may have been retired, or the request may name an id no declaration ever had. Check the bucket's declared fields with describe bucket, and send the request again naming one of them`},
 	},
 	CodeDocumentExists: {
 		CondDocumentExists: {KindAPI, `document "<id>" is already in <db>.<bucket>, and insert never replaces. Run 'db.<bucket>.upsert({_id_: "<id>", …})' to replace it, or 'db.<bucket>["<id>"].get()' to read what is there`},
@@ -246,6 +276,10 @@ var refusalTexts = map[Code]map[Condition]conditionText{
 		// The same refusal on a read: the figures are the same, and a read wrote nothing
 		// (BUG-0787).
 		CondLeaseLapsedRead: {KindCLI, `node <node> stopped serving reads and writes <lapsed_ms> ms ago because it could not renew its lease (step_down_ms <step_down_ms>). Nothing was returned. Run 'nodes': the cluster elects an owner for the slot, then retry; 'show placement for <id> in <db>.<bucket>' names it`},
+		// A node not yet granted a lease since it started has served nothing: it says so, and that
+		// the first grant usually follows within a heartbeat or two.
+		CondLeaseNeverHeld:     {KindCLI, `node <node> has not yet been granted a lease since it started. Nothing was written. Retry in a moment; if this persists, run 'nodes' to see whether the cluster has a leader and this node is active`},
+		CondLeaseNeverHeldRead: {KindCLI, `node <node> has not yet been granted a lease since it started. Nothing was returned. Retry in a moment; if this persists, run 'nodes' to see whether the cluster has a leader and this node is active`},
 	},
 	CodeEpochFenced: {
 		CondEpochFenced: {KindInternal, `refused <kind> from <node> at epoch <e>: this node is at epoch <e_seen>`},
@@ -254,7 +288,10 @@ var refusalTexts = map[Code]map[Condition]conditionText{
 		CondSeqGap: {KindInternal, `refused position <e>:<n> for slot <slot> of <db> from <node>: this copy is at <e>:<m>, and <e>:<next>…<e>:<last> are missing. Catching up; no client action`},
 	},
 	CodeLogBelowHorizon: {
-		CondLogBelowHorizon: {KindNone, `cannot catch <node> up for slot <slot> of <db>: it needs <need_pos> and the log's oldest record for the slot is <oldest_pos> (<seconds> s kept, <bytes> cap). The copy stays behind until the slot is re-seeded, which this build does not start by itself; the slot is served by its other copies`},
+		// The text names the command that shows the copy, so its kind is cli. It promises neither that the copy
+		// starts by itself nor that the slot is served meanwhile: a reseed can be refused, and a slot whose
+		// owner is the node behind, or that keeps one copy, is not served until the copy is done.
+		CondLogBelowHorizon: {KindCLI, `cannot catch <node> up for slot <slot> of <db> from the log of <source>: it needs the records from <need_pos> and the log's oldest record for the slot is <oldest_pos>. This log cannot bring <node> level: the slot has to be copied whole to <node> from a member that holds it. Until that is done, a slot <node> holds a copy of is served by its owner, and a slot <node> owns is not served. Run 'status seeding' on <node> to see the copy`},
 	},
 	CodeStateMoved: {
 		CondStateMoved: {KindCLI, `refused: the cluster state moved to state_seq <n> while this command was built on <m>. Nothing was changed. Re-run it ('nodes' prints the current state_seq)`},
@@ -290,6 +327,7 @@ var refusalTexts = map[Code]map[Condition]conditionText{
 		// The ring handler's own refusal of a write built on a declaration the bucket has since left
 		// behind: the client learns the bucket again and sends the write once more.
 		CondClientDeclarationStale: {KindCLI, `<db>.<bucket> changed after this client read it: the client holds declaration version <d> and the table in force is version <s>, so a field may have been added or retired and this write might use the wrong ones. Nothing was written. Read the bucket again and send the write once more, which the hoardDB drivers do by themselves: 'describe bucket <bucket> in <db>' shows the fields in force`},
+		CondClientDeclarationAhead: {KindCLI, `the client holds declaration version <d> of <db>.<bucket>, which is newer than any the cluster has committed (version <s> is in force). Nothing was done. Run 'describe bucket <bucket> in <db>' and send the request again; a hoardDB driver does that by itself`},
 	},
 	CodeBucketDropping: {
 		CondBucketDropping: {KindCLI, `bucket "<bucket>" in database "<db>" is being dropped: its slots are being swept, and a dropping bucket accepts no reads or writes. Run 'show buckets in <db>' to watch it leave the list; the name is free when the sweep finishes and the declaration is deleted`},

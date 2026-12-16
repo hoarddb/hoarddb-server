@@ -174,9 +174,9 @@ func TestTheResetNeverCallsDropPrefixes(t *testing.T) {
 // TestTheStoreIsSyncedAfterTheResetAndBeforeTheRecordIsReady records the order of a whole pull
 // with the register in it: SEED_REGISTER first, because the range is reset only once a source
 // has accepted (BUG-0819: a range is not deleted while nothing can be pulled), then the
-// reset's deletes and their sync, the chunks, and the ready record in a commit that syncs the
-// store (the attempt's one sync after the reset, seeding-speed-note.md).
-// [BREAK: no sync between the reset and the first chunk; commit the ready record without a sync]
+// reset's deletes and their sync, the chunks, the ready record and the group sync that follows it
+// and precedes the install (BUG-1011, seeding-speed-note.md).
+// [BREAK: no sync between the reset and the first chunk; no group sync after the ready record]
 func TestTheStoreIsSyncedAfterTheResetAndBeforeTheRecordIsReady(t *testing.T) {
 	badger := t3OpenKV(t, t.TempDir())
 	t.Cleanup(func() { _ = badger.Close() })
@@ -197,7 +197,7 @@ func TestTheStoreIsSyncedAfterTheResetAndBeforeTheRecordIsReady(t *testing.T) {
 	rig.pullUntil("the pair to be ready", rig.isReady)
 	watching.mu.Lock()
 	defer watching.mu.Unlock()
-	if got := t3Compact(watching.events); got != "register reset sync chunk synced-ready" {
-		t.Fatalf("the pull ran %q, want the register, the reset, a sync, the chunks and the ready record in a synced commit", got)
+	if got := t3Compact(watching.events); got != "register reset sync chunk ready sync" {
+		t.Fatalf("the pull ran %q, want the register, the reset, a sync, the chunks, the ready record and a group sync", got)
 	}
 }

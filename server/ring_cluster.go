@@ -161,8 +161,8 @@ func (plan *ringPeerPlan) clusterOptions(cfg *config.Config, held net.Listener, 
 		MembershipLocked: !cfg.Cluster.MembershipAllowed(),
 		WCTimeout:        time.Duration(cfg.Replication.WCTimeoutMS) * time.Millisecond,
 		StopDrain:        time.Duration(cfg.Replication.StopDrainMS) * time.Millisecond,
-		// cluster.raft_*_ms are the cluster's own three timers: a node that sets none keeps the
-		// 200/200/100 ms the cluster has always run.
+		// cluster.raft_*_ms are the cluster's own three timers: a node that sets none runs
+		// config.DefaultClusterConfig's 400/400/300 ms.
 		RaftHeartbeat: time.Duration(cfg.Cluster.RaftHeartbeatMS) * time.Millisecond,
 		RaftElection:  time.Duration(cfg.Cluster.RaftElectionMS) * time.Millisecond,
 		RaftLease:     time.Duration(cfg.Cluster.RaftLeaderLeaseMS) * time.Millisecond,

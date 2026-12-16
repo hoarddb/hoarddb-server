@@ -42,6 +42,10 @@ type BadgerKV struct {
 	vouched vouchedState
 	// observer is told about every commit and drop (SetCommitObserver); nil when none is set.
 	observer atomic.Pointer[observerRef]
+	// commits counts the batches committed that wrote at least one key (CommitVersion). The
+	// store counts them itself: Badger's DB.MaxVersion reads a memtable field its write
+	// goroutine sets without a lock.
+	commits atomic.Uint64
 }
 
 // observerRef holds a CommitObserver for an atomic.Pointer, which cannot hold an interface.
@@ -57,7 +61,10 @@ var commitHook func()
 var ErrStoreClosed = errors.New("the node store is closed because this node is shutting down; " +
 	"retry the request against another node, or on this one once it has restarted")
 
-var _ KV = (*BadgerKV)(nil)
+var (
+	_ KV              = (*BadgerKV)(nil)
+	_ VersionReporter = (*BadgerKV)(nil)
+)
 
 // OpenBadgerKV opens the node's shared store at dir with today's per-bucket
 // Badger options unchanged: the engine
@@ -269,6 +276,13 @@ func (kv *BadgerKV) PrefixBloomStats() PrefixBloomStats {
 	return PrefixBloomStats{Document: ruleStats(DocumentPrefixRule), Store: ruleStats(StorePrefixRule), Refused: counted.Refused}
 }
 
+// CommitVersion counts the batches this open store has committed that wrote at least one key, so
+// the difference between two readings is the number of such batches committed between them. It is
+// one atomic load, safe beside any commit and after Close.
+func (kv *BadgerKV) CommitVersion() uint64 {
+	return kv.commits.Load()
+}
+
 // MaxBatchBytes is Badger's per-transaction bound, 15% of the memtable.
 func (kv *BadgerKV) MaxBatchBytes() int64 {
 	return kv.db.MaxBatchSize()
@@ -466,6 +480,16 @@ func (b *badgerBatch) Commit(sync bool) error {
 // did not run would leave the observer's cache refusing fills for good. The bracket closes
 // before the sync, which changes nothing a snapshot sees.
 func (b *badgerBatch) commitObserved() error {
+	if err := b.commitBracketed(); err != nil {
+		return err
+	}
+	if b.entries > 0 {
+		b.kv.commits.Add(1)
+	}
+	return nil
+}
+
+func (b *badgerBatch) commitBracketed() error {
 	if b.observer == nil || len(b.keys) == 0 {
 		return b.txn.Commit()
 	}

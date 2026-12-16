@@ -53,7 +53,7 @@ func (f *fakeTopology) Committed() uint64 {
 }
 func (f *fakeTopology) Self() string { return f.self }
 
-// StepDownMs implements StepDownReporter.
+// StepDownMs implements Topology.
 func (f *fakeTopology) StepDownMs() int64 { return f.stepDownMs }
 func (f *fakeTopology) Members() int {
 	f.mu.Lock()
@@ -156,6 +156,9 @@ type fakeSchema struct {
 	beforeView func(n int, s *fakeSchema)
 	// refetchErr, when set, is what every Refetch answers: the declaration could not be read.
 	refetchErr error
+	// cold, when set, makes View report no cache entry until the first Refetch: an owner that never
+	// read this bucket's declaration.
+	cold bool
 }
 
 func (f *fakeSchema) View(db, bucketID uint64) SchemaView {
@@ -165,13 +168,14 @@ func (f *fakeSchema) View(db, bucketID uint64) SchemaView {
 	if f.beforeView != nil {
 		f.beforeView(f.views, f)
 	}
-	return SchemaView{Present: true, Decl: f.decl, Name: f.name, Seen: f.seen, Published: f.published}
+	return SchemaView{Present: !f.cold, Decl: f.decl, Name: f.name, Seen: f.seen, Published: f.published, Stale: f.seen < f.published}
 }
 
 func (f *fakeSchema) Refetch(context.Context, uint64, uint64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.refetches++
+	f.cold = false
 	if f.refetchErr != nil {
 		return f.refetchErr
 	}

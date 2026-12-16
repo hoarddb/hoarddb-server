@@ -217,8 +217,7 @@ type dumpElems struct {
 func (*dumpElems) kindWord() string { return dumpKindElems }
 
 // dumpSummaryRecord is the second-to-last record: the counters the reader must match
-// while it reads. It is named for the summary record and not for cli/dump.go's legacy
-// run accumulator, which holds that name already.
+// while it reads.
 type dumpSummaryRecord struct {
 	T         string `bson:"t"`
 	Records   int64  `bson:"records"`

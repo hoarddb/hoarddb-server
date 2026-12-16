@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strings"
 
@@ -227,10 +226,10 @@ Examples:
 Flags:
 `
 
-// RunHelpCommand implements 'hoarddb help'.
-func RunHelpCommand(args []string) int { return runHelp(args, os.Stdout, os.Stderr) }
+// helpCommandVerb implements 'hoarddb help'.
+func helpCommandVerb(inv Invocation, args []string) int { return runHelp(args, inv.Stdout, inv.Stderr) }
 
-// runHelp is RunHelpCommand with its streams passed in, as the other verbs do, so
+// runHelp is helpCommandVerb with its streams passed in, as the other verbs do, so
 // the card can be checked without a process.
 func runHelp(args []string, stdout, stderr io.Writer) int {
 	var usage strings.Builder

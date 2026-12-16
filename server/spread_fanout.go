@@ -20,8 +20,7 @@ import (
 // info, answered at the router. The router takes its gate shared once, reads
 // the born set, asks every part at 2 (created) and no other, and merges the
 // answers into the answer a whole bucket of the same documents gives. A part
-// at 1 or unborn holds no document and is not asked. Dump fans in on its own
-// (spread_dump.go).
+// at 1 or unborn holds no document and is not asked.
 //
 // Slots (R1). The pools a fan-out touches, and what a holder of each waits on.
 //
@@ -78,11 +77,6 @@ type partAnswer struct {
 	frame  *transport.Frame
 	err    error
 	holder string
-}
-
-// isDumpOpcode reports whether op is one of the three dump opcodes.
-func isDumpOpcode(op transport.Opcode) bool {
-	return op == transport.OpDumpStart || op == transport.OpDumpChunk || op == transport.OpDumpDone
 }
 
 // partOwnerSilentError is a part owner that gave no answer to the router's
@@ -198,7 +192,7 @@ func (d localSpreadDoor) readParts(ctx context.Context, _ string, reads []partRe
 	for i := range indices {
 		indices[i] = i
 	}
-	readLocalParts(ctx, reads, indices, answers, held, dumpNodeLabel(d.s), func(ctx context.Context, read partRead) (*transport.Frame, error) {
+	readLocalParts(ctx, reads, indices, answers, held, partNodeLabel(d.s), func(ctx context.Context, read partRead) (*transport.Frame, error) {
 		return d.s.dispatchInFence(ctx, read.frame)
 	})
 	return answers
@@ -224,9 +218,6 @@ func fireAnswerHooks(answers []partAnswer) {
 // reaches it: admitted again here, coordinators on two nodes could hold every
 // forward slot of both while each waits on a router that needs one.
 func (r *spreadRouter) routeFanOut(ctx context.Context, frame *transport.Frame) *transport.Frame {
-	if isDumpOpcode(frame.Opcode) {
-		return r.routeDump(ctx, frame)
-	}
 	var admitted func()
 	if isQueryOpcode(frame.Opcode) && !fanOutAdmitted(ctx) {
 		gate := r.s.queryGate()

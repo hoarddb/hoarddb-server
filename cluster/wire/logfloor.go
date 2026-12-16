@@ -33,6 +33,21 @@ var betweenFloorReads func()
 // replays included (T12, T12c); nil in production.
 var beforeAdvanceCommit func(slot uint16, db uint64)
 
+// failAdvanceAfterStage, when set, runs in both advancers after a step's Stage returned and before the pair's
+// record is added to the batch; a non-nil error fails the step there, which is the shape of BUG-0837 (the record
+// is in the log, the step did not commit). Nil in production.
+var failAdvanceAfterStage func(slot uint16, db uint64) error
+
+// SetAdvanceFaultForTest sets failAdvanceAfterStage for the tests in other packages: fn runs in both
+// advancers of every node in this process after a step's record was appended and before the step commits,
+// and a non-nil error fails the step there. It is a test seam and production code must not call it. Set
+// it before any node opens and restore it after the last one closed: the nodes read the seam with no lock.
+func SetAdvanceFaultForTest(fn func(slot uint16, db uint64) error) (restore func()) {
+	previous := failAdvanceAfterStage
+	failAdvanceAfterStage = fn
+	return func() { failAdvanceAfterStage = previous }
+}
+
 func newLogFloor(wal *storage.WAL) *logFloor {
 	return &logFloor{wal: wal, holds: make(map[pairKey]uint64)}
 }

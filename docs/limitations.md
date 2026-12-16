@@ -49,6 +49,24 @@ and how to change them, are on [Limits](limits.md).
 
 ## Cluster
 
+- **An `alter bucket` that failed can still take effect later.** A statement that
+  returned an error after its new field table was written is put in force by the next
+  `alter bucket` of the same bucket, or by any other schema change of the database.
+  That covers the fields it added or dropped and a `set expire` or `drop expire`; an
+  expiry that comes in force this way does expire documents. The stored values of a
+  field it dropped stay until you repeat the statement. Repeating a failed statement
+  is safe, and `describe bucket` shows what is in force.
+- **While a cluster runs two versions, run the schema changes of one bucket one at a
+  time.** Once every member runs this version, `alter bucket` statements of one bucket
+  that overlap lose no acknowledged change. A member on the earlier version that holds
+  the bucket's declaration can still write one statement's table over another's, and
+  an alter sent through such a member can end in `SCHEMA_NOT_CURRENT` when an earlier
+  alter of the bucket failed halfway. Nothing is lost then: send the statement through
+  an upgraded member, or finish the upgrade.
+- **A member that is still catching up refuses `alter bucket` and `drop bucket`.** It
+  waits up to 2 seconds to apply the cluster's latest state and then answers
+  `UNAVAILABLE` with the statement to run again. It wrote nothing, so repeating it is
+  safe; `nodes` shows whether the member is still starting.
 - **A database's copies can be raised, not lowered.** A database is created with
   `create database app` (one copy) or `create database app { replication_factor: n }`.
   `alter database app { replication_factor: n }` raises the factor and copies the

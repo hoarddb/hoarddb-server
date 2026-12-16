@@ -1,0 +1,34 @@
+# hoardDB
+
+> hoardDB is a distributed database where you pick the store (queue, stack, hash, b-tree, heap or blob) that matches how you read, and every entity keeps its own. Server: BSL 1.1. Client libraries: Apache-2.0.
+
+## Build and connect
+
+    git clone https://github.com/hoarddb/hoarddb-server
+    cd hoarddb-server
+    make build
+    HOARDDB_ROOT_PASSWORD='<at least 12 characters>' ./hoarddb-server &
+    HOARDDB_ROOT_PASSWORD='<same>' ./hoarddb -insecure -user admin
+
+The server listens on 127.0.0.1:7433 with a self-signed certificate. `-insecure`
+is for a server on this machine; for any other, pass `-fingerprint SHA256:<hex>`
+(the server logs it at start). The CLI runs statements piped on standard input.
+
+## Docs
+
+- [Agent guide: the whole loop and the exact failure messages](docs/ai/agent-guide.md)
+- [Quickstart](docs/quickstart.md)
+- [Getting started](docs/getting-started.md)
+- [Machine-readable help](docs/ai-help.md): every statement as JSON from `hoarddb help --json`; the published copy is https://hoarddb.com/ai/help.json
+- [Limitations](docs/limitations.md)
+- [Docs index](docs/README.md)
+
+## Drivers
+
+- [Go](https://github.com/hoarddb/hoarddb-go): `go get github.com/hoarddb/hoarddb-go`
+- [Python](https://github.com/hoarddb/hoarddb-python): not on PyPI yet
+- [Node.js](https://github.com/hoarddb/hoarddb-node): not on npm yet
+
+## Site
+
+- [hoarddb.com](https://hoarddb.com/)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -129,14 +128,13 @@ func TestADropOnANetworkedNodeFreesTheBucketID(t *testing.T) {
 	}
 }
 
-// TestADropWhoseReverseDocumentIsOnAnotherMemberRefusesAndDeletesNothing is the other placement,
-// documented rather than reproduced: a drop's marker and delete are read-modify-writes, which the
-// ring refuses to forward (SPEC-GAP U57-13). Run from the declaration's owner while another member
-// owns the bucket id's slot, the drop is refused at the reverse-index marker, names that member and
-// says to run it there, and deletes nothing: the declaration and the reverse-index document both
-// survive. This passed before BUG-1052 was fixed as well, and it is the row that keeps the fix from
-// being credited with a case the unforwardable rewrite decides.
-func TestADropWhoseReverseDocumentIsOnAnotherMemberRefusesAndDeletesNothing(t *testing.T) {
+// TestADropWhoseReverseDocumentIsOnAnotherMemberCompletes is the other placement. Until BUG-1129
+// was fixed it pinned a refusal: a drop's marker and deletes are read-modify-writes, which the ring
+// refused to forward (SPEC-GAP U57-13), so a drop run from the declaration's owner while another
+// member owned the bucket id's slot stopped at the reverse-index marker and named that member. The
+// step is now sent to the key's owner, which runs the same guard under its pair lock, so the drop
+// goes all the way: both documents are gone and the name can be created again under a new id.
+func TestADropWhoseReverseDocumentIsOnAnotherMemberCompletes(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{FastDetection: true})
 	const database = "solo"
 	bug0834Retry(t, "creating the database", func(ctx context.Context) error {
@@ -149,26 +147,27 @@ func TestADropWhoseReverseDocumentIsOnAnotherMemberRefusesAndDeletesNothing(t *t
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	err := c.Node(remote.declOwner).DropBucket(ctx, database, remote.name)
-	if err == nil {
-		t.Fatalf("dropping bucket %q from %s, whose reverse-index document %s owns, succeeded; a read-modify-write cannot be forwarded, so it should refuse and name the owner", remote.name, remote.declOwner, remote.reverseOwner)
+	if err := c.Node(remote.declOwner).DropBucket(ctx, database, remote.name); err != nil {
+		t.Fatalf("dropping bucket %q from %s, whose reverse-index document %s owns: %v\nwhat the user sees", remote.name, remote.declOwner, remote.reverseOwner, err)
 	}
-	for _, want := range []string{"the reverse-index marker", "Connect to " + remote.reverseOwner + " and run it there"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("the refusal %q lacks %q", err, want)
+	c.Await("both documents of the dropped bucket to be gone on every member", 30*time.Second, func() bool {
+		declared, reverse, err := bug0938TryDocumentsOn(t, c, database, c.Running())
+		if err != nil {
+			return false
 		}
-	}
-	if strings.Contains(err.Error(), "cannot read a reverse-index document's state") {
-		t.Fatalf("the refusal %q blames the declaration reader instead of the unforwardable rewrite", err)
-	}
-	declared, reverse, err := bug0938TryDocumentsOn(t, c, database, c.Running())
+		_, named := declared[remote.name]
+		_, numbered := reverse[remote.bucketID]
+		return !named && !numbered
+	})
+	bug0834Retry(t, "creating "+remote.name+" again", func(ctx context.Context) error {
+		_, err := c.Node(c.AwaitLeader(30*time.Second)).CreateBucket(ctx, database, remote.name, wire.Field{Name: "name", Type: "string"})
+		return err
+	})
+	again, err := c.Node(c.Running()[0]).ClientBucket(proofCtx(t), database, remote.name)
 	if err != nil {
-		t.Fatalf("listing _buckets: %v", err)
+		t.Fatalf("looking up the re-created bucket %q: %v", remote.name, err)
 	}
-	if id, ok := declared[remote.name]; !ok || id != remote.bucketID {
-		t.Fatalf("the refusal deleted or moved the declaration of %q: %v (want id %016x)", remote.name, ok, remote.bucketID)
-	}
-	if name, ok := reverse[remote.bucketID]; !ok || name != remote.name {
-		t.Fatalf("the refusal deleted or moved the reverse-index document of %q: %v", remote.name, ok)
+	if again.BucketID == remote.bucketID {
+		t.Fatalf("the re-created bucket %q carries the freed id %016x, want a new one", remote.name, remote.bucketID)
 	}
 }

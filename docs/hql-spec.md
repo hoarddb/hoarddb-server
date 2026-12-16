@@ -26,7 +26,7 @@ in the order shown; `create user` asks for the password twice.
 **Buckets.** A bucket declares fields; a field is a scalar or a store, and a store
 belongs to each document. There are no indexes: an `index` clause in
 `create bucket` or `alter bucket` is refused, and a filtered `list` reads every
-document of the bucket ([Indexes](indexes.md) shows the lookup that does not).
+document the node you are connected to holds ([Indexes](indexes.md) shows the lookup that does not).
 
 ```text
 [h]oardDB> use app
@@ -43,7 +43,9 @@ document of the bucket ([Indexes](indexes.md) shows the lookup that does not).
 [h]oardDB [app]> db.User.update({_id_: "ada", $set: {Age: 37}})
 ```
 
-`upsert`, `delete` and `count` follow the same shape. `filter` matches equality
+A bucket `list` answers only for the documents held in slots owned by the node you are
+connected to; `count` asks every node and is exact, and a keyed read goes to the owner
+([Limitations](limitations.md)). `upsert`, `delete` and `count` follow the same shape. `filter` matches equality
 on declared scalar fields: there is no sort and no range test, and a page that is
 not the last prints the statement that fetches the next one.
 

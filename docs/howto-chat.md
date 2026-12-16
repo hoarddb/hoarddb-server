@@ -72,7 +72,9 @@ the application is the one that keeps them equal.
 "who is in room r, with when they joined", or an admin listing of every
 membership. A bucket whose documents are the relationship answers it with `list`
 and an equality filter on `Room` or on `User`. It is the right tool for a read that
-runs on an admin screen. It is not what the room page uses, because the room page
+runs on an admin screen, with one limit: a bucket `list` answers only for the
+documents held by the node you are connected to, so on a cluster of more than one
+node it shows part of the bucket (the reads at the end of this page show what to use instead). It is not what the room page uses, because the room page
 has `Members` on the room.
 
 **Why the member names come from one expanded read.** The page shows the members'
@@ -249,9 +251,13 @@ user is in, by filter on the relationship bucket.
 more: db.Member.list({filter: {User: "u36"}, limit: 5, cursor: "<cursor>"})
 ```
 
-The filter runs on the nodes that hold the bucket's slots and reads every document
-there, because a bucket's fields carry no index, so it is for admin screens and
-not for the message path.
+A bucket `list` answers only for the documents held in slots owned by the node
+you are connected to, so on a cluster of more than one node these two reads show
+part of the membership. Run them on a one-node ring, or use `db.Member.count({filter: {Room: "r7"}})`
+for an exact total, or the keyed reads `db.Room["r7"].Members.list()` and
+`db.User["u36"].Rooms.list()` for the whole answer from one document. The filter
+reads every document the node holds, because a bucket's fields carry no index, so it is for
+admin screens and not for the message path ([Limitations](limitations.md)).
 
 Last, a message from `u1`, who had just joined room `r5` with the same three writes.
 

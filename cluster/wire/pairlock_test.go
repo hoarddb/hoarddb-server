@@ -844,6 +844,7 @@ func TestARowNineRecoversThePairOnce(t *testing.T) {
 	log := &recoveryScanLog{LogReader: fx.wal, release: make(chan struct{})}
 	node := &Node{
 		kv:    fx.kv.BadgerKV,
+		wal:   fx.wal.WAL,
 		pairs: fx.pairs,
 		own:   NewPairOwnership(fx.pairs),
 		tail:  NewTailScanner(log, fx.w, func(slot uint16, db uint64) cluster.Position { return fx.pairs.Snapshot(slot, db).AppliedPos }),
@@ -886,7 +887,7 @@ func TestAClosedLogIsNotRecoveredByTheNodeSender(t *testing.T) {
 	log := &recoveryScanLog{LogReader: fx.wal, release: make(chan struct{})}
 	close(log.release)
 	node := &Node{
-		kv: fx.kv.BadgerKV, pairs: fx.pairs, writer: fx.w, own: NewPairOwnership(fx.pairs),
+		kv: fx.kv.BadgerKV, wal: fx.wal.WAL, pairs: fx.pairs, writer: fx.w, own: NewPairOwnership(fx.pairs),
 		tail: NewTailScanner(log, fx.w, func(slot uint16, db uint64) cluster.Position { return fx.pairs.Snapshot(slot, db).AppliedPos }),
 	}
 	override := func(seq uint64) (bool, error) {
@@ -1137,7 +1138,7 @@ func TestARowNineRecoveryCoversTheWritesOfALaterGroupCommit(t *testing.T) {
 	})
 	log := &recoveryScanLog{LogReader: fx.wal, release: make(chan struct{})}
 	node := &Node{
-		kv: fx.kv.BadgerKV, pairs: fx.pairs, writer: fx.w, own: NewPairOwnership(fx.pairs),
+		kv: fx.kv.BadgerKV, wal: fx.wal.WAL, pairs: fx.pairs, writer: fx.w, own: NewPairOwnership(fx.pairs),
 		tail: NewTailScanner(log, fx.w, func(slot uint16, db uint64) cluster.Position { return fx.pairs.Snapshot(slot, db).AppliedPos }),
 	}
 	send := func(id string, n uint64) <-chan pairLockResult {
@@ -1392,7 +1393,7 @@ func TestAFailureDuringARecoveryIsCoveredByItsScan(t *testing.T) {
 
 	scanLog := &recoveryScanLog{LogReader: fx.wal, release: make(chan struct{})}
 	node := &Node{
-		kv: fx.kv.BadgerKV, pairs: fx.pairs, writer: fx.w,
+		kv: fx.kv.BadgerKV, wal: fx.wal.WAL, pairs: fx.pairs, writer: fx.w,
 		own:  NewPairOwnership(fx.pairs),
 		tail: NewTailScanner(scanLog, fx.w, func(slot uint16, db uint64) cluster.Position { return fx.pairs.Snapshot(slot, db).AppliedPos }),
 	}

@@ -1,6 +1,7 @@
 package harness_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-server/cluster/harness"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
+	"github.com/hoarddb/hoarddb-server/cluster/wire"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -27,7 +29,9 @@ func TestALostAckIsRecoveredAndTheInsertStillConfirmsOnTheCopy(t *testing.T) {
 	// copy catch-up queue (BUG-0972 part B) catches up every pair not yet current about a second
 	// after setup and acknowledges from there. So the queue is allowed to drain first, and a
 	// first insert warms the copy's declaration before the dial is refused.
-	awaitSweep(t, c.Node(copyNode), 0, 30*time.Second)
+	// The drain is waited for while it moves, not for a fixed time: under the load of a sharded
+	// gate run the sweep started about 40 pairs a second and outlasted a 30 s bound (BUG-1070).
+	awaitSweepWhileMoving(t, c.Node(copyNode), 30*time.Second, 5*time.Minute)
 	warm := proofIDsOwnedBy(t, c, owner, copyNode, "lostack-warm", 1)[0]
 	if _, err := c.Node(owner).Insert(proofCtx(t), proofDB, proofBucket, bson.D{{Key: "_id_", Value: warm}, {Key: "name", Value: "Warm"}}); err != nil {
 		t.Fatalf("the warming insert through the owner %s: %v (background %v)", owner, err, c.BackgroundErrors())
@@ -105,5 +109,31 @@ func TestACopyThatRestartsAfterApplyingBeforeAckingIsConfirmedByTheDuplicate(t *
 		if strings.Contains(msg, "panic") {
 			t.Fatalf("background: %s", msg)
 		}
+	}
+}
+
+// awaitSweepWhileMoving waits for node's catch-up queue to empty after its first offer. It fails
+// when the queue's runs make no progress for stall, or when ceiling passes: a slow sweep on a
+// loaded host is waited for, a stopped one is still caught.
+func awaitSweepWhileMoving(t *testing.T, node *wire.Node, stall, ceiling time.Duration) {
+	t.Helper()
+	began := time.Now()
+	moved, last := began, ""
+	for {
+		stats := node.CatchUpQueueStats()
+		if stats.Queued == 0 && stats.Offered > 0 {
+			return
+		}
+		if progress := fmt.Sprint(stats.Offered, stats.Started, stats.Current, stats.Dropped, stats.Retried); progress != last {
+			moved, last = time.Now(), progress
+		}
+		if time.Since(moved) > stall {
+			t.Fatalf("the catch-up queue made no progress for %s: %+v", stall, stats)
+		}
+		if time.Since(began) > ceiling {
+			t.Fatalf("the catch-up queue did not empty in %s: %+v", ceiling, stats)
+		}
+		// sleep-lint:allow polling interval; the queue's counters decide, bounded by stall and ceiling
+		time.Sleep(100 * time.Millisecond)
 	}
 }

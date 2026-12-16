@@ -23,6 +23,17 @@ const (
 	// request every two stragglerDelay), and few enough that the handoff's own catch-up
 	// covers the rest in one or two supervisor ticks.
 	stragglerBehind = 56
+	// stragglerAttempts bounds how often the setup makes the lag again when the copy came level
+	// without starting a catch-up (BUG-1067).
+	stragglerAttempts = 3
+	// stragglerKicks is how many records one attempt writes while it waits for the catch-up:
+	// the gap is seen only when a pushed record arrives, and under load the pushes that resumed
+	// could all land before the copy's disk refused one, leaving it behind with nothing more
+	// arriving to show the skip (BUG-1067: 7 of 8 red under load, the copy 50 records behind).
+	stragglerKicks = 20
+	// stragglerSlack is how many records past stragglerBehind one attempt may write while
+	// the copy still takes records that were in flight when its pushes were cut.
+	stragglerSlack = 8
 	// stragglerDelay is the latency of every write the copy sends its old owner on the data
 	// channel; a request is two writes. It is what keeps one catch-up request in flight
 	// across the promotion, and it stays well under the 2 s bound of a data-channel call.
@@ -94,7 +105,7 @@ func TestAPromotedCopyWithAStragglingCatchUpKeepsServingItsPair(t *testing.T) {
 		t.Fatal(err)
 	}
 	seed, owner, promoted, third := stragglerPair(t, c, leaderID)
-	ids := reseedIDsInOneSlot(t, seed, stragglerBehind+9+int(stragglerWatch/stragglerPace))
+	ids := reseedIDsInOneSlot(t, seed, stragglerAttempts*(stragglerBehind+stragglerSlack+1+stragglerKicks)+9+int(stragglerWatch/stragglerPace))
 	slot, err := wire.PlacementOf(proofDB, proofBucket, seed)
 	if err != nil {
 		t.Fatal(err)
@@ -142,39 +153,83 @@ func TestAPromotedCopyWithAStragglingCatchUpKeepsServingItsPair(t *testing.T) {
 		return position(promoted) == position(owner) && position(third) == position(owner)
 	})
 
-	// The owner's pushes to one copy stop; the other copy keeps the majority.
-	c.DropChannel(owner, promoted, transport.ChannelData, 1<<20)
-	next := 1
-	for ; next <= stragglerBehind; next++ {
-		write(owner, ids[next])
-	}
-	stalled := position(promoted)
-	if lead := position(owner); lead.Epoch != stalled.Epoch || lead.Seq-stalled.Seq < stragglerBehind {
-		t.Fatalf("setup: the cut copy is at %s and the owner at %s, want the copy %d records behind", stalled, lead, stragglerBehind)
-	}
-
 	// The copy starts a background catch-up from the owner, and every request of it is slow.
-	// A copy starts one when a pushed record skips a position. The owner's pushes are let
-	// through again, and once they flow the copy's disk refuses appends in short pulses: the
-	// record that meets a pulse is not applied, and the records queued behind it in the same
-	// frame are a gap. On a tie the catch-up's source is the pair's owner, which is listed
-	// first; the count of requests sent to the owner is the proof. Once the catch-up has
-	// asked, the owner's pushes are cut again, so the catch-up alone moves the copy.
+	// A copy starts one when a pushed record skips a position. The owner's pushes to one copy
+	// are cut while the other copy keeps the majority, then let through again, and once they
+	// flow the copy's disk refuses appends in short pulses: the record that meets a pulse is not
+	// applied, and the records queued behind it in the same frame are a gap. On a tie the
+	// catch-up's source is the pair's owner, which is listed first; the count of requests sent
+	// to the owner is the proof. Once the catch-up has asked, the owner's pushes are cut again,
+	// so the catch-up alone moves the copy.
+	//
+	// Under load the owner's own re-shipping of the unconfirmed records can bring the copy level
+	// before a pulse makes a gap, and a level copy with no write in flight never asks (BUG-1067).
+	// Such an attempt is no setup at all, so the lag is made again, a bounded number of times.
 	c.DelayChannel(promoted, owner, transport.ChannelData, stragglerDelay)
-	c.DropChannel(owner, promoted, transport.ChannelData, 0)
-	write(owner, ids[next])
-	next++
-	c.Await("the owner's pushes to reach the lagging copy again", 30*time.Second, func() bool {
-		return stalled.Less(position(promoted))
-	})
-	for deadline := time.Now().Add(30 * time.Second); c.CatchUpRequests(promoted, owner) == 0; {
-		if time.Now().After(deadline) {
-			t.Fatalf("setup: the lagging copy %s at %s never started a catch-up from its owner %s at %s (background: %v)", promoted, position(promoted), owner, position(owner), c.BackgroundErrors())
+	next := 1
+	// straggling is true once the copy has asked its owner and is still far behind it. A copy
+	// that asked only when it was a few records short finishes its catch-up before the promotion
+	// and the test has nothing to straggle (BUG-1077: 4 behind after two requests under load),
+	// so such an attempt is made again like one that never asked.
+	straggling := func() bool {
+		lag, lead := position(promoted), position(owner)
+		return c.CatchUpRequests(promoted, owner) > 0 && lag.Epoch == lead.Epoch && lead.Seq-lag.Seq >= stragglerBehind/2
+	}
+	for attempt := 1; !straggling(); attempt++ {
+		askedBefore := c.CatchUpRequests(promoted, owner)
+		if attempt > stragglerAttempts {
+			t.Fatalf("setup: in %d attempts the lagging copy %s at %s never started a catch-up from its owner %s at %s (background: %v)", stragglerAttempts, promoted, position(promoted), owner, position(owner), c.BackgroundErrors())
 		}
+		c.DropChannel(owner, promoted, transport.ChannelData, 1<<20)
+		// Records already in flight when the cut lands still reach the copy. Wait until the
+		// copy's position has not moved for a while, so the lag counted below is against a copy
+		// that can no longer advance (BUG-1077: a drain after the count left it 36 behind).
+		stalled := position(promoted)
+		for steady := 0; steady < 5; {
+			time.Sleep(50 * time.Millisecond) // sleep-lint:allow the settle window; the position decides
+			if now := position(promoted); now == stalled {
+				steady++
+			} else {
+				stalled, steady = now, 0
+			}
+		}
+		for written := 0; position(owner).Seq-stalled.Seq < stragglerBehind; written++ {
+			if written == stragglerBehind+stragglerSlack {
+				t.Fatalf("setup: after %d writes with its pushes cut the copy is at %s and the owner at %s", written, stalled, position(owner))
+			}
+			write(owner, ids[next])
+			next++
+		}
+		if lead := position(owner); lead.Epoch != stalled.Epoch || lead.Seq-stalled.Seq < stragglerBehind {
+			t.Fatalf("setup: the cut copy is at %s and the owner at %s, want the copy %d records behind", stalled, lead, stragglerBehind)
+		}
+		// The disk is failed before the pushes are let through, so the first record to arrive
+		// meets it however the host's scheduling falls (BUG-1077: under load the record was
+		// applied before a later pulse, the copy came level and no gap was ever seen).
 		c.FailDisk(promoted, true)
-		time.Sleep(40 * time.Millisecond)
+		c.DropChannel(owner, promoted, transport.ChannelData, 0)
+		write(owner, ids[next])
+		next++
 		c.FailDisk(promoted, false)
-		time.Sleep(10 * time.Millisecond)
+		kicks := 0
+		for deadline, pulse := time.Now().Add(30*time.Second), 0; c.CatchUpRequests(promoted, owner) == askedBefore && time.Now().Before(deadline); pulse++ {
+			if position(promoted) == position(owner) {
+				t.Logf("setup attempt %d: the lagging copy %s caught up to %s without a catch-up; making the lag again", attempt, promoted, position(owner))
+				break
+			}
+			if pulse%4 == 0 && kicks < stragglerKicks {
+				// A pushed record is what shows the copy its gap; write one every few pulses.
+				write(owner, ids[next])
+				next++
+				kicks++
+			}
+			c.FailDisk(promoted, true)
+			// sleep-lint:allow the length of one refused-append pulse; the request count decides
+			time.Sleep(40 * time.Millisecond)
+			c.FailDisk(promoted, false)
+			// sleep-lint:allow the gap between two pulses; the request count decides
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
 	c.DropChannel(owner, promoted, transport.ChannelData, 1<<20)
 	c.Await("the lagging copy's catch-up to ask the owner twice", 20*time.Second, func() bool {

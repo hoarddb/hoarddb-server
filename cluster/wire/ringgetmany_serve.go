@@ -100,7 +100,12 @@ func (s *ringServer) serveGetMany(ctx context.Context, req RingGetManyRequest) R
 		}
 		var project []uint16
 		if read.Class == RingClassGetFields {
-			if project, err = ref.projection(read.Fields); err != nil {
+			ref, err = s.currentByName(ctx, ref, memo, func(current bucketRef) error {
+				var refusal error
+				project, refusal = current.projection(read.Fields)
+				return refusal
+			})
+			if err != nil {
 				answers[index] = s.errorAnswer(err)
 				continue
 			}

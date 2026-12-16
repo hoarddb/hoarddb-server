@@ -29,6 +29,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
+// CutWalkLink is what the armed log cut asks the other copies through. *peerLinks implements it.
+type CutWalkLink interface {
+	QueryPositionsOn(ctx context.Context, target string, lane peer.Lane, db uint64, slots []uint16) ([]PositionBatchEntry, error)
+}
+
 // ClusterOptions makes a Node a member of a networked cluster: its Link, catch-up, drain,
 // forward and replication are the real peer transport instead of NoPeers and NoCopies.
 // A Node opened without it is the one-voter node of every earlier build, unchanged.
@@ -78,8 +83,8 @@ type ClusterOptions struct {
 	// StopDrain is replication.stop_drain_ms: the budget of a clean stop, from its start, for the
 	// leadership handover and the drain together. 0 does not wait.
 	StopDrain time.Duration
-	// RaftHeartbeat, RaftElection and RaftLease are the Raft library's three timers; 0 keeps the
-	// node's own (200 ms heartbeat and election, 100 ms lease). The server sets them from
+	// RaftHeartbeat, RaftElection and RaftLease are the Raft library's three timers; 0 takes
+	// config.DefaultClusterConfig's (400 ms heartbeat and election, 300 ms lease). The server sets them from
 	// cluster.raft_heartbeat_ms, raft_election_ms and raft_leader_lease_ms, which is why they are
 	// separate: an operator may set a heartbeat and an election timeout that differ. The library
 	// needs the election at least the heartbeat and the lease at most it, which config.ValidateTimings
@@ -93,6 +98,9 @@ type ClusterOptions struct {
 	// WrapLink, when set, wraps the data channel the replicator sends WRITEs, acknowledgements and
 	// catch-up requests on: a seam for tests that fail or record a copy's acknowledgement.
 	WrapLink func(Link) Link
+	// WrapCutWalk, when set, wraps the link the armed log cut asks the other copies through: a test counts
+	// the calls, records the lane or holds an answer.
+	WrapCutWalk func(CutWalkLink) CutWalkLink
 	// OnError receives errors of background work that has no caller; nil drops them.
 	OnError func(error)
 	// Seed holds the replication.seed_* and incoming_seeds_max bounds of the seed channel;
@@ -126,11 +134,35 @@ type ClusterOptions struct {
 	// the replicator's default (1,024). A test lowers it so a short log spans several
 	// chunks; a server never sets it.
 	CatchUpChunkRecords int
+	// ForwardCatchUpCap replaces the cap on how long a request about a database this node does not
+	// know waits for the node to apply what the cluster committed; 0 keeps the default (2 s). A test
+	// raises it to tell a wait that ends when the state arrives from one that runs out the cap; a
+	// server never sets it.
+	ForwardCatchUpCap time.Duration
 	// BeforeSupervisorWork, when set, runs in every supervisor step before the step's control
 	// calls (the voter reconcile, the activation ask and what follows them). A test makes it
 	// wait to stand in for a slow control call or a slow disk on a loaded host (BUG-0808); a
 	// server never sets it.
 	BeforeSupervisorWork func(ctx context.Context)
+	// ApplyGate, when set, is called with the command kind before this node's state machine
+	// applies each committed command (cluster.RaftConfig.ApplyGate); a gate that blocks holds the
+	// node's applied state where it is while its Raft log still takes and acknowledges entries.
+	// It is a test seam: the harness's HoldApply holds the node's state machine;
+	// a server never sets it, which TestNoProductionFileSetsApplyGate enforces.
+	ApplyGate func(kind byte)
+	// BeforePublish, when set, is called by the schema publisher on the state machine's goroutine
+	// after a schema bump was applied and before the bump is published over the pairs, so a node can
+	// be held between the committed schema version and the published one (BUG-1186). A server never
+	// sets it.
+	BeforePublish func(dbID uint64, to int64)
+	// BeforeReadIndexAsk, when set, is called at the start of every read-index ask this node makes,
+	// on the round's own goroutine: a test parks a round or commits an unrelated change per round
+	// (BUG-1186). A server never sets it.
+	BeforeReadIndexAsk func()
+	// OnLeaseRenewal, when set, is called by the lease renewer with every renewal this node's
+	// lease accepts: a test's lease trace. It runs
+	// on the renewer's goroutine and must return at once. A server never sets it.
+	OnLeaseRenewal func(LeaseRenewal)
 	// BeforeReverseRepair, when set, runs at the start of every reverse-index repair pass (BUG-0938)
 	// and may wait: a test holds the pass to order a write before the repair's own writes. A server
 	// never sets it.
@@ -146,10 +178,10 @@ type ClusterOptions struct {
 	// never does.
 	BeforeJoinerRegistration func(id string) error
 	// BeforeSeedPass, when set, runs before every reconcile pass of the seeding driver that has a new
-	// state_seq to work on, and may wait. A test holds a joiner's pass so the pairs' records appear
-	// after the reporter's last look, the order that lost a joiner's report (see the reporter's Run).
-	// A server never sets it.
-	BeforeSeedPass func(ctx context.Context)
+	// state_seq to work on, with that state_seq, and may wait. A test holds a joiner's pass so the
+	// pairs' records appear after the reporter's last look, the order that lost a joiner's report
+	// (see the reporter's Run), or records the state_seq each pass judged. A server never sets it.
+	BeforeSeedPass func(ctx context.Context, stateSeq uint64)
 	// HoldPromotionRetry stops the leader's own retry of a promotion (retryJoinerPromotions), so a test
 	// sees the promotion the activation makes by itself. A server never sets it.
 	HoldPromotionRetry bool
@@ -168,9 +200,13 @@ var errStarting = errors.New("this node is still opening; retry shortly")
 
 // clusterParts are the pieces a networked node has beyond a one-voter one.
 type clusterParts struct {
-	opts  ClusterOptions
-	net   *peer.Network
-	links *peerLinks
+	opts ClusterOptions
+	// ownRow keeps ownChangeSeq, from onApply, for the activation rule (ownRowWatch).
+	ownRow ownRowWatch
+	net    *peer.Network
+	links  *peerLinks
+	// cutWalk is the link the armed log cut asks the other copies through: links, or a test's wrapper of it.
+	cutWalk CutWalkLink
 	// positions answers the catch-up source's position queries in batch rounds (BUG-0973).
 	positions *positionCoalescer
 	// catchUps runs a copy's own catch-up for the pairs the reconcile pass asks one for (BUG-0972
@@ -178,6 +214,9 @@ type clusterParts struct {
 	catchUps *catchUpQueue
 	repl     *Replicator
 	seed     *SeedSource
+	// dumps holds the node's dump snapshots (online dump spec 3.3); its reaper runs with the
+	// seed source's sweep, and stop closes it after the peer network.
+	dumps *DumpPins
 	// seeding is set by Node.peers while the library may already be applying the restarted
 	// node's log on the FSM goroutine, whose hook reads it: an atomic pointer, nil until set
 	// (BUG-0755).
@@ -213,7 +252,15 @@ type clusterParts struct {
 	super        *supervisor
 	// readIndex shares one read-index ask among concurrent logins (users_readindex.go).
 	readIndex readIndexFlight
-	serving   atomic.Bool
+	// readIndexAsks counts the asks readIndexOnce made, a node-level figure (never per bucket) that a
+	// test reads to tell a request that started a round from one that did not (ReadIndexAsks).
+	readIndexAsks atomic.Int64
+	// pacedRounds shares one paced round among the refusals that wait at the same time, and pacedAsk is
+	// when the last one began, in Unix nanoseconds (entry_catchup.go). One of each per node, never per
+	// bucket. Only refusals enter pacedRounds, so only they wait out the spacing.
+	pacedRounds readIndexFlight
+	pacedAsk    atomic.Int64
+	serving     atomic.Bool
 	// tailsChecked is the supervisor's tailsShipped, readable from a stop: this node has queued the
 	// tail of every pair it owns, so what its copies lack is known.
 	tailsChecked atomic.Bool
@@ -299,7 +346,9 @@ func (c *clusterParts) onApply() {
 		parts.signal()
 	}
 	if rf := c.rf.Load(); rf != nil {
-		c.queueState(rf.State())
+		state := rf.State()
+		c.ownRow.observe(state)
+		c.queueState(state)
 		if c.pepper != nil {
 			c.notePepperKID(rf.Users().PepperKID)
 		}
@@ -375,7 +424,7 @@ func (n *Node) peerNet() error {
 		return errors.Join(errors.New("a networked node needs ClusterOptions.TLS and ClusterOptions.TLSAny: without mutual TLS held to the members' committed keys the internode port would trust any caller. Build them from the node's peer.Trust"), opts.Listener.Close())
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	parts := &clusterParts{opts: *opts, wake: make(chan struct{}, 1), users: make(chan struct{}, 1), ctx: ctx, cancel: cancel, membershipSlot: make(chan struct{}, 1)}
+	parts := &clusterParts{ownRow: ownRowWatch{self: n.cfg.NodeID}, opts: *opts, forwardCatchUpCap: opts.ForwardCatchUpCap, wake: make(chan struct{}, 1), users: make(chan struct{}, 1), ctx: ctx, cancel: cancel, membershipSlot: make(chan struct{}, 1)}
 	// A witness keeps no password key (spec 5.3): its file, if one was left from an
 	// earlier life as a data node, is not read.
 	if opts.Pepper != nil && !n.cfg.Witness {
@@ -529,13 +578,17 @@ func (n *Node) peers(applier Applier, window machine.WindowConfig) (peerSet, err
 	c := n.cl
 	c.links = &peerLinks{self: n.cfg.NodeID, net: c.net, hello: n.hello, decl: n.declarationOf}
 	c.positions = newPositionCoalescer(c.ctx, linkCallTimeout, c.links)
+	c.cutWalk = c.links
+	if n.cl.opts.WrapCutWalk != nil {
+		c.cutWalk = n.cl.opts.WrapCutWalk(c.cutWalk)
+	}
 	var streamLink Link = c.links
 	if n.cl.opts.WrapLink != nil {
 		streamLink = n.cl.opts.WrapLink(streamLink)
 	}
 	var err error
 	c.repl, err = NewReplicator(ReplicatorConfig{
-		Self: n.cfg.NodeID, Committed: func() uint64 { return n.topology.Committed() }, Pairs: n.pairs, Log: n.logFor(), KV: n.kv,
+		Self: n.cfg.NodeID, Committed: func() uint64 { return n.topology.Committed() }, ClusterVersion: func() uint8 { return n.raft.ClusterVersion() }, Pairs: n.pairs, Log: n.logFor(), KV: n.kv,
 		Applier: applier, Advancer: copyAdvancer{seeding: &c.seeding}, Link: streamLink, Seeds: nodeSeeder{node: n}, Copies: n.copiesOf, VisitCopies: n.visitCopies, Owner: n.ownerOf, CatchUpSource: n.catchUpSource,
 		FloorCursor: func(uint16, uint64) uint64 {
 			first, err := n.wal.FirstSequence()
@@ -569,9 +622,10 @@ func (n *Node) peers(applier Applier, window machine.WindowConfig) (peerSet, err
 	view := recordSlots{parts: parts}
 	slots := SlotStates(view)
 	c.seed = n.newSeedSource(view)
+	c.dumps = n.newDumpPins()
 	c.super = newSupervisor(n)
 	c.catchUps = n.newCatchUpQueue()
-	initial := machine.LeaseConfig{Members: 1}
+	initial := initialLeaseConfig()
 	c.leaseCfg.Store(&initial)
 	ctrl, err := n.newControl()
 	if err != nil {
@@ -643,10 +697,14 @@ func (n *Node) startCluster() {
 			n.runPepperFetcher(c.ctx)
 		}()
 	}
-	c.runWG.Add(8)
+	c.runWG.Add(9)
 	go func() {
 		defer c.runWG.Done()
 		c.seed.Run(c.ctx)
+	}()
+	go func() {
+		defer c.runWG.Done()
+		c.dumps.Run(c.ctx)
 	}()
 	go func() {
 		defer c.runWG.Done()
@@ -664,6 +722,13 @@ func (n *Node) startCluster() {
 		defer c.runWG.Done()
 		c.repl.Run(c.ctx)
 	}()
+	// A restored Raft snapshot gives a state before the supervisor's first step: its lease settings
+	// are stored before the supervisor can store newer ones and before serving starts (BUG-1162). With
+	// no snapshot, the settings stay unknown until the first noteState.
+	if n.raft.StateSeq() > 0 {
+		restored := leaseConfigOf(n.raft.State(), n.cfg.NodeID)
+		c.leaseCfg.Store(&restored)
+	}
 	go func() {
 		defer c.runWG.Done()
 		c.super.run(c.ctx)
@@ -687,7 +752,8 @@ func (n *Node) startCluster() {
 // forwardWrite sends a write this node may not order to the owner, once (write path
 // section 1): the hop count is set to one, so the owner refuses NOT_OWNER rather than
 // forwarding again. A refusal of the owner that may be a race with a membership change comes
-// back marked (racedForward), for the resend in nodeSender.Write (BUG-1028).
+// back marked (racedForward), for the resend in nodeSender.Write (BUG-1028). What is sent, and
+// what is still refused, is forwardTo's.
 func (n *Node) forwardWrite(ctx context.Context, req WriteRequest) (WriteAnswer, error) {
 	if req.Hop >= 1 {
 		return WriteAnswer{}, &cluster.Error{Code: cluster.CodeNotOwner, Message: fmt.Sprintf(
@@ -702,15 +768,40 @@ func (n *Node) forwardWrite(ctx context.Context, req WriteRequest) (WriteAnswer,
 		return WriteAnswer{}, notApplied(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
 			"slot %d of database %d has no owner this node can forward to (every copy is down). Nothing was written. Run 'nodes' to see which members are down", req.Slot, req.DBID)})
 	}
-	if req.Rewrite != nil || req.ClaimSink != nil {
-		// A closure reads and rewrites state only the owner holds, and cannot cross the
-		// wire. Running the whole statement at the owner is a new peer message; until
-		// then the refusal says where to run it (SPEC-GAP U57-13).
+	return n.forwardTo(ctx, owner, req)
+}
+
+// forwardTo sends req to owner, the member forwardWrite chose, with the hop counted.
+//
+// A closure cannot cross the wire. A claim's sink delivers messages to this node's memory and stays
+// refused: the client sends a claim to the key's owner. A drop's or an alter's read-modify-write
+// crosses as the data it is built from (WriteRequest.RewriteSpec, FORWARD_REWRITE), and the owner
+// builds the same closure and runs it under its pair lock, so those statements complete through
+// any member. That needs every member to know the kind, so below the cluster version that carries
+// it nothing new is sent and the refusal is the one from before it existed; this is the one place
+// the level is read. A rewrite with no spec is refused the same way.
+//
+// A forward keeps its caller's deadline, and the sweep loop has none: its request sets
+// ForwardBound, which bounds the one peer call, so a silent owner costs the loop one timeout.
+func (n *Node) forwardTo(ctx context.Context, owner string, req WriteRequest) (WriteAnswer, error) {
+	rewrites := req.Rewrite != nil
+	sendable := rewrites && req.RewriteSpec != nil && cluster.RequireFeature(n.raft.ClusterVersion(), cluster.FeatureForwardedRewrite) == nil
+	if req.ClaimSink != nil || (rewrites && !sendable) {
 		return WriteAnswer{}, &cluster.Error{Code: cluster.CodeNotOwner, Message: fmt.Sprintf(
 			"%s owns the declaration or the document this statement rewrites (slot %d of database %d), and a statement that rewrites it cannot be forwarded. Nothing was written. Connect to %s and run it there", owner, req.Slot, req.DBID, owner)}
 	}
 	req.Hop = 1
-	answer, err := n.writes.ForwardWrite(ctx, owner, req)
+	if !rewrites {
+		answer, err := n.writes.ForwardWrite(ctx, owner, req)
+		answer.ServedBy = owner
+		return answer, markRacedForward(err)
+	}
+	if req.ForwardBound > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, req.ForwardBound)
+		defer cancel()
+	}
+	answer, err := n.writes.ForwardRewrite(ctx, owner, req)
 	answer.ServedBy = owner
 	return answer, markRacedForward(err)
 }
@@ -846,8 +937,10 @@ func (n *Node) ownerOf(slot uint16, db uint64) (string, bool) {
 // and since then nobody orders on the pair, so its position can rise only to what another
 // candidate already answered or by a record its stopped owner never acknowledged; the pair's
 // target rests on the same answers. They never choose the source: when the answers show a copy
-// ahead, every candidate is asked again and the source is the furthest of the fresh answers, so
-// a copy that moved after the batch is still read from the right member (BUG-1049).
+// ahead, each copy the batch had ahead is asked again (a copy at or behind this node's position
+// cannot be chosen, and the batch's answer says so) and the source is the furthest of the
+// fresh answers, so a copy that moved after the batch is still read from the right member
+// (BUG-1049, BUG-1032 cause 5). A copy not named by the batch is asked as before.
 //
 // This narrows BUG-0926's rule on purpose, from "a copy that does not answer" to "a copy that did
 // not answer the batch": a member that answered the batch and cannot be reached now is not asked,
@@ -864,21 +957,30 @@ func (n *Node) catchUpSource(slot uint16, db uint64, known PairPositions) (strin
 		// asked just now: the answer stands as it would have without known.
 		return source, err
 	}
-	return n.catchUpSourceVia(n.cl.positions, slot, db)
+	// Only a copy the batch had ahead of this one can be the source, so only those are asked
+	// again; a copy the batch had at or behind this node's position stays on its answer, and a
+	// restart's pairs that are behind no longer cost a round to every copy (BUG-1032, cause 5).
+	own := n.pairs.Snapshot(slot, db).AppliedPos
+	again := &knownFirst{known: known, rest: n.cl.positions, askAgain: func(reply PositionReply) bool {
+		return own.Less(reply.AppliedPos)
+	}}
+	return n.catchUpSourceVia(again, slot, db)
 }
 
 // knownFirst answers a position query from the positions the caller already holds and asks rest
-// for a member they do not name. used counts the answers it gave from known.
+// for a member they do not name, or whose known answer askAgain says to refresh. used counts the
+// answers it gave from known.
 type knownFirst struct {
-	known PairPositions
-	rest  positionAsker
-	used  int
+	known    PairPositions
+	rest     positionAsker
+	askAgain func(PositionReply) bool
+	used     int
 }
 
 // QueryPosition implements positionAsker.
 func (k *knownFirst) QueryPosition(ctx context.Context, peer string, query PositionQuery) (PositionReply, error) {
 	reply, held := k.known[peer]
-	if !held {
+	if !held || (k.askAgain != nil && k.askAgain(reply)) {
 		return k.rest.QueryPosition(ctx, peer, query)
 	}
 	k.used++
@@ -1011,11 +1113,18 @@ func chooseCatchUpSource(own cluster.Position, offers []catchUpOffer) (string, b
 // controlLease is the node's lease for a networked node: the control channel's own lease
 // machine, so a grant the renewer accepts is the one the writer checks.
 type controlLease struct {
-	ctrl     *control.Control
-	cfg      func() machine.LeaseConfig
-	clock    bootclock.Clock
-	quorumAt atomic.Int64
-	behind   behindMark
+	ctrl   *control.Control
+	cfg    func() machine.LeaseConfig
+	clock  bootclock.Clock
+	quorum atomic.Pointer[quorumStamped]
+	behind behindMark
+}
+
+// quorumStamped is the last confirmed voter majority: the start of the round that confirmed it
+// and the heartbeat that round ran under. The two are one value so a reader never pairs one
+// round's start with another's heartbeat.
+type quorumStamped struct {
+	at, heartbeat time.Duration
 }
 
 // MarkBehind implements BehindMarker.
@@ -1047,19 +1156,34 @@ func (l *controlLease) confirmEpoch(epoch uint64, sentAt time.Duration) {
 // window of NO_QUORUM before the second returns. Three heartbeats rides out one or two lost
 // rounds and closes the step_down window in under half of it at the defaults (heartbeat
 // 100 ms, step_down 2000 ms).
+//
+// The heartbeat it counts is the larger of the one in force now and the one the last confirming
+// round ran under: the renewer sleeps the heartbeat it read at its round's start, so lowerings
+// applied during that sleep must not age the last round past the bound before the next one starts
+// (the same rule as the lease machine's tick gap).
 const quorumAgeHeartbeats = 3
+
+// quorumBound is the age bound under cfg for the last confirmed round, stamp (nil before any).
+func quorumBound(cfg machine.LeaseConfig, stamp *quorumStamped) time.Duration {
+	if stamp == nil {
+		return quorumAgeHeartbeats * cfg.Heartbeat
+	}
+	return quorumAgeHeartbeats * max(stamp.heartbeat, cfg.Heartbeat)
+}
 
 // QuorumLost implements QuorumReporter.
 func (l *controlLease) QuorumLost() bool {
 	cfg := l.cfg()
-	if cfg.Members <= 1 {
+	if cfg.Members == 1 {
 		return false
 	}
-	at := l.quorumAt.Load()
-	if at == 0 {
+	// Settings not known yet (Members 0) are not a cluster of one: they wait for a round like any
+	// other, and the lease refuses meanwhile.
+	stamp := l.quorum.Load()
+	if stamp == nil {
 		return false // no round yet: the lease itself is not valid either
 	}
-	return l.clock.BootNow()-time.Duration(at) > quorumAgeHeartbeats*cfg.Heartbeat
+	return l.clock.BootNow()-stamp.at > quorumBound(cfg, stamp)
 }
 
 // noteQuorum records that a voter majority was confirmed by a round that started at start, a
@@ -1068,19 +1192,28 @@ func (l *controlLease) QuorumLost() bool {
 // after the tick, and a grantor runs its own after the LEASE_REQ sent at start arrives), so
 // start is the latest instant the round proves a majority for no matter how long it took. The
 // renewer's rounds are serial and each starts after the one before, so the stamp never moves back.
-func (l *controlLease) noteQuorum(start time.Duration) { l.quorumAt.Store(int64(start)) }
+// heartbeat is the one the round ran under (quorumAgeHeartbeats).
+func (l *controlLease) noteQuorum(start, heartbeat time.Duration) {
+	l.quorum.Store(&quorumStamped{at: start, heartbeat: heartbeat})
+}
 
 // QuorumAge implements QuorumReporter: how long ago a voter majority was last confirmed (the time
 // since the start of the last round that confirmed one) and the bound QuorumLost tests that age
 // against, so the NO_QUORUM text can print both (BUG-1016).
 func (l *controlLease) QuorumAge() (age, bound time.Duration, dated bool) {
-	bound = quorumAgeHeartbeats * l.cfg().Heartbeat
-	at := l.quorumAt.Load()
-	if at == 0 {
+	stamp := l.quorum.Load()
+	bound = quorumBound(l.cfg(), stamp)
+	if stamp == nil {
 		return 0, bound, false
 	}
-	return l.clock.BootNow() - time.Duration(at), bound, true
+	return l.clock.BootNow() - stamp.at, bound, true
 }
+
+// initialLeaseConfig is the lease settings a process runs on until it has noted a committed state:
+// Members 0, not known yet, under which the lease refuses every event (machine.LeaseState.Apply).
+// It is not Members 1, a cluster of one, which needs no lease: a restarted node on that answered a
+// Local copy read with no lease ever granted (BUG-1162).
+func initialLeaseConfig() machine.LeaseConfig { return machine.LeaseConfig{} }
 
 // Serve implements ServeChecker.
 func (l *controlLease) Serve(check machine.ServeCheck) machine.LeaseDecision {
@@ -1101,13 +1234,49 @@ func (n *Node) newRenewer() *renewer {
 		Self: n.cfg.NodeID, Clock: bootclock.New(), Control: c.ctrl, Seat: n.raft, Lease: c.lease,
 		Config:    func() machine.LeaseConfig { return *c.leaseCfg.Load() },
 		Committed: n.topology.Committed,
+		Applied:   n.leaseApplied,
 		Report:    c.report,
 		Warn:      c.warn,
+		Renewed:   c.opts.OnLeaseRenewal,
+		// The handoff's clock is the same boot clock (bootclock), so the receipt time is comparable.
+		GrantorApplied: n.handoff.NoteGrantorApplied,
 	})
+}
+
+// leaseApplied reads this node's applied state once for the renewer, in place (Raft.LeaseView): O(1)
+// in the database count per round.
+func (n *Node) leaseApplied() leaseApplied {
+	view := n.raft.LeaseView(n.cfg.NodeID)
+	return leaseApplied{
+		StateSeq: view.StateSeq, LoweredSeq: view.PriorStopBoundSeq,
+		SelfServing: view.SelfServing, OwnChangeSeq: n.cl.ownRow.changeSeq.Load(),
+	}
+}
+
+// LeaseSettingsSeq is the state_seq of the committed state this node's lease settings were last
+// read from (machine.LeaseConfig.StateSeq, set by the supervisor's noteState): a renewal round
+// runs on those settings, which can lag the state this node applied. 0 before the first state, and
+// on a node without a cluster. For tests and diagnostics.
+func (n *Node) LeaseSettingsSeq() int64 {
+	if n.cl == nil {
+		return 0
+	}
+	return n.cl.leaseCfg.Load().StateSeq
 }
 
 // wallClock is the lease's wall reading; only differences are used.
 func wallClock() time.Duration { return time.Duration(time.Now().UnixNano()) }
+
+// serveCheckNow builds the serve-time re-check: the boot reading and, beside it, the wall reading
+// the lease compares against the last tick (BUG-1178). Every answer path builds its check here, so
+// none can ask the lease with the boot clock alone. A nil wall sends no reading.
+func serveCheckNow(boot machine.Clock, wall func() time.Duration, committed uint64) machine.ServeCheck {
+	check := machine.ServeCheck{At: boot.BootNow(), CommittedEpoch: committed}
+	if wall != nil {
+		check.Wall = wall()
+	}
+	return check
+}
 
 // grantStepDown is the step_down_ms a lease grant must meet (control.Config.StepDown).
 const grantStepDown = 2 * time.Second
@@ -1126,11 +1295,18 @@ func (n *Node) newControl() (*control.Control, error) {
 			}
 			return cluster.MemberJoining
 		},
-		// A grant needs the quorum round alone, so a new leader whose FSM is behind still renews
-		// every lease (final review F4). A follower's read index (Node.UsersReadIndex) is a request
-		// of its own, READ_INDEX_REQ, answered only once the term's barrier has applied; it is
-		// refused at once before that, so it never holds the control connection a renewal needs.
-		VerifyLeader: func(context.Context) (time.Duration, error) { return n.raft.VerifyLeader() },
+		// A grant waits for nothing but the quorum round, and is refused at once by a leader that has
+		// not applied its term's barrier (G1), which starts the barrier, so no renewal is held behind
+		// the FSM (final review F4). A follower's
+		// read index (Node.UsersReadIndex) is a request of its own, READ_INDEX_REQ, answered only
+		// once the term's barrier has applied; it is refused at once before that, so it never holds
+		// the control connection a renewal needs.
+		VerifyLeader:       func(context.Context) (time.Duration, error) { return n.raft.VerifyLeader() },
+		TermBarrierApplied: n.raft.TermBarrierApplied,
+		Lowering: func() (int64, int64) {
+			applied := n.leaseApplied()
+			return applied.StateSeq, applied.LoweredSeq
+		},
 		ReadIndex: func(context.Context) (uint64, error) {
 			seq, err := n.raft.ReadIndexIfApplied()
 			return uint64(seq), err
@@ -1173,8 +1349,16 @@ func (n *Node) stopCluster() error {
 	}
 	c.cancel()
 	c.runWG.Wait()
+	// After the supervisor, whose Tick starts the position batches, and before the peer network
+	// they ride: a batch a Tick stopped waiting for keeps running until this ends it (BUG-1032).
+	// A node whose open was refused has no Handoff.
+	if n.handoff != nil {
+		n.handoff.Close()
+	}
 	// Before the control connections close: a read-index round still running uses them, and its
 	// goroutine outlives the login that started it (final review F3).
+	// The paced flight first: a round of it waits on a round of readIndex.
+	c.pacedRounds.close()
 	c.readIndex.close()
 	var errs []error
 	if c.repl != nil {
@@ -1193,6 +1377,11 @@ func (n *Node) stopCluster() error {
 	}
 	if c.seed != nil {
 		c.seed.Close()
+	}
+	// After the peer network: no peer read arrives, and the driver listener closed before
+	// Node.Close, so Close waits only for store reads already running (online dump spec 7.5).
+	if c.dumps != nil {
+		c.dumps.Close()
 	}
 	return errors.Join(errs...)
 }
@@ -1295,6 +1484,17 @@ func (n *Node) AwaitingAdmission() bool { return n.raft.AwaitingAdmission() }
 
 // State is a copy of the committed cluster state this node has applied.
 func (n *Node) State() cluster.ClusterState { return n.raft.State() }
+
+// MintedAtOpen reports whether this process created the cluster: when it opened, the ring
+// directory held no Raft state and this node bootstrapped it. A join and every restart report
+// false, including a restart whose state has not loaded yet; a state's sequence cannot tell that
+// restart from a mint, because both read as 0 (BUG-1122).
+func (n *Node) MintedAtOpen() bool { return (n.cl == nil || !n.cl.opts.Join) && !n.raft.Restarted() }
+
+// ClusterIdentityOnDisk is the cluster identity this node's directory recorded when it opened:
+// the anchor of its newest snapshot with its log applied on top, "" for a directory that held no
+// cluster state. A start-up line prints it while the live state has not loaded (BUG-1122).
+func (n *Node) ClusterIdentityOnDisk() string { return n.raft.DiskAnchorKeyID() }
 
 // SeatOf is the address the Raft library's configuration holds for member id: the one this node
 // dials for it, which a member's committed row must agree with.
@@ -1747,6 +1947,18 @@ func (n *Node) copySchemaReady(db uint64, op cluster.Op) error {
 	deadline := time.Now().Add(schemaWait)
 	for {
 		view := n.schema.View(db, op.BucketID)
+		if view.Present && view.Stale {
+			if _, version := machine.EffectiveTable(view.Decl, view.Published); version < op.DeclVersion {
+				// An entry fetched before this member published the record's version is not
+				// refreshed by anything on a copy that serves no client (BUG-1183): read it once
+				// again. The read replaces the entry, so it repeats only if the version moved once more;
+				// a failed read evicts the entry and the cold branch below answers.
+				ctx, cancel := context.WithTimeout(context.Background(), schemaFetchWait)
+				_ = n.schema.Refetch(ctx, db, op.BucketID)
+				cancel()
+				view = n.schema.View(db, op.BucketID)
+			}
+		}
 		if !view.Present {
 			ctx, cancel := context.WithTimeout(context.Background(), schemaFetchWait)
 			err := n.schema.Refetch(ctx, db, op.BucketID)
@@ -1822,3 +2034,12 @@ const schemaFetchWait = 300 * time.Millisecond
 // copy has published the record's declaration version, a retryable refusal after a bounded
 // wait otherwise. It is exported so a test can drive it at the node, not at a stub.
 func (n *Node) SchemaReady(db uint64, op cluster.Op) error { return n.copySchemaReady(db, op) }
+
+// beforePublish is the test hook the schema publisher calls, nil when there are no cluster parts or
+// none was set.
+func (c *clusterParts) beforePublish() func(dbID uint64, to int64) {
+	if c == nil {
+		return nil
+	}
+	return c.opts.BeforePublish
+}

@@ -89,9 +89,9 @@ func ringJoinClusterOn(t *testing.T, pickListen func(*testing.T) string) []*ring
 }
 
 // ringJoinClusterWith is ringJoinClusterOn with the choice of whether each node publishes its
-// driver address in the cluster state (tcp.advertise). A loopback listen address is never
-// published on its own, so without it a driver sees no client address and reaches every
-// document through the node it dialled; the routing test needs the members reachable.
+// driver address in the cluster state (tcp.advertise). On this loopback ring a member publishes
+// its loopback driver address without it too; advertise states it explicitly, as the routing
+// test's members must be reachable.
 func ringJoinClusterWith(t *testing.T, pickListen func(*testing.T) string, advertise bool) []*ringJoinNode {
 	t.Helper()
 	nodes := []*ringJoinNode{{id: "node-a"}, {id: "node-b"}, {id: "node-w"}, {id: "node-c"}}
@@ -250,8 +250,11 @@ func TestARingJoinFirstNodeWhoseStartFailedAfterItsRingOpenedIsReachedAtItsSecon
 		t.Fatalf("join node-b: %v", err)
 	}
 	listing := ringRecord(ctx, NewRingSession(ringAPIAt(t, nodes[0].driver, "root", "live-test-password")), []string{"nodes"})
-	if strings.Contains(listing, firstListen) || !strings.Contains(listing, nodes[0].listen) {
-		t.Errorf("the cluster names node-a at its first address %s and not at %s, where it listens:\n%s", firstListen, nodes[0].listen, listing)
+	// 'nodes' prints the driver address a member publishes, which a member on a loopback ring
+	// does: node-a's row must name the driver address of its second start, and nothing may name
+	// the peer address the failed first start founded the cluster under.
+	if strings.Contains(listing, firstListen) || !strings.Contains(listing, nodes[0].driver) {
+		t.Errorf("the cluster names node-a at its first address %s, or not at %s, where its driver listener is:\n%s", firstListen, nodes[0].driver, listing)
 	}
 	// node-b fetches the password key from node-a at the address the cluster names.
 	ringUsersDial(t, nodes[1].driver, "root", "live-test-password", 30*time.Second)

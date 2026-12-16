@@ -137,23 +137,6 @@ func TestRecordedIndexOnAPathIsUnusableOnLoad(t *testing.T) {
 		t.Errorf("describe lists %v; want a.b_1 named unusable: indexes a path; ignored", stats.Indexes)
 	}
 
-	// A dump leaves it out of index_specs, and says so.
-	dumped, err := s.startDump(rootContext(), DumpStartRequest{Database: "app", Bucket: "legacy", AcceptStores: true})
-	if err != nil {
-		t.Fatalf("startDump: %v", err)
-	}
-	for _, spec := range dumped.Manifest.IndexSpecs {
-		if spec.Name == "a.b_1" {
-			t.Errorf("the dump manifest carries the unusable index: %+v", dumped.Manifest.IndexSpecs)
-		}
-	}
-	if !strings.Contains(dumped.Message, "a.b_1") || !strings.Contains(dumped.Message, "path") {
-		t.Errorf("the dump said %q; want a note that a.b_1 was left out because it indexes a path", dumped.Message)
-	}
-	if _, err := s.dumpDone(rootContext(), DumpDoneRequest{Database: "app", Bucket: "legacy"}); err != nil {
-		t.Fatalf("releasing the dump: %v", err)
-	}
-
 	// It stays recorded, byte for byte, through the start's rewrite of the
 	// record.
 	stored := storedCatalogIndices(t, s, "app", "legacy")

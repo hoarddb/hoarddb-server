@@ -1198,7 +1198,7 @@ func (s *Server) DeleteDatabaseCtx(ctx context.Context, req DeleteDatabaseReques
 		return nil, fmt.Errorf("database name required — run 'drop database <name>'")
 	}
 	// Validate the name before any filesystem operations (path traversal prevention).
-	if err := validRestoreNameComponent("database", req.Name); err != nil {
+	if err := validPathComponentName("database", req.Name); err != nil {
 		return nil, fmt.Errorf("invalid database name: %v", err)
 	}
 	generations := req.Generations

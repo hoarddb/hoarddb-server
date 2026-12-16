@@ -19,6 +19,10 @@ const barrierSlots = maxBarrierBitmap * 8
 // positionSize is the encoded size of a cluster.Position.
 const positionSize = 16
 
+// readyFlagOpened is bit 0 of the new HANDOFF_READY form's flag byte: every position is the one its pair
+// opened at (BUG-1057 part 2b).
+const readyFlagOpened byte = 1
+
 // HandoffReq is HANDOFF_REQ (conv section 6.1, kind 0x05):
 // [fromEpoch:8][toEpoch:8][bitmapLen:2][slotBitmap], integers big-endian.
 // The spec fixes the field order and widths but not the byte order; every other
@@ -41,8 +45,14 @@ type HandoffStopped struct {
 type HandoffReady struct {
 	ToEpoch uint64
 	Bitmap  []byte
-	// AppliedPos is the least applied position over the named pairs (build SPEC-GAP G2).
+	// AppliedPos is the least applied position over the named pairs (build SPEC-GAP G2). It is the
+	// old form's and is zero in the new one.
 	AppliedPos cluster.Position
+	// Positions is the new form's: one position per named pair, in ascending slot order (BUG-1057
+	// part 2). Nil means the old form.
+	Positions []cluster.Position
+	// Opened, in the new form, says every position is the one its pair opened at.
+	Opened bool
 }
 
 // PositionQuery is POSITION_QUERY (kind 0x12): [slot:2][db:8].
@@ -168,17 +178,37 @@ func DecodeHandoffStopped(body []byte) (HandoffStopped, error) {
 	return HandoffStopped{ToEpoch: binary.BigEndian.Uint64(body), Bitmap: bitmap}, nil
 }
 
-// EncodeHandoffReady returns the body of a HANDOFF_READY.
+// EncodeHandoffReady returns the body of a HANDOFF_READY: the new form when msg.Positions is non-nil
+// (one position per bitmap bit, ascending slot order), the old form otherwise.
 func EncodeHandoffReady(msg HandoffReady) ([]byte, error) {
 	if err := checkBitmap(len(msg.Bitmap)); err != nil {
 		return nil, err
 	}
-	out := binary.BigEndian.AppendUint64(make([]byte, 0, 10+len(msg.Bitmap)+positionSize), msg.ToEpoch)
+	out := binary.BigEndian.AppendUint64(make([]byte, 0, 10+len(msg.Bitmap)+1+positionSize*max(1, len(msg.Positions))), msg.ToEpoch)
 	out = appendBitmap(out, msg.Bitmap)
-	return cluster.AppendPosition(out, msg.AppliedPos), nil
+	if msg.Positions == nil {
+		if msg.Opened {
+			return nil, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: "a HANDOFF_READY marked opened needs a position per pair; the old form has none"}
+		}
+		return cluster.AppendPosition(out, msg.AppliedPos), nil
+	}
+	if count := len(SlotsOfBitmap(msg.Bitmap)); len(msg.Positions) != count {
+		return nil, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
+			"a HANDOFF_READY names %d slots and carries %d positions; it needs one position per slot", count, len(msg.Positions))}
+	}
+	flags := byte(0)
+	if msg.Opened {
+		flags = readyFlagOpened
+	}
+	out = append(out, flags)
+	for _, pos := range msg.Positions {
+		out = cluster.AppendPosition(out, pos)
+	}
+	return out, nil
 }
 
-// DecodeHandoffReady reads a HANDOFF_READY body.
+// DecodeHandoffReady reads a HANDOFF_READY body in either form. They are told apart by length: past
+// the bitmap the old form has exactly 16 bytes, the new form 1 + 16n, which is never 16.
 func DecodeHandoffReady(body []byte) (HandoffReady, error) {
 	if len(body) < 8 {
 		return HandoffReady{}, shortBody("HANDOFF_READY epoch", 8, len(body))
@@ -187,17 +217,32 @@ func DecodeHandoffReady(body []byte) (HandoffReady, error) {
 	if err != nil {
 		return HandoffReady{}, fmt.Errorf("reading HANDOFF_READY: %w", err)
 	}
-	if len(rest) != positionSize {
-		if len(rest) < positionSize {
-			return HandoffReady{}, shortBody("HANDOFF_READY applied position", positionSize, len(rest))
+	msg := HandoffReady{ToEpoch: binary.BigEndian.Uint64(body), Bitmap: bitmap}
+	if len(rest) == positionSize {
+		if msg.AppliedPos, err = cluster.DecodePosition(rest); err != nil {
+			return HandoffReady{}, fmt.Errorf("reading HANDOFF_READY: %w", err)
 		}
-		return HandoffReady{}, trailingBytes("HANDOFF_READY", len(rest)-positionSize)
+		return msg, nil
 	}
-	applied, err := cluster.DecodePosition(rest)
-	if err != nil {
-		return HandoffReady{}, fmt.Errorf("reading HANDOFF_READY: %w", err)
+	count := len(SlotsOfBitmap(bitmap))
+	if len(rest) != 1+positionSize*count {
+		return HandoffReady{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
+			"a HANDOFF_READY has %d bytes after its bitmap of %d slots, and it needs %d (the old form, one position) or %d (the new form, a flag byte and one position per slot). The message was dropped",
+			len(rest), count, positionSize, 1+positionSize*count)}
 	}
-	return HandoffReady{ToEpoch: binary.BigEndian.Uint64(body), Bitmap: bitmap, AppliedPos: applied}, nil
+	if rest[0]&^readyFlagOpened != 0 {
+		return HandoffReady{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
+			"a HANDOFF_READY sets the flags %#02x, which this build does not know. The message was dropped", rest[0])}
+	}
+	msg.Opened = rest[0]&readyFlagOpened != 0
+	msg.Positions = make([]cluster.Position, count)
+	for index := range msg.Positions {
+		start := 1 + positionSize*index
+		if msg.Positions[index], err = cluster.DecodePosition(rest[start : start+positionSize]); err != nil {
+			return HandoffReady{}, fmt.Errorf("reading HANDOFF_READY position %d: %w", index, err)
+		}
+	}
+	return msg, nil
 }
 
 func checkSlotNumber(slot uint16) error {

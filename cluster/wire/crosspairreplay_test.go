@@ -90,7 +90,7 @@ func TestARecoveryScanOfOnePairNeverAppliesAnotherPairsLaterRecord(t *testing.T)
 	if owing.Flags&flagReplayNeeded == 0 || owing.AppliedPos != y0.AppliedPos {
 		t.Fatalf("setup: Y is flags %#x applied %s; it must be fenced and still at y0 %s", owing.Flags, owing.AppliedPos, y0.AppliedPos)
 	}
-	if from, err := node.recoverFrom(otherSlot, dbID); err != nil || from <= owing.TailCursor+1 {
+	if from, _, err := node.recoverFrom(otherSlot, dbID); err != nil || from <= owing.TailCursor+1 {
 		t.Fatalf("setup: X's scan starts at %d (err %v), Y's cursor is %d; X's scan must start above Y's owed r1", from, err, owing.TailCursor)
 	}
 

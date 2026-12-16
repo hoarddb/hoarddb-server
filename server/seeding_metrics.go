@@ -92,7 +92,7 @@ func newSeedingMetrics(source seedCountSource) (*prometheus.Registry, error) {
 		collector.log = log
 		collector.logBytes = desc("hoarddb_node_log_bytes", "Bytes the node's write-ahead log holds on disk, the spare included. One series per node.")
 		collector.logSegments = desc("hoarddb_node_log_segments", "Segment files the node's write-ahead log holds. One series per node.")
-		collector.logReclaimableBytes = desc("hoarddb_node_log_reclaimable_bytes", "Bytes of the log below the lowest position this node's own slots and catch-ups still need. It leaves out what other copies of the buckets need, and this version removes none by itself. One series per node.")
+		collector.logReclaimableBytes = desc("hoarddb_node_log_reclaimable_bytes", "Upper bound of the bytes an armed log cut could free on this node: the log below what its busy slots, holds and catch-ups need. A cut also waits for the other copies of this node's slots, which this figure does not look at. One series per node.")
 	}
 	if replication, ok := source.(replicationStatsSource); ok {
 		collector.replication = replication

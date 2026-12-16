@@ -197,7 +197,7 @@ func (r *spreadRouter) writeToPart(ctx context.Context, entry ReplEntry, p int, 
 
 // routeRead routes a client's read of the template. A keyed read is routed
 // to its part, a read of the fan-out class covers every created part
-// (spread_fanout.go, spread_dump.go), a pass-through opcode is dispatched
+// (spread_fanout.go), a pass-through opcode is dispatched
 // here as for any bucket, and every other read is refused, never answered
 // from the template's store.
 func (r *spreadRouter) routeRead(ctx context.Context, frame *transport.Frame) (*transport.Frame, error) {
@@ -551,20 +551,20 @@ func (r *spreadRouter) partCreateRequest(p int) CreateBucketRequest {
 	entry := r.t.entry
 	options := map[string]interface{}{"placement": placementWhole}
 	if len(entry.Indices) > 0 {
-		specs := make([]DumpIndexSpec, 0, len(entry.Indices))
+		specs := make([]PartIndexSpec, 0, len(entry.Indices))
 		for position, recorded := range entry.Indices {
 			spec := indexSpecOf(position, recorded)
 			if len(usableIndexSpecs([]store.IndexSpec{spec})) == 0 {
 				continue
 			}
-			carried := DumpIndexSpec{ID: int32(spec.ID), Name: spec.Name, Fields: spec.FieldNames(), Unique: spec.Unique}
+			carried := PartIndexSpec{ID: int32(spec.ID), Name: spec.Name, Fields: spec.FieldNames(), Unique: spec.Unique}
 			if spec.TTL != nil {
 				expireAfter := spec.TTL.ExpireAfterSeconds
 				carried.ExpireAfterSeconds = &expireAfter
 			}
 			specs = append(specs, carried)
 		}
-		for key, value := range restoreIndexOptions(nil, specs) {
+		for key, value := range partIndexOptions(nil, specs) {
 			options[key] = value
 		}
 	}
@@ -573,11 +573,11 @@ func (r *spreadRouter) partCreateRequest(p int) CreateBucketRequest {
 		for _, recorded := range entry.Stores {
 			names[recorded.ID] = recorded.Name
 		}
-		stores := make([]DumpStore, 0, len(entry.Stores))
+		stores := make([]PartStore, 0, len(entry.Stores))
 		for _, recorded := range entry.Stores {
-			stores = append(stores, DumpStore{Name: recorded.Name, Engine: recorded.Engine, Parent: names[recorded.Parent]})
+			stores = append(stores, PartStore{Name: recorded.Name, Engine: recorded.Engine, Parent: names[recorded.Parent]})
 		}
-		options["stores"] = restoreStoreDeclarations(stores, "")
+		options["stores"] = partStoreDeclarations(stores, "")
 	}
 	if fields := declarationsOf(readableFields(entry.Fields)); len(fields) > 0 || entry.FieldTypes != "" {
 		options["fields"] = fields

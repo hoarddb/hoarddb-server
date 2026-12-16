@@ -87,7 +87,25 @@ type CatchUpRequest struct {
 	// FromCursor is the requester's applied cursor plus one. It indexes the
 	// requester's own log, so the source treats it as a hint at most (see Seek).
 	FromCursor uint64
+	// Kind says how long the requester waits for the chunk (BUG-1027); CatchUpKindUnstated is the
+	// form of a sender below FeatureCatchUpKind.
+	Kind CatchUpKind
 }
+
+// CatchUpKind is the trailing byte of CATCHUP_REQ: how long the caller waits for its chunk, which is
+// how long the source may read for it (BUG-0980's rule), not who the caller is.
+type CatchUpKind byte
+
+const (
+	// CatchUpKindUnstated is the 24-byte form of a sender below cluster version 8; it never goes on
+	// the wire as a byte.
+	CatchUpKindUnstated CatchUpKind = 0
+	// CatchUpKindCopy is a long caller: the copy catch-up queue, which waits catchUpCallTimeout.
+	CatchUpKindCopy CatchUpKind = 1
+	// CatchUpKindShort is a short caller: the handoff's catch-up (250 ms budget) and a seed's
+	// closing round.
+	CatchUpKindShort CatchUpKind = 2
+)
 
 // CatchUpChunk is CATCHUP_CHUNK.
 type CatchUpChunk struct {
@@ -168,6 +186,10 @@ type SeedBuffer interface {
 // ReplicatorConfig wires a Replicator to the node. The Replicator keeps no state per
 // bucket: its state is per (slot, database) pair and per copy of that pair.
 type ReplicatorConfig struct {
+	// ClusterVersion is the committed cluster version, which gates the kind byte of CATCHUP_REQ
+	// (cluster.FeatureCatchUpKind). Nil means the old 24-byte form, so a build that sets nothing
+	// sends today's bytes.
+	ClusterVersion func() uint8
 	// Self is this node's id, stamped on frames and acks it sends.
 	Self string
 	// Committed is the committed epoch; the data channel requires frames at an equal one.

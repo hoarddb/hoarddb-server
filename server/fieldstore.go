@@ -42,11 +42,12 @@ var orderedFieldVerbs = map[string]bool{fieldVerbPush: true, fieldVerbPop: true,
 var keyedFieldVerbs = map[string]bool{fieldVerbPut: true, fieldVerbGet: true, fieldVerbDelete: true}
 
 // Field-store list bounds: a page is at most maxFieldListLimit elements and
-// at most what fits in one response frame.
+// at most what fits in one response frame, less 64 KiB for the BSON wrapping
+// of the response and the frame header.
 const (
 	defaultFieldListLimit = 100
 	maxFieldListLimit     = 1000
-	maxFieldListBytes     = maxDumpDocumentBytes
+	maxFieldListBytes     = transport.MaxFrameLength - 64*1024
 )
 
 // resolvedField is one addressed store instance: the declaration and the

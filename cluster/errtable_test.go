@@ -52,6 +52,7 @@ var errtableCondition = map[string]struct {
 	"RF_UNSUPPORTED (create, voters)":             {CodeRFUnsupported, CondRFUnsupportedCreateVoters},
 	"RF_UNSUPPORTED (create, data members)":       {CodeRFUnsupported, CondRFUnsupportedCreateData},
 	"LEASE_LAPSED":                                {CodeLeaseLapsed, CondLeaseLapsed},
+	"LEASE_LAPSED (never held)":                   {CodeLeaseLapsed, CondLeaseNeverHeld},
 	"EPOCH_FENCED":                                {CodeEpochFenced, CondEpochFenced},
 	"SEQ_GAP":                                     {CodeSeqGap, CondSeqGap},
 	"LOG_BELOW_HORIZON":                           {CodeLogBelowHorizon, CondLogBelowHorizon},
@@ -169,8 +170,8 @@ func errtableParse(t *testing.T) []errtableRow {
 		}
 		rows = append(rows, row)
 	}
-	if len(rows) != 50 {
-		t.Fatalf("parsed %d Errors rows from %s, want 50; the table moved or changed shape", len(rows), path)
+	if len(rows) != 51 {
+		t.Fatalf("parsed %d Errors rows from %s, want 51; the table moved or changed shape", len(rows), path)
 	}
 	return rows
 }

@@ -540,7 +540,7 @@ func TestPagingNeedsACapableTerminal(t *testing.T) {
 // rather than a report about it must not be held, because holding it shows the
 // user nothing until the work finishes, which reads as a hang.
 func TestStreamingVerbsAreNeverPaged(t *testing.T) {
-	for _, method := range []string{"ingest", "dump", "restore"} {
+	for _, method := range []string{"ingest"} {
 		if !streamsProgress(&Cmd{Method: method}) {
 			t.Errorf("%s streams progress and must not be held for paging", method)
 		}

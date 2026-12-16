@@ -317,11 +317,11 @@ func (r *ringRestoreRun) confirmDurability() error {
 				first = fmt.Errorf("confirming database %q: %w", name, err)
 			}
 		case r.buffered:
-			_, _ = fmt.Fprintf(r.stderr, "durable: confirmed on %d nodes; database %s is now durable\n", confirmed.SyncedNodes, safeName)
+			_, _ = fmt.Fprintf(r.stderr, "durable: confirmed on %s; database %s is now durable\n", syncedNodesText(confirmed.SyncedNodes), safeName)
 			r.confirmed = append(r.confirmed, ringRestoreConfirmed{Database: name, Durability: "durable", SyncedNodes: confirmed.SyncedNodes})
 		default:
-			_, _ = fmt.Fprintf(r.stderr, "durable: confirmed on %d nodes (database %s stays buffered: when the load is done run 'alter database %s { durability: durable }')\n",
-				confirmed.SyncedNodes, safeName, safeName)
+			_, _ = fmt.Fprintf(r.stderr, "durable: confirmed on %s (database %s stays buffered: when the load is done run 'alter database %s { durability: durable }')\n",
+				syncedNodesText(confirmed.SyncedNodes), safeName, safeName)
 			r.confirmed = append(r.confirmed, ringRestoreConfirmed{Database: name, Durability: "buffered", SyncedNodes: confirmed.SyncedNodes})
 		}
 	}

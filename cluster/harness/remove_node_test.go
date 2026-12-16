@@ -53,7 +53,10 @@ func removeUntilNotCopying(t *testing.T, c *harness.Cluster, entry, victim strin
 	// load of waiting does not slow the copy being waited on.
 	var next time.Time
 	var lastRefusal string
-	c.Await("remove-node to stop answering that data is still copying", removeDeadWait, func() bool {
+	// BUG-1135: the survivors re-replicate the dead member's pairs first, and under -race that ran
+	// at about 36 copies a second and was still moving (16355 of 16384 ready) when a fixed 90 s
+	// ran out. The wait is bounded by the seeding moving, as a joiner's is, not by one fixed time.
+	c.AwaitWhileSeedingMoves("remove-node to stop answering that data is still copying", replaceSeedStall, replaceSeedCeiling, func() bool {
 		if time.Now().Before(next) {
 			return false
 		}

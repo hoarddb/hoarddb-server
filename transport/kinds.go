@@ -67,6 +67,20 @@ const (
 	KindPositionBatchQuery byte = 0x2F
 	// KindPositionBatchReply is the answer to POSITION_BATCH_QUERY, one entry per slot asked.
 	KindPositionBatchReply byte = 0x30
+	// KindForwardRewrite is FORWARD_REWRITE: one step of a drop bucket or an alter bucket, sent to
+	// the member that owns the "_buckets" key it rewrites, which builds the step's guard itself.
+	// The bytes are 0x35 and 0x36 because 0x31 to 0x34 are the read index and the log sync.
+	KindForwardRewrite byte = 0x35
+	// KindForwardRewriteReply is the owner's answer to FORWARD_REWRITE: an answer, a refusal with
+	// what it knows of the write, or one of the guard's two verdicts.
+	KindForwardRewriteReply byte = 0x36
+	// KindDumpPin is DUMP_PIN: the entry of a dump session asks a member to open, touch or close its
+	// snapshot of the session (online dump spec 4.3). Sent only once the cluster version carries the
+	// dump snapshot (cluster.FeatureDumpSnapshot).
+	KindDumpPin byte = 0x37
+	// KindDumpPinReply is the member's answer to DUMP_PIN: its remaining maximum age and idle drop,
+	// or a refusal.
+	KindDumpPinReply byte = 0x38
 )
 
 // kindChannels is the closed registry of section 6.1, one channel per kind.
@@ -91,6 +105,8 @@ var kindChannels = map[byte]Channel{
 	KindPositionBatchQuery: ChannelData, KindPositionBatchReply: ChannelData,
 	KindReadIndexReq: ChannelControl, KindReadIndexReply: ChannelControl,
 	KindLogSync: ChannelData, KindLogSyncReply: ChannelData,
+	KindForwardRewrite: ChannelData, KindForwardRewriteReply: ChannelData,
+	KindDumpPin: ChannelData, KindDumpPinReply: ChannelData,
 }
 
 // KindChannel returns the one channel a kind is valid on, and false for a kind

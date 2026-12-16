@@ -270,7 +270,7 @@ func (n *normaliser) apply(transcript string) string {
 
 // extraGoldenSlugs are the goldens that are not REPL rows (the verbs'
 // summaries and exit codes), so the orphan check below knows them.
-var extraGoldenSlugs = []string{"verb-dump", "verb-restore", "piped-stdin-stops-at-failure", "piped-stdin-completes", "piped-stdin-ends-without-exit"}
+var extraGoldenSlugs = []string{"piped-stdin-stops-at-failure", "piped-stdin-completes", "piped-stdin-ends-without-exit"}
 
 // TestGoldenFilesHaveOwners fails on a golden nothing records any more: a
 // route whose row was deleted leaves a stale file that would keep passing

@@ -107,7 +107,6 @@ func (r *spreadRouter) dropCollection(ctx context.Context, entry ReplEntry, wc W
 	if err != nil {
 		return ReplResponse{}, err
 	}
-	r.endRunningDump()
 	internal := routerInternalContext(ctx, r.t.key)
 	// A collection with no born set was never written to: it has no part and
 	// nothing to hide, and the gate keeps a first write out until the template
@@ -212,18 +211,6 @@ func (r *spreadRouter) dropRetryError(cause error) error {
 	return &sentencedError{cause: errors.Join(ErrSpreadDropping, cause), message: fmt.Sprintf(
 		"Bucket %q (database %q) is being dropped. Run 'drop bucket %s in %s' again to finish it.",
 		r.t.name, r.t.database, r.t.name, r.t.database)}
-}
-
-// endRunningDump ends the collection's running dump at this router: its parts
-// are about to go.
-func (r *spreadRouter) endRunningDump() {
-	running := r.s.spreadDumps.get(r.t.key)
-	if running == nil {
-		return
-	}
-	running.mu.Lock()
-	defer running.mu.Unlock()
-	r.endDump(running)
 }
 
 // declineDDL answers a declaration change after create (section 2.4): refused

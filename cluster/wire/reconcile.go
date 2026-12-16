@@ -154,6 +154,11 @@ type Reconciler struct {
 	// restarts mid-seed resumes from its cursor instead of starting over (SPEC-GAP T3-2). A
 	// ready record on a joining node is still reset. Only ResumeJoining sets it, for one pass.
 	keepSeeding bool
+	// resetOwed holds the pairs a resetting pass skipped because the state it judged was
+	// moved past (BUG-1175): the pass that follows resets nothing, so the reset is owed to
+	// the first pass that finds the pair in its set. Guarded by mu; empty unless a joiner's
+	// first pass raced a commit.
+	resetOwed map[reconcileKey]bool
 }
 
 // NewReconciler returns a Reconciler that has read nothing yet; call OnBoot.
@@ -161,8 +166,8 @@ func NewReconciler(cfg Config) *Reconciler {
 	return &Reconciler{cfg: cfg, pairs: make(map[reconcileKey]*reconcilePair), busy: make(map[reconcileKey]struct{})}
 }
 
-// OnBoot loads every record from disk, restores the ready ones into the pair
-// set, and reconciles against the latest committed state. When that state
+// OnBoot loads every record from disk, restores the ready and the retired ones
+// into the pair set, and reconciles against the latest committed state. When that state
 // says this node is joining, it resets its records exactly as OnJoiningCommit
 // does, so a crash between the joining commit and that call cannot leave a
 // ready record on a joining node; a record earned during this join is seeded
@@ -497,23 +502,95 @@ func (r *Reconciler) FeedSeed(slot uint16, dbID uint64, req FeedSeedRequest) (ma
 	return out, err
 }
 
+// SeedReadyCommit is a pair's ready record committed without a store sync and not yet
+// installed (Reconciler.StageSeedReady). The pair is busy until Install or Abort: no other entry
+// changes it, so nothing acts on the ready record before a sync vouches it (I-4).
+type SeedReadyCommit struct {
+	w *reconcileWriter
+}
+
+// Install installs the ready record. Call it only after a store sync that returned after the
+// commit (one sync covers every earlier commit, vouched cut I-4). It reports whether the pair
+// became ready; false means another entry moved the pair, and its newer state stands.
+func (c *SeedReadyCommit) Install() bool {
+	pending := c.w.pending
+	c.w.pending = nil
+	c.w.install(pending)
+	c.w.release()
+	return len(c.w.lost) == 0
+}
+
+// Abort leaves the pair as memory holds it (seeding, drained) and clears its busy mark: the sync
+// failed or the puller is stopping. The unsynced ready record on disk is harmless: a store that
+// keeps it after a cut keeps every earlier commit too (I-1), and a finish retried in this process
+// writes it again.
+func (c *SeedReadyCommit) Abort() {
+	c.w.pending = nil
+	c.w.release()
+}
+
+// StageSeedReady is FeedSeed for the SyncDone that ends an attempt, with the sync left to the
+// caller so the ready records of many pairs share one (BUG-1011). When the outcome marks the pair
+// ready, the record is committed unsynced, not installed, and returned to be installed after the
+// caller's sync; any other outcome (a restart) commits and installs as FeedSeed does, and the
+// commit is nil.
+func (r *Reconciler) StageSeedReady(slot uint16, dbID uint64, req FeedSeedRequest) (machine.SeedOutcome, *SeedReadyCommit, error) {
+	if err := r.needLoaded("StageSeedReady"); err != nil {
+		return machine.SeedOutcome{}, nil, err
+	}
+	if _, ok := req.Event.(machine.SyncDone); !ok {
+		return machine.SeedOutcome{}, nil, fmt.Errorf("slot %d db %d: StageSeedReady takes the SyncDone that ends an attempt, not %T. Send other seed events through FeedSeed", slot, dbID, req.Event)
+	}
+	if !req.DataDurable {
+		return machine.SeedOutcome{}, nil, fmt.Errorf("slot %d db %d: SyncDone would mark the copy ready, and the caller has not said its data is durable. Sync the store first, then set DataDurable", slot, dbID)
+	}
+	key := reconcileKey{slot, dbID}
+	var out machine.SeedOutcome
+	var staged *reconcileWriter
+	var err error
+	r.cfg.Pairs.With(slot, dbID, func(shared *cluster.Pair) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if err = r.checkMutable(key); err != nil {
+			return
+		}
+		out, staged, err = r.feedSeedStaged(key, shared, req, true)
+		if err != nil {
+			err = fmt.Errorf("slot %d db %d: seed event %T: %w", slot, dbID, req.Event, err)
+		}
+	})
+	r.flushDrops()
+	if err != nil || staged == nil {
+		return out, nil, err
+	}
+	return out, &SeedReadyCommit{w: staged}, nil
+}
+
 // feedSeedLocked runs with the pair lock and mu held.
 func (r *Reconciler) feedSeedLocked(key reconcileKey, shared *cluster.Pair, req FeedSeedRequest) (machine.SeedOutcome, error) {
+	out, _, err := r.feedSeedStaged(key, shared, req, false)
+	return out, err
+}
+
+// feedSeedStaged runs with the pair lock and mu held. With deferReady and a MarkReady outcome
+// it commits the ready record unsynced, marks the pair busy and returns the writer still holding
+// the staged pair, for the caller to install after a sync and outside the pair lock.
+func (r *Reconciler) feedSeedStaged(key reconcileKey, shared *cluster.Pair, req FeedSeedRequest, deferReady bool) (machine.SeedOutcome, *reconcileWriter, error) {
 	orig := r.pairs[key]
 	if orig == nil || orig.slot.State != machine.SlotSeeding {
 		if req.Attempt != nil {
 			// An event that names its attempt answers a call made outside the pair lock, and a
 			// pair that holds no seeding record now is the replaced case, not the stale one
 			// (BUG-0830): the caller must not go on as if its attempt were registered.
-			return machine.SeedOutcome{}, fmt.Errorf("%w: the event is for attempt %x and the pair holds no seeding record", ErrSeedAttemptReplaced, *req.Attempt)
+			return machine.SeedOutcome{}, nil, fmt.Errorf("%w: the event is for attempt %x and the pair holds no seeding record", ErrSeedAttemptReplaced, *req.Attempt)
 		}
-		return machine.SeedOutcome{}, nil // no attempt is running: the event is stale
+		return machine.SeedOutcome{}, nil, nil // no attempt is running: the event is stale
 	}
 	if req.Attempt != nil && orig.slot.SeedID != *req.Attempt {
 		// The check and the apply are one critical section under the pair lock, so no attempt
 		// can be written between them. Without it an accept sent for the old attempt moves
 		// the new one out of the reset phase, and the range reset it owes never runs.
-		return machine.SeedOutcome{}, fmt.Errorf("%w: the event is for attempt %x and the record holds attempt %x", ErrSeedAttemptReplaced, *req.Attempt, orig.slot.SeedID)
+		return machine.SeedOutcome{}, nil, fmt.Errorf("%w: the event is for attempt %x and the record holds attempt %x", ErrSeedAttemptReplaced, *req.Attempt, orig.slot.SeedID)
 	}
 	sp := r.stageFrom(key, shared)
 	seed := reconcileSeedOf(&sp.p)
@@ -522,18 +599,30 @@ func (r *Reconciler) feedSeedLocked(key reconcileKey, shared *cluster.Pair, req 
 		sp.p.disk.Ordinal = req.Ordinal
 	}
 	r.carrySeed(sp, seed, out)
+	deferred := deferReady && out.MarkReady
 	w := r.newWriter()
-	w.inline = shared
-	w.unsynced = seedStepCommitsUnsynced(req.Event, out)
-	defer w.abort()
+	if !deferred {
+		w.inline = shared
+	}
+	w.unsynced = deferred || seedStepCommitsUnsynced(req.Event, out)
 	if err := r.persist(w, key, sp); err != nil {
-		return machine.SeedOutcome{}, err
+		w.abortLocked()
+		return machine.SeedOutcome{}, nil, err
 	}
+	sp.seedOnly = deferred
 	w.stage(key, sp)
-	if err := w.commit(); err != nil {
-		return machine.SeedOutcome{}, err
+	if deferred {
+		if err := w.commitBatch(); err != nil {
+			w.abortLocked()
+			return machine.SeedOutcome{}, nil, err
+		}
+		return out, w, nil
 	}
-	return out, nil
+	defer w.abort()
+	if err := w.commit(); err != nil {
+		return machine.SeedOutcome{}, nil, err
+	}
+	return out, nil, nil
 }
 
 // seedStepCommitsUnsynced says whether the record change of one seed event may commit without a
@@ -544,10 +633,11 @@ func (r *Reconciler) feedSeedLocked(key reconcileKey, shared *cluster.Pair, req 
 // pin does not depend on it. A power cut that loses the step reopens the record at an earlier
 // step of the same attempt (vouched cut I-1: the store opens at a prefix of its commits), from
 // which the pull goes on: it registers again or resumes on its cut, as after a cut between two
-// chunks. The ready record is committed with a sync and installed only after it, so it vouches
-// every earlier step before anything acts on the pair (I-4). A range reset that deleted keys
+// chunks. The ready record is committed unsynced (StageSeedReady, BUG-1011) and installed only after
+// the group sync that follows it (Puller.flushGroup), so that sync makes every earlier step and
+// the record durable before anything acts on the pair (I-4). A range reset that deleted keys
 // still syncs before its registration (Puller.resetRange). Every other event, a restart's fresh
-// attempt, a redirect and the ready record among them, keeps its synced commit
+// attempt and a redirect among them, keeps its synced commit
 // (TestASeedRestartAndARedirectAreCommittedWithASync, seeding-speed-note.md). Retire events do
 // not come here: they go through Reconciler.Feed, or through FeedUnsynced from the retire gate,
 // which syncs once for a group of pairs before it acts (gateDriver.retireGroup).
@@ -918,6 +1008,12 @@ func (r *Reconciler) advanceLocked(key reconcileKey, shared *cluster.Pair, req A
 		next.State = machine.SeedReady
 	}
 	next.Applied, next.WALCursor, next.Ordinal = adv.Applied, adv.WALCursor, adv.Ordinal
+	if failAdvanceAfterStage != nil {
+		// The record is appended, so the hold stays as the batch.Set failure below leaves it.
+		if err := failAdvanceAfterStage(key.slot, key.db); err != nil {
+			return fmt.Errorf("stage the record: %w", err)
+		}
+	}
 	raw, err := EncodeSeedRecord(next)
 	if err != nil {
 		return err
@@ -1062,7 +1158,13 @@ func (r *Reconciler) load() error {
 			defer r.mu.Unlock()
 			r.genSeq++
 			r.pairs[f.key] = &reconcilePair{disk: f.rec, present: true, slot: reconcileSlotFrom(f.rec), gen: r.genSeq}
-			if f.rec.State == machine.SeedReady {
+			// A retired record keeps the position its pair was retired at: no write is applied to
+			// it afterwards (admitAdvance). It answers a position query as evidence and its log
+			// serves a catch-up, and both read the pair set, so the pair gets its position back
+			// as it had it before the restart. Left at 0:0, a restarted holder told the new owner
+			// that nobody was ahead, and the owner opened without the acknowledged writes only
+			// that holder had (BUG-1194).
+			if f.rec.State == machine.SeedReady || f.rec.State == machine.SeedRetired {
 				pair.AppliedPos, pair.Ordinal, pair.TailCursor = f.rec.Applied, f.rec.Ordinal, f.rec.WALCursor
 			}
 		})
@@ -1116,7 +1218,7 @@ func (r *Reconciler) reconcile(ctx context.Context, s cluster.ClusterState, forc
 			return nil // nothing to decide, and no pair-set entry to create
 		}
 		if held != nil && !view.inTarget && (heldState == machine.SlotReady || heldState == machine.SlotSeeding) &&
-			(!forceReset || heldGen > passGen) && r.stateMovedPast(s) {
+			r.stateMovedPast(s) {
 			// s is no longer the committed state, and a live step (a write's record, a seed)
 			// judges a pair against the committed one: a database created after s was read is
 			// not in s, so every pair of it looks out of the set, and retiring or deleting it
@@ -1127,10 +1229,18 @@ func (r *Reconciler) reconcile(ctx context.Context, s cluster.ClusterState, forc
 			// seeding. A retire that s is right about is done by the next pass, which the
 			// driver runs because the state moved.
 			//
-			// A pass that resets (a joiner's first) keeps the narrower test, the pair changed
-			// since the pass began: the pass that follows it resets nothing, so a record
-			// loaded from disk that is out of the set in s and back in it one commit later
-			// would stay ready with whatever it held before the join.
+			// A pass that resets (a joiner's first) skips a record loaded from disk too
+			// (BUG-1175), but owes it the reset: the pass that follows resets nothing, so a
+			// record that is out of the set in s and back in it one commit later would stay
+			// ready with whatever it held before the join. reconcilePair pays the debt.
+			if forceReset && heldGen <= passGen {
+				r.mu.Lock()
+				if r.resetOwed == nil {
+					r.resetOwed = make(map[reconcileKey]bool)
+				}
+				r.resetOwed[key] = true
+				r.mu.Unlock()
+			}
 			return nil
 		}
 		var visitErr error
@@ -1303,8 +1413,13 @@ func (r *Reconciler) reconcilePair(req pairRequest) (machine.SlotAction, error) 
 		// replay judges it on its real position.
 		return machine.SlotAction{}, nil
 	}
-	if req.ForceReset && view.inTarget && p.slot.State != machine.SlotAbsent && (!r.keepSeeding || p.slot.State != machine.SlotSeeding) {
+	owed := r.resetOwed[key]
+	if !view.inTarget || p.slot.State == machine.SlotAbsent {
+		delete(r.resetOwed, key) // retired or gone: nothing of the pre-join record is left to reset
+	}
+	if (req.ForceReset || owed) && view.inTarget && p.slot.State != machine.SlotAbsent && (!r.keepSeeding || p.slot.State != machine.SlotSeeding) {
 		r.freshAttempt(sp)
+		delete(r.resetOwed, key)
 		if err := r.persist(w, key, sp); err != nil {
 			return machine.SlotAction{}, fmt.Errorf("reset the record: %w", err)
 		}
@@ -1533,6 +1648,11 @@ type stagedPair struct {
 	shared    cluster.Pair
 	setShared bool // shared replaces the pair-set state at install
 	reset     bool // shared is a fresh attempt's zero Pair, which drops every flag
+	// seedOnly installs only the fields a ready seed owns (AppliedPos, Ordinal, TailCursor, set
+	// by carrySeed) into the pair-set state and keeps the rest live: a ready record installed
+	// after the pair lock was released (StageSeedReady) must not undo the Flags, Peer and DrainTo
+	// a Handoff or the write path set under the pair lock meanwhile (BUG-0974 R1).
+	seedOnly bool
 }
 
 // stageFrom copies the pair's confirmed state. mu and the pair lock are held.
@@ -1574,6 +1694,7 @@ func (r *Reconciler) installLocked(key reconcileKey, sp *stagedPair, shared *clu
 	delete(r.busy, key)
 	if sp.p.slot.State == machine.SlotAbsent && !sp.p.present {
 		delete(r.pairs, key)
+		delete(r.resetOwed, key) // the debt is on the record, and the record is gone
 		r.drops = append(r.drops, key)
 	} else {
 		r.genSeq++
@@ -1581,7 +1702,9 @@ func (r *Reconciler) installLocked(key reconcileKey, sp *stagedPair, shared *clu
 		installed.gen = r.genSeq
 		r.pairs[key] = &installed
 	}
-	if sp.setShared {
+	if sp.setShared && sp.seedOnly {
+		shared.AppliedPos, shared.Ordinal, shared.TailCursor = sp.shared.AppliedPos, sp.shared.Ordinal, sp.shared.TailCursor
+	} else if sp.setShared {
 		barrier := shared.Flags & resetKeptFlags
 		peer, drainTo := shared.Peer, shared.DrainTo
 		*shared = sp.shared
@@ -1762,7 +1885,7 @@ type reconcileWriter struct {
 	// together with mu (Feed, FeedSeed); nil when commit runs with no lock held.
 	inline *cluster.Pair
 	// unsynced commits without a store sync: FeedSeed sets it for the steps of an attempt the
-	// ready record's synced commit covers (seedStepCommitsUnsynced), and FeedUnsynced for a
+	// group sync after the ready record covers (seedStepCommitsUnsynced), and FeedUnsynced for a
 	// caller that syncs the store itself.
 	unsynced bool
 }
@@ -1850,6 +1973,35 @@ func (w *reconcileWriter) commit() error {
 	w.install(pending)
 	w.release()
 	return nil
+}
+
+// commitBatch commits the staged writes and keeps the staged pairs and busy marks for a later
+// install. mu is held, so a failure clears the marks with abortLocked.
+func (w *reconcileWriter) commitBatch() error {
+	if w.batch == nil {
+		return nil
+	}
+	batch := w.batch
+	w.batch, w.ops = nil, 0
+	err := batch.Commit(!w.unsynced)
+	batch.Discard()
+	if err != nil {
+		return fmt.Errorf("commit seed records: %w", err)
+	}
+	return nil
+}
+
+// abortLocked is abort for a writer whose caller holds mu.
+func (w *reconcileWriter) abortLocked() {
+	if w.batch != nil {
+		w.batch.Discard()
+		w.batch, w.ops = nil, 0
+	}
+	w.pending = nil
+	for _, key := range w.marked {
+		delete(w.r.busy, key)
+	}
+	w.marked = nil
 }
 
 // abort drops whatever is staged and not committed. It is safe after commit.

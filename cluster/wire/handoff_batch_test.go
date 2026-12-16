@@ -209,12 +209,27 @@ type hookLink struct {
 	hookPeer string
 	once     sync.Once
 	hook     func()
+	// finished is closed when the hook has run. A single query waits for it: the hook changes what
+	// the node is, and a Tick that stopped waiting for the batch (a loaded host can hold the hook for
+	// hundreds of ms, past the Tick's 100 ms wait) must not read the pair before it has finished.
+	finished chan struct{}
+}
+
+func (l *hookLink) QueryPosition(ctx context.Context, peer string, query PositionQuery) (PositionReply, error) {
+	if l.hook != nil {
+		select {
+		case <-l.finished:
+		case <-ctx.Done():
+			return PositionReply{}, ctx.Err()
+		}
+	}
+	return l.u33Link.QueryPosition(ctx, peer, query)
 }
 
 func (l *hookLink) QueryPositions(ctx context.Context, peer string, db uint64, slots []uint16) ([]PositionBatchEntry, error) {
 	entries, err := l.u33Link.QueryPositions(ctx, peer, db, slots)
 	if peer == l.hookPeer && l.hook != nil {
-		l.once.Do(l.hook)
+		l.once.Do(func() { l.hook(); close(l.finished) })
 	}
 	return entries, err
 }
@@ -239,7 +254,7 @@ func hookNodeOf(t *testing.T, count int) (*u33Node, *hookLink, []uint16) {
 		}
 	}
 	node := newU33Node("A")
-	link := &hookLink{u33Link: node.link, hookPeer: "B"}
+	link := &hookLink{u33Link: node.link, hookPeer: "B", finished: make(chan struct{})}
 	node.h = NewHandoff(HandoffConfig{Self: "A", Pairs: node.pairs, Link: link, CatchUp: node.catch, Drain: node.drain, Clock: node.clock, Retry: u33Retry})
 	node.h.OnEpoch(state)
 	for _, slot := range owned {
@@ -301,7 +316,7 @@ func TestABatchAnswerIsNotUsedAfterAnEpochMovesThePair(t *testing.T) {
 		node.link.replies["B"] = PositionReply{State: PositionStateReady, AppliedPos: ahead}
 		node.link.mu.Unlock()
 	}
-	_ = node.h.Tick(context.Background())
+	tickPastHook(t, node, link)
 	wantTargetNotFromTheBatch(t, node, owned, ahead)
 }
 
@@ -336,7 +351,7 @@ func TestABatchAnswerIsNotUsedForAPairFreedAndOpenedAgain(t *testing.T) {
 		node.link.replies["B"] = PositionReply{State: PositionStateReady, AppliedPos: ahead}
 		node.link.mu.Unlock()
 	}
-	_ = node.h.Tick(context.Background())
+	tickPastHook(t, node, link)
 	wantTargetNotFromTheBatch(t, node, owned, ahead)
 }
 
@@ -437,4 +452,19 @@ func TestABatchThatHitsADeadlineIsLateNotFailed(t *testing.T) {
 	if stats := node.h.BatchStats(); stats.Failed != 0 || stats.Late == 0 {
 		t.Fatalf("batch stats %+v, want B's batch counted late and none failed", stats)
 	}
+}
+
+// tickPastHook is a Tick, then a Tick after the link's hook has finished. On a loaded host the hook
+// takes longer than the Tick's 100 ms batch wait, so the first Tick may end with the hook half done:
+// what must hold either way is that no pair opens on the answer asked before the hook, and that is
+// read after the second Tick.
+func tickPastHook(t *testing.T, node *u33Node, link *hookLink) {
+	t.Helper()
+	_ = node.h.Tick(context.Background())
+	select {
+	case <-link.finished:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the link's hook did not finish")
+	}
+	_ = node.h.Tick(context.Background())
 }

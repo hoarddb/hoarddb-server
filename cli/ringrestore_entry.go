@@ -1,15 +1,12 @@
 package cli
 
-import "os"
-
 // restoreEntry is the verb entry of `hoarddb restore`. A --verify among the arguments runs
-// the file check, which needs no server; anything else is the ring restore. The legacy
-// RunRestoreCommand stays for the legacy engine and is not reached from here.
-func restoreEntry(args []string) int {
+// the file check, which needs no server; anything else is the ring restore.
+func restoreEntry(inv Invocation, args []string) int {
 	if wantsRestoreVerify(args) {
-		return runRestoreVerify(args, os.Stdout, os.Stderr)
+		return runRestoreVerify(args, inv.Stdout, inv.Stderr)
 	}
-	return RunRingRestoreCommand(args)
+	return restoreRingVerb(inv, args)
 }
 
 // wantsRestoreVerify reports whether args ask for the file check: a -verify or --verify

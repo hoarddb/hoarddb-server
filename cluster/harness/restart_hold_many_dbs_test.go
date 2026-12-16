@@ -77,7 +77,9 @@ func TestARestartedFollowerServesTheListingsOfManyDatabasesSoon(t *testing.T) {
 	}
 	c.AwaitConverged(30 * time.Second)
 	for _, name := range names {
-		if err := proofRetryTransient(c, func() error {
+		// BUG-1135: a bucket create can come back UNAVAILABLE with an outcome its refusal calls safe to
+		// repeat; ledgerRetrySetup sends again on it, as on the transient refusals.
+		if err := ledgerRetrySetup(c, func() error {
 			_, err := leader.CreateBucket(ctx, name, proofBucket, wire.Field{Name: "name", Type: "string"})
 			return err
 		}); err != nil {
@@ -113,7 +115,9 @@ func TestARestartedFollowerServesTheListingsOfManyDatabasesSoon(t *testing.T) {
 		// Restart only once every copy is seeded: a follower restarted while its copies still seed has
 		// nothing to prove for them, and its listing then waits on the seed, not on the hold this test
 		// measures (one run waited 60 s on a copy "still seeding").
-		c.Await("every copy of every database seeded", 5*time.Minute, seededAll(c, len(c.IDs())*count*8192))
+		// BUG-1135: the seeding of 25 RF 3 databases ran past a fixed 5 min on a test VM; the wait is
+		// bounded by the seeding moving, as a joiner's is.
+		c.AwaitWhileSeedingMoves("every copy of every database seeded", replaceSeedStall, replaceSeedCeiling, seededAll(c, len(c.IDs())*count*8192))
 		c.AwaitLeases(30 * time.Second)
 		took, stats, state := run.restartAndList()
 		t.Logf("BUG-0973 measurement, attempt %d: %d databases served a listing through the restarted follower %s %s after it was restarted; position batches %+v; %s",

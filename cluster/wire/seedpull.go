@@ -45,7 +45,7 @@ import (
 //     position order, each in the batch that carries the seed record's step, and a hole in
 //     them is filled from the pinned source by catch-up. The attempt ends when the buffer is
 //     empty behind a catch-up that answers current: BufferDrained at the source's tail, then
-//     SyncDone, whose ready record is committed with a sync. That one sync makes the attempt's
+//     SyncDone, whose ready record is committed unsynced and followed by one group sync (BUG-1011, flushGroup). That sync makes the attempt's
 //     data, its derived expiry entries and every earlier record durable with the ready record
 //     (vouched cut I-4), so the earlier steps commit without one (seedStepCommitsUnsynced, and a
 //     final chunk syncs only past seed_sync_bytes like any other). Only after it does the pair
@@ -64,7 +64,7 @@ import (
 // # Cost
 //
 // A queued or running pull is one map entry (about 120 bytes) keyed by (slot, database).
-// There are SlotsInFlight goroutines in all, started once, however many pairs are queued;
+// There are SlotsInFlight workers and one ready-record flusher in all, started once, however many pairs are queued;
 // no file descriptor, snapshot or timer is held per pair beyond the one running call. A
 // membership change queues the pairs the Reconciler returns, which is O(slots x databases)
 // and was already the Reconciler's cost. Nothing here is per bucket or per store.
@@ -168,7 +168,29 @@ type Puller struct {
 	now     func() time.Time
 	// counters is what /metrics reads; its zero value works.
 	counters seedCounters
+	// readies are the pairs whose ready records are committed and wait for the shared sync
+	// (BUG-1011); readyWake tells the flusher one was added.
+	readies   []stagedReady
+	readyWake chan struct{}
+	// running counts the entries with running set, handed ones included.
+	running int
 }
+
+// stagedReady is one pair whose ready record waits for the flusher's sync.
+type stagedReady struct {
+	key    reconcileKey
+	commit *SeedReadyCommit
+}
+
+const (
+	// readyGroupWindow is how long the flusher waits after the first ready record of a group
+	// for more to join it while workers are still pulling. It is latency on each pair, not lost
+	// throughput: the workers go on to the next pair meanwhile.
+	readyGroupWindow = 50 * time.Millisecond
+	// readyGroupMax flushes a group at once when it holds this many pairs, and bounds the closing
+	// waiting records a crash may cost a re-finish of.
+	readyGroupMax = 256
+)
 
 type pullEntry struct {
 	status  PullStatus
@@ -231,7 +253,7 @@ func NewPuller(cfg PullerConfig) *Puller {
 	if cfg.Budget == nil {
 		cfg.Budget = newReclaimBudget(reclaimBudgetConfig{})
 	}
-	return &Puller{cfg: cfg, opt: opt, entries: map[reconcileKey]*pullEntry{}, pending: newPendingQueue(cfg.Deficits != nil), wake: make(chan struct{}, 1), now: opt.Now}
+	return &Puller{cfg: cfg, opt: opt, entries: map[reconcileKey]*pullEntry{}, pending: newPendingQueue(cfg.Deficits != nil), wake: make(chan struct{}, 1), readyWake: make(chan struct{}, 1), now: opt.Now}
 }
 
 // Queue asks for the pair to be pulled. It is idempotent: a pair already queued or running
@@ -298,7 +320,8 @@ func (p *Puller) Close() {
 	p.signal()
 }
 
-// Run starts SlotsInFlight workers and returns when ctx ends and every worker has.
+// Run starts SlotsInFlight workers and the ready-record flusher, and returns when ctx ends and
+// every one of them has.
 func (p *Puller) Run(ctx context.Context) {
 	var workers sync.WaitGroup
 	for range p.opt.SlotsInFlight {
@@ -308,7 +331,113 @@ func (p *Puller) Run(ctx context.Context) {
 			p.work(ctx)
 		}()
 	}
+	flushed := make(chan struct{})
+	go func() {
+		defer close(flushed)
+		p.flushReadies(ctx)
+	}()
 	workers.Wait()
+	<-flushed
+	// The workers are gone, so nothing adds a ready record now.
+	p.abortReadies()
+}
+
+// stageReady hands a pair whose ready record is committed to the flusher. The pair's entry stays
+// running, so no worker takes it again until the flusher finishes it.
+func (p *Puller) stageReady(staged stagedReady) {
+	p.mu.Lock()
+	p.readies = append(p.readies, staged)
+	p.mu.Unlock()
+	select {
+	case p.readyWake <- struct{}{}:
+	default:
+	}
+}
+
+// groupOpen says more ready records may join the waiting group soon: some pair is running and
+// not yet handed to the flusher.
+func (p *Puller) groupOpen() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.readies) >= readyGroupMax {
+		return false
+	}
+	return p.running > len(p.readies)
+}
+
+// flushReadies makes the ready records of finished pairs durable with one store sync per group,
+// then installs them, runs OnReady and finishes their entries (BUG-1011: one synced commit
+// per pair put a returning member's activation minutes behind its restart).
+func (p *Puller) flushReadies(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-p.readyWake:
+		}
+		deadline := time.NewTimer(readyGroupWindow)
+		for p.groupOpen() {
+			poll := time.NewTimer(time.Millisecond)
+			select {
+			case <-ctx.Done():
+				poll.Stop()
+				deadline.Stop()
+				return
+			case <-deadline.C:
+			case <-poll.C:
+				continue
+			}
+			poll.Stop()
+			break
+		}
+		deadline.Stop()
+		p.flushGroup(ctx)
+	}
+}
+
+// flushGroup syncs the store once for every waiting ready record and finishes each pair.
+func (p *Puller) flushGroup(ctx context.Context) {
+	p.mu.Lock()
+	group := p.readies
+	p.readies = nil
+	p.mu.Unlock()
+	if len(group) == 0 {
+		return
+	}
+	if err := p.cfg.KV.Sync(); err != nil {
+		for _, staged := range group {
+			staged.commit.Abort()
+			p.report(fmt.Errorf("syncing the ready record of slot %d of database %d: %w", staged.key.slot, staged.key.db, err))
+			p.finish(staged.key, p.opt.RetryBackoff, false)
+		}
+		return
+	}
+	for _, staged := range group {
+		if !staged.commit.Install() {
+			// Another entry moved the pair and its newer state stands. Look at the record again:
+			// a pair still seeding is pulled once more, and any other one ends the pull.
+			p.finish(staged.key, 0, true)
+			p.Queue(staged.key.slot, staged.key.db)
+			continue
+		}
+		if p.cfg.OnReady != nil {
+			p.cfg.OnReady(staged.key.slot, staged.key.db)
+		}
+		p.finish(staged.key, 0, true)
+	}
+}
+
+// abortReadies drops the ready records still waiting when Run ends: the pairs stay seeding in
+// memory and a later Run finishes them again.
+func (p *Puller) abortReadies() {
+	p.mu.Lock()
+	group := p.readies
+	p.readies = nil
+	p.mu.Unlock()
+	for _, staged := range group {
+		staged.commit.Abort()
+		p.finish(staged.key, p.opt.RetryBackoff, false)
+	}
 }
 
 // rerankDue reports whether the queue may be re-ranked at now: it has not been ranked with pairs in it yet, or
@@ -364,6 +493,7 @@ func (p *Puller) next() (key reconcileKey, wait time.Duration, ok bool) {
 			continue
 		}
 		entry.running = true
+		p.running++
 		entry.again = false
 		if entry.started.IsZero() {
 			entry.started = now
@@ -415,8 +545,10 @@ func (p *Puller) work(ctx context.Context) {
 			timer.Stop()
 			continue
 		}
-		retry, finished := p.pull(ctx, key)
-		p.finish(key, retry, finished)
+		retry, finished, handed := p.pull(ctx, key)
+		if !handed {
+			p.finish(key, retry, finished)
+		}
 	}
 }
 
@@ -427,6 +559,9 @@ func (p *Puller) finish(key reconcileKey, retry time.Duration, finished bool) {
 	entry := p.entries[key]
 	if entry == nil {
 		return
+	}
+	if entry.running {
+		p.running--
 	}
 	entry.running = false
 	switch {
@@ -571,19 +706,25 @@ type pullWait struct {
 	// accepted says a source accepted the registration and the attempt still did not register
 	// (its range reset failed): the wait is not for a source.
 	accepted bool
+	// handed says the pair's ready record went to the flusher, which finishes the entry.
+	handed bool
 }
 
 // pull runs the attempts of one pair until it is ready, gone, or must wait. It returns how
-// long to wait and false, or true when there is nothing more to do.
-func (p *Puller) pull(ctx context.Context, key reconcileKey) (time.Duration, bool) {
+// long to wait and false, or true when there is nothing more to do. handed says the flusher now
+// owns the entry and finishes it.
+func (p *Puller) pull(ctx context.Context, key reconcileKey) (retry time.Duration, finished, handed bool) {
 	restarts := 0
 	for {
 		if ctx.Err() != nil {
-			return p.opt.RetryBackoff, false
+			return p.opt.RetryBackoff, false, false
 		}
 		step := p.attempt(ctx, key)
+		if step.handed {
+			return 0, true, true
+		}
 		if step.stop {
-			return 0, true
+			return 0, true, false
 		}
 		if step.after == 0 {
 			// A restart: the record is a fresh attempt. Do not spin on a source that keeps
@@ -591,11 +732,11 @@ func (p *Puller) pull(ctx context.Context, key reconcileKey) (time.Duration, boo
 			restarts++
 			p.counters.retries.Add(1)
 			if restarts > 3 {
-				return p.opt.RetryBackoff, false
+				return p.opt.RetryBackoff, false, false
 			}
 			continue
 		}
-		return step.after, false
+		return step.after, false, false
 	}
 }
 
@@ -1213,19 +1354,47 @@ func (p *Puller) complete(ctx context.Context, key reconcileKey, source string, 
 		return pullWait{}
 	}
 	// A finish that fails is retried from the drained record, which has no accept; the source's
-	// pin is past its final chunk and so held for the whole resume hold unless it is closed.
+	// pin is past its final chunk and so held for the whole resume hold unless it is closed. The
+	// debt stands until a closing SEED_ACK reaches the source (giveBack).
 	p.owe(key, source, accept, window)
 	return p.finishSeed(ctx, key, source, &accept, window)
 }
 
-// finishSeed numbers the pair's writes and marks it ready, then closes the seed on the source and
-// runs OnReady. It is the tail of an attempt in both shapes: after the drain, which has an accept
-// to close, and on a record reloaded in PhaseNone, which owes only this sync (contract 2) and has
-// no accept because it never registered. It makes no sync of its own: the SyncDone's ready
-// record is committed with a sync, which makes the data, the expiry entries and the drained
-// record durable with it before the record is installed (vouched cut I-4). A separate sync
-// before it cost a second sync-marker write per pair and vouched nothing more.
+// giveBack sends the closing SEED_ACK of a seed whose drain is recorded, which ends its pin at
+// the source and frees the seed place, and forgets the debt once the call went through. Nothing
+// after the drain needs the source: the range is whole up to the closing round's tail, and the
+// finish (expiry queue, ordinal scan, ready record) reads only this node and the catalog. So the
+// place is given back before the finish and not after it: a finish that keeps failing, as one does
+// while the leader is down and the bucket declarations cannot be read, held the place for as long,
+// past its final chunk and so exempt from the eviction grace, up to seed_resume_hold_seconds
+// (BUG-1078). A call that fails leaves the debt for the retry of the finish.
+func (p *Puller) giveBack(ctx context.Context, key reconcileKey, source string, accept transport.SeedAccept, window uint32) {
+	closing := transport.EncodeSeedAck(transport.SeedAck{Header: p.header(key), SeedID: accept.SeedID, Applied: accept.Cut, CreditBytes: window})
+	if _, err := p.call(ctx, source, closing); err != nil {
+		// The data is applied; the retry of the finish sends this again, and the source drops the
+		// pin after the hold on its own.
+		p.report(fmt.Errorf("closing the seed of slot %d of database %d with %s: %w", key.slot, key.db, source, err))
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if entry := p.entries[key]; entry != nil && entry.closing != nil && entry.closing.accept.SeedID == accept.SeedID {
+		entry.closing = nil
+	}
+}
+
+// finishSeed closes the seed on the source (giveBack), numbers the pair's writes, commits its ready
+// record and hands the pair to the flusher. It is the tail of an attempt in both shapes: after the drain,
+// which has an accept to close, and on a record reloaded in PhaseNone, which owes only this sync
+// (contract 2) and has no accept because it never registered. It makes no sync of its own: the
+// flusher's one sync for a group of ready records makes the data, the expiry entries and the
+// drained and ready records of every pair in it durable before any is installed (vouched cut I-4),
+// then runs OnReady. One synced commit per pair made a returning member's thousands of empty pairs
+// cost a sync each (BUG-1011).
 func (p *Puller) finishSeed(ctx context.Context, key reconcileKey, source string, accept *transport.SeedAccept, window uint32) pullWait {
+	if accept != nil {
+		p.giveBack(ctx, key, source, *accept, window)
+	}
 	if p.cfg.DeriveExpiry != nil {
 		if err := p.cfg.DeriveExpiry(ctx, key.slot, key.db); err != nil {
 			return p.waiting(key, source, fmt.Sprintf("building the expiry queue of slot %d of database %d failed: %v. The pull retries", key.slot, key.db, err))
@@ -1235,27 +1404,18 @@ func (p *Puller) finishSeed(ctx context.Context, key reconcileKey, source string
 	if err != nil {
 		return p.waiting(key, source, err.Error())
 	}
-	out, err := p.cfg.Recon.FeedSeed(key.slot, key.db, FeedSeedRequest{Event: machine.SyncDone{}, Cfg: p.seedConfig(), DataDurable: true, Ordinal: ordinal})
+	out, commit, err := p.cfg.Recon.StageSeedReady(key.slot, key.db, FeedSeedRequest{Event: machine.SyncDone{}, Cfg: p.seedConfig(), DataDurable: true, Ordinal: ordinal})
 	if err != nil {
 		return p.waiting(key, source, err.Error())
 	}
 	if out.Restart != 0 {
 		return pullWait{}
 	}
-	if !out.MarkReady {
+	if !out.MarkReady || commit == nil {
 		return p.waiting(key, source, fmt.Sprintf("slot %d of database %d did not become ready after its final sync. The pull retries", key.slot, key.db))
 	}
-	if accept != nil {
-		closing := transport.EncodeSeedAck(transport.SeedAck{Header: p.header(key), SeedID: accept.SeedID, Applied: accept.Cut, CreditBytes: window})
-		if _, err := p.call(ctx, source, closing); err != nil {
-			// The data is applied; the source drops the pin after the hold on its own.
-			p.report(fmt.Errorf("closing the seed of slot %d of database %d with %s: %w", key.slot, key.db, source, err))
-		}
-	}
-	if p.cfg.OnReady != nil {
-		p.cfg.OnReady(key.slot, key.db)
-	}
-	return pullWait{stop: true}
+	p.stageReady(stagedReady{key: key, commit: commit})
+	return pullWait{stop: true, handed: true}
 }
 
 // drainStatus says where a drain of the buffer stopped.
@@ -1395,7 +1555,7 @@ func (p *Puller) closingRound(ctx context.Context, key reconcileKey, source stri
 // the record's own batch. It returns the source's tail when the answer is current.
 func (p *Puller) catchUp(ctx context.Context, key reconcileKey, source string, from cluster.Position, run *drainRun) (cluster.Position, error) {
 	return p.cfg.Replicator.CatchUpInto(ctx, CatchUpIntoRequest{
-		Slot: key.slot, DB: key.db, From: from, Source: source,
+		Slot: key.slot, DB: key.db, From: from, Source: source, Kind: CatchUpKindShort,
 		Sink: func(rec PairRecord) error { return p.stageRecord(ctx, key, run, rec) },
 	})
 }

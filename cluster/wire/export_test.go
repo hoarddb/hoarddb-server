@@ -8,6 +8,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
+	"github.com/hoarddb/hoarddb-server/cluster/machine"
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/store"
 	"github.com/hoarddb/hoarddb-server/transport"
@@ -183,4 +184,144 @@ func (n *Node) ServeSlotListForTest(ctx context.Context, call SlotCountCall) (re
 func DecodeSlotListAnswerForTest(body []byte) (entries int, err error) {
 	reply, err := decodeSlotListAnswer(body)
 	return len(reply.Entries), err
+}
+
+// SetDropCrashAfter makes the drops this node runs for a caller (DropBucket, StartDropBucket) end
+// with crash's error after the step it names; nil removes it. It swaps in a fresh DropBucket with
+// DropBucket.crashAfter set, so the sweep loop, which holds the node's first one, is never stopped
+// by it and never reads a field a test writes.
+func (n *Node) SetDropCrashAfter(crash func(step string) error) {
+	dropper := n.newDropper()
+	dropper.crashAfter = crash
+	n.dropper = dropper
+}
+
+// PendingBucketRecords counts the 'b' records (dropped buckets still to sweep or to free) this
+// node holds, paged to the end.
+func (n *Node) PendingBucketRecords() (int, error) {
+	count := 0
+	var after []byte
+	for {
+		page, err := n.retire.recordPage(reclaimBucketKind, after)
+		if err != nil {
+			return 0, err
+		}
+		count += len(page)
+		if len(page) < recordPage {
+			return count, nil
+		}
+		after = page[len(page)-1]
+	}
+}
+
+// FinishSwept runs the hook the sweep loop runs once a dropped bucket's last pair is swept: it
+// frees the name and then the id.
+func (n *Node) FinishSwept(ctx context.Context, dbID, bucketID uint64) error {
+	return n.dropper.finishSwept(ctx, dbID, bucketID)
+}
+
+// ServeForwardRewriteForTest delivers to this node's data channel, as the peer mux would, the
+// FORWARD_REWRITE another member sends for step kind of bucket name (id bucketID) of database db,
+// and returns what that member reads from the reply. It lets package wire_test put a forwarded
+// step in front of a member of a real ring that does not own the step's key. change is the alter's
+// change for a RewriteAlterPending frame and is ignored by the other kinds.
+func (n *Node) ServeForwardRewriteForTest(ctx context.Context, db, name string, bucketID uint64, kind RewriteKind, change ...AlterChange) (WriteAnswer, error) {
+	dbID, err := n.database(ctx, db)
+	if err != nil {
+		return WriteAnswer{}, err
+	}
+	spec := RewriteSpec{Kind: kind, BucketID: bucketID, Name: name}
+	if len(change) > 0 {
+		spec.Change = change[0]
+	}
+	op, err := rewriteOp(spec, n.topology.Published(dbID))
+	if err != nil {
+		return WriteAnswer{}, err
+	}
+	body, err := EncodeForwardRewriteBody(WriteRequest{Op: op, RequestID: [16]byte{0x11, 0x29, 5}, Hop: 1, RewriteSpec: &spec})
+	if err != nil {
+		return WriteAnswer{}, err
+	}
+	env := transport.Envelope{
+		Slot: storage.SlotOf(storage.PlacementKey(db, systemBucketName, op.EncID)), DBID: dbID,
+		Epoch: n.topology.Committed(), StateSeq: uint64(n.raft.StateSeq()),
+	}
+	reply, err := n.serveForwardRewrite(ctx, env, body)
+	if err != nil {
+		return WriteAnswer{}, fmt.Errorf("the data channel answered the frame with an error, not a reply: %w", err)
+	}
+	answer, _, err := DecodeForwardRewriteReply(reply.Body, kind)
+	return answer, err
+}
+
+// BucketByIDForTest resolves a keyed request's bucket id the way the ring server does, with every
+// database admitted, so package wire_test can see the answer a keyed miss gets.
+func (n *Node) BucketByIDForTest(ctx context.Context, bucketID uint64) error {
+	_, err := n.bucketByID(ctx, bucketID, func(string, string) error { return nil })
+	return err
+}
+
+// OutcomeOfForTest is the write_outcome word an error tree carries, "" when no node of it carries one.
+func OutcomeOfForTest(err error) string {
+	word, _ := outcomeOf(err)
+	return word
+}
+
+// ReadIndexRoundsForTest is the number of cluster read-index rounds this node has started.
+func (n *Node) ReadIndexRoundsForTest() uint64 {
+	n.cl.readIndex.mu.Lock()
+	defer n.cl.readIndex.mu.Unlock()
+	return n.cl.readIndex.started
+}
+
+// ExpiryTableForTest is the expiry declaration the sweep would judge an entry of bucketID by on this node.
+func (n *Node) ExpiryTableForTest(db, bucketID uint64) (cluster.AdmittedExpire, bool) {
+	return n.expiryTable(storage.ExpiryEntry{DBID: db, BucketID: bucketID})
+}
+
+// DeclFetchesForTest is the number of keyed declaration reads this node has issued.
+func (n *Node) DeclFetchesForTest() uint64 { return n.fetcher.Stats().Fetches }
+
+// SetStampObserverForTest makes observer hear every by-name write's table version and stamped declaration
+// version until the returned function runs (BUG-1186). It is process-global: tests that use it do not run
+// in parallel.
+func SetStampObserverForTest(observer func(db string, tableVersion, stamped int64)) (restore func()) {
+	stampObserver = observer
+	return func() { stampObserver = nil }
+}
+
+// PublishedSchemaForTest is the schema version this node publishes for database dbID.
+func (n *Node) PublishedSchemaForTest(dbID uint64) int64 { return n.topology.Published(dbID) }
+
+// DescribeCommittedForTest answers as the ring handler answers a create or an alter of bucket whose run
+// has committed on n: the read behind that reply, with nothing proposed first. It lets package wire_test
+// put the node between "applied" and "published" before the read, which a real statement leaves only
+// when its reply was lost and the effect was found in the committed state (BUG-1186).
+func (n *Node) DescribeCommittedForTest(ctx context.Context, cmd, db, bucket string) (RingAdminReply, error) {
+	server := &ringServer{node: n, authz: u70AllowAll{}}
+	return server.describeCommitted(ctx, cmd, db, bucket)
+}
+
+// DeclarationForTest is the stored declaration of bucket name in database db, read from its owner and
+// never from this node's cache, with the schema version this node has committed.
+func (n *Node) DeclarationForTest(ctx context.Context, db, name string) (decl machine.Declaration, committed int64, err error) {
+	dbID, err := n.database(ctx, db)
+	if err != nil {
+		return machine.Declaration{}, 0, err
+	}
+	decl, _, found, err := n.fetcher.Read(ctx, dbID, name)
+	if err != nil {
+		return machine.Declaration{}, 0, err
+	}
+	if !found {
+		return machine.Declaration{}, 0, fmt.Errorf("bucket %q in database %q has no declaration", name, db)
+	}
+	return decl, n.committedSchema(dbID), nil
+}
+
+// TableForTest is the field table this node serves bucket name of database db with: its own cached
+// declaration at its own published version.
+func (n *Node) TableForTest(ctx context.Context, db, name string) (machine.FieldTable, error) {
+	ref, err := n.bucket(ctx, db, name)
+	return ref.table, err
 }

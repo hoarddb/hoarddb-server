@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -316,6 +315,7 @@ func newRestoreHarness(t *testing.T, addr, path string, flags ringRestoreFlags) 
 	flags.file = path
 	harness := &restoreHarness{stderr: &bytes.Buffer{}}
 	harness.run = &ringRestoreRun{ctx: ctx, stderr: harness.stderr, stdout: io.Discard, flags: &flags, verification: verification, client: client, creates: client, started: time.Now()}
+	warmRoutingView(ctx, client)
 	harness.sender = newRestoreSender(client)
 	harness.sender.pause = func(context.Context, int) error { return nil }
 	t.Cleanup(harness.sender.close)
@@ -328,10 +328,10 @@ func newRestoreHarness(t *testing.T, addr, path string, flags ringRestoreFlags) 
 type countingRestoreTransport struct {
 	restoreTransport
 	frames [][]restoreOpKind
-	ids    [][16]byte
+	ids    []*ringFrame
 }
 
-func (c *countingRestoreTransport) Send(ctx context.Context, ops []restoreOp, id [16]byte) ([]ringDocAnswer, error) {
+func (c *countingRestoreTransport) Send(ctx context.Context, ops []restoreOp, id *ringFrame) ([]ringDocAnswer, error) {
 	kinds := make([]restoreOpKind, len(ops))
 	for index, op := range ops {
 		kinds[index] = op.kind
@@ -632,7 +632,7 @@ func TestRestoreAnswersOfTurnsAnUndecidedWriteIntoARefusalThatClearsByWaiting(t 
 // before its first send so the reply of the first frame is lost.
 type recordingRestoreTransport struct {
 	restoreTransport
-	ids   *[][16]byte
+	ids   *[]*ringFrame
 	relay *droppingRelay
 	// sizes, when set, records how many operations each send carried.
 	sizes *[]int
@@ -641,7 +641,7 @@ type recordingRestoreTransport struct {
 	armAt int
 }
 
-func (r *recordingRestoreTransport) Send(ctx context.Context, ops []restoreOp, id [16]byte) ([]ringDocAnswer, error) {
+func (r *recordingRestoreTransport) Send(ctx context.Context, ops []restoreOp, id *ringFrame) ([]ringDocAnswer, error) {
 	if r.relay != nil && len(*r.ids) == r.armAt {
 		r.relay.DropNextReply()
 	}
@@ -664,7 +664,7 @@ func TestRestoreWithALostReplyRedialsAndResendsUnderTheSameRequestID(t *testing.
 	relay := newDroppingRelay(t, targetAddr)
 
 	harness := newRestoreHarness(t, relay.Addr(), path, ringRestoreFlags{})
-	var ids [][16]byte
+	var ids []*ringFrame
 	harness.sender.transport = &recordingRestoreTransport{restoreTransport: harness.sender.transport, ids: &ids, relay: relay, armAt: 0}
 	if err := harness.applier.apply(); err != nil {
 		t.Fatalf("the restore with a lost reply failed: %v\n%s", err, harness.stderr.String())
@@ -678,7 +678,7 @@ func TestRestoreWithALostReplyRedialsAndResendsUnderTheSameRequestID(t *testing.
 		t.Errorf("the sender resent %d times, want exactly 1", harness.sender.resends)
 	}
 	if len(ids) < 2 || ids[0] != ids[1] {
-		t.Errorf("the resend did not reuse the request id: %x", ids)
+		t.Errorf("the resend did not reuse the frame: %p", ids)
 	}
 	if harness.applier.tally.entities != int64(len(restoreUserIDs)) || harness.applier.tally.elements != 75 {
 		t.Errorf("tally is %d entities and %d elements, want %d and 75", harness.applier.tally.entities, harness.applier.tally.elements, len(restoreUserIDs))
@@ -694,18 +694,12 @@ func TestRestoreWithALostReplyRedialsAndResendsUnderTheSameRequestID(t *testing.
 // not-attempted test needs, because no shipping path sets a write deadline.
 type scriptedRestoreTransport struct {
 	frames [][]restoreOp
-	ids    [][16]byte
+	ids    []*ringFrame
 	// answer returns the answers of frame number frame.
 	answer func(frame int, ops []restoreOp) []ringDocAnswer
 }
 
-func (s *scriptedRestoreTransport) NextRequestID() [16]byte {
-	var id [16]byte
-	binary.BigEndian.PutUint16(id[:2], uint16(len(s.ids)+1))
-	return id
-}
-
-func (s *scriptedRestoreTransport) Send(_ context.Context, ops []restoreOp, id [16]byte) ([]ringDocAnswer, error) {
+func (s *scriptedRestoreTransport) Send(_ context.Context, ops []restoreOp, id *ringFrame) ([]ringDocAnswer, error) {
 	s.frames = append(s.frames, ops)
 	s.ids = append(s.ids, id)
 	return s.answer(len(s.frames)-1, ops), nil
@@ -738,7 +732,7 @@ func TestNotAttemptedAnswerIsResentNotFatal(t *testing.T) {
 		}
 	}
 	if len(script.frames) != 2 || script.ids[0] != script.ids[1] || len(script.frames[1]) != 2 {
-		t.Fatalf("the sender sent %d frames with ids %x; want the same two-operation frame twice under one id", len(script.frames), script.ids)
+		t.Fatalf("the sender sent %d frames with ids %p; want the same two-operation frame twice under one id", len(script.frames), script.ids)
 	}
 	if sender.resends != 1 {
 		t.Errorf("resends = %d, want 1", sender.resends)
@@ -787,9 +781,8 @@ type orderCheckingTransport struct {
 	t        *testing.T
 }
 
-func (o *orderCheckingTransport) NextRequestID() [16]byte { return o.scripted.NextRequestID() }
-func (o *orderCheckingTransport) close() error            { return nil }
-func (o *orderCheckingTransport) Send(ctx context.Context, ops []restoreOp, id [16]byte) ([]ringDocAnswer, error) {
+func (o *orderCheckingTransport) close() error { return nil }
+func (o *orderCheckingTransport) Send(ctx context.Context, ops []restoreOp, id *ringFrame) ([]ringDocAnswer, error) {
 	sentInserts := []string{}
 	for _, op := range ops {
 		switch op.kind {
@@ -981,7 +974,7 @@ func TestRestoreWithALostReplyOnAStoreFrameOrALaterFrameDoesNotDuplicate(t *test
 			targetAddr, target := newRingDriverHost(t)
 			relay := newDroppingRelay(t, targetAddr)
 			harness := newRestoreHarness(t, relay.Addr(), path, ringRestoreFlags{})
-			var ids [][16]byte
+			var ids []*ringFrame
 			harness.sender.transport = &recordingRestoreTransport{restoreTransport: harness.sender.transport, ids: &ids, relay: relay, armAt: armAt}
 			if err := harness.applier.apply(); err != nil {
 				t.Fatalf("apply: %v\n%s", err, harness.stderr.String())
@@ -1323,7 +1316,7 @@ func TestARestoreFrameHoldsOneOrderedOperationPerStore(t *testing.T) {
 	targetAddr, _ := newRingDriverHost(t)
 	harness := newRestoreHarness(t, targetAddr, path, ringRestoreFlags{})
 	transient := &ring.Error{Code: ringwire.CodeLeaseLapsed, Message: "the lease lapsed; nothing was written"}
-	appliedByID := map[[16]byte]map[int]bool{}
+	appliedByID := map[*ringFrame]map[int]bool{}
 	landed := map[string][]string{}
 	script := &scriptedRestoreTransport{}
 	script.answer = func(frame int, ops []restoreOp) []ringDocAnswer {
@@ -1448,7 +1441,7 @@ func TestRestoreWithALostReplyOnAFrameOfSeveralStoresDoesNotDuplicate(t *testing
 	targetAddr, target := newRingDriverHost(t)
 	relay := newDroppingRelay(t, targetAddr)
 	harness := newRestoreHarness(t, relay.Addr(), path, ringRestoreFlags{})
-	var ids [][16]byte
+	var ids []*ringFrame
 	var frameSizes []int
 	harness.sender.transport = &recordingRestoreTransport{restoreTransport: harness.sender.transport, ids: &ids, sizes: &frameSizes, relay: relay, armAt: 1}
 	if err := harness.applier.apply(); err != nil {

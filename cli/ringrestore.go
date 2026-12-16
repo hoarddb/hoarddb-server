@@ -74,15 +74,15 @@ type restoreUsageError struct{ Message string }
 
 func (e *restoreUsageError) Error() string { return terminalSafeText(e.Message) }
 
-// RunRingRestoreCommand implements the standalone 'hoarddb restore' verb on the ring. Every
+// restoreRingVerb implements the standalone 'hoarddb restore' verb on the ring. Every
 // message goes to stderr; --json's one object goes to stdout. The exit code is the shared
 // table of cli/exitcodes.go.
-func RunRingRestoreCommand(args []string) int {
+func restoreRingVerb(inv Invocation, args []string) int {
 	installClientLogger(false)
 	// SIGINT and SIGTERM end the run alike; see verbStopContext.
-	ctx, stop := verbStopContext()
+	ctx, stop := verbStopContext(inv)
 	defer stop()
-	return runRingRestore(ctx, args, ringRestoreEnv{stdout: os.Stdout, stderr: os.Stderr})
+	return runRingRestore(ctx, args, ringRestoreEnv{stdout: inv.Stdout, stderr: inv.Stderr})
 }
 
 // parseRingRestoreArgs reads the flags. An unknown flag, a value that does not parse and a
@@ -435,7 +435,8 @@ func (r *ringRestoreRun) finish(applier *restoreApplier) int {
 	}
 	if r.flags.jsonOut {
 		object := ringRestoreJSON{
-			File: r.flags.file, Databases: tally.databases, Buckets: tally.buckets, Entities: tally.entities,
+			FormatVersion: verbJSONFormatVersion,
+			File:          r.flags.file, Databases: tally.databases, Buckets: tally.buckets, Entities: tally.entities,
 			Elements: tally.elements, BlobFieldsLeftEmpty: tally.blobFields, AggregatesRebuilding: tally.aggregates,
 			Consistency:  ringDumpJSONConsistency{Word: r.verification.Consistency, Statement: restoreConsistencyStatement},
 			LeftOut:      dumpLeftOutOf(r.verification),
@@ -455,6 +456,7 @@ func (r *ringRestoreRun) finish(applier *restoreApplier) int {
 // ringRestoreJSON is the one object --json prints after the text lines of a restore that
 // completed.
 type ringRestoreJSON struct {
+	FormatVersion       int    `json:"format_version"`
 	File                string `json:"file"`
 	Databases           int64  `json:"databases"`
 	Buckets             int64  `json:"buckets"`

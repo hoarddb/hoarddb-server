@@ -286,6 +286,11 @@ type Raft struct {
 	stampGate sync.RWMutex
 	// termReads is the leader's once-per-term barrier behind ReadIndex (raft_readindex.go).
 	termReads termReads
+	// barrierCall is the library's Barrier; nil in production. A test substitutes a call the library
+	// never answers (BUG-1172).
+	barrierCall func(time.Duration) error
+	// closing is closed by Close before the library's shutdown, to release waits on its futures.
+	closing chan struct{}
 }
 
 // applyOutcome is what the FSM returns to the proposer's ApplyFuture:
@@ -525,6 +530,47 @@ func (f *clusterFSM) snapshotState() ClusterState {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	return f.state.clone()
+}
+
+// SeedBit reports whether node has the committed SEEDED bit for slot of database db. It reads
+// one byte under the read lock instead of cloning the state, as a seed source asks it while
+// it decides on a place (BUG-1072). A missing or short row answers false.
+func (r *Raft) SeedBit(node string, db int64, slot uint16) bool {
+	f := r.fsm
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	at, found := slices.BinarySearchFunc(f.state.SeedBitmaps, SeedBitmap{Node: node, DBID: db}, compareBitmaps)
+	if !found {
+		return false
+	}
+	bits := f.state.SeedBitmaps[at].Bits
+	return int(slot/8) < len(bits) && bits[slot/8]&(1<<(slot%8)) != 0
+}
+
+// LeaseView is what a lease renewal round reads of the applied state: the state_seq, the state_seq
+// of the last lowering of the stop bound, and whether the asking node's own row is serving (active
+// or leaving).
+type LeaseView struct {
+	StateSeq          int64
+	PriorStopBoundSeq int64
+	SelfServing       bool
+}
+
+// LeaseView reads node's lease facts under the read lock instead of cloning the state: the lease
+// path asks once per renewal round on every node and once per grant on the leader, and a clone
+// copies every member, database and seed bitmap (A0a review, F2). O(members), no allocation.
+func (r *Raft) LeaseView(node string) LeaseView {
+	f := r.fsm
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	view := LeaseView{StateSeq: f.state.StateSeq, PriorStopBoundSeq: f.state.PriorStopBoundSeq}
+	for _, member := range f.state.Members {
+		if member.ID == node {
+			view.SelfServing = member.State == MemberActive || member.State == MemberLeaving
+			break
+		}
+	}
+	return view
 }
 
 // userView reads the user table, the pepper key id and state_seq under the read lock, sharing the
@@ -842,6 +888,23 @@ func (s *fileSnapshot) Persist(sink hraft.SnapshotSink) error {
 // Release has nothing to free: the bytes are already in memory.
 func (s *fileSnapshot) Release() {}
 
+// raftTransportConfig is the network transport newRaftTransport builds over stream, for the
+// library config conf. The I/O timeout stays raftApplyTimeout, which snapshots and dials take;
+// the age of a counted answer is bounded by clampedTransport instead (raft-timings spec 5.5).
+// MaxRPCsInFlight 1 turns pipelining off: a pipelined answer does not pass through
+// AppendEntries, and its deadline starts when the answer before it was decoded, so its age could
+// not be bounded. The Raft group carries cluster metadata only.
+func raftTransportConfig(stream hraft.StreamLayer, conf *hraft.Config) *hraft.NetworkTransportConfig {
+	return &hraft.NetworkTransportConfig{Stream: stream, MaxPool: raftMaxPool, MaxRPCsInFlight: 1, Timeout: raftApplyTimeout, Logger: conf.Logger}
+}
+
+// newRaftTransport is the transport OpenRaft hands the library: the network transport over
+// stream, wrapped by clampedTransport with conf's effective HeartbeatTimeout as the answer bound
+// (rule T5). conf must be resolved: hraft.DefaultConfig gives 1 s when the caller sets none.
+func newRaftTransport(stream hraft.StreamLayer, conf *hraft.Config) *clampedTransport {
+	return newClampedTransport(hraft.NewNetworkTransportWithConfig(raftTransportConfig(stream, conf)), conf.HeartbeatTimeout)
+}
+
 // OpenRaft opens the stores, the stream layer and the library, and
 // bootstraps a new cluster only when both guards allow it.
 func OpenRaft(cfg RaftConfig) (*Raft, error) {
@@ -867,7 +930,7 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 		return nil, errors.Join(fmt.Errorf("open snapshot store: %w", err), store.Close())
 	}
 
-	node := &Raft{cfg: cfg, fsm: &clusterFSM{schema: cfg.Schema, onApply: cfg.OnApply, logger: cfg.Logger, markerDir: cfg.Dir, raiseFormat: cfg.RaiseFormat}, store: store}
+	node := &Raft{cfg: cfg, fsm: &clusterFSM{schema: cfg.Schema, onApply: cfg.OnApply, logger: cfg.Logger, markerDir: cfg.Dir, raiseFormat: cfg.RaiseFormat}, store: store, closing: make(chan struct{})}
 	node.declared = declaredStateRange(cfg)
 	node.fsm.levels = node.declared
 	node.fsm.expectedAnchor = node.expectedIdentity
@@ -923,20 +986,8 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 	if afterRaftStreamStart != nil {
 		afterRaftStreamStart()
 	}
-	trans := newClampedTransport(hraft.NewNetworkTransportWithConfig(&hraft.NetworkTransportConfig{
-		Stream: node.stream, MaxPool: raftMaxPool, Timeout: raftApplyTimeout, Logger: cfg.Logger,
-	}))
-
-	// The library dials its own configuration, not the committed state, so the seat must be the
-	// address peers can reach: the advertised one, else what the listener is bound to.
-	ownSeat := hraft.ServerAddress(cfg.DataAddr)
-	if ownSeat == "" {
-		ownSeat = trans.LocalAddr()
-	}
-	if err := refuseWildcardSeat(string(ownSeat)); err != nil {
-		return nil, errors.Join(err, trans.Close(), store.Close())
-	}
-
+	// The library's config is resolved before the transport, which reads the effective heartbeat
+	// timeout from it.
 	conf := hraft.DefaultConfig()
 	conf.LocalID = hraft.ServerID(cfg.NodeID)
 	conf.TrailingLogs, conf.SnapshotThreshold = raftTrailingLogs, raftSnapshotThreshold
@@ -949,6 +1000,17 @@ func OpenRaft(cfg RaftConfig) (*Raft, error) {
 	}
 	if cfg.LeaderLease > 0 {
 		conf.LeaderLeaseTimeout = cfg.LeaderLease
+	}
+	trans := newRaftTransport(node.stream, conf)
+
+	// The library dials its own configuration, not the committed state, so the seat must be the
+	// address peers can reach: the advertised one, else what the listener is bound to.
+	ownSeat := hraft.ServerAddress(cfg.DataAddr)
+	if ownSeat == "" {
+		ownSeat = trans.LocalAddr()
+	}
+	if err := refuseWildcardSeat(string(ownSeat)); err != nil {
+		return nil, errors.Join(err, trans.Close(), store.Close())
 	}
 
 	if mayBootstrap && !hasState {
@@ -1702,6 +1764,12 @@ func lastCommandIndex(store *raftboltdb.BoltStore) (uint64, error) {
 // node may own a pair by a move it never saw, so it must not serve that pair on trust
 // (BUG-0743).
 func (r *Raft) Restarted() bool { return r.hadState }
+
+// DiskAnchorKeyID is the cluster identity this node's own directory recorded when it opened:
+// the anchor of its newest snapshot with the log entries above it applied, "" when the
+// directory held no cluster state. It is what a start-up line prints for a restarted founder
+// whose live state has not loaded yet, when State().AnchorKeyID() is still empty (BUG-1122).
+func (r *Raft) DiskAnchorKeyID() string { return r.diskAnchor }
 
 // HoldsState reports whether this node holds Raft state that no member of the cluster it would join
 // has vouched for: a restart, an applied state_seq, a raised term or a log entry. The join's identity
@@ -2658,11 +2726,13 @@ func (r *Raft) Close() error {
 			<-r.holdWarnDone
 		}
 		var shutdownErr error
+		close(r.closing)
 		if r.raft != nil {
 			shutdown := r.raft.Shutdown()
 			r.stream.endOutbound()
 			shutdownErr = shutdown.Error()
-			// The shutdown answered every barrier future, so a term barrier's goroutine ends.
+			// A term barrier's goroutine stops waiting for its future when closing is closed: the
+			// library does not always answer a future it abandons at shutdown (BUG-1172).
 			r.termReads.wg.Wait()
 		}
 		r.closeErr = errors.Join(shutdownErr, r.stream.Close(), r.store.Close())

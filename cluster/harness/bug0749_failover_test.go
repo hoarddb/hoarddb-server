@@ -31,8 +31,16 @@ func bug0749Setup(t *testing.T) *bug0749World {
 		t.Fatalf("creating the RF=2 database: %v", err)
 	}
 	c.AwaitConverged(10 * time.Second)
-	if _, err := leader.CreateBucket(proofCtx(t), proofDB, bug0749Bucket,
-		wire.Field{Name: "name", Type: "string"}, wire.Field{Name: "Orders", Type: "fifoStore"}); err != nil {
+	// BUG-1148: a joiner's activation moves the epoch after AwaitConverged, and a member that has
+	// not applied that membership change refuses the create DECL_UNAVAILABLE. Wait until every
+	// pair is placed on both holders, then resend only the refusals that say nothing was done.
+	bug0754AwaitPlaced(t, c)
+	err := ledgerRetrySetup(c, func() error {
+		_, createErr := leader.CreateBucket(proofCtx(t), proofDB, bug0749Bucket,
+			wire.Field{Name: "name", Type: "string"}, wire.Field{Name: "Orders", Type: "fifoStore"})
+		return createErr
+	})
+	if err != nil {
 		t.Fatalf("creating the bucket: %v", err)
 	}
 	// The placement is computed for this bucket: proofID is computed for "users" and puts

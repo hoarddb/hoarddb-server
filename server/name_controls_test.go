@@ -178,22 +178,3 @@ func TestAnExistingControlCharacterNameStaysUsable(t *testing.T) {
 	handlerSend(t, handler, transport.OpDeleteBucket, DeleteBucketRequest{Database: badName, Name: badName})
 	handlerSend(t, handler, transport.OpDeleteDB, DeleteDatabaseRequest{Name: badName})
 }
-
-// TestRestoreRefusesAControlCharacterNameAndSaysHowToKeepTheDocuments: a
-// restore creates its database and bucket through the same client door, so a
-// dump holding such a name is refused for that bucket, before anything is
-// changed, and the refusal names the ingest that keeps its documents.
-func TestRestoreRefusesAControlCharacterNameAndSaysHowToKeepTheDocuments(t *testing.T) {
-	s := newTestServer(t)
-	ctx := rootContext()
-	for _, request := range []RestoreStartRequest{
-		{Database: "app", Bucket: badName, FormatVersion: dumpManifestFormatVersion, StoreType: BucketTypeHash},
-		{Database: badName, Bucket: "users", FormatVersion: dumpManifestFormatVersion, StoreType: BucketTypeHash},
-	} {
-		_, refusal := dumpDispatch(t, s, ctx, transport.OpRestoreStart, request)
-		requireControlRefusal(t, "a restored name", refusal, "hoarddb ingest")
-	}
-	if databases, err := s.ListDatabases(ListDatabasesRequest{}); err != nil || len(databases.Databases) != 0 {
-		t.Errorf("a refused restore created %+v (%v)", databases, err)
-	}
-}

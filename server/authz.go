@@ -240,19 +240,9 @@ var opRules = map[transport.Opcode]OpRule{
 
 	transport.OpMembershipChange: {ActionNone, ScopeNone},
 
-	// Dump and restore (dump-restore-spec.md §10). ScopeDatabase because every
-	// frame in both sessions names the database and bucket it acts on, like
-	// the other bucket-level operations above.
-	//
-	// These are the two actions Action was extended for, but §10 also ships a
-	// stricter gate: each dump/restore handler calls requireRootIdentity
-	// (server/dump.go), so root-only is what actually holds today. A client
-	// holding the backup or restore role passes this table and is then refused
-	// by the handler, which fails closed. Consolidating the two layers — an
-	// OpRule that says root-only, or dropping the handler gate so the roles
-	// become usable — is a decision for dump-restore-spec.md §10, not a merge
-	// decision. Until it is made, the handler gate is the one that binds and
-	// must not be removed on the strength of this table.
+	// The single-engine dump and restore opcodes. No handler serves them: a
+	// ring node answers each with ErrLegacyOpcodeOnRingNode. The rows stay so
+	// the table still covers every opcode the transport defines.
 	transport.OpDumpStart:    {ActionBackup, ScopeDatabase},
 	transport.OpDumpChunk:    {ActionBackup, ScopeDatabase},
 	transport.OpDumpDone:     {ActionBackup, ScopeDatabase},

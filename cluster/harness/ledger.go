@@ -14,6 +14,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
+	"github.com/hoarddb/hoarddb-server/internal/hostslowness"
 )
 
 // Ack is one acknowledged write as the client saw it. Seq is the client's own counter written
@@ -33,6 +34,9 @@ type Ack struct {
 	// Running is Cluster.Running() at ack time.
 	Running []string
 	At      time.Time
+	// Asked is when the client sent the write. I5 reads it: a write asked inside a row of
+	// refusals and served is a request the node did serve (BUG-1151).
+	Asked time.Time
 }
 
 // Obs is one read or write that produced an answer or a named refusal. Seq is -1 for NOT_FOUND
@@ -55,6 +59,12 @@ type Obs struct {
 	// ViaRunning says the entry node was up when the call started and when it ended; a dead
 	// node's deadline is the spec's client_timeout, a live node's is an I5 violation.
 	ViaRunning bool
+	// Asked is when the client sent the request, and ClientGaveUp says the call ended because
+	// the client's own deadline ran out, not because the node chose to answer then. Such a
+	// refusal shows the node was not serving when the request was asked; the time it then
+	// spent waiting is as long as the client was patient, so I5 counts it at Asked (BUG-1132).
+	Asked        time.Time
+	ClientGaveUp bool
 }
 
 // Event is a fault injection or a sampled cluster observation, for attribution.
@@ -74,6 +84,9 @@ type Event struct {
 	// DiskFails is the node a fail-disk step failed the disk of, DiskRestores the node whose
 	// failed disk the undo restored. Between the two I5 bounds none of that node's refusals.
 	DiskFails, DiskRestores string
+	// usage is the process's host usage when a fault was recorded: where the row timed from it
+	// starts counting how long the host kept the process waiting (BUG-1132).
+	usage hostslowness.Usage
 }
 
 // Verdict is one invariant's judgement. After names the last event before the first violation.
@@ -85,6 +98,9 @@ type Verdict struct {
 	// without splitting text that may itself contain a "; ".
 	Problems []string
 	Excused  []string
+	// Findings are things a passing verdict still reports, such as an acked write that was only
+	// refused at the settle bound and readable later (BUG-1080).
+	Findings []string
 	After    *Event
 }
 
@@ -93,6 +109,10 @@ type LedgerOptions struct {
 	DB, Bucket string
 	// ProbeID is the document id whose pair Note samples.
 	ProbeID string
+	// HostUsage reads the process's host usage; nil takes hostslowness.Read, the kernel's own
+	// account. The ledger reads it with every fault and every refusal it records, so I5 can
+	// tell how long the host kept the process waiting inside one row (BUG-1132).
+	HostUsage func() hostslowness.Usage
 }
 
 // CheckOptions tunes Check.
@@ -102,8 +122,15 @@ type CheckOptions struct {
 	// Settle is how long I1 keeps re-reading (default 15 s, the quorumFailoverBudget precedent).
 	Settle time.Duration
 	// MaxRefusedFor is I5's bound on how long a live node may refuse every request in a row
-	// (default 3 s, defaultMaxRefusedFor).
+	// (default: the 2.1 s design hold plus the scaled slack, refusalBounds).
 	MaxRefusedFor time.Duration
+	// HostSlowness pins how slow the host is taken to be: it scales the 0.9 s slack every
+	// refusal bound carries (the default bound and a STOPPING row's drain) and never the 2.1 s
+	// design hold. 1 is a quiet host. Zero, the default, measures each row by itself: the
+	// kernel's record of how long the process's threads waited for a CPU between the row's
+	// start and its latest refusal (hostslowness.Stretch, at most 3), read by the ledger with
+	// every fault and refusal (BUG-1132).
+	HostSlowness float64
 	// StopDrain is the run's stop_drain_ms. A node that drains refuses new writes with STOPPING for up to
 	// that long, so I5 bounds a run of STOPPING by StopDrain plus the 0.9 s every bound carries, and a run
 	// of any other refusal by MaxRefusedFor as before. Zero is no drain.
@@ -124,6 +151,8 @@ type obsRec struct {
 	Obs
 	events int
 	order  int
+	// usage is the process's host usage when a refusal was recorded; zero for a served read.
+	usage hostslowness.Usage
 }
 
 // Ledger records what clients saw during a fault schedule and judges it against the
@@ -199,6 +228,9 @@ func (l *Ledger) lostWithItsServer(prev, o Obs, acks []ackRec) string {
 
 // NewLedger returns an empty ledger that reports through tb.
 func NewLedger(tb testing.TB, opts LedgerOptions) *Ledger {
+	if opts.HostUsage == nil {
+		opts.HostUsage = hostslowness.Read
+	}
 	return &Ledger{tb: tb, opts: opts, next: map[string]int64{}, monotone: newMonotoneState()}
 }
 
@@ -221,6 +253,7 @@ func (l *Ledger) write(ctx context.Context, c *Cluster, via, client, id string, 
 	running := c.Running()
 	node, nodeUp := c.nodeIfRunning(via)
 	upBefore := nodeUp && slices.Contains(running, via)
+	asked := time.Now()
 	var (
 		got wire.Inserted
 		err error
@@ -244,12 +277,12 @@ func (l *Ledger) write(ctx context.Context, c *Cluster, via, client, id string, 
 		// The instance, not the name: a refusal from an instance that was stopped, or stopped and
 		// restarted, while the call was out is a dead node's answer (BUG-1044, as BUG-1000 fixed the
 		// acknowledged side). A name-based check counts the late answer as the running node's.
-		l.recordRefusal(client, id, via, err, upBefore && c.answeredAlive(via, node))
+		l.recordRefusal(call{client: client, id: id, via: via, asked: asked, gaveUp: ctx.Err() != nil}, err, upBefore && c.answeredAlive(via, node))
 		return wire.Inserted{}, err
 	}
 	l.FeedAck(Ack{
 		Client: client, ID: id, Seq: seq, Pos: got.Pos, Deduped: got.Deduped, Outcome: got.Outcome,
-		Copies: got.CopiesConfirmed, RF: l.rfOf(c, via), Concern: wire.ConcernOf(options...), Via: via, ServedBy: got.ServedBy, Running: running, At: time.Now(),
+		Copies: got.CopiesConfirmed, RF: l.rfOf(c, via), Concern: wire.ConcernOf(options...), Via: via, ServedBy: got.ServedBy, Running: running, At: time.Now(), Asked: asked,
 	})
 	return got, nil
 }
@@ -259,6 +292,7 @@ func (l *Ledger) write(ctx context.Context, c *Cluster, via, client, id string, 
 func (l *Ledger) Read(ctx context.Context, c *Cluster, via, client, id string) (int64, error) {
 	node, nodeUp := c.nodeIfRunning(via)
 	upBefore := nodeUp && slices.Contains(c.Running(), via)
+	asked := call{client: client, id: id, via: via, asked: time.Now()}
 	var (
 		doc wire.Document
 		err error
@@ -272,7 +306,8 @@ func (l *Ledger) Read(ctx context.Context, c *Cluster, via, client, id string) (
 		err = fmt.Errorf("node %s was killed before it answered the read of %s", via, id)
 	}
 	if err != nil {
-		l.recordRefusal(client, id, via, err, upBefore && c.answeredAlive(via, node))
+		asked.gaveUp = ctx.Err() != nil
+		l.recordRefusal(asked, err, upBefore && c.answeredAlive(via, node))
 		return -1, err
 	}
 	// A document with no name field is recorded with an empty Writer: it is nobody's counter,
@@ -284,15 +319,23 @@ func (l *Ledger) Read(ctx context.Context, c *Cluster, via, client, id string) (
 	seq, ok := bson.Raw(doc.Body).Lookup("seq").AsInt64OK()
 	if !ok {
 		err = fmt.Errorf("the document %s read through %s has no numeric seq: %v", id, via, bson.Raw(doc.Body))
-		l.recordRefusal(client, id, via, err, true)
+		l.recordRefusal(asked, err, true)
 		return -1, err
 	}
-	l.FeedObs(Obs{Client: client, ID: id, Writer: writer, Seq: seq, Via: via, ServedBy: doc.ServedBy, At: time.Now(), ViaRunning: true})
+	l.FeedObs(Obs{Client: client, ID: id, Writer: writer, Seq: seq, Via: via, ServedBy: doc.ServedBy, At: time.Now(), ViaRunning: true, Asked: asked.asked})
 	return seq, nil
 }
 
-func (l *Ledger) recordRefusal(client, id, via string, err error, viaRunning bool) {
-	o := Obs{Client: client, ID: id, Seq: -1, Via: via, At: time.Now(), ViaRunning: viaRunning}
+// call is one request a client sent through the ledger: who asked what through which node,
+// when, and whether the client's own deadline ended it.
+type call struct {
+	client, id, via string
+	asked           time.Time
+	gaveUp          bool
+}
+
+func (l *Ledger) recordRefusal(sent call, err error, viaRunning bool) {
+	o := Obs{Client: sent.client, ID: sent.id, Seq: -1, Via: sent.via, At: time.Now(), ViaRunning: viaRunning, Asked: sent.asked, ClientGaveUp: sent.gaveUp}
 	var coded *cluster.Error
 	if errors.As(err, &coded) {
 		o.Code, o.Detail = coded.Code, coded.Message
@@ -345,8 +388,12 @@ func (l *Ledger) FeedAck(ack Ack) {
 // FeedObs records an observation. Read calls it; a test of the judge calls it by hand.
 // A served read that regresses fails the test at the moment it is seen (I2, online).
 func (l *Ledger) FeedObs(o Obs) {
+	var usage hostslowness.Usage
+	if isRefusal(o) {
+		usage = l.opts.HostUsage()
+	}
 	l.mu.Lock()
-	l.obs = append(l.obs, obsRec{Obs: o, events: len(l.events), order: l.recorded})
+	l.obs = append(l.obs, obsRec{Obs: o, events: len(l.events), order: l.recorded, usage: usage})
 	l.recorded++
 	regression, prev := l.monotone.read(o)
 	after := eventBefore(l.events, len(l.events))
@@ -364,34 +411,44 @@ func (l *Ledger) FeedObs(o Obs) {
 	}
 }
 
+// isRefusal says whether an observation is a refusal, as I5 counts one: an error with no code,
+// or any code but the two a read or an insert is answered with when the node served it.
+func isRefusal(o Obs) bool {
+	return o.Text != "" || (o.Code != 0 && o.Code != cluster.CodeNotFound && o.Code != cluster.CodeDocumentExists)
+}
+
 // Fault records an injected fault, for example "kill n2" or "partition n1|n2,n3".
 func (l *Ledger) Fault(what string) {
+	usage := l.opts.HostUsage()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.events = append(l.events, Event{At: time.Now(), What: what})
+	l.events = append(l.events, Event{At: time.Now(), What: what, usage: usage})
 }
 
 // FaultStopping is Fault for a fault that takes node out of service, a kill or a stall: no
 // request reaches the node until it returns, so the time it is away is not time it refused.
 func (l *Ledger) FaultStopping(what, node string) {
+	usage := l.opts.HostUsage()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.events = append(l.events, Event{At: time.Now(), What: what, Stops: node})
+	l.events = append(l.events, Event{At: time.Now(), What: what, Stops: node, usage: usage})
 }
 
 // DiskFailed is Fault for a fail-disk step on node: the node runs and refuses every write until
 // DiskRestored, which is the fault working, so I5 starts no row for it in between (BUG-0998).
 func (l *Ledger) DiskFailed(what, node string) {
+	usage := l.opts.HostUsage()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.events = append(l.events, Event{At: time.Now(), What: what, DiskFails: node})
+	l.events = append(l.events, Event{At: time.Now(), What: what, DiskFails: node, usage: usage})
 }
 
 // DiskRestored records that node's failed disk is back; I5 bounds its refusals again from here.
 func (l *Ledger) DiskRestored(what, node string) {
+	usage := l.opts.HostUsage()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.events = append(l.events, Event{At: time.Now(), What: what, DiskRestores: node})
+	l.events = append(l.events, Event{At: time.Now(), What: what, DiskRestores: node, usage: usage})
 }
 
 // Note samples the committed epoch and state_seq, and the probe pair's position, on every

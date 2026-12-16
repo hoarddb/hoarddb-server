@@ -235,26 +235,6 @@ func createNameRefusal(req CreateBucketRequest) error {
 	return checkFieldNameCharacters(req.Name, req.Options)
 }
 
-// restoreNameRefusal is the rule for a restore. A restore creates its database
-// and bucket through the same door a client's create uses, so a dump that
-// holds a name with a control character is refused for that bucket, before
-// anything is created or dropped. The dump's files are untouched, and its
-// documents can still be loaded under a printable name with ingest.
-func restoreNameRefusal(database, bucket string) error {
-	character, _, found := controlCharacterIn(database)
-	if !found {
-		character, _, found = controlCharacterIn(bucket)
-	}
-	if !found {
-		return nil
-	}
-	return &sentencedError{cause: errCreateInputRefused, message: fmt.Sprintf(
-		"Restore of bucket %s in database %s was refused: a name in it holds a control character (U+%04X), and hoardDB no longer creates names "+
-			"that a terminal acts on when it prints them. Nothing was changed. To keep the documents, load the dump's file into a bucket "+
-			"with a printable name: hoarddb ingest <dump dir>/<database>/<bucket>.bson --into <database>.<new name>",
-		echoName(bucket), echoName(database), character)}
-}
-
 // inertName is name as it is, or quoted and escaped when it holds a control
 // character, for a sentence that repeats a name without quoting it.
 func inertName(name string) string {

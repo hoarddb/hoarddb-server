@@ -18,8 +18,10 @@ func TestForgetDropsTheClientAndANoticeDoesNotDialAMemberWithNoAddress(t *testin
 	addrs := map[string]string{"b": "127.0.0.1:1", "c": "127.0.0.1:2"}
 	control, err := New(Config{
 		SelfID: "a", StepDown: time.Second,
-		Members: func() []string { return members },
-		Addr:    func(id string) (string, bool) { addr, ok := addrs[id]; return addr, ok },
+		TermBarrierApplied: func() bool { return true },
+		Lowering:           func() (int64, int64) { return 0, 0 },
+		Members:            func() []string { return members },
+		Addr:               func(id string) (string, bool) { addr, ok := addrs[id]; return addr, ok },
 		Dial: func(context.Context, string, string) (net.Conn, error) {
 			dials.Add(1)
 			return nil, net.ErrClosed

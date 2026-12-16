@@ -36,6 +36,15 @@ const (
 	flagFirstApplyFailed
 )
 
+// The release masks the node gives its PairSet (cluster.PairSet.SetReleaseMasks): a pair is held
+// from serving while any pairHoldMask flag is set, and is flag-clean when none is and every
+// pairCleanMask flag is, the flag test of ReadGate.slotIsClean. A publish that leaves a hold or a
+// flag-clean state bumps the release count a dump snapshot checks (online dump spec 5.2).
+const (
+	pairHoldMask  = flagAwaiting | flagSending | flagReplayNeeded | flagBootReplay
+	pairCleanMask = flagReplayed | flagStopProved
+)
+
 // DatabaseInfo is what the owner needs of one database's committed row.
 type DatabaseInfo struct {
 	// Name is the database's name, for the refusal texts that name it.
@@ -67,6 +76,9 @@ type Topology interface {
 	// Target is the highest position a reachable ready holder reports for the pair,
 	// and the zero Position when this node was already the owner.
 	Target(slot uint16, db uint64) cluster.Position
+	// StepDownMs is cluster.step_down_ms as committed, which the LEASE_LAPSED text prints. It is
+	// on Topology, not an optional interface, so a wrapper cannot hide it (BUG-1138).
+	StepDownMs() int64
 }
 
 // Appender is the node's one retained log. *storage.WAL implements it.
@@ -131,6 +143,9 @@ type SchemaView struct {
 	Seen int64
 	// Published is this node's published schema_version, re-read on every call.
 	Published int64
+	// Stale is set for a present entry fetched at a schema_version below Published: its table may
+	// miss a change published since, and only a refetch can say.
+	Stale bool
 }
 
 // Schema is the declaration cache (conv §20).
@@ -261,9 +276,18 @@ type WriteRequest struct {
 	// (an Update's set of field ids). It is the read-modify-write of conv 20 step 2: it reads
 	// the owner's own state, so two writers cannot both build from the same old value. It runs
 	// once per ordering attempt, must not block on anything but the owner's own Badger, and
-	// must not take a pair lock. A node that is not the owner never calls it, so a request
-	// carrying one answers Held or Forward and is not sent over the wire.
+	// must not take a pair lock. A node that is not the owner never calls it: the closure is
+	// never sent over the wire. A request that also carries a RewriteSpec is forwarded as that
+	// spec, and the owner builds the closure again from it; one without a spec answers Held or
+	// Forward and is refused.
 	Rewrite func() ([]cluster.FieldOp, error)
+	// RewriteSpec, when set, says which of the drop's and the alter's read-modify-writes
+	// Rewrite is, as data the owner can build the same closure from (FORWARD_REWRITE).
+	RewriteSpec *RewriteSpec
+	// ForwardBound, when not zero, bounds the one peer call that forwards a request with a
+	// RewriteSpec. A client's statement leaves it zero and keeps its own deadline; the sweep
+	// loop, whose context ends only when the node stops, sets it. It is not sent.
+	ForwardBound time.Duration
 }
 
 // WriteAnswer is the owner's answer to one write. A refusal is not an answer: Write
@@ -305,18 +329,25 @@ type WriteAnswer struct {
 
 // WriterConfig is the collaborators of a Writer.
 type WriterConfig struct {
-	Topology    Topology
-	Pairs       *cluster.PairSet
-	Log         Appender
-	KV          BatchSource
-	Applier     Applier
-	Clock       machine.Clock
+	Topology Topology
+	Pairs    *cluster.PairSet
+	Log      Appender
+	KV       BatchSource
+	Applier  Applier
+	Clock    machine.Clock
+	// Wall is the wall reading the serve-time lease cross-check compares with Clock (BUG-1178);
+	// a node runs on wallClock. Nil sends no reading, which skips the cross-check.
+	Wall        func() time.Duration
 	Lease       ServeChecker
 	Dedupe      DedupeReader
 	Schema      Schema
 	Replication Replication
 	// WCTimeout is replication.wc_timeout_ms.
 	WCTimeout time.Duration
+	// ClusterVersion is the cluster version this node has applied. The refusal of a draining node
+	// reads it: STOPPING is a code a cluster below cluster.FeatureStoppingRefusal's level must not see.
+	// Nil is a writer with no cluster under it, which answers as the build's own level does.
+	ClusterVersion func() uint8
 	// StopDrain is replication.stop_drain_ms: how long a stopping node refuses writes at most, named
 	// in the STOPPING refusal's text.
 	StopDrain time.Duration
@@ -392,6 +423,9 @@ func NewWriter(cfg WriterConfig) *Writer {
 	if cfg.WallMillis == nil {
 		cfg.WallMillis = func() int64 { return time.Now().UnixMilli() }
 	}
+	if cfg.ClusterVersion == nil {
+		cfg.ClusterVersion = func() uint8 { return cluster.StateLevel }
+	}
 	stopping, stopWaiting := context.WithCancel(context.Background())
 	return &Writer{cfg: cfg, stopping: stopping, stopWaiting: stopWaiting}
 }
@@ -406,7 +440,8 @@ func (w *Writer) StopWaiting() { w.stopWaiting() }
 // Ordering is how many writes are inside the ordering section now.
 func (w *Writer) Ordering() int64 { return w.ordering.Load() }
 
-// BeginRefusing makes every later Write answer STOPPING. It is not StopWaiting: the concern waits of
+// BeginRefusing makes every later Write answer STOPPING (UNAVAILABLE below the cluster version that
+// carries the code, StoppingCode). It is not StopWaiting: the concern waits of
 // writes already past the check go on, because they are what the drain waits for.
 func (w *Writer) BeginRefusing() { w.refusing.Store(true) }
 
@@ -446,7 +481,7 @@ func (w *Writer) leaseValid() bool { return w.leaseDecision().Valid }
 // leaseDecision is one serve check. A refusal that names the lapse is given this decision, so
 // the figures it prints are the ones the refusal was made on.
 func (w *Writer) leaseDecision() machine.LeaseDecision {
-	return w.cfg.Lease.Serve(machine.ServeCheck{At: w.cfg.Clock.BootNow(), CommittedEpoch: w.cfg.Topology.Committed()})
+	return w.cfg.Lease.Serve(serveCheckNow(w.cfg.Clock, w.cfg.Wall, w.cfg.Topology.Committed()))
 }
 
 // holdOpen is check 2a and 2b for a pair this node would order: a barrier side, a
@@ -549,7 +584,19 @@ func (w *Writer) admission(p cluster.Pair, req WriteRequest, dbRow DatabaseInfo,
 	view := w.cfg.Schema.View(req.DBID, req.Op.BucketID)
 	seen := req.Op.SchemaVersionSeen
 	if readmits > 0 {
-		seen = view.Seen
+		// Never below what the writer built under: a request ahead of this owner's published version
+		// is the owner-behind case (BUG-1025) whatever the refetch read, and judging it by the
+		// owner's older seen would admit it under a declaration older than the one it was built
+		// against, refusing a field the writer already has as not declared (BUG-1188).
+		seen = max(seen, view.Seen)
+	}
+	if view.Stale && seen == view.Published {
+		// The fence judges by the request's seen, which a forwarder stamps with its own published
+		// version, so an entry this owner fetched earlier and never refreshed would pass for
+		// current and refuse a field the owner's published table has (BUG-1183). A request ahead of
+		// the owner is the owner-behind case (BUG-1025), and one behind it was built under a table the
+		// fence compares by its own rules; neither is judged here.
+		view.Present = false
 	}
 	lease := w.leaseDecision()
 	return machine.Admission{
@@ -908,7 +955,9 @@ func (w *Writer) planStage(p *cluster.Pair, req WriteRequest, dbRow DatabaseInfo
 	if req.Rewrite != nil {
 		fields, err := req.Rewrite()
 		if err != nil {
-			return stagePlan{}, ordered{}, false, err
+			// The rewrite runs before the checks and before any position is taken, so its refusal
+			// wrote nothing, here and at an owner the step was forwarded to alike.
+			return stagePlan{}, ordered{}, false, notApplied(err)
 		}
 		req.Op.Fields = fields
 	}
@@ -1208,18 +1257,35 @@ func (w *Writer) admitAndOrder(ctx context.Context, req WriteRequest) (orderedWr
 			}
 			return orderedWrite{}, w.refusal(refetchCode(err), req, cluster.Position{}, nil)
 		}
-		req.Op.SchemaVersionSeen = w.cfg.Schema.View(req.DBID, req.Op.BucketID).Seen
+		req.Op.SchemaVersionSeen = max(req.Op.SchemaVersionSeen, w.cfg.Schema.View(req.DBID, req.Op.BucketID).Seen)
 		readmits++
 	}
 }
 
-// stoppingRefusal is the STOPPING answer of a node in a clean stop.
+// stoppingRefusal is the answer of a node in a clean stop: STOPPING, or UNAVAILABLE with the same
+// words while the cluster runs a version that does not carry the code (StoppingCode).
 func (w *Writer) stoppingRefusal() error {
 	node := w.cfg.Topology.Self()
 	// Refused before the write was ordered, so nothing was written and a resend is safe.
-	return notApplied(&cluster.Error{Code: cluster.CodeStopping, Message: cluster.CodeStopping.Text(cluster.CondNodeStopping, map[string]string{
+	return notApplied(&cluster.Error{Code: w.StoppingCode(), Message: cluster.CodeStopping.Text(cluster.CondNodeStopping, map[string]string{
 		"node": node, "ms": strconv.FormatInt(w.cfg.StopDrain.Milliseconds(), 10),
 	})})
+}
+
+// StoppingCode is the code a draining node refuses a write with at the cluster version it has applied
+// now. STOPPING is new at cluster.FeatureStoppingRefusal's level, and a member of the release before
+// it turns a code it has not registered into an internal error for its client. Below the level the
+// refusal is UNAVAILABLE, a code that release registers, tagged not_applied. The tag reaches only a
+// client connected to this node: the forward reply carries a code and a message and no tag, and the
+// release before the level reads no tag on an error frame at all, so a write forwarded here is
+// answered UNAVAILABLE with an unknown outcome. Both are safe (a resend under the same request id
+// applies once) and no worse than that release, which did not drain. The version is read per
+// refusal, so a finalize that commits while the node drains changes the code of the next one.
+func (w *Writer) StoppingCode() cluster.Code {
+	if cluster.RequireFeature(w.cfg.ClusterVersion(), cluster.FeatureStoppingRefusal) != nil {
+		return cluster.CodeUnavailable
+	}
+	return cluster.CodeStopping
 }
 
 // epochRefusal is conv §8 check 1 alone, so the refusals that precede the admission
@@ -1467,6 +1533,21 @@ func (w *Writer) replay(rec cluster.WALRecord, d *replayDeferrals) error {
 type scanStart struct {
 	cursor     uint64
 	recovering pairKey
+	// horizon is the log's first retained sequence when the scan starts there, and 0 for any other
+	// scan. A scan that starts at the horizon judges each pair whose record cursor lies below it, at
+	// the first record the scan delivers for the pair (judgeAtHorizon); judged holds the pairs it has
+	// judged, made when the scan starts and dropped with it.
+	horizon uint64
+	judged  map[pairKey]struct{}
+}
+
+// newScanStart is the scanStart of a scan whose horizon is horizon (0 when it is not at the horizon).
+func newScanStart(horizon uint64) scanStart {
+	start := scanStart{horizon: horizon}
+	if horizon > 0 {
+		start.judged = make(map[pairKey]struct{})
+	}
+	return start
 }
 
 // replayFrom is replay for a scan that began at start.
@@ -1507,6 +1588,11 @@ func (w *Writer) replayFrom(rec cluster.WALRecord, d *replayDeferrals, start sca
 	op, err := cluster.DecodeOp(rec.Body)
 	if err != nil {
 		return fmt.Errorf("replaying position %s of slot %d: %w", rec.Pos, rec.Slot, err)
+	}
+	if start.horizon > 0 {
+		if err := w.judgeAtHorizon(rec, op, start); err != nil {
+			return err
+		}
 	}
 	step := AdvanceStep{
 		Replay: true,
@@ -1704,8 +1790,51 @@ func (w *Writer) refusalFor(code cluster.Code, req WriteRequest, pos cluster.Pos
 	if code == cluster.CodeSchemaNotCurrent {
 		condition = fillSchemaNotCurrent(args, w.cfg.Schema, w.cfg.Topology, req.DBID, req.Op.BucketID)
 	}
+	if code == cluster.CodeFieldType {
+		view := w.cfg.Schema.View(req.DBID, req.Op.BucketID)
+		table, _ := machine.EffectiveTable(view.Decl, view.Published)
+		if row, ok := w.cfg.Topology.Database(req.DBID); ok && row.Name != "" {
+			args["db"] = row.Name
+		}
+		if view.Name != "" {
+			args["bucket"] = view.Name
+		}
+		refused := uint16(0)
+		written := writtenFieldIDs(req.Op)
+		for _, id := range written {
+			if !machine.FieldWritable(table, req.Op.BucketID, id) {
+				refused = id
+				break
+			}
+		}
+		if refused == 0 && len(written) > 0 {
+			refused = written[0]
+		}
+		args["declared"] = declaredScalars(table)
+		named := false
+		tables := []machine.FieldTable{table}
+		if view.Decl.Pending != nil {
+			tables = append(tables, view.Decl.Fields, view.Decl.Pending.Table)
+		}
+		for _, candidate := range tables {
+			if entry, ok := entryWithID(candidate, refused); ok {
+				args["field"], args["type"] = entry.Name, entry.Type
+				named = true
+				break
+			}
+		}
+		if !named {
+			// An undeclared or retired id has no name and no type, so the text states the id
+			// and quotes no 'alter bucket' line a developer could not paste.
+			args["field"] = "unknown"
+			if refused != 0 {
+				args["field"] = strconv.FormatUint(uint64(refused), 10)
+			}
+			condition = cluster.CondFieldNotDeclaredUnnamed
+		}
+	}
 	if code == cluster.CodeLeaseLapsed {
-		fillLeaseLapsed(args, lease, w.cfg.Clock.BootNow(), w.cfg.Topology)
+		condition = fillLeaseLapsed(args, lease, w.cfg.Clock.BootNow(), w.cfg.Topology, false)
 		args["id"] = "0x" + hex.EncodeToString(req.Op.EncID)
 		if row, ok := w.cfg.Topology.Database(req.DBID); ok && row.Name != "" {
 			args["db"] = row.Name

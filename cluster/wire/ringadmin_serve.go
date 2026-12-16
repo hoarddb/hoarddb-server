@@ -170,6 +170,8 @@ func (s *ringServer) serveAdmin(ctx context.Context, req RingAdminRequest) (Ring
 		if err := s.admitAdmin(ctx, RingClassDescribeBucket, req.Database, req.Bucket); err != nil {
 			return RingAdminReply{}, err
 		}
+		// After the grant check, so a session that may not describe the bucket starts no round.
+		s.node.describeCatchUp(ctx, req.Database, req.Bucket)
 		return s.describe(ctx, req.Cmd, req.Database, req.Bucket)
 	case AdminShowDatabases:
 		return s.showDatabases(ctx, req)
@@ -498,7 +500,18 @@ const expiryDescribeLimit = 10_000
 // can fail on its own account, and Node.database tags that failure not_applied while the member has not
 // applied its own log (BUG-1112): true of the read, false of a command that already changed state. Every
 // failure here is therefore unknown.
+//
+// The read waits until the node has published the schema version it has committed, and takes no read
+// index (Node.awaitCommittedPublished, BUG-1186): without the wait the answer of an alter could show the
+// table from before it.
 func (s *ringServer) describeCommitted(ctx context.Context, cmd, database, bucket string) (RingAdminReply, error) {
+	statement := "create"
+	if cmd == AdminAlterBucket {
+		statement = "alter"
+	}
+	if err := s.node.awaitCommittedPublished(ctx, statement, database, bucket); err != nil {
+		return RingAdminReply{}, unknownOutcome(err)
+	}
 	reply, err := s.describe(ctx, cmd, database, bucket)
 	if err != nil {
 		return RingAdminReply{}, unknownOutcome(err)

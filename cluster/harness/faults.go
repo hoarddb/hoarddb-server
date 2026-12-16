@@ -30,8 +30,9 @@ import (
 //     DropChannel cuts it now and refuses its next dials;
 //   - a process fault: Kill and Restart on Cluster stop and reopen a node on the same
 //     directory and address;
-//   - a disk fault: FailDisk makes one node's log refuse appends like a full disk, and
-//     SlowDisk makes every append on one node take at least a set time (a slow disk).
+//   - a disk fault: FailDisk makes one node's log refuse appends like a full disk,
+//     SlowDisk makes every append on one node take at least a set time (a slow disk), and
+//     HoldDisk makes every append on one node wait until the test releases it.
 //
 // All of them are deterministic: they act at the moment of the call, not on a timer.
 type Faults struct {
@@ -397,6 +398,31 @@ type diskFault struct {
 	// padNext makes the next append's record read back oversize; padSeq is that record's sequence.
 	padNext atomic.Bool
 	padSeq  atomic.Uint64
+	// held, while set, is the gate every append waits on: HoldDisk sets it and its release closes it.
+	held atomic.Pointer[chan struct{}]
+}
+
+// hold makes every append wait until the returned release is called. release may be called more
+// than once. A disk that is already held is not held again (held is false and release does nothing):
+// a second gate stored over the first would leave the first never closed, and the appends waiting on
+// it, and the node's close, would wait for good.
+func (d *diskFault) hold() (release func(), held bool) {
+	gate := make(chan struct{})
+	if !d.held.CompareAndSwap(nil, &gate) {
+		return func() {}, false
+	}
+	return func() {
+		if d.held.CompareAndSwap(&gate, nil) {
+			close(gate)
+		}
+	}, true
+}
+
+// awaitRelease returns at once when the disk is not held, and otherwise when it is released.
+func (d *diskFault) awaitRelease() {
+	if gate := d.held.Load(); gate != nil {
+		<-*gate
+	}
 }
 
 // errDiskFull is what a failing log appends return.
@@ -412,6 +438,7 @@ func (l faultyLog) AppendFrom(bucket string, op byte, key, data []byte, origin s
 	if l.fault.failing.Load() {
 		return 0, errDiskFull
 	}
+	l.fault.awaitRelease()
 	if d := l.fault.slowNanos.Load(); d > 0 {
 		time.Sleep(time.Duration(d)) // sleep-lint:allow the injected latency is the fault; nothing waits on it for logic
 	}
@@ -420,13 +447,14 @@ func (l faultyLog) AppendFrom(bucket string, op byte, key, data []byte, origin s
 	return seq, err
 }
 
-// AppendUnsyncedFrom is AppendFrom's unsynced path with the same failure. It adds no delay: a write that
-// splits its append from its flush pays the slow-disk delay once, in SyncThrough, which runs outside the
-// pair lock like the fsync it stands for.
+// AppendUnsyncedFrom is AppendFrom's unsynced path with the same failure and the same hold. It adds no
+// delay: a write that splits its append from its flush pays the slow-disk delay once, in SyncThrough,
+// which runs outside the pair lock like the fsync it stands for.
 func (l faultyLog) AppendUnsyncedFrom(bucket string, op byte, key, data []byte, origin storage.WALOrigin) (uint64, error) {
 	if l.fault.failing.Load() {
 		return 0, errDiskFull
 	}
+	l.fault.awaitRelease()
 	seq, err := l.Log.AppendUnsyncedFrom(bucket, op, key, data, origin)
 	l.markPadded(seq, err)
 	return seq, err

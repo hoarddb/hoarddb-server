@@ -46,6 +46,9 @@ replication factor 3 needs at least 3 voters, and this cluster has 3. Nothing wa
 == LEASE_LAPSED 0x18 exit=8
 node n2 stopped serving reads and writes V_lapsed_ms ms ago because it could not renew its lease (step_down_ms V_step_down_ms). Nothing was written. Run 'nodes': the cluster elects an owner for the slot, then retry; 'show placement for u-1 in app.users' names it
 
+== LEASE_LAPSED (never held) 0x18 exit=8
+node n2 has not yet been granted a lease since it started. Nothing was written. Retry in a moment; if this persists, run 'nodes' to see whether the cluster has a leader and this node is active
+
 == EPOCH_FENCED 0x19 exit=—
 refused V_kind from n2 at epoch 3: this node is at epoch 2
 
@@ -53,7 +56,7 @@ refused V_kind from n2 at epoch 3: this node is at epoch 2
 refused position 3:5 for slot 17 of app from n2: this copy is at 3:4, and 3:V_next…3:V_last are missing. Catching up; no client action
 
 == LOG_BELOW_HORIZON 0x1B exit=8
-cannot catch n2 up for slot 17 of app: it needs V_need_pos and the log's oldest record for the slot is V_oldest_pos (V_seconds s kept, V_bytes cap). The copy stays behind until the slot is re-seeded, which this build does not start by itself; the slot is served by its other copies
+cannot catch n2 up for slot 17 of app from the log of V_source: it needs the records from V_need_pos and the log's oldest record for the slot is V_oldest_pos. This log cannot bring n2 level: the slot has to be copied whole to n2 from a member that holds it. Until that is done, a slot n2 holds a copy of is served by its owner, and a slot n2 owns is not served. Run 'status seeding' on n2 to see the copy
 
 == STATE_MOVED 0x1C exit=8
 refused: the cluster state moved to state_seq 5 while this command was built on 4. Nothing was changed. Re-run it ('nodes' prints the current state_seq)

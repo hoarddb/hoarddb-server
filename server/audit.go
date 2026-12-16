@@ -31,19 +31,6 @@ const (
 	// batched so one misconfigured client cannot flood the log.
 	EventAuthzDenied = "authz.denied"
 
-	EventDumpStart = "dump.start"
-	EventDumpDone  = "dump.done"
-	// EventDumpAborted and EventRestoreAborted are the terminal audit events
-	// for a dump or restore that ended on connection loss or a pin-ceiling
-	// force-release rather than an ordinary Done call (dump-restore-spec.md
-	// §11, §19 A-14): without them the log shows a Start with no matching
-	// Done, indistinguishable from "still running" until an operator checks
-	// the directory or bucket by hand.
-	EventDumpAborted    = "dump.aborted"
-	EventRestoreStart   = "restore.start"
-	EventRestoreDone    = "restore.done"
-	EventRestoreDrop    = "restore.drop"
-	EventRestoreAborted = "restore.aborted"
 	// EventKeyUnwrap is the node master unwrapped under the keystore's key at
 	// start. Its Target names the key id, never key bytes.
 	EventKeyUnwrap = "key.unwrap"

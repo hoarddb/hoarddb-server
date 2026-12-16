@@ -5,6 +5,8 @@ package cli
 type RingOutput struct {
 	// Lines are the printed lines in order.
 	Lines []string
+	// Result is the --json form of the output. Every core verb of the route table fills it.
+	Result map[string]any
 }
 
 // RingError is a failed ring statement: the text to print and the exit status

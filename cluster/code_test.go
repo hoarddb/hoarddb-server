@@ -87,6 +87,8 @@ var specConditions = []specCondition{
 	{CodeUnavailable, CondDeclarationWriteFailed, KindCLI},
 	{CodeResultTooLarge, CondResultTooLarge, KindAPI},
 	{CodeFieldType, CondFieldNotDeclared, KindCLI},
+	{CodeFieldType, CondFieldNotDeclaredUnnamed, KindNone},
+	{CodeFieldType, CondFieldNotDeclaredUnnamedRead, KindNone},
 	{CodeDocumentExists, CondDocumentExists, KindAPI},
 	{CodeNotOwner, CondNotOwner, KindNone},
 	{CodeNotOwner, CondNotOwnerRead, KindNone},
@@ -96,9 +98,11 @@ var specConditions = []specCondition{
 	{CodeRFUnsupported, CondRFUnsupported, KindCLI},
 	{CodeLeaseLapsed, CondLeaseLapsed, KindCLI},
 	{CodeLeaseLapsed, CondLeaseLapsedRead, KindCLI},
+	{CodeLeaseLapsed, CondLeaseNeverHeld, KindCLI},
+	{CodeLeaseLapsed, CondLeaseNeverHeldRead, KindCLI},
 	{CodeEpochFenced, CondEpochFenced, KindInternal},
 	{CodeSeqGap, CondSeqGap, KindInternal},
-	{CodeLogBelowHorizon, CondLogBelowHorizon, KindNone},
+	{CodeLogBelowHorizon, CondLogBelowHorizon, KindCLI},
 	{CodeStateMoved, CondStateMoved, KindCLI},
 	{CodeConflict, CondConflict, KindCLI},
 	{CodeClusterMismatch, CondClusterMismatch, KindCLI},
@@ -140,6 +144,10 @@ var specConditions = []specCondition{
 	{CodeUnavailable, CondBucketIndexLost, KindCLI},
 	{CodeNotFound, CondBucketIndexLostRead, KindCLI},
 	{CodeConflict, CondStaleSeedReport, KindCLI},
+	{CodeUnavailable, CondEntryBehindWrite, KindCLI},
+	{CodeUnavailable, CondEntryBehindRead, KindCLI},
+	{CodeSchemaNotCurrent, CondClientDeclarationAhead, KindCLI},
+	{CodeUnavailable, CondCommittedNotShown, KindCLI},
 }
 
 // TestErrorCodesAreUnique is the guard for "no code appears twice": the

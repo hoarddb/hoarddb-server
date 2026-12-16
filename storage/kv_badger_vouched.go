@@ -222,6 +222,20 @@ func (kv *BadgerKV) VouchedFloor() uint64 {
 	return kv.vouched.floorAtOpen
 }
 
+// VouchedMarkerFloor returns the log floor of the sync marker as it is on disk now, and whether this store
+// keeps a marker at all. A successful Sync does not always write the marker: when another sync wrote one at
+// a higher version first, this one returns nil and the floor on disk is the other's, sampled when that sync
+// started. A caller that removes log below a sequence therefore reads the floor here after its sync, and
+// does not take the sync's nil as proof that the marker reached it.
+func (kv *BadgerKV) VouchedMarkerFloor() (floor uint64, vouched bool) {
+	if !kv.vouched.on {
+		return 0, false
+	}
+	kv.vouched.mu.Lock()
+	defer kv.vouched.mu.Unlock()
+	return kv.vouched.floor, true
+}
+
 // SetLogFloorSource sets the function every later sync samples the log floor from (§3.6).
 // Until it is set, a sync keeps the marker's current floor. Node.open sets it once the boot
 // hold is registered, never before (trap 5).

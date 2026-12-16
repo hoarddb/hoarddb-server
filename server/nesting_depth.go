@@ -27,8 +27,6 @@ import (
 //     handlers (validateRequest);
 //   - every entry of a peer's replicated push, and every entry WAL replay
 //     applies, since neither passes NewHandler;
-//   - every record of a restore chunk, before it is decoded (restoreChunk),
-//     and every document a restore decodes from a dump (decodeRestoreDocument);
 //   - the result of an update that can move a value deeper than its request
 //     carries it ($rename, a path of several segments, a push), since that
 //     result is stored and every later read decodes it (updateGuard);

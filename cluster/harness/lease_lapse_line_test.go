@@ -52,25 +52,28 @@ func lapseLineFor(t *testing.T, c *harness.Cluster, node string, within time.Dur
 const lapseLineRaftTimeout = time.Second
 
 // TestALapseLineNamesTheSlowPhase is spec lease-renewer-cadence O6, rewritten for S2 (O6'). A slow
-// supervisor step no longer reaches the renewer, so the lapse is provoked by the round itself: at
-// heartbeat_ms 250 every LEASE_REQ the follower writes is delayed 800 ms, the next tick comes over
-// three heartbeats (750 ms) after the last, and the line written when the lapse ends names the
-// round as the longest phase. A leader cut off from both voters and then healed writes a
+// supervisor step no longer reaches the renewer, so the lapse is provoked by the round itself. Since
+// BUG-1142 a slow round no longer delays the tick, so the round is made to outlast the lease: every
+// LEASE_REQ the follower writes is delayed past step_down_ms, a tick taken while the ask is in
+// flight finds the lease expired, and the line written when the lapse ends names the round as the
+// longest phase. A leader cut off from both voters and then healed writes a
 // quorum_failed line that carries the error its VerifyLeader returned.
 func TestALapseLineNamesTheSlowPhase(t *testing.T) {
 	c := renewalClusterWith(t, harness.Options{NoDetection: true, NoProbes: true, CaptureLog: true, RaftTimeout: lapseLineRaftTimeout})
 	leader := c.AwaitLeader(10 * time.Second)
 	follower := otherThan(c, leader)
 
-	c.DelayChannel(follower, leader, transport.ChannelControl, 800*time.Millisecond)
-	line := lapseLineFor(t, c, follower, 30*time.Second, "cause=tick_gap", "phase_max=round:")
+	followerNode := c.Node(follower)
+	c.DelayChannel(follower, leader, transport.ChannelControl, renewalStepDown+renewalBound)
+	c.Await("follower "+follower+" to lose its lease to a round longer than step_down_ms", 30*time.Second, func() bool { return !followerNode.LeaseValid() })
 	c.DelayChannel(follower, leader, transport.ChannelControl, 0)
+	line := lapseLineFor(t, c, follower, 30*time.Second, "cause=expired", "phase_max=round:")
 	if match := regexp.MustCompile(`gap_ms=(\d+)`).FindStringSubmatch(line); match == nil {
-		t.Errorf("the tick_gap line has no gap_ms: %s", line)
-	} else if gap, err := strconv.Atoi(match[1]); err != nil || gap <= 750 {
-		t.Errorf("the tick_gap line's gap is not over three heartbeats (750 ms): %s", line)
+		t.Errorf("the expired line has no gap_ms: %s", line)
+	} else if gap, err := strconv.Atoi(match[1]); err != nil || int64(gap) > renewalStepDown.Milliseconds() {
+		t.Errorf("the expired line's gap is a whole round, not a tick taken in flight: %s", line)
 	}
-	for _, field := range []string{"role=follower", " began=", " lasted_ms=", " gap_ms=", " tick_late=true", " round_ms=", " turn_wait_ms=", " pre_tick_ms=", " wake_cut=", " unaccounted_ms=", " freeze_ms="} {
+	for _, field := range []string{"role=follower", " began=", " lasted_ms=", " gap_ms=", " tick_late=", " round_ms=", " turn_wait_ms=", " pre_tick_ms=", " wake_cut=", " unaccounted_ms=", " freeze_ms="} {
 		if !strings.Contains(line, field) {
 			t.Errorf("the lapse line has no %q: %s", field, line)
 		}

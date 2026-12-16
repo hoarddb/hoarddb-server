@@ -134,11 +134,15 @@ func newReadIndexControl(t *testing.T, id string, addrs *sync.Map, dials *atomic
 	t.Helper()
 	ctrl, err := control.New(control.Config{
 		SelfID: id, StepDown: 2 * time.Second, Clock: bootclock.New(), Wall: wallClock,
-		Committed:    func() (uint64, uint64) { return 5, readIndexTestSeq },
-		Term:         func() uint64 { return 2 },
-		State:        func() cluster.MemberState { return cluster.MemberActive },
-		VerifyLeader: func(context.Context) (time.Duration, error) { return time.Millisecond, nil },
-		ReadIndex:    readIndex,
+		Committed: func() (uint64, uint64) { return 5, readIndexTestSeq },
+		Term:      func() uint64 { return 2 },
+		// No lowering in force and the barrier applied: the test is about the read-index round, so G1
+		// and G2 never refuse.
+		TermBarrierApplied: func() bool { return true },
+		Lowering:           func() (int64, int64) { return readIndexTestSeq, 0 },
+		State:              func() cluster.MemberState { return cluster.MemberActive },
+		VerifyLeader:       func(context.Context) (time.Duration, error) { return time.Millisecond, nil },
+		ReadIndex:          readIndex,
 		Hello: func() transport.Handshake {
 			if dials != nil {
 				dials.Add(1)

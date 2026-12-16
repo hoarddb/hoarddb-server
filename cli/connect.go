@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"strings"
 	"time"
@@ -48,6 +47,9 @@ func resolveConnection(spec ConnectSpec) ([]CLIOption, error) {
 	// The refusals of the removed settings are the server's own (config.Load), so a client
 	// reading the same environment is told the setting and the fix here, instead of connecting
 	// to a server that refuses to start.
+	if err := validateFingerprints(spec.Fingerprints, spec.Insecure); err != nil {
+		return nil, err
+	}
 	cfg, err := config.Load(spec.Config)
 	if err != nil {
 		return nil, usagef("failed to load config: %v", err)
@@ -156,19 +158,6 @@ func errNoCredentials() error {
        when the server is started`)
 }
 
-// verbConnectFailure prints a failed connectSession the way dump and restore
-// have always printed it and returns their exit number. Part 8b moves both
-// onto classify; until then this keeps their pinned numbers.
-func verbConnectFailure(stderr io.Writer, session *CLI, err error) int {
-	var usage *UsageError
-	if errors.As(err, &usage) {
-		_, _ = fmt.Fprintln(stderr, terminalSafeText(err.Error()))
-		return ExitUsage
-	}
-	_, _ = fmt.Fprintf(stderr, "failed to connect to %s: %s\n", session.addr, terminalSafeText(err.Error()))
-	return ExitRefused
-}
-
 // fingerprintFlag collects the repeatable --fingerprint flag.
 type fingerprintFlag []string
 
@@ -176,5 +165,25 @@ func (f *fingerprintFlag) String() string { return strings.Join(*f, ",") }
 
 func (f *fingerprintFlag) Set(value string) error {
 	*f = append(*f, value)
+	return nil
+}
+
+// validateFingerprints refuses a --fingerprint use that would pin nothing or contradict itself,
+// before any dial. A "host=fingerprint" value is the internode syntax of transport.NewFingerprintSet,
+// which would silently become a per-host pin; --insecure beside a pin would skip the verification
+// the pin asked for while looking pinned.
+func validateFingerprints(pins []string, insecure bool) error {
+	for _, pin := range pins {
+		if strings.Contains(pin, "=") {
+			return usagef("--fingerprint %q is a host=fingerprint pair; pass the bare fingerprint SHA256:<64 hex>, "+
+				"which 'hoarddb fingerprint <data_dir>/keys/server.crt' prints", pin)
+		}
+		if _, err := transport.ParseFingerprint(pin); err != nil {
+			return usagef("--fingerprint: %v. Pass SHA256:<64 hex>, which 'hoarddb fingerprint <data_dir>/keys/server.crt' prints", err)
+		}
+	}
+	if insecure && len(pins) > 0 {
+		return usagef("--fingerprint and --insecure contradict each other: --insecure skips the check the pin asks for. Drop --insecure to pin the server")
+	}
 	return nil
 }

@@ -10,7 +10,6 @@ import (
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/bootclock"
-	"github.com/hoarddb/hoarddb-server/cluster/machine"
 )
 
 // RingNodeFacts are the facts describe_node reports that the node cannot know itself.
@@ -380,6 +379,7 @@ func (n *Node) behindEpoch() bool {
 type nodeLive struct {
 	node  *Node
 	clock bootclock.Clock
+	wall  func() time.Duration
 }
 
 // Loading implements loadingMarked.
@@ -398,7 +398,7 @@ func (l nodeLive) Leader() string { return l.node.raft.Leader() }
 
 // LeaseValid implements nodeLiveness.
 func (l nodeLive) LeaseValid() bool {
-	return l.node.lease.Serve(machine.ServeCheck{At: l.clock.BootNow(), CommittedEpoch: l.node.topology.Committed()}).Valid
+	return l.node.lease.Serve(serveCheckNow(l.clock, l.wall, l.node.topology.Committed())).Valid
 }
 
 // describeNode answers describe_node. It reads the committed view (one atomic load), the Raft

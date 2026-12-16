@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-bson/bson"
-
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -81,32 +79,6 @@ func TestNestedNameWithADotIsStored(t *testing.T) {
 	mustInsert(t, s, "app", "people", "a", map[string]interface{}{"Address": map[string]interface{}{"a.b": int32(1)}})
 	if doc := documentOf(t, s, "app", "people", "a"); doc == nil {
 		t.Fatal("a nested name with a dot was refused")
-	}
-}
-
-// TestRestoreRefusesAnUnreachableName: restore sends each document down the
-// client path, so a dumped document holding a dotted top-level name is
-// refused with E-18 before it is written (spec §4.9.8, the CHANGELOG note).
-func TestRestoreRefusesAnUnreachableName(t *testing.T) {
-	s := newTestServer(t)
-	if _, err := s.CreateDatabase("app"); err != nil {
-		t.Fatalf("CreateDatabase: %v", err)
-	}
-	raw, err := bson.Marshal(bson.D{{Key: "_id_", Value: "legacy"}, {Key: "Address.City", Value: "Tirana"}})
-	if err != nil {
-		t.Fatalf("encoding: %v", err)
-	}
-	_, done, message := restoreBucketRaw(t, s, rootContext(), RestoreStartRequest{
-		Database: "app", Bucket: "people", FormatVersion: 2, StoreType: BucketTypeHash, Bytes: int64(len(raw)),
-	}, raw, 1)
-	if done != nil {
-		message += done.Message
-	}
-	if !strings.Contains(message, `Field name "Address.City" in this document cannot be stored`) {
-		t.Errorf("restore answered %q, want E-18", message)
-	}
-	if documentOf(t, s, "app", "people", "legacy") != nil {
-		t.Error("restore stored the document holding an unreachable name")
 	}
 }
 

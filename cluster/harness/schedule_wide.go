@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -26,9 +25,11 @@ const DDLName = "acknowledged-ddl-visible"
 const ddlAttemptWindow = 30 * time.Second
 
 // ddlRecord is one acknowledged DDL: a bucket created through a restarted member and, when the
-// alter was acknowledged too, the field added to it.
+// alter was acknowledged too, the field added to it. A later step may drop the bucket through
+// another member; droppedVia is that member once the drop was acknowledged.
 type ddlRecord struct {
 	bucket, addedField, step, via string
+	droppedVia, droppedStep       string
 }
 
 func (r *runner) applyCompound(st Step) {
@@ -143,41 +144,75 @@ func (r *runner) runDDL(id, step string) {
 	if added {
 		record.addedField = "extra"
 	}
+	r.dropEarlier(id, step)
 	r.ddls = append(r.ddls, record)
 }
 
-// connectToPattern finds the member a refusal sends a statement to.
-var connectToPattern = regexp.MustCompile(`Connect to (\S+) and run it there`)
+// dropEarlier drops the bucket the previous restart-ddl step created, through a member other than
+// the one this step restarted: the next running member in the cluster's order, so the choice
+// follows from the step's own draw and no seed's schedule changes. A drop writes documents that
+// two members usually own between them, and neither need be the member it is sent to, so this is
+// the statement that reaches the forward of a drop's steps while a member is coming back.
+func (r *runner) dropEarlier(restarted, step string) {
+	r.t.Helper()
+	if len(r.ddls) == 0 {
+		return
+	}
+	earlier := &r.ddls[len(r.ddls)-1]
+	if earlier.droppedVia != "" {
+		return
+	}
+	ids := r.c.IDs()
+	via := ""
+	for offset := 1; offset < len(ids) && via == ""; offset++ {
+		candidate := ids[(slices.Index(ids, restarted)+offset)%len(ids)]
+		if _, up := r.c.nodeIfRunning(candidate); up {
+			via = candidate
+		}
+	}
+	if via == "" {
+		return
+	}
+	// A drop whose answer was lost and that is sent again finds the bucket gone: that is the drop
+	// acknowledged. On the first attempt it would be an acknowledged create that is not there.
+	sent := false
+	dropped := r.retryDDL(via, "drop bucket "+earlier.bucket, func(ctx context.Context, node *wire.Node) error {
+		_, err := node.StartDropBucket(ctx, r.audit.opts.DB, earlier.bucket)
+		var refusal *cluster.Error
+		if sent && errors.As(err, &refusal) && refusal.Code == cluster.CodeNotFound {
+			return nil
+		}
+		sent = true
+		return err
+	})
+	if dropped {
+		earlier.droppedVia, earlier.droppedStep = via, step
+	}
+}
 
-// retryDDL sends statement through member id first. An alter that rewrites a declaration another
-// member owns is refused with "Connect to <member> and run it there" (it cannot be forwarded), so
-// the repeat goes through that member, the way a client told to connect elsewhere does.
+// retryDDL sends statement through member id until it is acknowledged or its window ends. A
+// statement that rewrites a declaration another member owns is sent on to that member by the one
+// it reached, so the repeat stays on id, as a client's does.
 func (r *runner) retryDDL(id, statement string, send func(context.Context, *wire.Node) error) bool {
 	r.t.Helper()
 	deadline := time.Now().Add(ddlAttemptWindow)
 	var last error
-	via := id
-	// answers keeps the first refusal each member gave, in order, so a finding shows every member's answer.
+	// answers keeps each distinct refusal, in order, so a finding shows how the answer changed.
 	var answers []string
-	for attempt := 0; ; attempt++ {
-		sentTo := via
+	for {
 		ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
-		if node, up := r.c.nodeIfRunning(via); up {
+		if node, up := r.c.nodeIfRunning(id); up {
 			last = send(ctx, node)
 		} else {
-			last = fmt.Errorf("node %s is not running", via)
+			last = fmt.Errorf("node %s is not running", id)
 		}
 		cancel()
 		if last == nil {
-			r.l.Fault(statement + " via " + via + ": acknowledged")
+			r.l.Fault(statement + " via " + id + ": acknowledged")
 			return true
 		}
-		if line := sentTo + ": " + last.Error(); !slices.Contains(answers, line) {
-			answers = append(answers, line)
-		}
-		if owner := connectToPattern.FindStringSubmatch(last.Error()); owner != nil && owner[1] != sentTo && time.Now().Before(deadline) {
-			via = owner[1]
-			continue
+		if !slices.Contains(answers, last.Error()) {
+			answers = append(answers, last.Error())
 		}
 		var refusal *cluster.Error
 		// A member right after its restart can be a membership round behind the cluster and refuse
@@ -196,12 +231,14 @@ func (r *runner) retryDDL(id, statement string, send func(context.Context, *wire
 		time.Sleep(250 * time.Millisecond)
 	}
 	r.l.Fault(statement + " via " + id + ": refused")
-	r.t.Errorf("finding: %q through %s right after its restart was not acknowledged within %s; the answers by member: %s (seed %d)", statement, id, ddlAttemptWindow, strings.Join(answers, " | "), r.s.Seed)
+	r.t.Errorf("finding: %q through %s right after a restart was not acknowledged within %s; its answers: %s (seed %d)", statement, id, ddlAttemptWindow, strings.Join(answers, " | "), r.s.Seed)
 	return false
 }
 
 // verifyDDL is the audit's check of DDL: every acknowledged create, and every acknowledged
-// added field, is described through every running member once the cluster has settled.
+// added field, is described through every running member once the cluster has settled. A bucket
+// whose drop was acknowledged is checked the other way: no member holds its declaration, and once
+// the sweep loops have settled none holds its reverse-index document, so its id is freed.
 func (r *runner) verifyDDL(ctx context.Context, settle time.Duration) Verdict {
 	records := slices.Clone(r.ddls)
 	deadline := time.Now().Add(settle)
@@ -222,13 +259,52 @@ func (r *runner) verifyDDL(ctx context.Context, settle time.Duration) Verdict {
 }
 
 func (r *runner) settleDDL(ctx context.Context, member string, record ddlRecord, deadline time.Time) string {
+	problem := settleCheck(ctx, deadline, func() (string, error) {
+		if record.droppedVia != "" {
+			return r.audit.freed(ctx, r.c, member, record)
+		}
+		return r.audit.describes(ctx, r.c, member, record)
+	})
+	if problem == "" {
+		return ""
+	}
+	if record.droppedVia != "" {
+		return fmt.Sprintf("acknowledged drop of bucket %s (seed %d, %s; sent through %s): %s", record.bucket, r.s.Seed, record.droppedStep, record.droppedVia, problem)
+	}
+	return fmt.Sprintf("acknowledged DDL on bucket %s (seed %d, %s; sent through %s): %s", record.bucket, r.s.Seed, record.step, record.via, problem)
+}
+
+// ddlHeldGrace is how long past the shared deadline a check still retries an UNAVAILABLE
+// refusal. A restarted member holds each pair at its first use until its copies are proved
+// stopped (P1's stop bound, 2.1 s, counted from boot) and every live copy has answered, so a
+// member first read after the deadline meets a hold that the product clears within this (BUG-1139).
+const ddlHeldGrace = 5 * time.Second
+
+// settleCheck runs check until it reports no problem or deadline has passed, and returns the
+// last problem, or "" once check passed. check returns the refusal behind its problem, if any.
+// Past the deadline a named, retryable UNAVAILABLE refusal is retried for ddlHeldGrace from the
+// first one seen there; any other problem is judged on that read.
+func settleCheck(ctx context.Context, deadline time.Time, check func() (string, error)) string {
+	var heldUntil time.Time
 	for {
-		problem := r.audit.describes(ctx, r.c, member, record)
+		problem, refusal := check()
 		if problem == "" {
 			return ""
 		}
-		if time.Now().After(deadline) || errors.Is(ctx.Err(), context.Canceled) {
-			return fmt.Sprintf("acknowledged DDL on bucket %s (seed %d, %s; sent through %s): %s", record.bucket, r.s.Seed, record.step, record.via, problem)
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return problem
+		}
+		if now := time.Now(); now.After(deadline) {
+			var coded *cluster.Error
+			if !errors.As(refusal, &coded) || coded.Code != cluster.CodeUnavailable {
+				return problem
+			}
+			if heldUntil.IsZero() {
+				heldUntil = now.Add(ddlHeldGrace)
+			}
+			if now.After(heldUntil) {
+				return problem
+			}
 		}
 		select {
 		case <-ctx.Done():
