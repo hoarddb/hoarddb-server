@@ -12,11 +12,10 @@ A bucket declares fields, and a field can be a store. Each document gets its own
 
 You need Go 1.26.9 or later (`go version`). A Go that manages toolchains downloads the right one on the first build.
 
-1. Build both programs, in the directory that holds `go.mod`:
+1. Build both programs, in the directory that holds `go.mod`. `make build` writes `hoarddb-server` and `hoarddb` there and stamps the version into them (a plain `go build` works too, but the programs then report `devel`):
 
 ```bash
-go build -o hoarddb-server ./cmd/server
-go build -o hoarddb ./cmd/cli
+make build
 ```
 
 2. Start the server. It needs no configuration. On its first start it asks you to choose a root password:
